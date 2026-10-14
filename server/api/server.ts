@@ -3,8 +3,13 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { createDb, type Db } from '../db/client.ts'
 import { createApp, resourceNames } from './app.ts'
 import { createAuthMiddleware } from './middleware/auth.ts'
+import { type AuthenticatedSession } from './services/authService.ts'
 import { createActivityRoute } from './routes/activity.ts'
 import { createAuthRoute, type OAuthConfig } from './routes/auth.ts'
+import {
+  createGithubInstallRoute,
+  createGithubInstallUnavailableRoute,
+} from './routes/githubInstall.ts'
 import { createRunsRoute } from './routes/runs.ts'
 import {
   createActivityService,
@@ -16,6 +21,7 @@ import {
   createPostgresRunApiStore,
   type RunApiStore,
 } from './services/runStore.ts'
+import { findInstalledRepository, listInstalledRepositories } from './services/repositoryLookup.ts'
 import { createWebhookService } from './services/webhookService.ts'
 import { createPostgresWebhookStore } from './services/webhookStore.ts'
 import { createGithubWebhookRoute } from './webhooks/github.ts'
@@ -36,6 +42,8 @@ export type ServerOptions = {
   oauthConfig?: OAuthConfig
   fetch?: typeof globalThis.fetch
   activityService?: ActivityService
+  /** Tests inject a session lookup. Production uses the database. */
+  authenticate?: (token: string) => Promise<AuthenticatedSession | null>
 }
 
 function readOAuthConfig(): OAuthConfig {
@@ -66,6 +74,7 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
     options.database ?? (process.env.DATABASE_URL ? createDb(process.env.DATABASE_URL) : undefined)
   const authMiddleware = createAuthMiddleware({
     ...(database ? { database } : {}),
+    ...(options.authenticate ? { authenticate: options.authenticate } : {}),
   })
   const resolvedActivityService =
     options.activityService ??
@@ -87,7 +96,23 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
   // the session lookup on every request.
   app.route('/runs', createRunsRoute(resolvedRunStore, alreadyAuthenticated))
 
+  // Outer middleware authenticates. The route's own middleware is a no-op so
+  // the session lookup does not run twice. Without Postgres, 404 would mean
+  // "not installed yet" and the CLI would poll an in-memory row forever.
+  app.use('/github', authMiddleware)
+  app.use('/github/*', authMiddleware)
   if (database) {
+    app.route(
+      '/github',
+      createGithubInstallRoute(
+        {
+          findRepository: (owner, name) => findInstalledRepository(database, owner, name),
+          listRepositories: () => listInstalledRepositories(database),
+          readAppSlug: () => process.env.GITHUB_APP_SLUG,
+        },
+        alreadyAuthenticated,
+      ),
+    )
     app.route(
       '/auth',
       createAuthRoute(database, options.oauthConfig ?? readOAuthConfig(), {
@@ -96,6 +121,7 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
     )
     app.get('/health', (c) => c.json({ status: 'ok' }))
   } else {
+    app.route('/github', createGithubInstallUnavailableRoute(alreadyAuthenticated))
     createApp(undefined, app, resolvedActivityService, ['runs'])
   }
 
