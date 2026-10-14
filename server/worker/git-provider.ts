@@ -57,6 +57,7 @@ export function createGitHubGitProvider(
         ...repo,
         prNumber,
         commitTitle: `Adamant run ${context.runId} (#${prNumber})`,
+        expectedHead: `adamant/${context.runId}`,
       })
     },
 

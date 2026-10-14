@@ -28,10 +28,13 @@ function stubFetch(routes: Record<string, unknown>) {
       ...(typeof init?.body === 'string' ? { body: init.body } : {}),
     })
 
-    const key = Object.keys(routes).find((route) => url.endsWith(route) || url.includes(route))
+    const matches = Object.keys(routes)
+      .filter((route) => url.endsWith(route) || url.includes(route))
+      .sort((left, right) => right.length - left.length)
+    const key = matches[0]
     const payload = key ? routes[key] : undefined
 
-    if (payload === undefined) {
+    if (payload === undefined || payload === false) {
       return new Response('not found', { status: 404 })
     }
     if (typeof payload === 'string') {
@@ -156,6 +159,7 @@ describe('GitHub App client', () => {
     const { calls, fetchImpl } = stubFetch({
       '/access_tokens': { token: 'ghs_minted' },
       '/pulls/7/merge': { merged: true },
+      '/pulls/7': { head: { ref: 'adamant/run-1' } },
     })
     const client = createGitHubClient(config, fetchImpl)
 
@@ -165,6 +169,7 @@ describe('GitHub App client', () => {
       name: 'eval',
       prNumber: 7,
       commitTitle: 'Adamant run run-1 (#7)',
+      expectedHead: 'adamant/run-1',
     })
 
     const merge = calls.at(-1)
@@ -173,8 +178,12 @@ describe('GitHub App client', () => {
     assert.equal(JSON.parse(String(merge?.body)).merge_method, 'squash')
   })
 
-  it('reports a failed call by status without echoing the response body', async () => {
-    const { fetchImpl } = stubFetch({ '/access_tokens': { token: 'ghs_minted' } })
+  it('refuses to merge a pull request whose head is not this run', async () => {
+    const { calls, fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      '/pulls/7/merge': { merged: true },
+      '/pulls/7': { head: { ref: 'main' } },
+    })
     const client = createGitHubClient(config, fetchImpl)
 
     await assert.rejects(
@@ -184,6 +193,32 @@ describe('GitHub App client', () => {
         name: 'eval',
         prNumber: 7,
         commitTitle: 'title',
+        expectedHead: 'adamant/run-1',
+      }),
+      /head is not adamant\/run-1/,
+    )
+    assert.equal(
+      calls.some((call) => call.method === 'PUT'),
+      false,
+    )
+  })
+
+  it('reports a failed call by status without echoing the response body', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      '/pulls/7/merge': false,
+      '/pulls/7': { head: { ref: 'adamant/run-1' } },
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    await assert.rejects(
+      client.mergePullRequest({
+        installationId: '99',
+        owner: 'acme',
+        name: 'eval',
+        prNumber: 7,
+        commitTitle: 'title',
+        expectedHead: 'adamant/run-1',
       }),
       /GitHub PUT \/repos\/acme\/eval\/pulls\/7\/merge failed: 404/,
     )

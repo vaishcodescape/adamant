@@ -63,6 +63,8 @@ export interface GitHubClient {
     name: string
     prNumber: number
     commitTitle: string
+    /** Must be `adamant/{run_id}`. A matching PR number on another head is refused. */
+    expectedHead: string
   }): Promise<void>
 }
 
@@ -203,9 +205,20 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       return { number: pr.number, url: pr.html_url }
     },
 
-    async mergePullRequest({ installationId, owner, name, prNumber, commitTitle }) {
+    async mergePullRequest({ installationId, owner, name, prNumber, commitTitle, expectedHead }) {
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      const pr = await json<{ head?: { ref?: string } }>(
+        token,
+        'GET',
+        `/repos/${repo}/pulls/${prNumber}`,
+      )
+      if (pr.head?.ref !== expectedHead) {
+        throw new GitHubApiError(
+          409,
+          `Refusing to merge PR ${prNumber}: head is not ${expectedHead}.`,
+        )
+      }
       await json(token, 'PUT', `/repos/${repo}/pulls/${prNumber}/merge`, {
         merge_method: 'squash',
         commit_title: commitTitle,
