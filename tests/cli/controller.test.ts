@@ -150,6 +150,7 @@ describe('/install', () => {
 
     assert.deepEqual(opened, [installUrl])
     assert.equal(polls, 2)
+    assert.match(text, new RegExp(installUrl.replaceAll('.', '\\.')))
     assert.match(
       text,
       /Install the App on acme\/eval, or add acme\/eval to an existing installation/,
