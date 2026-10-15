@@ -28,7 +28,9 @@ describe('GitHub App webhook doctor', () => {
 
   it('reads a quoted .env value the way the launcher does', () => {
     assert.deepStrictEqual(
-      webhookProblems(healthy, { ADAMANT_WEBHOOK_PROXY_URL: '"https://smee.io/AppChannelExample"' }),
+      webhookProblems(healthy, {
+        ADAMANT_WEBHOOK_PROXY_URL: '"https://smee.io/AppChannelExample"',
+      }),
       [],
     )
   })
