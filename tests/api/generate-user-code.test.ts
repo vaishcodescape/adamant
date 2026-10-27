@@ -64,4 +64,35 @@ describe('generateUserCode', () => {
       assert.equal(result.success, true, `call ${call}: '${code}' did not match the schema`)
     }
   })
+
+  it('draws every letter of the alphabet, so none is cut off by an off-by-one', () => {
+    // 4,000 draws from 20 letters: a reachable letter is missing with odds near e^-205.
+    const seen = new Set<string>()
+    for (let call = 0; call < 500; call += 1) {
+      for (const char of generateUserCode().replace('-', '')) seen.add(char)
+    }
+
+    assert.deepEqual([...seen].sort(), [...CLI_LOGIN_CODE_ALPHABET].sort())
+  })
+})
+
+describe('CLI_LOGIN_CODE_ALPHABET and CliLoginCodeSchema', () => {
+  // The schema spells the alphabet out again in its regex; a letter added to one
+  // and not the other would make some generated codes fail validation.
+  it('accept exactly the same letters', () => {
+    for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const code = `${letter.repeat(4)}-${letter.repeat(4)}`
+      assert.equal(
+        CliLoginCodeSchema.safeParse(code).success,
+        CLI_LOGIN_CODE_ALPHABET.includes(letter),
+        `'${letter}' is ${CLI_LOGIN_CODE_ALPHABET.includes(letter) ? '' : 'not '}in the alphabet`,
+      )
+    }
+  })
+
+  it('rejects lowercase, a missing dash, and the wrong segment lengths', () => {
+    for (const code of ['bcdf-ghjk', 'BCDFGHJK', 'BCD-FGHJK', 'BCDFG-HJKL', 'BCDF-GHJK-']) {
+      assert.equal(CliLoginCodeSchema.safeParse(code).success, false, code)
+    }
+  })
 })
