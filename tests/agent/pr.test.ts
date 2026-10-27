@@ -58,13 +58,21 @@ describe('buildPrTitle', () => {
     assert.equal(title, 'fix: failing CI check')
   })
 
-  it('truncates a firstError longer than 60 characters with an ellipsis', () => {
-    const longError = 'A'.repeat(70)
-    const title = buildPrTitle(failure({ firstError: longError }))
-    // buildPrTitle prefixes "fix: " (5 chars) then slices subject to 57 + "..."
-    assert.match(title, /\.\.\.$/)
-    // total title length: "fix: " + 57 + "..." = 65
-    assert.ok(title.length <= 65)
+  it('truncates a firstError longer than 60 characters to 57 plus an ellipsis', () => {
+    const title = buildPrTitle(failure({ firstError: 'A'.repeat(70) }))
+    assert.equal(title, `fix: ${'A'.repeat(57)}...`)
+  })
+
+  it('keeps a firstError of exactly 60 characters whole', () => {
+    const title = buildPrTitle(failure({ firstError: 'A'.repeat(60) }))
+    assert.equal(title, `fix: ${'A'.repeat(60)}`)
+  })
+
+  it('redacts before truncating, so a token near the cut is never half-shown', () => {
+    // 61 characters raw: cutting first would leave `ghs_` and 12 characters, too
+    // short for the token pattern to catch.
+    const title = buildPrTitle(failure({ firstError: `${'x'.repeat(40)} ghs_ABCDEFGHIJKLMNOP` }))
+    assert.equal(title, `fix: ${'x'.repeat(40)} [redacted]`)
   })
 
   it('uses only the first line of a multi-line firstError', () => {
@@ -106,10 +114,7 @@ describe('buildCommitMessage', () => {
 
   it('uses blank lines to separate the title, run ID, and footer', () => {
     const msg = buildCommitMessage(failure({ firstError: 'err' }), 'run-3')
-    const lines = msg.split('\n')
-    // Conventional format: title, blank, body, blank, footer
-    assert.equal(lines[1], '')
-    assert.equal(lines[3], '')
+    assert.equal(msg, ['fix: err', '', 'Adamant run run-3.', '', MADE_WITH].join('\n'))
   })
 })
 
@@ -167,11 +172,32 @@ describe('summarizePatch', () => {
   })
 
   it('returns one entry per file for a multi-file patch', () => {
-    const patch = onePatch('src/a.ts', ['+a'], ['-a']) + onePatch('src/b.ts', ['+b'], ['-b'])
-    const result = summarizePatch(patch)
-    assert.equal(result.length, 2)
-    assert.equal(result[0]?.path, 'src/a.ts')
-    assert.equal(result[1]?.path, 'src/b.ts')
+    const patch =
+      onePatch('src/a.ts', ['new a'], ['old a']) + onePatch('src/b.ts', ['new b', 'b2'], [])
+    assert.deepEqual(summarizePatch(patch), [
+      { path: 'src/a.ts', added: 1, removed: 1 },
+      { path: 'src/b.ts', added: 2, removed: 0 },
+    ])
+  })
+
+  it('names a new file by its b/ path, not /dev/null', () => {
+    const patch = [
+      'diff --git a/src/new.ts b/src/new.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/new.ts',
+      '@@ -0,0 +1,2 @@',
+      '+export const one = 1',
+      '+export const two = 2',
+      '',
+    ].join('\n')
+    assert.deepEqual(summarizePatch(patch), [{ path: 'src/new.ts', added: 2, removed: 0 }])
+  })
+
+  it('counts a removed line that starts with -- and an added line that starts with ++', () => {
+    // Inside a hunk these are content (`-- sql comment`, `++i`), not file headers.
+    const patch = onePatch('q.sql', ['++ added'], ['-- old comment'])
+    assert.deepEqual(summarizePatch(patch), [{ path: 'q.sql', added: 1, removed: 1 }])
   })
 
   it('uses the destination path (b/) from a rename', () => {
@@ -282,6 +308,18 @@ describe('buildPrBody', () => {
     assert.ok(!body.includes('x'.repeat(5_000)))
   })
 
+  it('keeps exactly the first 4000 characters of a long plan', () => {
+    const body = buildPrBody(prContent({ plan: `${'p'.repeat(4_000)}TAIL` }))
+    assert.ok(body.includes(`${'p'.repeat(4_000)}\n\n_(truncated)_`))
+    assert.ok(!body.includes('TAIL'))
+  })
+
+  it('writes _not recorded_ for an empty or whitespace-only diagnosis and plan', () => {
+    const body = buildPrBody(prContent({ diagnostics: '', plan: '  \n ' }))
+    assert.ok(body.includes('## Cause\n_not recorded_\n'))
+    assert.ok(body.includes('## Fix\n_not recorded_\n'))
+  })
+
   it('does not truncate diagnostics that fit within 4000 characters', () => {
     const shortDiagnostics = 'Short diagnosis.'
     const body = buildPrBody(prContent({ diagnostics: shortDiagnostics }))
@@ -304,10 +342,22 @@ describe('buildPrBody', () => {
     assert.ok(body.includes('_See the diff._'))
   })
 
-  it('lists changed files from a patch in ## Changes', () => {
+  it('lists changed files from a patch in ## Changes with their line counts', () => {
     const patch = onePatch('src/sum.ts', ['return a + b'], ['return a - b'])
     const body = buildPrBody(prContent({ patch }))
-    assert.ok(body.includes('`src/sum.ts`'), 'changed file must appear in Changes section')
+    assert.ok(body.includes('## Changes\n- `src/sum.ts` (+1 −1)\n'))
+  })
+
+  it('names the first error and location under ## Evidence, or says they were not found', () => {
+    const found = buildPrBody(
+      prContent({ failure: failure({ firstError: 'boom', location: 'src/sum.ts:3' }) }),
+    )
+    assert.ok(found.includes('- First error: `boom`'))
+    assert.ok(found.includes('- Location: `src/sum.ts:3`'))
+
+    const missing = buildPrBody(prContent())
+    assert.ok(missing.includes('- First error: `not identified`'))
+    assert.ok(missing.includes('- Location: `not identified`'))
   })
 
   it('includes attempt count in Summary when more than one attempt was needed', () => {
@@ -337,5 +387,25 @@ describe('buildPrBody', () => {
     const body = buildPrBody(prContent())
     // Without repository, the "on `branch` at SHA" clause is absent
     assert.ok(!body.includes(' on `'))
+  })
+
+  it('links the failing commit in the footer when repository and baseSha are known', () => {
+    const sha = 'deadbeef1234567890deadbeef1234567890dead'
+    const body = buildPrBody(
+      prContent({ repository: { owner: 'acme', name: 'eval', branch: 'main' }, baseSha: sha }),
+    )
+    assert.ok(
+      body.includes(
+        `Run \`run-abc123\` · [failing commit deadbee](https://github.com/acme/eval/commit/${sha})`,
+      ),
+    )
+  })
+
+  it('names the branch without a SHA or commit link when baseSha is missing', () => {
+    const body = buildPrBody(
+      prContent({ repository: { owner: 'acme', name: 'eval', branch: 'release' } }),
+    )
+    assert.ok(body.includes('CI failed on `release` with a failing check.'))
+    assert.ok(!body.includes('failing commit'))
   })
 })

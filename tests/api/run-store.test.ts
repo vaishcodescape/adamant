@@ -76,6 +76,28 @@ describe('createMemoryRunApiStore', () => {
     assert.equal(second.run.id, first.run.id)
   })
 
+  // 4b. A replay keeps the first run as it was and announces nothing new
+  it('a replay with a different sourceSha returns the original run and publishes once', async () => {
+    const published: ActivityEvent[] = []
+    const store = createMemoryRunApiStore({ activity: { publish: (e) => published.push(e) } })
+    const first = await store.create(makeInput({ sourceSha: 'abc123' }))
+    const replay = await store.create(makeInput({ sourceSha: 'fff999' }))
+
+    assert.deepEqual(replay, { run: first.run, created: false })
+    assert.equal(published.length, 1)
+    assert.equal((await store.list('user-1')).length, 1)
+  })
+
+  // 4c. The key is scoped to the repository, like the Postgres unique index
+  it('creates a separate run for the same idempotencyKey in another repository', async () => {
+    const store = createMemoryRunApiStore()
+    const first = await store.create(makeInput({ repositoryId: 'repo-1' }))
+    const second = await store.create(makeInput({ repositoryId: 'repo-2' }))
+
+    assert.equal(second.created, true)
+    assert.notEqual(second.run.id, first.run.id)
+  })
+
   // 5. Different idempotency key creates a separate run
   it('creates a separate run for a different idempotencyKey', async () => {
     const store = createMemoryRunApiStore()
@@ -136,6 +158,17 @@ describe('createMemoryRunApiStore', () => {
     assert.ok(Array.isArray(detail.auditEvents))
   })
 
+  // 9b. detail hands out a copy of the audit trail
+  it('detail returns a copy, so changing it does not change the stored trail', async () => {
+    const store = createMemoryRunApiStore()
+    const { run } = await store.create(makeInput())
+    const first = await store.detail('user-1', run.id)
+    assert.ok(first !== null)
+    first.auditEvents.length = 0
+
+    assert.equal((await store.detail('user-1', run.id))?.auditEvents.length, 1)
+  })
+
   // 10. detail — unknown run id returns null
   it('detail returns null for an unknown run id', async () => {
     const store = createMemoryRunApiStore()
@@ -159,18 +192,20 @@ describe('createMemoryRunApiStore', () => {
 
     // The first run to be evicted when the 1001st is inserted.
     const { run: first } = await store.create(makeInput({ idempotencyKey: 'first' }))
+    const { run: second } = await store.create(makeInput({ idempotencyKey: 'second' }))
 
-    // Insert 1000 more entries to push total to 1001, triggering eviction of `first`.
-    for (let i = 0; i < 1000; i++) {
+    // 999 more push the total to 1001, triggering eviction of `first` only.
+    for (let i = 0; i < 999; i++) {
       await store.create(makeInput({ idempotencyKey: `evict-${i}` }))
     }
 
-    // The oldest entry should have been evicted.
     assert.equal(await store.detail('user-1', first.id), null)
+    assert.equal((await store.detail('user-1', second.id))?.run.id, second.id)
 
-    // The most-recently inserted run must still be retrievable.
-    const listed = await store.list('user-1')
-    assert.ok(listed.length > 0)
+    // Eviction also forgets the key, so the same request starts a fresh run.
+    const again = await store.create(makeInput({ idempotencyKey: 'first' }))
+    assert.equal(again.created, true)
+    assert.notEqual(again.run.id, first.id)
   })
 
   // 13. activity.publish — receives an audit:run.queued ActivityEvent
