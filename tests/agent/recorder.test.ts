@@ -7,9 +7,8 @@ import { createMemoryRecorder, redact, redactText } from '../../server/agent/rec
 // ---------------------------------------------------------------------------
 //
 // Masks secret-shaped values in free text. The replacement is '[redacted]'
-// followed by as many empty characters as were non-newline in the match, so a
-// multi-line PEM key block keeps its line count and `file:line` offsets stay
-// accurate.
+// followed by the newlines the match spanned, so a multi-line PEM key block
+// keeps its line count and `file:line` offsets stay accurate.
 
 describe('redactText', () => {
   it('leaves plain text that contains no secret-shaped value unchanged', () => {
@@ -44,10 +43,21 @@ describe('redactText', () => {
     assert.equal(redactText('github_pat_abcdefghijklmnopqrstuvwxyz'), '[redacted]')
   })
 
-  it('does not redact a gh-prefixed value that is too short to be a real token', () => {
-    // 'ghs_ABCDEFGHIJKLMNO'.slice(0, 18) = 'ghs_ABCDEFGHIJKLMN' — 14 alphanumeric
-    // chars after the 4-char prefix, which is below the 16-char minimum.
-    assert.equal(redactText('ghs_ABCDEFGHIJKLMNO'.slice(0, 18)), 'ghs_ABCDEFGHIJKLMNO'.slice(0, 18))
+  it('redacts a gh token from 16 characters after the prefix, not 15', () => {
+    assert.equal(redactText(`ghs_${'A'.repeat(15)}`), `ghs_${'A'.repeat(15)}`)
+    assert.equal(redactText(`ghs_${'A'.repeat(16)}`), '[redacted]')
+  })
+
+  it('does not redact a token-shaped value glued to a preceding word character', () => {
+    // `\b` needs a non-word character before the prefix; `xghs_…` is not a token.
+    assert.equal(redactText(`xghs_${'A'.repeat(16)}`), `xghs_${'A'.repeat(16)}`)
+  })
+
+  it('redacts every secret in a string, not only the first', () => {
+    assert.equal(
+      redactText(`a=ghp_${'A'.repeat(16)} b=sk-${'b'.repeat(16)} c=Bearer ${'c'.repeat(12)}`),
+      'a=[redacted] b=[redacted] c=[redacted]',
+    )
   })
 
   it('redacts an OpenAI sk- key', () => {
@@ -85,15 +95,11 @@ describe('redactText', () => {
       '-----END PRIVATE KEY-----',
     ].join('\n')
 
-    const result = redactText(pem)
+    const result = redactText(`before\n${pem}\nafter`)
 
-    assert.equal(result.includes('MIIEvQ'), false, 'key material is removed')
-    assert.equal(result.includes('BEGIN PRIVATE KEY'), false, 'PEM header is removed')
-    assert.equal(
-      result.split('\n').length,
-      pem.split('\n').length,
-      'line count is preserved so file:line offsets remain valid',
-    )
+    // The marker keeps the block's two newlines; the third is the one before `after`.
+    assert.equal(result, 'before\n[redacted]\n\n\nafter')
+    assert.equal(result.split('\n').length, pem.split('\n').length + 2, 'line count is preserved')
   })
 
   it('redacts a PEM RSA private key (header variant)', () => {
@@ -221,8 +227,8 @@ describe('redact', () => {
   })
 
   it('does not depth-cap plain strings, which pass through value-redaction at any depth', () => {
-    // The depth >= 4 guard applies only to objects (lines 86–87 in recorder.ts).
-    // Strings hit the typeof === 'string' check first and always go through redactString.
+    // The depth >= 4 guard applies only to objects. Strings hit the
+    // typeof === 'string' check first and always go through redactString.
     assert.deepEqual(redact({ a: { b: { c: { d: 'innocent string' } } } }), {
       a: { b: { c: { d: 'innocent string' } } },
     })
@@ -238,16 +244,40 @@ describe('redact', () => {
       a: { b: { c: { arr: '[redacted]' } } },
     })
   })
+
+  it('replaces an object or array under a secret-shaped key without walking it', () => {
+    assert.deepEqual(redact({ auth: { user: 'u', scheme: 'basic' }, cookies: ['a=1', 'b=2'] }), {
+      auth: '[redacted]',
+      cookies: '[redacted]',
+    })
+  })
+
+  it('also redacts keys that only contain a secret word, such as author', () => {
+    // Substring matching errs towards hiding: `author` contains `auth`.
+    assert.deepEqual(redact({ author: 'octocat', monkey: 'banana' }), {
+      author: '[redacted]',
+      monkey: '[redacted]',
+    })
+  })
+
+  it('returns a copy and leaves the input untouched', () => {
+    const input = { token: 'abc', nested: { remote: `https://ghs_${'A'.repeat(16)}@github.com` } }
+    const before = structuredClone(input)
+
+    const result = redact(input)
+
+    assert.deepEqual(input, before)
+    assert.notEqual(result.nested, input.nested)
+  })
 })
 
 // ---------------------------------------------------------------------------
 // createMemoryRecorder
 // ---------------------------------------------------------------------------
 //
-// The in-memory recorder used by every test in the suite. It auto-redacts
-// tool arguments and audit payloads through the same `redact` function, so
-// nothing a tool returns ever reaches the stored record unchanged if it
-// contains a secret.
+// The in-memory recorder used by every test in the suite. Tool arguments and
+// audit payloads go through `redact`; patch attempts, sandbox results and PR
+// publications are stored as given, as the Postgres recorder does.
 
 describe('createMemoryRecorder', () => {
   it('creates a recorder whose five arrays all start empty', () => {
@@ -338,15 +368,38 @@ describe('createMemoryRecorder', () => {
 
   it('patchAttempt stores the record without modification', async () => {
     const recorder = createMemoryRecorder()
-    await recorder.patchAttempt({
+    const record = {
       attemptNumber: 1,
       candidateHash: 'abc123',
       patchDiff: '--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n',
-      outcome: 'success',
+      outcome: 'failed_validation' as const,
+      failureReason: 'pnpm test exited 1',
+    }
+    await recorder.patchAttempt(record)
+
+    assert.deepEqual(recorder.patches, [record])
+  })
+
+  it('keeps a tool error message and timestamp as given', async () => {
+    const recorder = createMemoryRecorder()
+    const startedAt = new Date('2026-10-28T00:00:00.000Z')
+    await recorder.toolInvocation({
+      tool: 'git_push',
+      args: { branch: 'main' },
+      outcome: 'denied',
+      errorMessage: 'not on the allowlist',
+      startedAt,
     })
 
-    assert.equal(recorder.patches[0]?.outcome, 'success')
-    assert.equal(recorder.patches[0]?.candidateHash, 'abc123')
+    assert.deepEqual(recorder.tools, [
+      {
+        tool: 'git_push',
+        args: { branch: 'main' },
+        outcome: 'denied',
+        errorMessage: 'not on the allowlist',
+        startedAt,
+      },
+    ])
   })
 
   it('multiple recorders are independent of each other', async () => {

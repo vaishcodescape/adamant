@@ -130,10 +130,13 @@ describe('focused test command', () => {
       names,
       context({ test: 'node --experimental-strip-types --test tests/*.ts' }),
     )
-    // The 11th title must not appear.
-    assert.ok(command !== null)
-    assert.ok(!command.includes('test 11'), 'the 11th name must be truncated')
-    assert.ok(command.includes('test 10'), 'the 10th name must be present')
+    assert.equal(command, `npm test -- --test-name-pattern '${names.slice(0, 10).join('|')}'`)
+  })
+
+  it('counts the 10 after dropping blank names, so blanks do not use up the limit', async () => {
+    const names = ['', ...Array.from({ length: 10 }, (_, i) => `t${i + 1}`)]
+    const command = await focusTestCommand('npm test', names, context({ test: 'jest' }))
+    assert.equal(command, `npm test -- -t '${names.slice(1).join('|')}'`)
   })
 
   // ---------- multiple titles in one pattern ----------
@@ -150,7 +153,7 @@ describe('focused test command', () => {
 
   it('combines file arg and title for two vitest failures in the same file', async () => {
     // Two vitest names in the same file: both file and title are emitted.
-    // The file is passed once (deduplicated by the runner itself); each title is in the pattern.
+    // The file is passed once per name; vitest collects it once either way.
     const command = await focusTestCommand(
       'npm test',
       ['src/math.test.ts > add > returns sum', 'src/math.test.ts > sub > returns diff'],
@@ -207,7 +210,9 @@ describe('focused test command', () => {
   // ---------- pytest -k with multiple titles ----------
 
   it('hands pytest multiple failing titles joined by or in -k', async () => {
-    // Two plain-title names for pytest → -k 'firstWord or secondWord'.
+    // Two plain-title names for pytest → -k 'firstWord or secondWord'. A title
+    // with spaces keeps only its first word, so `test subtraction` becomes `test`,
+    // which -k matches in every test name; the run is wider, never wrong.
     const command = await focusTestCommand(
       'python -m pytest',
       ['test_addition', 'test subtraction'],
@@ -215,6 +220,33 @@ describe('focused test command', () => {
     )
     // pytest is the direct command (no package-script lookup); uses plain space separator.
     assert.equal(command, "python -m pytest -k 'test_addition or test'")
+  })
+
+  it('returns null when no pytest title leaves an identifier', async () => {
+    assert.equal(await focusTestCommand('pytest', ['!!!', '()'], context(null)), null)
+  })
+
+  // ---------- direct runner commands and missing scripts ----------
+
+  it('runs a direct runner command without reading package.json', async () => {
+    const command = await focusTestCommand('npx vitest run', ['src/sum.test.ts > sum > adds'], {
+      scripts: async () => assert.fail('a direct command has no package script to read'),
+      exists: async (relative) => relative === 'src/sum.test.ts',
+    })
+    assert.equal(command, "npx vitest run 'src/sum.test.ts' -t 'adds'")
+  })
+
+  it('returns null when package.json has no test script', async () => {
+    assert.equal(await focusTestCommand('npm test', ['adds'], context({ lint: 'eslint .' })), null)
+  })
+
+  it('passes jest both the file and the title from a vitest-style name', async () => {
+    const command = await focusTestCommand(
+      'npm test',
+      ['src/sum.test.ts > sum > adds'],
+      context({ test: 'jest --ci' }, ['src/sum.test.ts']),
+    )
+    assert.equal(command, "npm test -- 'src/sum.test.ts' -t 'adds'")
   })
 
   // ---------- vitest file absent from checkout falls back to title ----------
