@@ -153,7 +153,7 @@ describe('focused test command', () => {
 
   it('combines file arg and title for two vitest failures in the same file', async () => {
     // Two vitest names in the same file: both file and title are emitted.
-    // The file is passed once per name; vitest collects it once either way.
+    // The file is passed once per name, so it appears twice in the command.
     const command = await focusTestCommand(
       'npm test',
       ['src/math.test.ts > add > returns sum', 'src/math.test.ts > sub > returns diff'],
