@@ -128,13 +128,15 @@ describe('createMemoryWebhookStore', () => {
   })
 
   // 8. recordDelivery — stores the full delivery on first call only
-  it('recordDelivery stores the delivery input on first call', async () => {
+  it('recordDelivery stores the delivery input on first call only', async () => {
     const store = createMemoryWebhookStore()
     const input = makeDelivery({ deliveryId: 'dlv-2' })
 
     await store.recordDelivery(input)
+    await store.recordDelivery({ ...input, eventType: 'pull_request', payloadDigest: 'cafe' })
 
     assert.deepEqual(store.deliveries.get('dlv-2'), input)
+    assert.equal(store.deliveries.size, 1)
   })
 
   // 9. createQueuedRun — returns the runId on first call, null for duplicate idempotencyKey
@@ -143,10 +145,13 @@ describe('createMemoryWebhookStore', () => {
     const input = makeRun({ idempotencyKey: 'idem-x', runId: 'run-x' })
 
     const first = await store.createQueuedRun(input)
-    const second = await store.createQueuedRun(input)
+    const second = await store.createQueuedRun({ ...input, runId: 'run-x2' })
 
     assert.equal(first, 'run-x')
     assert.equal(second, null)
+    // The duplicate is not queued or enqueued under its own run id either.
+    assert.deepEqual(store.enqueuedRuns, ['run-x'])
+    assert.equal(store.queuedRuns.length, 1)
   })
 
   // 10. createQueuedRun — populates queuedRuns and enqueuedRuns on first call
