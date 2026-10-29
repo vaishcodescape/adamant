@@ -356,8 +356,10 @@ the App sends to a channel this machine does not forward, or has no secret.
 The terminal's approval mode is saved on the user (`users.auto_merge`,
 `PUT /settings`). Just before the merge the worker reads the mode of the
 run's creator, else of the user signed in with the GitHub account that
-owns the repository (`github_installations.account_github_id`), else
-merges. Manual leaves the PR open: the run ends `awaiting_hitl` with a
+owns the repository (`github_installations.account_github_id`), else of
+the user who installed the App (`github_installations.installed_by_github_id`,
+which is how an organization's repository gets a mode, since an organization
+never signs in), else merges. Manual leaves the PR open: the run ends `awaiting_hitl` with a
 `run.awaiting_review` event, and the sync marks it `succeeded` when someone
 merges the PR or `aborted` when it is closed.
 

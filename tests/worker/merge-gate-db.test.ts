@@ -2,16 +2,20 @@ import assert from 'node:assert/strict'
 import { randomInt } from 'node:crypto'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { createPostgresWebhookStore } from '../../server/api/services/webhookStore.ts'
 import {
   createDb,
   githubInstallations,
   repositories,
   runs,
+  userIdentities,
+  users,
   type Db,
 } from '../../server/db/client.ts'
 import { createPostgresRecorder } from '../../server/worker/recorder.ts'
+import { createRunStore } from '../../server/worker/runs.ts'
 
 /**
  * The SQL half of the merge gate. Runs only when ADAMANT_TEST_DATABASE_URL
@@ -30,6 +34,7 @@ describe(
     const installationIds: string[] = []
     const repositoryIds: string[] = []
     const runIds: string[] = []
+    const userIds: string[] = []
     const db = () => {
       if (!database) throw new Error('The database is not open')
       return database
@@ -55,16 +60,36 @@ describe(
           .delete(githubInstallations)
           .where(inArray(githubInstallations.id, installationIds))
       }
+      // Identities go with their users (on delete cascade).
+      if (userIds.length > 0) await database.delete(users).where(inArray(users.id, userIds))
       await database.$client.end()
     })
 
-    async function addRun(account: { type: 'User' | 'Organization'; githubId: number }) {
+    /** A signed-in Adamant user with this GitHub id and merge setting. */
+    async function addGithubUser(githubId: number, autoMerge: boolean) {
+      const [user] = await db()
+        .insert(users)
+        .values({ username: `merge-gate-${githubId}`, autoMerge })
+        .returning({ id: users.id })
+      if (!user) throw new Error('No user was created')
+      userIds.push(user.id)
+      await db()
+        .insert(userIdentities)
+        .values({ userId: user.id, provider: 'github', providerUserId: String(githubId) })
+    }
+
+    async function addRun(account: {
+      type: 'User' | 'Organization'
+      githubId: number
+      installedByGithubId?: number
+    }) {
       const [installation] = await db()
         .insert(githubInstallations)
         .values({
           githubInstallationId: randomInt(1, 2 ** 47),
           accountLogin: `acct-${account.githubId}`,
           accountGithubId: account.githubId,
+          installedByGithubId: account.installedByGithubId ?? null,
           accountType: account.type,
         })
         .returning({ id: githubInstallations.id })
@@ -113,6 +138,65 @@ describe(
 
       assert.equal(await recorder.publishedPrNumber(), 7)
       assert.equal(await recorder.publishedHeadSha(), HEAD_SHA)
+    })
+
+    it("follows the installer's manual setting on an organization's repository", async () => {
+      const installer = randomInt(1, 2 ** 47)
+      await addGithubUser(installer, false)
+      // The organization's own id matches no user: organizations never sign in.
+      const run = await addRun({
+        type: 'Organization',
+        githubId: randomInt(1, 2 ** 47),
+        installedByGithubId: installer,
+      })
+
+      assert.equal(await createRunStore(db()).autoMerge(run.runId), false)
+    })
+
+    it("follows the installer's auto setting on an organization's repository", async () => {
+      const installer = randomInt(1, 2 ** 47)
+      await addGithubUser(installer, true)
+      const run = await addRun({
+        type: 'Organization',
+        githubId: randomInt(1, 2 ** 47),
+        installedByGithubId: installer,
+      })
+
+      assert.equal(await createRunStore(db()).autoMerge(run.runId), true)
+    })
+
+    it("still follows a personal account's own setting", async () => {
+      const account = randomInt(1, 2 ** 47)
+      await addGithubUser(account, false)
+      const run = await addRun({ type: 'User', githubId: account })
+
+      assert.equal(await createRunStore(db()).autoMerge(run.runId), false)
+    })
+
+    it('keeps the existing default when neither account nor installer has signed in', async () => {
+      const run = await addRun({
+        type: 'Organization',
+        githubId: randomInt(1, 2 ** 47),
+        installedByGithubId: randomInt(1, 2 ** 47),
+      })
+
+      assert.equal(await createRunStore(db()).autoMerge(run.runId), true)
+    })
+
+    it('keeps the recorded installer when a later event does not name one', async () => {
+      const githubInstallationId = randomInt(1, 2 ** 47)
+      const store = createPostgresWebhookStore(db())
+      const input = { githubInstallationId, accountLogin: 'acme', accountType: 'Organization' }
+
+      const id = await store.upsertInstallation({ ...input, installedByGithubId: 777 })
+      installationIds.push(id)
+      await store.upsertInstallation(input)
+
+      const [row] = await db()
+        .select({ installedBy: githubInstallations.installedByGithubId })
+        .from(githubInstallations)
+        .where(eq(githubInstallations.id, id))
+      assert.equal(row?.installedBy, 777)
     })
   },
 )
