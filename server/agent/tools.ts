@@ -1,4 +1,5 @@
 import { type GitProvider, type PullRequestRef } from './deps.ts'
+import { patchPolicyViolations } from './patch-policy.ts'
 import { type RunRecorder } from './recorder.ts'
 
 /**
@@ -60,8 +61,17 @@ export class SecureGitClient {
     await this.guarded('git_checkout', { sha }, () => this.git.checkout(sha))
   }
 
+  /** Refuses a diff that hides a failure instead of fixing it; see patch-policy.ts. */
   async applyPatch(patch: string): Promise<void> {
-    await this.guarded('git_apply_patch', { bytes: patch.length }, () => this.git.applyPatch(patch))
+    await this.guarded('git_apply_patch', { bytes: patch.length }, async () => {
+      const reasons = patchPolicyViolations(patch)
+      if (reasons.length > 0) {
+        throw new ToolDeniedError(
+          `Patch refused: ${reasons.join('; ')}. Fix the code under test; deleting, skipping or excluding tests, and changing CI or install configuration, is left to a person.`,
+        )
+      }
+      return this.git.applyPatch(patch)
+    })
   }
 
   async commit(message: string): Promise<void> {

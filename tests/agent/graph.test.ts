@@ -274,6 +274,24 @@ describe('SecureGitClient Tool Boundary', () => {
     await assert.rejects(client({}, 'run-1', recorder).mergePr(10, 10), /This run published PR 9/)
   })
 
+  it('refuses a patch that edits CI, logs it as denied, and never reaches git', async () => {
+    const recorder = createMemoryRecorder()
+    let applied = false
+    const gateway = client({ applyPatch: async () => void (applied = true) }, 'run-1', recorder)
+    const greenCi =
+      'diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml\n--- a/.github/workflows/ci.yaml\n+++ b/.github/workflows/ci.yaml\n@@ -1 +1 @@\n-      - run: pnpm test\n+      - run: pnpm test || true\n'
+
+    await assert.rejects(
+      gateway.applyPatch(greenCi),
+      /Patch refused: it edits the CI configuration in \.github\/workflows\/ci\.yaml/,
+    )
+    assert.strictEqual(applied, false)
+    assert.deepStrictEqual(
+      recorder.tools.map((row) => [row.tool, row.outcome]),
+      [['git_apply_patch', 'denied']],
+    )
+  })
+
   it('fails closed on a tool that is not on the allowlist', async () => {
     const recorder = createMemoryRecorder()
     await assert.rejects(

@@ -278,6 +278,30 @@ submodules.
 The adapter sets the push refspec (`refs/heads/adamant/{run_id}`). The model
 does not.
 
+### Patch policy
+
+`git_apply_patch` refuses a candidate (`denied`, with the reasons) before it
+reaches the worktree when it would make CI green without fixing the code
+(`server/agent/patch-policy.ts`). The prompts ask the same, but a prompt is a
+request, and in auto mode a passing sandbox is merged. Refused:
+
+- any edit to CI configuration (`.github/workflows/`, `.github/actions/`,
+  GitLab, CircleCI, Buildkite, Travis, Azure, Bitbucket, `Jenkinsfile`)
+- deleting a test file, or moving it to where the runner no longer finds it
+- adding a skip or focus marker in a test file (`it.skip`, `.only`, `xit`,
+  `{ skip: true }`, `@pytest.mark.skip`, `t.Skip`, `#[ignore]`, `@Disabled`, …)
+- removing more test cases from a test file than it adds
+- editing test runner configuration (`jest`/`vitest`/`playwright`/`cypress`/
+  `karma` configs, `.mocharc`, `pytest.ini`)
+- editing package registry configuration (`.npmrc`, `.yarnrc`, `pip.conf`, …),
+  since install runs with the network on
+- adding or changing a `package.json` install-time script (`preinstall`,
+  `install`, `postinstall`, `prepare`) or `test` script
+
+Correcting a test's expected value, renaming a test and adding tests are
+allowed. The refusal goes back to the model as the reason for the next
+attempt, and the attempt counts like a diff that did not apply.
+
 ### GitHub API
 
 Contents, compare, commits, issues, pull requests, review comments, check
