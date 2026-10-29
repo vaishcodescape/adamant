@@ -494,9 +494,10 @@ Implement these next to the writes, with tests. Do not encode them as triggers i
    `sandbox_results.verdict` is `pass`.
 3. HITL `UPDATE` (later) must include `version` (409 on mismatch).
 4. `agent_branch` is always `adamant/{run_id}`.
-5. Merge only this run's PR (`runs.pr_number`, head `adamant/{run_id}`).
-   `merged` is written after that API call succeeds. `pull_request.closed`
-   may confirm; it must not merge again.
+5. Merge only this run's PR (`runs.pr_number`, head `adamant/{run_id}`), and only
+   while its head commit is `pr_publications.head_sha`, the commit pushed after the
+   sandbox passed. `merged` is written after that API call succeeds.
+   `pull_request.closed` may confirm; it must not merge again.
 6. Redact before persist. A test inserts a fake token in tool args and asserts the stored jsonb
    does not contain it.
 

@@ -289,6 +289,10 @@ runs, and **`merge_pull_request`** for this run only.
   from graph state
 - the run's `pr_publications` row is set and matches the PR being merged
 - the PR head is `refs/heads/adamant/{run_id}` on the bound repo
+- the PR head commit is `pr_publications.head_sha`, the commit pushed after the
+  sandbox passed, and the merge call passes it as `sha` so GitHub refuses if the
+  head moves. A later push to the branch is never merged untested; a row with no
+  `head_sha` is not merged at all
 - squash merge (or the repo's one allowed method) — not a merge of some
   other branch
 
