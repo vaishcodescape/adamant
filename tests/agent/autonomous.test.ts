@@ -266,7 +266,7 @@ describe('autonomous heal agents', () => {
         checkout: async () => {},
         applyPatch: async () => void (applied += 1),
         commit: async () => {},
-        push: async () => {},
+        push: async () => assert.fail('trying a patch never pushes'),
         openPr: async () => ({ number: 1, url: 'u' }),
         mergePr: async () => {},
         getFailureLogs: async () => '',
