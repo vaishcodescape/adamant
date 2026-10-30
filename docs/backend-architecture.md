@@ -118,20 +118,20 @@ created.
 
 ## Auth
 
-| Route                               | Auth                  | Does                                            |
-| ----------------------------------- | --------------------- | ----------------------------------------------- |
-| GitHub webhook                      | `X-Hub-Signature-256` | Insert `webhook_deliveries`; maybe create a run |
-| `POST /runs`                        | Session               | Start a run                                     |
-| `GET /runs`                         | Session               | CLI list                                        |
-| `GET /runs/:id`                     | Session               | CLI detail                                      |
-| `GET /activity`                     | Session               | CLI watch (deliveries + audit, newest first)    |
-| `GET /github/install`               | Session               | Public install URL from `GITHUB_APP_SLUG`       |
-| `GET /github/installations/status`  | Session               | Exact `repositories` owner and name, or 404     |
-| `GET /auth/{github,google}`         | None, rate-limited    | Browser sign-in: state + PKCE, redirect         |
-| `POST /auth/github/cli/start`       | None, rate-limited    | Start a terminal sign-in (below)                |
-| `GET /auth/github/cli/begin`        | None, rate-limited    | The terminal's browser link to GitHub           |
-| `GET/POST /auth/github/cli/confirm` | Confirmation cookie   | Show the code; confirm or cancel                |
-| `POST /auth/github/cli/token`       | Poll secret           | 202 until confirmed, then the token once        |
+| Route                               | Auth                  | Does                                                |
+| ----------------------------------- | --------------------- | --------------------------------------------------- |
+| GitHub webhook                      | `X-Hub-Signature-256` | Insert `webhook_deliveries`; maybe create a run     |
+| `POST /runs`                        | Session, rate-limited | Start a run (10 at once, then 2 a minute, per user) |
+| `GET /runs`                         | Session               | CLI list                                            |
+| `GET /runs/:id`                     | Session               | CLI detail                                          |
+| `GET /activity`                     | Session               | CLI watch (deliveries + audit, newest first)        |
+| `GET /github/install`               | Session               | Public install URL from `GITHUB_APP_SLUG`           |
+| `GET /github/installations/status`  | Session               | Exact `repositories` owner and name, or 404         |
+| `GET /auth/{github,google}`         | None, rate-limited    | Browser sign-in: state + PKCE, redirect             |
+| `POST /auth/github/cli/start`       | None, rate-limited    | Start a terminal sign-in (below)                    |
+| `GET /auth/github/cli/begin`        | None, rate-limited    | The terminal's browser link to GitHub               |
+| `GET/POST /auth/github/cli/confirm` | Confirmation cookie   | Show the code; confirm or cancel                    |
+| `POST /auth/github/cli/token`       | Poll secret           | 202 until confirmed, then the token once            |
 
 A session is a random token sent as `Authorization: Bearer` (or the
 `adamant_session` cookie for a browser); Postgres keeps its SHA-256 only. A
@@ -313,6 +313,10 @@ runs, and **`merge_pull_request`** for this run only.
   from graph state
 - the run's `pr_publications` row is set and matches the PR being merged
 - the PR head is `refs/heads/adamant/{run_id}` on the bound repo
+- the PR head commit is `pr_publications.head_sha`, the commit pushed after the
+  sandbox passed, and the merge call passes it as `sha` so GitHub refuses if the
+  head moves. A later push to the branch is never merged untested; a row with no
+  `head_sha` is not merged at all
 - squash merge (or the repo's one allowed method) — not a merge of some
   other branch
 
@@ -376,8 +380,10 @@ the App sends to a channel this machine does not forward, or has no secret.
 The terminal's approval mode is saved on the user (`users.auto_merge`,
 `PUT /settings`). Just before the merge the worker reads the mode of the
 run's creator, else of the user signed in with the GitHub account that
-owns the repository (`github_installations.account_github_id`), else
-merges. Manual leaves the PR open: the run ends `awaiting_hitl` with a
+owns the repository (`github_installations.account_github_id`), else of
+the user who installed the App (`github_installations.installed_by_github_id`,
+which is how an organization's repository gets a mode, since an organization
+never signs in), else merges. Manual leaves the PR open: the run ends `awaiting_hitl` with a
 `run.awaiting_review` event, and the sync marks it `succeeded` when someone
 merges the PR or `aborted` when it is closed.
 
@@ -544,7 +550,13 @@ sequenceDiagram
 
 Host clones, strips remotes and credentials, then starts the container.
 
-- network off during tests (registry allowlist only for install)
+- network off during tests. Install runs on Docker's default bridge with the
+  network on; there is no registry allowlist yet, so anything the install runs
+  can reach the internet and the host's network
+- on a cloud host, block the instance metadata address for containers, or an
+  install script can read the host's cloud credentials:
+  `iptables -I DOCKER-USER -d 169.254.169.254 -j DROP` (AWS, GCP and Azure all
+  serve credentials there; make the rule persistent)
 - no `docker.sock`, dropped caps, memory / CPU / PID / time limits
 - one container per job, destroyed on exit
 - a package cache per repository, mounted at `/adamant-cache` during install
