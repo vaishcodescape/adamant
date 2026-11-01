@@ -1,5 +1,11 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import { IpcChannel, type AdamantApi, type AppInfo } from '@adamant/shared'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import {
+  IpcChannel,
+  type AdamantApi,
+  type AppInfo,
+  type AuthLoginProgress,
+  type AuthUser,
+} from '@adamant/shared'
 
 /**
  * The only bridge between the renderer and Node. Each method is an explicit,
@@ -7,6 +13,27 @@ import { IpcChannel, type AdamantApi, type AppInfo } from '@adamant/shared'
  */
 const api: AdamantApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannel.GetAppInfo) as Promise<AppInfo>,
+
+  // Start the GitHub CLI device-flow. Main pushes progress via login-progress;
+  // the renderer subscribes with onLoginProgress before calling this.
+  login: () => ipcRenderer.invoke(IpcChannel.AuthLogin) as Promise<AuthUser>,
+
+  // Subscribe to user-code pushes from main while a login is in flight.
+  onLoginProgress: (callback: (progress: AuthLoginProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: AuthLoginProgress) => {
+      // Never expose the raw IpcRendererEvent to the callback.
+      callback(progress)
+    }
+    ipcRenderer.on(IpcChannel.AuthLoginProgress, listener)
+    return () => ipcRenderer.removeListener(IpcChannel.AuthLoginProgress, listener)
+  },
+
+  // Cancel an in-flight login.
+  cancelLogin: () => ipcRenderer.invoke(IpcChannel.AuthLoginCancel) as Promise<void>,
+
+  logout: () => ipcRenderer.invoke(IpcChannel.AuthLogout) as Promise<void>,
+
+  getUser: () => ipcRenderer.invoke(IpcChannel.AuthGetUser) as Promise<AuthUser | null>,
 }
 
 contextBridge.exposeInMainWorld('adamant', api)
