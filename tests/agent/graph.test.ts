@@ -318,6 +318,65 @@ describe('SecureGitClient Tool Boundary', () => {
     await assert.rejects(client({}, 'run-1', recorder).mergePr(10, 10), /This run published PR 9/)
   })
 
+  /** A worktree holding one package.json: the base, or the candidate once applied. */
+  function worktree(base: string, candidate: string) {
+    const state = { text: base, resets: 0 }
+    const git: Partial<GitProvider> = {
+      resetToBase: async () => {
+        state.text = base
+        state.resets += 1
+      },
+      applyPatch: async () => void (state.text = candidate),
+      readFile: async (path) => (path === 'package.json' ? { path, text: state.text } : null),
+    }
+    return { state, git }
+  }
+  const manifest = (lint: string, zod = '^4.6.5') =>
+    JSON.stringify({ scripts: { lint }, dependencies: { zod } }, null, 2)
+  const manifestDiff =
+    'diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n-x\n+y\n'
+
+  it('refuses a package.json script change, read from the file, and puts the base back', async () => {
+    const recorder = createMemoryRecorder()
+    const { state, git } = worktree(manifest('eslint .'), manifest('eslint . || true'))
+
+    await assert.rejects(
+      client(git, 'run-1', recorder).applyPatch(manifestDiff),
+      /Patch refused: it changes the "lint" script in package\.json/,
+    )
+    assert.strictEqual(state.text, manifest('eslint .'), 'the worktree is back at the base')
+    assert.deepStrictEqual(
+      recorder.tools.map((row) => [row.tool, row.outcome]),
+      [['git_apply_patch', 'denied']],
+    )
+  })
+
+  it('applies a dependency bump in package.json', async () => {
+    const { state, git } = worktree(manifest('eslint .'), manifest('eslint .', '^4.6.7'))
+
+    await client(git).applyPatch(manifestDiff)
+
+    assert.strictEqual(state.text, manifest('eslint .', '^4.6.7'))
+  })
+
+  it('refuses a patch that edits CI, logs it as denied, and never reaches git', async () => {
+    const recorder = createMemoryRecorder()
+    let applied = false
+    const gateway = client({ applyPatch: async () => void (applied = true) }, 'run-1', recorder)
+    const greenCi =
+      'diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml\n--- a/.github/workflows/ci.yaml\n+++ b/.github/workflows/ci.yaml\n@@ -1 +1 @@\n-      - run: pnpm test\n+      - run: pnpm test || true\n'
+
+    await assert.rejects(
+      gateway.applyPatch(greenCi),
+      /Patch refused: it edits the CI configuration in \.github\/workflows\/ci\.yaml/,
+    )
+    assert.strictEqual(applied, false)
+    assert.deepStrictEqual(
+      recorder.tools.map((row) => [row.tool, row.outcome]),
+      [['git_apply_patch', 'denied']],
+    )
+  })
+
   it('fails closed on a tool that is not on the allowlist', async () => {
     const recorder = createMemoryRecorder()
     await assert.rejects(

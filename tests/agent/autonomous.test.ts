@@ -257,6 +257,55 @@ describe('autonomous heal agents', () => {
     )
   })
 
+  it('reports a refused diff as refused, without applying it or running the sandbox', async () => {
+    const recorder = createMemoryRecorder()
+    let applied = 0
+    const gateway = new SecureGitClient(
+      {
+        fetch: async () => {},
+        checkout: async () => {},
+        applyPatch: async () => void (applied += 1),
+        commit: async () => {},
+        push: async () => assert.fail('trying a patch never pushes'),
+        openPr: async () => ({ number: 1, url: 'u' }),
+        mergePr: async () => {},
+        getFailureLogs: async () => '',
+        readFile: async () => null,
+        resetToBase: async () => {},
+        listFiles: async () => [],
+        search: async () => '',
+      },
+      'run-43',
+      recorder,
+    )
+    const skipTheTest =
+      "diff --git a/test/sum.test.ts b/test/sum.test.ts\n--- a/test/sum.test.ts\n+++ b/test/sum.test.ts\n@@ -3 +3 @@\n-it('adds', () => {\n+it.skip('adds', () => {\n"
+    const checks = sandbox(['pass'])
+    const seen: ModelRequest[] = []
+    const llm = createAutonomousLlm(gateway, checks, recorder, {
+      runner: scripted(
+        [
+          [{ call: 'try_patch', args: { patch: skipTheTest } }],
+          { final: { patch: GOOD, checked: 'not_run' } },
+        ],
+        seen,
+      ),
+    })
+
+    await llm.patch({ failure, sources: [], diagnostics: 'd', plan: 'p', previousAttempt: null })
+
+    assert.strictEqual(applied, 0)
+    assert.strictEqual(checks.runs, 0)
+    const refusal = toolOutputs(seen).find((text) => text.startsWith('Patch refused'))
+    assert.match(String(refusal), /it skips or narrows the tests in test\/sum\.test\.ts/)
+    // The diff lined up; telling the model to re-read the lines would send it the wrong way.
+    assert.doesNotMatch(String(refusal), /match their lines/)
+    assert.deepStrictEqual(
+      recorder.audits.find((a) => a.eventType === 'run.agent_tried')?.payload,
+      { try: 1, verdict: 'refused' },
+    )
+  })
+
   it('treats running out of turns as a spent attempt, not a crash', async () => {
     const { workbench } = bench()
     const llm = createAutonomousLlm(workbench, sandbox(['pass']), createMemoryRecorder(), {

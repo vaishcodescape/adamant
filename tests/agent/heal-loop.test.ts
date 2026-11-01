@@ -217,6 +217,46 @@ describe('autonomous heal loop', () => {
     assert.deepEqual(log.applied, ['good diff\n'])
   })
 
+  it('refuses a candidate that deletes the failing test, and tells the next attempt why', async () => {
+    const log = journal()
+    const recorder = createMemoryRecorder()
+    const deleteTheTest = [
+      'diff --git a/src/sum.test.ts b/src/sum.test.ts',
+      'deleted file mode 100644',
+      '--- a/src/sum.test.ts',
+      '+++ /dev/null',
+      '@@ -1 +0,0 @@',
+      "-it('adds two numbers', () => {})",
+    ].join('\n')
+    const fix = '--- a/src/sum.ts\n+++ b/src/sum.ts\n@@ -1 +1 @@\n-a - b\n+a + b\n'
+    const seen: Parameters<LlmProvider['patch']>[0][] = []
+    const graph = compileHealGraph({
+      git: fakeGit(log),
+      sandbox: sandboxScript([pass]),
+      llm: scriptedLlm([deleteTheTest, fix], seen),
+      recorder,
+    })
+
+    const finalState = await graph.invoke({ runId: 'run-81', repository, baseSha: 'abc' })
+
+    assert.equal(finalState.status, 'completed')
+    assert.deepEqual(log.applied, [fix], 'the refused diff never reached the worktree')
+    // The second attempt is told the refusal itself, not "did not apply".
+    assert.match(
+      String(seen[1]?.previousAttempt?.failure),
+      /^Patch refused: it deletes the test file/,
+    )
+    assert.equal(recorder.patches[0]?.outcome, 'generation_error')
+    assert.match(
+      String(recorder.patches[0]?.failureReason),
+      /^Patch refused: it deletes the test file src\/sum\.test\.ts/,
+    )
+    assert.deepEqual(
+      recorder.tools.filter((row) => row.tool === 'git_apply_patch').map((row) => row.outcome),
+      ['denied', 'ok'],
+    )
+  })
+
   it('clears the last sandbox verdict when the next diff does not apply', async () => {
     let applies = 0
     const graph = compileHealGraph({

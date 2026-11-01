@@ -278,6 +278,61 @@ submodules.
 The adapter sets the push refspec (`refs/heads/adamant/{run_id}`). The model
 does not.
 
+### Patch policy
+
+`git_apply_patch` refuses a candidate (`denied`, with the reasons) when it
+would make CI green without fixing the code (`server/agent/patch-policy.ts`).
+The prompts ask the same, but a prompt is a request, and in auto mode a passing
+sandbox is merged. Refused:
+
+- any edit to CI configuration (`.github/workflows/`, `.github/actions/`,
+  GitLab, CircleCI, Buildkite, Travis, Azure, Bitbucket, `Jenkinsfile`)
+- deleting a test file, or moving it to where the runner no longer finds it
+- adding a skip or focus marker in a test file or any `.rs` file (`it.skip`,
+  `.only`, `.skipIf`, `.runIf`, `xit`, `this.skip()`, `{ skip: true }` as a
+  test's options, `@pytest.mark.skip`, `t.Skip`, `#[ignore]`, `#[ignore = "…"]`,
+  `@Disabled`, …). Editing a line that already had the marker is not adding one.
+- removing more test cases than it adds, including `#[test]` functions in
+  `src/*.rs`
+- editing test runner configuration (`jest`/`vitest`/`playwright`/`cypress`/
+  `karma` configs in JS, TS or JSON, `.mocharc`, `pytest.ini`), or a
+  `conftest.py` collection hook (`collect_ignore`, `pytest_collection_modifyitems`)
+- editing lint or format configuration (ESLint, Prettier, Biome, Ruff, flake8,
+  pylint, mypy, golangci, clippy), or a `tsconfig`/`jsconfig` setting that
+  decides what is checked (`strict*`, `noImplicit*`, `noUnused*`, `skipLibCheck`,
+  `include`, `exclude`, …)
+- adding a lint or type suppression (`eslint-disable`, `@ts-ignore`,
+  `@ts-expect-error`, `@ts-nocheck`, `biome-ignore`, `prettier-ignore`, `# noqa`,
+  `# type: ignore`, `# pylint: disable`, `#[allow(…)]`, `//nolint`,
+  `@SuppressWarnings`)
+- editing package registry configuration (`.npmrc`, `.yarnrc`, `pip.conf`, …),
+  since install runs with the network on
+
+Some files mix what a fix may change with what it may not, and the diff does not
+say which part a line is in. For these the gateway reads the file before and
+after applying the candidate, and puts the base back if a protected part changed:
+
+- `package.json`: any `scripts` entry (CI runs `lint`, `typecheck` and the rest,
+  and install runs the lifecycle scripts), and the `jest`, `ava`, `mocha`, `nyc`,
+  `c8` and `vitest` keys. Dependency changes are allowed.
+- `vite.config.*`: the `test: { … }` block vitest reads. Build options are allowed.
+- `pyproject.toml` `[tool.pytest.ini_options]`, `setup.cfg` `[tool:pytest]`,
+  `tox.ini` `[pytest]`. The rest of those files, dependencies included, is allowed.
+
+Correcting a test's expected value, renaming a test and adding tests are
+allowed. The refusal goes back to the model as the reason for the next
+attempt, and the attempt counts like a diff that did not apply.
+
+Not covered yet, so a diff can still hide a failure through:
+
+- test options spread over several lines (`it('x', {` then `skip: true` below)
+- an early `return` or a condition inside a test body, or a weakened assertion
+- coverage thresholds outside `package.json`'s `jest`/`nyc`/`c8` keys
+- lint or type settings in `pyproject.toml` (`[tool.ruff]`, `[tool.mypy]`),
+  `setup.cfg` or `package.json`'s `eslintConfig`
+- Go build tags or test-name changes that a runner's filter no longer matches
+- a CI job that reads an environment variable or file the diff controls
+
 ### GitHub API
 
 Contents, compare, commits, issues, pull requests, review comments, check

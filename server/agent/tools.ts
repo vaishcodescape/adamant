@@ -1,4 +1,5 @@
 import { type GitProvider, type PullRequestRef } from './deps.ts'
+import { patchPolicyViolations, settingsFilesIn, settingsViolations } from './patch-policy.ts'
 import { type RunRecorder } from './recorder.ts'
 
 /**
@@ -33,6 +34,13 @@ export class ToolDeniedError extends Error {
   }
 }
 
+function refuseIfAny(reasons: readonly string[]): void {
+  if (reasons.length === 0) return
+  throw new ToolDeniedError(
+    `Patch refused: ${reasons.join('; ')}. Fix the code under test; deleting, skipping or excluding tests, silencing checks, and changing CI, scripts or install configuration, is left to a person.`,
+  )
+}
+
 export class SecureGitClient {
   private readonly git: GitProvider
   private readonly runId: string
@@ -60,8 +68,41 @@ export class SecureGitClient {
     await this.guarded('git_checkout', { sha }, () => this.git.checkout(sha))
   }
 
+  /** Refuses a diff that hides a failure instead of fixing it; see patch-policy.ts. */
   async applyPatch(patch: string): Promise<void> {
-    await this.guarded('git_apply_patch', { bytes: patch.length }, () => this.git.applyPatch(patch))
+    await this.guarded('git_apply_patch', { bytes: patch.length }, async () => {
+      refuseIfAny(patchPolicyViolations(patch))
+      const settings = settingsFilesIn(patch)
+      if (settings.length === 0) return this.git.applyPatch(patch)
+
+      // In these files a line may be a dependency (allowed) or a script (not),
+      // and only the whole file says which, so it is read on both sides.
+      await this.git.resetToBase()
+      const before = await this.readExactly(settings.map((file) => file.before))
+      await this.git.applyPatch(patch)
+      const after = await this.readExactly(settings.map((file) => file.after))
+      const reasons = settings.flatMap((file, index) =>
+        settingsViolations(
+          file.after ?? file.before ?? '',
+          before[index] ?? null,
+          after[index] ?? null,
+        ),
+      )
+      if (reasons.length > 0) {
+        await this.git.resetToBase()
+        refuseIfAny(reasons)
+      }
+    })
+  }
+
+  /** Each file's text, or null when absent. readFile falls back to a shorter suffix; that is not this file. */
+  private async readExactly(paths: readonly (string | null)[]): Promise<(string | null)[]> {
+    const texts: (string | null)[] = []
+    for (const path of paths) {
+      const file = path === null ? null : await this.git.readFile(path)
+      texts.push(file !== null && file.path === path ? file.text : null)
+    }
+    return texts
   }
 
   async commit(message: string): Promise<void> {

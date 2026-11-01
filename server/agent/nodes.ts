@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { type AgentState } from './state.ts'
 import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from './deps.ts'
-import { SecureGitClient } from './tools.ts'
+import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
 import { redactText } from './recorder.ts'
@@ -204,7 +204,12 @@ export const createNodes = (deps: AgentDependencies) => {
           attemptNumber,
           candidatePatch: patch,
           candidateHash: hash,
-          lastAttemptFailure: `The diff did not apply: ${failureReason}`,
+          // A refusal already says what was wrong; "did not apply" would send the
+          // next attempt after line numbers instead.
+          lastAttemptFailure:
+            error instanceof ToolDeniedError
+              ? failureReason
+              : `The diff did not apply: ${failureReason}`,
           sandboxResult: null,
           status: 'diagnosing',
         }

@@ -23,7 +23,7 @@ import { createOpenAiLlm, openAiClient, promptCacheKey } from './openai.ts'
 import { normalizePatch } from './patch.ts'
 import { redactText, type RunRecorder } from './recorder.ts'
 import { describeSources } from './sources.ts'
-import { SecureGitClient } from './tools.ts'
+import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { describeFailure, type FailureContext } from './triage.ts'
 
 /**
@@ -260,6 +260,11 @@ export function tryPatchTool(
           await bench.applyPatch(diff)
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
+          if (error instanceof ToolDeniedError) {
+            // The diff applied fine; the policy said no. Lining it up again won't help.
+            await recorder.audit('run.agent_tried', { try: attempt, verdict: 'refused' })
+            return redactText(reason)
+          }
           await recorder.audit('run.agent_tried', { try: attempt, verdict: 'did not apply' })
           return `The diff did not apply: ${redactText(reason)}\nRead the files again and match their lines exactly.`
         }
