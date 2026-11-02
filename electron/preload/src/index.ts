@@ -5,6 +5,10 @@ import {
   type AppInfo,
   type AuthLoginProgress,
   type AuthUser,
+  type GithubInstallPollArgs,
+  type GithubInstallProgress,
+  type GithubRepository,
+  type OnboardingStatus,
 } from '@adamant/shared'
 
 /**
@@ -34,6 +38,36 @@ const api: AdamantApi = {
   logout: () => ipcRenderer.invoke(IpcChannel.AuthLogout) as Promise<void>,
 
   getUser: () => ipcRenderer.invoke(IpcChannel.AuthGetUser) as Promise<AuthUser | null>,
+
+  // ---------------------------------------------------------------------------
+  // GitHub App installation
+  // ---------------------------------------------------------------------------
+
+  getInstallUrl: () =>
+    ipcRenderer.invoke(IpcChannel.GithubGetInstallUrl) as Promise<{ url: string }>,
+
+  listRepositories: () =>
+    ipcRenderer.invoke(IpcChannel.GithubListRepositories) as Promise<{
+      repositories: GithubRepository[]
+    }>,
+
+  startInstallPoll: (args: GithubInstallPollArgs) =>
+    ipcRenderer.invoke(IpcChannel.GithubStartInstallPoll, args) as Promise<void>,
+
+  cancelInstallPoll: () => ipcRenderer.invoke(IpcChannel.GithubCancelInstallPoll) as Promise<void>,
+
+  dismissOnboarding: () => ipcRenderer.invoke(IpcChannel.GithubDismissOnboarding) as Promise<void>,
+
+  checkOnboarding: () =>
+    ipcRenderer.invoke(IpcChannel.GithubCheckOnboarding) as Promise<OnboardingStatus>,
+
+  onInstallProgress: (callback: (progress: GithubInstallProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: GithubInstallProgress) => {
+      callback(progress)
+    }
+    ipcRenderer.on(IpcChannel.GithubInstallProgress, listener)
+    return () => ipcRenderer.removeListener(IpcChannel.GithubInstallProgress, listener)
+  },
 }
 
 contextBridge.exposeInMainWorld('adamant', api)

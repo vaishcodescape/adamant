@@ -15,6 +15,15 @@ export const IpcChannel = {
   AuthGetUser: 'auth:get-user',
   // Push from main → renderer during an active login.
   AuthLoginProgress: 'auth:login-progress',
+  // GitHub App installation channels.
+  GithubGetInstallUrl: 'github:get-install-url',
+  GithubListRepositories: 'github:list-repositories',
+  GithubStartInstallPoll: 'github:start-install-poll',
+  GithubCancelInstallPoll: 'github:cancel-install-poll',
+  GithubDismissOnboarding: 'github:dismiss-onboarding',
+  GithubCheckOnboarding: 'github:check-onboarding',
+  // Push from main → renderer during an active install poll.
+  GithubInstallProgress: 'github:install-progress',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -78,6 +87,38 @@ export interface AuthLoginProgress {
   userCode: string
 }
 
+/** A repository known to this Adamant deployment. */
+export interface GithubRepository {
+  id: string
+  owner: string
+  name: string
+  defaultBranch: string
+}
+
+/**
+ * Persisted onboarding state returned by checkOnboarding.
+ *
+ * reposPresent — at least one repository is connected; the wizard can be
+ *   skipped or closed immediately.
+ * dismissed — the user previously chose "Skip for now" without any repos
+ *   connected. The wizard can stay hidden until repos appear or it is reset.
+ */
+export interface OnboardingStatus {
+  reposPresent: boolean
+  dismissed: boolean
+}
+
+/** Arguments for github:start-install-poll. */
+export interface GithubInstallPollArgs {
+  /** Repository IDs from GET /github/repositories taken before shell.openExternal. */
+  snapshotIds: readonly string[]
+}
+
+/** Progress pushed from main → renderer during an active install poll. */
+export interface GithubInstallProgress {
+  secondsRemaining: number
+}
+
 /** The surface `preload` exposes on `window.adamant`. */
 export interface AdamantApi {
   getAppInfo(): Promise<AppInfo>
@@ -101,6 +142,32 @@ export interface AdamantApi {
    * stored or the session has expired. Never throws for network/auth errors.
    */
   getUser(): Promise<AuthUser | null>
+
+  // GitHub App installation
+
+  /** Fetches the GitHub App installation URL from the backend. */
+  getInstallUrl(): Promise<{ url: string }>
+  /** Lists all repositories known to this Adamant deployment. */
+  listRepositories(): Promise<{ repositories: GithubRepository[] }>
+  /**
+   * Opens the GitHub App installation page and polls until a new repository
+   * ID appears relative to the provided snapshot. Resolves on detection,
+   * rejects with a renderer-safe error message on timeout or permanent failure.
+   */
+  startInstallPoll(args: GithubInstallPollArgs): Promise<void>
+  /** Cancels any in-flight install poll for this window. */
+  cancelInstallPoll(): Promise<void>
+  /** Persists the user's choice to defer the wizard. */
+  dismissOnboarding(): Promise<void>
+  /**
+   * Returns the combined onboarding status (repo presence + dismissal flag).
+   * Never throws.
+   */
+  checkOnboarding(): Promise<OnboardingStatus>
+  /**
+   * Subscribe to install-poll progress events. Returns an unsubscribe function.
+   */
+  onInstallProgress(callback: (progress: GithubInstallProgress) => void): () => void
 }
 
 declare global {

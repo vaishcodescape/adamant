@@ -13,16 +13,14 @@ import { useAuth } from './hooks/useAuth'
  *  unauthenticated  → <LoginScreen>
  *  logging-in       → <LoginScreen> (shows progress / user-code)
  *  error            → <LoginScreen> (shows error message)
- *  authenticated    → onboarding check, then <Dashboard>
+ *  authenticated    → <OnboardingWizard> until onComplete(), then <Dashboard>
  *
  * The session token never reaches this component — useAuth returns only AuthUser.
+ * Onboarding completion is managed by useOnboarding inside OnboardingWizard;
+ * onComplete() signals this shell to render the Dashboard.
  */
 export function App() {
   const [authState, authActions] = useAuth()
-
-  // Track whether the user has seen the onboarding wizard this session.
-  // A persisted flag (e.g. localStorage) can be added when the wizard is
-  // complete; for now we show it once per app launch after first sign-in.
   const [onboardingDone, setOnboardingDone] = useState(false)
 
   if (authState.status === 'loading') {
