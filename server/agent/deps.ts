@@ -105,10 +105,17 @@ export interface LlmProvider {
   }): Promise<string>
 }
 
-export interface AgentDependencies {
+export interface RepairProvider {
+  repair(input: {
+    failure: FailureContext
+    sources: readonly SourceExcerpt[]
+    previousAttempt: PreviousAttempt | null
+  }): Promise<{ diagnosis: string; plan: string; patch: string }>
+}
+
+interface RunDependencies {
   readonly git: GitProvider
   readonly sandbox: SandboxProvider
-  readonly llm: LlmProvider
   readonly recorder: RunRecorder
   /**
    * Read just before the merge, so a mode switched mid-heal still counts. False leaves
@@ -116,3 +123,9 @@ export interface AgentDependencies {
    */
   readonly autoMerge?: () => Promise<boolean>
 }
+
+export type AgentDependencies = RunDependencies &
+  (
+    | { readonly llm: LlmProvider; readonly repair?: never }
+    | { readonly repair: RepairProvider; readonly llm?: never }
+  )

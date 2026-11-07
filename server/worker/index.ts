@@ -7,8 +7,7 @@ import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import { run } from 'graphile-worker'
 import { evictStaleCaches, warmSandboxImage } from './sandbox-provider.ts'
-import { compileOpenAiHealGraph, type OpenAiLlmOptions } from '../agent/index.ts'
-import { compileAutonomousHealGraph } from '../agent/autonomous.ts'
+import { compileDeepHealGraph, type DeepRepairOptions } from '../agent/deep.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
 import { type GitProvider, type SandboxProvider } from '../agent/deps.ts'
@@ -20,7 +19,7 @@ import { createRunStore, createWorkerDb, type FinishedStatus, type HealRun } fro
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 
 /**
- * `graph_step` loads the run and invokes `compileOpenAiHealGraph`. That helper
+ * `graph_step` loads the run and invokes `compileDeepHealGraph`. That helper
  * attaches this process's OpenAI key. Do not construct the client in the API.
  *
  * graphile-worker owns its own schema (`graphile_worker` by default) and its
@@ -50,21 +49,8 @@ export type GraphStepDependencies = {
   autoMerge?: (runId: string) => Promise<boolean>
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
-  llmOptions?: OpenAiLlmOptions
+  repairOptions?: DeepRepairOptions
   checkpointer?: BaseCheckpointSaver
-  /**
-   * `agents`: the Agents SDK investigator and fixer work the checkout and try their
-   * diff in the sandbox (agent/autonomous.ts). `classic`: one model call per step.
-   * Absent means classic, which is what the tests script.
-   */
-  healAgent?: HealAgent
-}
-
-export type HealAgent = 'agents' | 'classic'
-
-/** ADAMANT_HEAL_AGENT=classic opts out of the autonomous agents. */
-export function readHealAgent(env = process.env): HealAgent {
-  return env.ADAMANT_HEAL_AGENT === 'classic' ? 'classic' : 'agents'
 }
 
 const OAUTH_STATE_BATCH_SIZE = 1_000
@@ -150,7 +136,6 @@ export async function graphStep(
 
   try {
     tools = deps.createTools(run)
-    const llmOptions = deps.llmOptions
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
     const runTools = {
@@ -159,20 +144,13 @@ export async function graphStep(
       recorder: tools.recorder,
       ...(autoMerge ? { autoMerge: () => autoMerge(runId) } : {}),
     }
-    const graph =
-      deps.healAgent === 'agents'
-        ? compileAutonomousHealGraph(
-            { runId, ...runTools },
-            {
-              ...(llmOptions?.apiKey ? { apiKey: llmOptions.apiKey } : {}),
-              ...(llmOptions?.model ? { model: llmOptions.model } : {}),
-              ...(checkpointer ? { checkpointer } : {}),
-            },
-          )
-        : compileOpenAiHealGraph(
-            runTools,
-            checkpointer ? { ...llmOptions, checkpointer } : llmOptions,
-          )
+    const graph = compileDeepHealGraph(
+      { runId, ...runTools },
+      {
+        ...deps.repairOptions,
+        ...(checkpointer ? { checkpointer } : {}),
+      },
+    )
     const finalState = await graph.invoke(
       {
         runId,
@@ -320,7 +298,6 @@ async function main() {
         ...(github ? { github } : {}),
       }),
     checkpointer,
-    healAgent: readHealAgent(),
   }
   const syncStore = createPostgresSyncStore(db, createPostgresWebhookStore(db))
 

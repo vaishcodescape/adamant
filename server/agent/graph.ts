@@ -5,14 +5,14 @@ import { type AgentDependencies } from './deps.ts'
 import { createNodes } from './nodes.ts'
 
 /** Retry while attempts remain; otherwise stop. Never publish on a failure. */
-const retryOrGiveUp = (state: AgentState) =>
-  state.attemptNumber < state.maxAttempts ? 'diagnoseNode' : 'giveUpNode'
-
 export const compileHealGraph = (
   deps: AgentDependencies,
   options?: { checkpointer?: BaseCheckpointSaver },
 ) => {
   const nodes = createNodes(deps)
+  const repairStep = deps.repair ? 'patchNode' : 'diagnoseNode'
+  const retryOrGiveUp = (state: AgentState) =>
+    state.attemptNumber < state.maxAttempts ? repairStep : 'giveUpNode'
 
   const graph = new StateGraph(AgentStateAnnotation)
     .addNode('retrieveNode', nodes.retrieveNode)
@@ -25,7 +25,7 @@ export const compileHealGraph = (
     .addNode('giveUpNode', nodes.giveUpNode)
 
     .addEdge(START, 'retrieveNode')
-    .addEdge('retrieveNode', 'diagnoseNode')
+    .addEdge('retrieveNode', repairStep)
     .addEdge('diagnoseNode', 'planNode')
     .addEdge('planNode', 'patchNode')
     // A diff that would not apply never reaches the sandbox; it is one spent attempt.

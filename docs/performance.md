@@ -54,20 +54,21 @@ run with the network off and without the mount.
 
 ### Model calls
 
-Official `openai` SDK, `OPENAI_API_KEY` in the worker only.
+Deep Agents with `@langchain/openai` (Responses API), `OPENAI_API_KEY` in the worker only.
 
-- One model (`OPENAI_MODEL`, default GPT-6). Effort `low` to sort the
-  failure, `high` to write the patch.
+- One model (`OPENAI_MODEL`, default GPT-6), effort `high` for the repair loop.
+  Delegated read-only investigations use the same model and share the 40-call budget.
 - Keep the prompt prefix stable (tools, system, repo). Put run IDs and log
   lines after it. `prompt_cache_key` is a digest of that prefix, so every
   step and attempt of a run lands on the same cache and nothing from the run
   itself is sent as the key.
-- Every call is a `model.call` audit event with `step`, `effort`,
+- The legacy one-shot provider records `model.call` with `step`, `effort`,
   `durationMs` and `usage.{input,cached,output,reasoning}`. `cached` is the
   prompt-cache hit; a drop after a prompt change is the first thing to check.
-  With the Agents SDK steps, each agent run is one `agent.run` event with
-  `requests` and the same `usage` summed over its calls, and its
-  `prompt_cache_key` is the same digest.
+  The primary Deep Agents repair records one `agent.run` event with `requests` and the same
+  `usage` summed across parent, delegate, and summarization calls. Its cache key
+  is a stable digest of the repair instructions. Tool outcomes and durations
+  are `agent.tool` audit events; arguments contain sizes instead of code.
 - One SDK client per key per process. Its connections stay open across runs.
 - Edit with apply-patch / str-replace. Do not rewrite whole files.
 - When the model asks for several tools, run them concurrently.
@@ -106,3 +107,13 @@ Use this when reviewing worker, agent, or sandbox code. The
       other) run together, not one after another
 - [ ] A new step records how long it took (`model.call`, `sandbox_results`,
       `tool_invocations`)
+
+### Deep Agents evaluation
+
+The repair conversation retains exploration and sandbox feedback instead of
+handing off to a separate fixer. It may delegate twice, and all model work
+shares a 40-call budget per outer attempt. Patch trials still run failing tests
+first and only push after independent full-suite validation. Re-run the same
+broken commits before and after this change to measure verified fixes, wall
+time, requests, token usage, and sandbox trials. Offline harness tests establish
+control flow and safety gates; they do not establish a fix-quality improvement.

@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { AIMessage, ToolMessage } from '@langchain/core/messages'
+import { MemorySaver } from '@langchain/langgraph-checkpoint'
+import { getCurrentRunTree } from 'langsmith/traceable'
+import { createDeepRepair, compileDeepHealGraph, deepModel } from '../../server/agent/deep.ts'
+import {
+  LlmTruncatedError,
+  type GitProvider,
+  type SandboxProvider,
+} from '../../server/agent/deps.ts'
+import { createMemoryRecorder } from '../../server/agent/recorder.ts'
+import { SecureGitClient } from '../../server/agent/tools.ts'
+import { ScriptedDeepModel, call, finalRepair } from '../helpers/deep-model.ts'
+
+const GOOD =
+  'diff --git a/src/sum.ts b/src/sum.ts\n--- a/src/sum.ts\n+++ b/src/sum.ts\n@@ -1 +1 @@\n-export const sum = (a, b) => a - b\n+export const sum = (a, b) => a + b\n'
+const BAD = GOOD.replace('a + b', 'a * b')
+const SECRET = 'ghp_abcdefghijklmnopqrstuv'
+const input = {
+  failure: {
+    firstError: 'Expected 3 to equal 5',
+    location: 'src/sum.ts:1',
+    failingTests: ['sum adds'],
+    excerpt: 'Expected 3 to equal 5',
+  },
+  sources: [],
+  previousAttempt: null,
+}
+
+function fixture(verdicts: ('pass' | 'fail')[] = ['pass']) {
+  const recorder = createMemoryRecorder()
+  const journal = {
+    applied: [] as string[],
+    resets: 0,
+    reads: [] as string[],
+    published: [] as string[],
+    focus: [] as (readonly string[] | undefined)[],
+  }
+  const git: GitProvider = {
+    fetch: async () => {},
+    checkout: async () => {},
+    applyPatch: async (patch) => {
+      journal.applied.push(patch)
+    },
+    resetToBase: async () => {
+      journal.resets++
+    },
+    commit: async () => {
+      journal.published.push('commit')
+    },
+    push: async () => {
+      journal.published.push('push')
+      return 'ab12'.repeat(10)
+    },
+    openPr: async () => {
+      journal.published.push('pr')
+      return { number: 42, url: 'https://example.com/pr/42' }
+    },
+    mergePr: async () => {
+      journal.published.push('merge')
+    },
+    getFailureLogs: async () => 'AssertionError: Expected 3 to equal 5 at src/sum.ts:1',
+    listFiles: async () => ['src/sum.ts', 'test/sum.test.ts'],
+    readFile: async (path) => {
+      journal.reads.push(path)
+      return { path, text: `export const sum = (a, b) => a - b\n// ${SECRET}` }
+    },
+    search: async () => `src/sum.ts:1:export const sum = (a, b) => a - b ${SECRET}`,
+  }
+  const sandbox: SandboxProvider = {
+    runValidation: async ({ focus }) => {
+      const verdict = verdicts[Math.min(journal.focus.length, verdicts.length - 1)] ?? 'fail'
+      journal.focus.push(focus)
+      return {
+        verdict,
+        commands: ['npm test'],
+        output: verdict === 'pass' ? 'ok' : `Expected 6 to equal 5 ${SECRET}`,
+      }
+    },
+  }
+  const bench = new SecureGitClient(git, 'run-deep', recorder)
+  return { recorder, journal, git, sandbox, bench }
+}
+
+const outputs = (model: ScriptedDeepModel) =>
+  model.seen
+    .flat()
+    .filter(ToolMessage.isInstance)
+    .map((m) => String(m.content))
+
+describe('Deep Agents repair', () => {
+  it('keeps investigation, planning and failed-test feedback in one repair conversation', async () => {
+    const f = fixture(['fail', 'pass'])
+    const model = new ScriptedDeepModel([
+      call('write_todos', {
+        todos: [{ content: 'Inspect sum and its tests', status: 'in_progress' }],
+      }),
+      call('read_repo_file', { path: 'src/sum.ts', startLine: null, lineCount: null }),
+      call('try_patch', { patch: BAD }),
+      call('try_patch', { patch: GOOD }),
+      finalRepair(GOOD),
+    ])
+    const repair = createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model })
+    const result = await repair.repair(input)
+    assert.equal(result.patch, GOOD)
+    assert.deepEqual(f.journal.applied, [BAD, GOOD])
+    assert.equal(f.journal.resets, 2)
+    assert.deepEqual(f.journal.focus, [['sum adds'], ['sum adds']])
+    assert.ok(outputs(model).some((text) => text.includes('Expected 6 to equal 5')))
+    assert.ok(
+      outputs(model).some((text) => text.includes('return') || text.includes('export const sum')),
+    )
+    assert.ok(!outputs(model).some((text) => text.includes(SECRET)))
+    assert.equal(f.recorder.sandboxes.length, 0, 'exploratory passes cannot satisfy the merge gate')
+    assert.ok(
+      f.recorder.tools.some((t) => t.tool === 'git_read_file' && t.args.runId === 'run-deep'),
+    )
+    assert.ok(f.recorder.audits.some((a) => a.eventType === 'run.plan_updated'))
+    assert.equal(f.recorder.audits.find((a) => a.eventType === 'agent.run')?.payload.requests, 5)
+  })
+
+  it('uses isolated scratch files without writing to the repository', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([
+      call('write_file', {
+        file_path: '/notes.txt',
+        content: 'Hypothesis: subtraction instead of addition',
+      }),
+      call('read_file', { file_path: '/notes.txt' }),
+      finalRepair(GOOD),
+    ])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+    assert.ok(
+      outputs(model).some((text) => text.includes('Hypothesis: subtraction')),
+      JSON.stringify(outputs(model)),
+    )
+    assert.deepEqual(f.journal.applied, [])
+    assert.deepEqual(f.journal.reads, [])
+    const other = new ScriptedDeepModel([
+      call('read_file', { file_path: '/notes.txt' }),
+      finalRepair(GOOD),
+    ])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: other }).repair(input)
+    assert.ok(!outputs(other).some((text) => text.includes('Hypothesis: subtraction')))
+  })
+
+  it('rejects shell, publication, path traversal and invalid tool arguments', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([
+      call('execute', { command: 'echo unsafe' }),
+      call('merge_pull_request', { prNumber: 1 }),
+      call('read_repo_file', { path: '../../etc/passwd', startLine: null, lineCount: null }),
+      call('read_repo_file', { path: 'src/sum.ts', startLine: 0, lineCount: 5000 }),
+      finalRepair(GOOD),
+    ])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+    assert.deepEqual(f.journal.reads, [])
+    assert.deepEqual(f.journal.published, [])
+    assert.ok(outputs(model).some((text) => /not allowed|not a valid tool/.test(text)))
+    assert.ok(f.recorder.tools.some((t) => t.tool === 'deep_execute' && t.outcome === 'denied'))
+  })
+
+  it('caps sandbox trials and restores the base after an invalid diff', async () => {
+    const f = fixture()
+    f.git.applyPatch = async () => {
+      throw new Error(`cannot apply ${SECRET}`)
+    }
+    const model = new ScriptedDeepModel([
+      call('try_patch', { patch: BAD }),
+      call('try_patch', { patch: GOOD }),
+      finalRepair(GOOD),
+    ])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model, tries: 1 }).repair(
+      input,
+    )
+    assert.equal(f.journal.resets, 1)
+    assert.equal(f.journal.focus.length, 0)
+    assert.ok(outputs(model).some((text) => text.includes('No sandbox tries left')))
+    assert.ok(!outputs(model).some((text) => text.includes(SECRET)))
+  })
+
+  it('serializes parallel trials and waits for reset before reading the checkout', async () => {
+    const f = fixture()
+    let active = false
+    f.git.applyPatch = async () => {
+      assert.equal(active, false)
+      active = true
+    }
+    f.git.resetToBase = async () => {
+      active = false
+      f.journal.resets++
+    }
+    f.git.readFile = async () => {
+      assert.equal(active, false)
+      return null
+    }
+    const trial1 = call('try_patch', { patch: BAD })
+    const trial2 = call('try_patch', { patch: GOOD })
+    const read = call('read_repo_file', { path: 'src/sum.ts', startLine: null, lineCount: null })
+    const model = new ScriptedDeepModel([
+      new AIMessage({
+        content: '',
+        tool_calls: [
+          ...(trial1.tool_calls ?? []),
+          ...(trial2.tool_calls ?? []),
+          ...(read.tool_calls ?? []),
+        ],
+      }),
+      finalRepair(GOOD),
+    ])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+    assert.equal(f.journal.resets, 2)
+    assert.equal(f.journal.focus.length, 2)
+    assert.ok(!outputs(model).some((text) => text.includes('AssertionError')))
+  })
+
+  it('turns an exhausted model budget into a spent repair attempt', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([call('list_files', { under: null })])
+    await assert.rejects(
+      createDeepRepair(f.bench, f.sandbox, f.recorder, {
+        chatModel: model,
+        maxModelCalls: 2,
+      }).repair(input),
+      LlmTruncatedError,
+    )
+    assert.equal(model.seen.length, 2)
+    assert.ok(f.recorder.audits.some((a) => a.eventType === 'agent.run'))
+  })
+
+  it('delegates only repository reads and shares the model budget', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([
+      call('task', {
+        subagent_type: 'general-purpose',
+        description: 'Check the implementation of sum.',
+      }),
+      call('try_patch', { patch: BAD }),
+      call('read_repo_file', { path: 'src/sum.ts', startLine: null, lineCount: null }),
+      new AIMessage('sum subtracts at src/sum.ts:1'),
+      finalRepair(GOOD),
+    ])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+    assert.deepEqual(f.journal.applied, [])
+    assert.deepEqual(f.journal.reads, ['src/sum.ts'])
+    assert.ok(f.recorder.tools.some((t) => t.tool === 'deep_try_patch' && t.outcome === 'denied'))
+    assert.equal(f.recorder.audits.find((a) => a.eventType === 'agent.run')?.payload.requests, 5)
+  })
+
+  it('feeds outer validation failures into the next repair', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([finalRepair(GOOD)])
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair({
+      ...input,
+      previousAttempt: { attemptNumber: 1, patch: BAD, failure: `still fails ${SECRET}` },
+    })
+    const prompt = JSON.stringify(model.seen[0])
+    assert.match(prompt, /Candidate 1 already failed/)
+    assert.match(prompt, /still fails/)
+    assert.ok(!prompt.includes(SECRET))
+  })
+
+  it('disables remote tracing even inside the model call', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([finalRepair(GOOD)])
+    const generate = model._generate.bind(model)
+    model._generate = async (messages) => {
+      assert.equal(getCurrentRunTree().tracingEnabled, false)
+      return generate(messages)
+    }
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+  })
+
+  it('reuses the model client with a stable prompt cache key', () => {
+    assert.equal(
+      deepModel({ apiKey: 'test', model: 'gpt-6' }),
+      deepModel({ apiKey: 'test', model: 'gpt-6' }),
+    )
+  })
+})
+
+describe('Deep Agents publication gates', () => {
+  const initial = {
+    runId: 'run-deep',
+    baseSha: 'abc',
+    repository: { owner: 'acme', name: 'demo', installationId: '1', defaultBranch: 'main' },
+  }
+  it('requires an independent persisted sandbox pass before publication and checkpoints the result', async () => {
+    const f = fixture()
+    const model = new ScriptedDeepModel([call('try_patch', { patch: GOOD }), finalRepair(GOOD)])
+    const checkpointer = new MemorySaver()
+    const graph = compileDeepHealGraph(
+      { ...f, runId: 'run-deep' },
+      { chatModel: model, checkpointer },
+    )
+    const state = await graph.invoke(initial, { configurable: { thread_id: 'run-deep' } })
+    assert.equal(state.status, 'completed')
+    assert.equal(f.journal.focus.length, 2)
+    assert.equal(f.recorder.sandboxes.length, 1)
+    assert.deepEqual(f.journal.published, ['commit', 'push', 'pr', 'merge'])
+    assert.ok(state.diagnostics?.includes('src/sum.ts'))
+    assert.ok(checkpointer.storage['run-deep'])
+  })
+
+  it('never publishes based on an exploratory pass when final validation fails', async () => {
+    const f = fixture(['pass', 'fail'])
+    const model = new ScriptedDeepModel([call('try_patch', { patch: GOOD }), finalRepair(GOOD)])
+    const graph = compileDeepHealGraph({ ...f, runId: 'run-deep' }, { chatModel: model })
+    const state = await graph.invoke({ ...initial, maxAttempts: 1 })
+    assert.equal(state.status, 'failed')
+    assert.deepEqual(f.journal.published, [])
+    assert.equal(f.recorder.sandboxes[0]?.verdict, 'fail')
+  })
+})

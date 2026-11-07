@@ -1,3 +1,4 @@
+export { compileDeepHealGraph, createDeepRepair, type DeepRepairOptions } from './deep.ts'
 export { compileHealGraph } from './graph.ts'
 export {
   compileOpenAiHealGraph,
@@ -12,6 +13,7 @@ export {
   type SandboxProvider,
   type SandboxOutcome,
   type LlmProvider,
+  type RepairProvider,
   LlmTruncatedError,
   type PreviousAttempt,
   type PullRequestRef,

@@ -4,15 +4,13 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
-import { type ResponseCreateParamsNonStreaming } from 'openai/resources/responses/responses'
 import { type GitProvider, type SandboxProvider } from '../../server/agent/deps.ts'
 import { createMemoryRecorder } from '../../server/agent/recorder.ts'
-import { type OpenAiResponses } from '../../server/agent/openai.ts'
+import { ScriptedDeepModel, finalRepair } from '../helpers/deep-model.ts'
 import {
   drainExpiredOAuthStates,
   graphStep,
   readConcurrency,
-  readHealAgent,
   readSandboxCacheMaxAgeMs,
   readSandboxCacheRoot,
   readWorkspaceRoot,
@@ -47,14 +45,8 @@ const sandbox = {
 } as SandboxProvider
 
 function recordingClient() {
-  const calls: ResponseCreateParamsNonStreaming[] = []
-  const client: OpenAiResponses = {
-    create: async (body) => {
-      calls.push(body)
-      return { output_text: `step-${calls.length}` }
-    },
-  }
-  return { calls, client }
+  const client = new ScriptedDeepModel([finalRepair()])
+  return { calls: client.seen, client }
 }
 
 function deps(overrides: Partial<GraphStepDependencies> = {}): GraphStepDependencies {
@@ -76,7 +68,7 @@ function deps(overrides: Partial<GraphStepDependencies> = {}): GraphStepDependen
 }
 
 describe('worker', () => {
-  it('invokes compileOpenAiHealGraph with thread_id set to the run', async () => {
+  it('invokes the primary Deep Agents graph with thread_id set to the run', async () => {
     const { calls, client } = recordingClient()
     const checkpointer = new MemorySaver()
     const seen: string[] = []
@@ -93,17 +85,14 @@ describe('worker', () => {
         markFinished: async (_runId, status) => {
           finished = status
         },
-        llmOptions: { client, model: 'gpt-6' },
+        repairOptions: { chatModel: client, model: 'gpt-6' },
         checkpointer,
       }),
     )
 
     assert.equal(finished, 'succeeded')
     assert.deepEqual(seen, ['running'])
-    assert.deepEqual(
-      calls.map((call) => call.reasoning?.effort),
-      ['low', 'low', 'high'],
-    )
+    assert.equal(calls.length, 1)
     assert.ok(checkpointer.storage['run-1'])
   })
 
@@ -116,7 +105,7 @@ describe('worker', () => {
           { logger: { info: () => {} } },
           deps({
             loadRun: async () => null,
-            llmOptions: { client, model: 'gpt-6' },
+            repairOptions: { chatModel: client, model: 'gpt-6' },
           }),
         ),
       /graph_step run not found: missing/,
@@ -150,19 +139,12 @@ describe('worker', () => {
           sandbox,
           recorder: createMemoryRecorder(),
         }),
-        llmOptions: { client, model: 'gpt-6' },
+        repairOptions: { chatModel: client, model: 'gpt-6' },
       }),
     )
     assert.equal(finished, 'awaiting_hitl')
     assert.deepEqual(asked, ['run-1'])
     assert.deepEqual(merged, [])
-  })
-
-  it('runs the autonomous agents unless told to use the classic steps', () => {
-    assert.equal(readHealAgent({}), 'agents')
-    assert.equal(readHealAgent({ ADAMANT_HEAL_AGENT: 'agents' }), 'agents')
-    assert.equal(readHealAgent({ ADAMANT_HEAL_AGENT: 'classic' }), 'classic')
-    assert.equal(readHealAgent({ ADAMANT_HEAL_AGENT: 'nonsense' }), 'agents')
   })
 
   it('skips the GitHub sync quietly when the App is not configured', async () => {
@@ -194,7 +176,7 @@ describe('worker', () => {
       { logger: { info: () => {} } },
       deps({
         markRunning: async () => false,
-        llmOptions: { client, model: 'gpt-6' },
+        repairOptions: { chatModel: client, model: 'gpt-6' },
       }),
     )
     assert.equal(calls.length, 0)
@@ -231,7 +213,7 @@ describe('worker', () => {
         sandbox,
         recorder: createMemoryRecorder(),
       }),
-      llmOptions: { client, model: 'gpt-6' },
+      repairOptions: { chatModel: client, model: 'gpt-6' },
     })
 
     await assert.rejects(
@@ -267,7 +249,7 @@ describe('worker', () => {
           retryFlags.push(retry)
           return false
         },
-        llmOptions: { client, model: 'gpt-6' },
+        repairOptions: { chatModel: client, model: 'gpt-6' },
       }),
     )
 
@@ -289,7 +271,7 @@ describe('worker', () => {
           recorder: createMemoryRecorder(),
           dispose: async () => void disposed.push('merged'),
         }),
-        llmOptions: { client, model: 'gpt-6' },
+        repairOptions: { chatModel: client, model: 'gpt-6' },
       }),
     )
 
@@ -304,7 +286,7 @@ describe('worker', () => {
             recorder: createMemoryRecorder(),
             dispose: async () => void disposed.push('threw'),
           }),
-          llmOptions: { client, model: 'gpt-6' },
+          repairOptions: { chatModel: client, model: 'gpt-6' },
         }),
       ),
     )
@@ -369,7 +351,7 @@ describe('worker', () => {
           seen.push(healRun)
           return { git, sandbox, recorder: createMemoryRecorder() }
         },
-        llmOptions: { client, model: 'gpt-6' },
+        repairOptions: { chatModel: client, model: 'gpt-6' },
       }),
     )
 

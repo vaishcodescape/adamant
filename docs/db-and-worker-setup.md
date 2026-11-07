@@ -38,8 +38,8 @@ pnpm adamant status
   `server/agent`.
 - `server/api` — Hono. Does not import `server/agent`.
 - `server/worker` — graphile-worker bootstrap. `graph_step` loads the run and
-  invokes `compileOpenAiHealGraph` with `thread_id = run_id`.
-- `server/agent` — LangGraph. Must not import Hono.
+  invokes `compileDeepHealGraph` with `thread_id = run_id`.
+- `server/agent` — Deep Agents repair inside a LangGraph workflow. Must not import Hono.
 - `server/sandbox` — runs `docker` for one container per job.
 
 ## What's intentionally not here yet

@@ -36,7 +36,10 @@ const mockGit = (overrides: Partial<GitProvider> = {}): GitProvider => ({
 })
 
 describe('Agent System LangGraph Core', () => {
-  const createMockDeps = (): AgentDependencies & { recorder: MemoryRecorder } => ({
+  const createMockDeps = (): AgentDependencies & {
+    recorder: MemoryRecorder
+    llm: LlmProvider
+  } => ({
     git: mockGit(),
     sandbox: {
       runValidation: async () => ({ verdict: 'pass', commands: ['npm test'], output: 'ok' }),
