@@ -93,7 +93,7 @@ function repositoryIdentity(repository: RepositoryPayload): {
   id: number
   owner: string
   name: string
-  defaultBranch: string
+  defaultBranch: string | null
 } | null {
   const owner = repository.owner?.login ?? repository.full_name?.split('/')[0]
   const name = repository.name ?? repository.full_name?.split('/')[1]
@@ -102,7 +102,9 @@ function repositoryIdentity(repository: RepositoryPayload): {
     id: repository.id,
     owner,
     name,
-    defaultBranch: repository.default_branch ?? 'main',
+    // Only a full `repository` object carries it; the lists on `installation`
+    // events do not, and a guess must not replace a recorded value.
+    defaultBranch: repository.default_branch ?? null,
   }
 }
 

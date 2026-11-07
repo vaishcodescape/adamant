@@ -409,6 +409,35 @@ describe('webhook triggers a heal', () => {
     assert.equal(store.deliveries.get('delivery-repos')?.repositoryId, null)
   })
 
+  it('does not replace a recorded default branch with a guess', async () => {
+    const { store, webhooks } = service()
+    const develop = { ...repository, default_branch: 'develop' }
+
+    await webhooks.processEvent('delivery-red', 'workflow_run', {
+      action: 'completed',
+      installation,
+      repository: develop,
+      workflow_run: {
+        conclusion: 'failure',
+        head_sha: 'deadbeef',
+        head_branch: 'develop',
+        head_repository: { id: develop.id },
+      },
+    })
+    // `installation` payloads list repositories without a default branch. Writing
+    // `main` here made the heal PR for this repository target a branch it lacks.
+    await webhooks.processEvent('delivery-added', 'installation_repositories', {
+      action: 'added',
+      installation,
+      repositories_added: [{ id: develop.id, name: develop.name, full_name: develop.full_name }],
+    })
+
+    assert.deepEqual(
+      store.boundRepositories.map((repo) => repo.defaultBranch),
+      ['develop', null],
+    )
+  })
+
   it('upserts repositories added to an existing installation and does not start a heal', async () => {
     const { store, enqueued, webhooks } = service()
 
