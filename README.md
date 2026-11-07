@@ -129,7 +129,6 @@ touch a repository, and the worker does the work but never sees a user session.
 | `OPENAI_API_KEY`, `OPENAI_MODEL`                         | Worker      | Model calls happen here only, never in the API or the Electron shell                                                                 |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`                | Worker      | Installation tokens are minted on demand, held in worker memory only, and stored nowhere                                             |
 | `ADAMANT_SANDBOX_IMAGE`, `_INSTALL`, `_TEST`, `_PROFILE` | Worker      | What the sandbox runs; `_PROFILE=fixed` turns off Python detection                                                                   |
-| `ADAMANT_HEAL_AGENT`                                     | Worker      | `agents` (default: explores the checkout and tries fixes) or `classic`                                                               |
 | `ADAMANT_WORKER_CONCURRENCY`, `ADAMANT_WORKSPACE_ROOT`   | Worker      | Heals in flight per process; where run worktrees live                                                                                |
 | `ADAMANT_SANDBOX_CACHE_ROOT`, `_MAX_AGE_DAYS`            | Worker      | Package caches, one per repository; default under the workspace root, `none` turns them off; idle ones go after `_MAX_AGE_DAYS` (14) |
 | `ADAMANT_API_URL`, `ADAMANT_SESSION`                     | Terminal    | Hosted API origin and session                                                                                                        |

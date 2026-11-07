@@ -61,7 +61,7 @@ export const createNodes = (deps: AgentDependencies) => {
     },
 
     diagnoseNode: async (state: AgentState): Promise<Partial<AgentState>> => {
-      if (!state.failure) {
+      if (!state.failure || !deps.llm) {
         throw new Error('Failure context missing before diagnose phase')
       }
 
@@ -89,7 +89,7 @@ export const createNodes = (deps: AgentDependencies) => {
     },
 
     planNode: async (state: AgentState): Promise<Partial<AgentState>> => {
-      if (!state.failure || !state.diagnostics) {
+      if (!state.failure || !state.diagnostics || !deps.llm) {
         throw new Error('Diagnostics missing before planning phase')
       }
 
@@ -122,7 +122,7 @@ export const createNodes = (deps: AgentDependencies) => {
      * the next pass can correct it.
      */
     patchNode: async (state: AgentState): Promise<Partial<AgentState>> => {
-      if (!state.failure || !state.diagnostics || !state.plan) {
+      if (!state.failure || (!deps.repair && (!state.diagnostics || !state.plan))) {
         throw new Error('Plan missing before patching phase')
       }
 
@@ -134,14 +134,25 @@ export const createNodes = (deps: AgentDependencies) => {
       })
 
       let reply: string
+      let findings: Partial<AgentState> = {}
       try {
-        reply = await deps.llm.patch({
-          failure: state.failure,
-          sources: state.sources,
-          diagnostics: state.diagnostics,
-          plan: state.plan,
-          previousAttempt: previousAttempt(state),
-        })
+        if (deps.repair) {
+          const result = await deps.repair.repair({
+            failure: state.failure,
+            sources: state.sources,
+            previousAttempt: previousAttempt(state),
+          })
+          findings = { diagnostics: result.diagnosis, plan: result.plan }
+          reply = result.patch
+        } else {
+          reply = await deps.llm.patch({
+            failure: state.failure,
+            sources: state.sources,
+            diagnostics: state.diagnostics ?? '',
+            plan: state.plan ?? '',
+            previousAttempt: previousAttempt(state),
+          })
+        }
       } catch (error) {
         // A reply the model did not finish is a spent attempt with a known
         // cause, not a crashed run; anything else is still one.
@@ -224,6 +235,7 @@ export const createNodes = (deps: AgentDependencies) => {
       })
 
       return {
+        ...findings,
         attemptNumber,
         candidatePatch: patch,
         candidateHash: hash,

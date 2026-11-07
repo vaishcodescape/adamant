@@ -103,7 +103,7 @@ function requireApiKey(explicit: string | undefined): string {
  */
 const clients = new Map<string, OpenAI>()
 
-/** The SDK client for `apiKey`, shared by the classic steps and the Agents SDK runner. */
+/** Reused by the legacy one-shot provider and its offline evaluation fixtures. */
 export function openAiClient(apiKey: string): OpenAI {
   let client = clients.get(apiKey)
   if (!client) {

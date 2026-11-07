@@ -5,7 +5,7 @@ What we chose and why. Task list: [tasks.md](tasks.md). Design:
 
 `@adamant/server` has the Hono API (health, runs, activity, GitHub webhooks),
 Drizzle schema, a graphile-worker process, the LangGraph code in `server/agent`, and a Docker
-sandbox runner. The worker's `graph_step` invokes `compileOpenAiHealGraph` with
+sandbox runner. The worker's `graph_step` invokes `compileDeepHealGraph` with
 `thread_id = run_id`. The `adamant` terminal in `tui/` is a Rust (ratatui) client of
 the hosted API with its own coding agent (OpenAI Responses API, local tools).
 
@@ -15,7 +15,8 @@ API, workers, and agent share one pnpm workspace and one CI job. The terminal is
 Rust crate in `tui/`, outside the workspace and not yet in CI.
 Schemas live in `@adamant/contract` and are imported, not copied.
 
-LangGraph.js has the pieces we need (state graph, interrupts, Postgres
+Deep Agents handles investigation, planning, scratch notes, read-only delegation,
+and sandbox feedback within one repair conversation. LangGraph.js has the pieces we need (state graph, interrupts, Postgres
 checkpoints). If it gets in the way, drive the same loop from `runs.status`.
 
 ## Components
@@ -29,7 +30,7 @@ checkpoints). If it gets in the way, drive the same loop from `runs.status`.
 | Database              | PostgreSQL with Drizzle ORM                                         | Migrations checked in                                                                          |
 | Job queue             | `graphile-worker`                                                   | Postgres `SKIP LOCKED` plus `LISTEN/NOTIFY` for instant pickup                                 |
 | Agent graph           | `@langchain/langgraph` + `@langchain/langgraph-checkpoint-postgres` | `thread_id = run_id`; the graph does not `interrupt()` for a human                             |
-| LLM                   | [`openai`](https://www.npmjs.com/package/openai)                    | `OPENAI_API_KEY`; model and effort per step — see [performance.md](performance.md#model-calls) |
+| LLM                   | `deepagents` + `@langchain/openai`                                  | `OPENAI_API_KEY`; model and effort per step — see [performance.md](performance.md#model-calls) |
 | Sandbox               | `docker` CLI via `child_process`                                    | One container per job, as in the architecture doc                                              |
 
 `graphile-worker` manages its own job tables, so it replaces the hand-designed `jobs` table in the

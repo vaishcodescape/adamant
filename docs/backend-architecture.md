@@ -235,9 +235,9 @@ flowchart LR
 ```
 
 ```ts
-import { compileOpenAiHealGraph } from '../agent/index.ts'
+import { compileDeepHealGraph } from '../agent/index.ts'
 
-await compileOpenAiHealGraph({ git, sandbox, recorder }, { checkpointer }).invoke(
+await compileDeepHealGraph({ runId, git, sandbox, recorder }, { checkpointer }).invoke(
   { runId, repository, baseSha },
   { configurable: { thread_id: runId } },
 )
@@ -371,28 +371,43 @@ Read and wait. Do not treat Actions as the sandbox.
 Detached worktree, remotes and credentials stripped. May `diff` / `log`.
 Cannot `push`, `fetch`, or see `GIT_ASKPASS`.
 
-### Heal agents (OpenAI Agents SDK)
+### Heal agent (Deep Agents)
 
-With `ADAMANT_HEAL_AGENT=agents` (the default; `classic` opts out) the
-diagnose, plan and patch steps are Agents SDK agents
-(`server/agent/autonomous.ts`) instead of one model call each. They call
-four tools, nothing else; `ALLOWED_AGENT_TOOLS` is the list:
+The worker always uses `compileDeepHealGraph` in `server/agent/deep.ts`.
+LangGraph owns retrieve → repair → sandbox → open PR → merge. Deep Agents
+owns one investigation-and-repair conversation inside the repair step:
+inspect the repository, plan, try a diff, read test feedback, and revise it.
+It returns a validated diagnosis, plan, and full unified diff. Outer validation
+failures are fed into the next repair attempt; the default remains two attempts.
 
-| Tool         | Goes through                          | Logged as                              |
-| ------------ | ------------------------------------- | -------------------------------------- |
-| `list_files` | gateway → `git ls-files`              | `git_list_files`                       |
-| `read_file`  | gateway → worktree read (confined)    | `git_read_file` (path, not contents)   |
-| `search`     | gateway → `git grep --fixed-strings`  | `git_search` (the text, not matches)   |
-| `try_patch`  | gateway apply → sandbox → `git_reset` | `git_apply_patch`, `sandbox_try_patch` |
+| Tool                                                         | Scope                                              | Enforcement / logging                                                         |
+| ------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `list_files`, `read_repo_file`, `search`                     | Run's checkout, read-only                          | `SecureGitClient`; paths and queries logged, contents excluded                |
+| `try_patch`                                                  | Apply a full diff, validate, then restore the base | Gateway + sandbox; `sandbox_try_patch` and `run.agent_tried`                  |
+| `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep` | Private in-memory scratch files                    | `StateBackend`; no host filesystem or shell                                   |
+| `write_todos`                                                | Bounded repair plan                                | `run.plan_updated` audit                                                      |
+| `task`                                                       | At most two read-only investigations               | Same model and shared model-call budget; no patch trials or nested delegation |
 
-`try_patch` applies a candidate to the clean base, runs the sandbox, and
-resets, at most three times per candidate; each try is an
-`run.agent_tried` audit event. A try is evidence for the model only: the
-graph applies the diff the fixer returns, runs the sandbox itself, writes
-`sandbox_results`, and the push / PR / merge gates read that row as before.
-Tool output is redacted and bounded. Tracing to OpenAI is off. A broken
-investigator run falls back to the one-shot provider; a fixer that runs out
-of turns spends the attempt.
+`ALLOWED_DEEP_TOOLS` is enforced both when exposing tools and when executing
+calls. Tool arguments have schemas and size limits. Every executable tool call
+records its name, argument size, outcome, and duration under the run's recorder;
+repository operations also retain their gateway records. Results are redacted
+and bounded. Unknown tools, shell execution, and model-directed publishing
+fail closed. Parallel reads can overlap; patch trials own the checkout until
+reset completes, so neither another trial nor a read can race them.
+
+Each repair allows three sandbox trials, 40 model calls across the parent,
+delegates and summarization, and 160 graph steps. Exhausting the model or
+graph budget spends an outer attempt. Provider errors propagate to the worker.
+The agent has no persistent cross-run memory or inner checkpointer. Only the
+outer graph checkpoints with `thread_id = run_id`; model credentials stay in
+worker memory. LangSmith tracing is explicitly disabled for customer code.
+
+A trial is evidence for the model only. The graph reapplies the final diff,
+independently validates it, persists `sandbox_results`, and only then can the
+existing push / PR / merge gates succeed. The structured `repair_result` is
+validated output, not permission to publish. Manual mode still leaves the PR
+open for review. `ADAMANT_HEAL_AGENT` is no longer used.
 
 ### Finding work without webhooks
 

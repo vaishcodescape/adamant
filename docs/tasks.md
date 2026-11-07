@@ -44,12 +44,12 @@ against the GitHub App. The CLI, `POST /runs`, and `/activity` SSE are implement
 
 ### 2. LangGraph
 
-| ID  | Who   | Task                                                                       | Done when                                      |
-| --- | ----- | -------------------------------------------------------------------------- | ---------------------------------------------- |
-| 2.1 | R10   | `@adamant/contract` zod                                                    | API, worker, CLI share types                   |
-| 2.2 | R7    | Graph stubs: retrieve → diagnose → plan → patch → sandbox → openPr → merge | statuses update                                |
-| 2.3 | R1+R7 | Worker `compileOpenAiHealGraph(...).invoke(...)`                           | webhook or `POST /runs` reaches `running`      |
-| 2.4 | R7    | OpenAI in the **worker**                                                   | key not in CLI, Electron, checkpoints, or logs |
+| ID  | Who   | Task                                                            | Done when                                      |
+| --- | ----- | --------------------------------------------------------------- | ---------------------------------------------- |
+| 2.1 | R10   | `@adamant/contract` zod                                         | API, worker, CLI share types                   |
+| 2.2 | R7    | Graph: retrieve → Deep Agents repair → sandbox → openPr → merge | statuses update                                |
+| 2.3 | R1+R7 | Worker `compileDeepHealGraph(...).invoke(...)`                  | webhook or `POST /runs` reaches `running`      |
+| 2.4 | R7    | OpenAI in the **worker**                                        | key not in CLI, Electron, checkpoints, or logs |
 
 ### 3. GitHub App (the plugin)
 
