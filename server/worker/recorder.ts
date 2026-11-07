@@ -47,39 +47,47 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
       })
     },
 
+    // Both tables are keyed on (run, attempt). A worker that dies mid-heal is
+    // retried from the start with a fresh worktree, so attempt N runs again
+    // with a candidate of its own; the row must say what that run found, not
+    // what the dead one did, or the push and merge gates read a stale verdict.
     async patchAttempt(record) {
+      const row = {
+        candidateHash: record.candidateHash,
+        outcome: record.outcome,
+        failureReason: record.failureReason ?? null,
+        patchDiff: record.patchDiff,
+        finishedAt: new Date(),
+      }
       await db
         .insert(patchAttempts)
-        .values({
-          runId: context.runId,
-          attemptNumber: record.attemptNumber,
-          candidateHash: record.candidateHash,
-          outcome: record.outcome,
-          failureReason: record.failureReason ?? null,
-          patchDiff: record.patchDiff,
-          finishedAt: new Date(),
+        .values({ runId: context.runId, attemptNumber: record.attemptNumber, ...row })
+        .onConflictDoUpdate({
+          target: [patchAttempts.runId, patchAttempts.attemptNumber],
+          set: row,
         })
-        .onConflictDoNothing()
     },
 
     async sandboxResult(record) {
       // Written after the containers exit, so the start is counted back from
       // now. Two equal timestamps said nothing about where a heal's time went.
       const finishedAt = new Date()
+      const row = {
+        candidateHash: record.candidateHash,
+        baseSha: record.baseSha,
+        commands: [...record.commands],
+        verdict: record.verdict,
+        exitCode: record.exitCode ?? null,
+        startedAt: new Date(finishedAt.getTime() - (record.durationMs ?? 0)),
+        finishedAt,
+      }
       await db
         .insert(sandboxResults)
-        .values({
-          runId: context.runId,
-          attemptNumber: record.attemptNumber,
-          candidateHash: record.candidateHash,
-          baseSha: record.baseSha,
-          commands: [...record.commands],
-          verdict: record.verdict,
-          exitCode: record.exitCode ?? null,
-          startedAt: new Date(finishedAt.getTime() - (record.durationMs ?? 0)),
-          finishedAt,
+        .values({ runId: context.runId, attemptNumber: record.attemptNumber, ...row })
+        .onConflictDoUpdate({
+          target: [sandboxResults.runId, sandboxResults.attemptNumber],
+          set: row,
         })
-        .onConflictDoNothing()
     },
 
     async prPublication(record) {
@@ -98,11 +106,14 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
     },
 
     async latestSandboxVerdict() {
+      // The newest run of the sandbox, which is the one the graph just finished.
+      // By attempt number alone, a retried run's attempt 1 lost to the dead
+      // run's attempt 2.
       const rows = await db
         .select({ verdict: sandboxResults.verdict })
         .from(sandboxResults)
         .where(eq(sandboxResults.runId, context.runId))
-        .orderBy(desc(sandboxResults.attemptNumber))
+        .orderBy(desc(sandboxResults.startedAt), desc(sandboxResults.attemptNumber))
         .limit(1)
 
       return (rows[0]?.verdict as SandboxVerdict | undefined) ?? null

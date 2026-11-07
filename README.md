@@ -32,8 +32,8 @@ flowchart LR
    HMAC is checked and the delivery id stored, so a replay is acknowledged and never run twice.
 2. **Queue.** The API inserts a `queued` run and one `graph_step` job. It never calls a model or
    Docker.
-3. **Heal.** A worker claims the job and runs the graph with `thread_id = run_id`, so a worker
-   that dies resumes from its checkpoint. The agent downloads only the failed jobs' logs, parses
+3. **Heal.** A worker claims the job and runs the graph with `thread_id = run_id`; if the worker
+   dies, the queue retries the job and the graph starts over. The agent downloads only the failed jobs' logs, parses
    them in code, reads the files they name, and commits a candidate patch in a per-run worktree.
 4. **Prove.** The sandbox installs with the network on, runs the tests with it off, and writes
    `pass` or `fail`. A fail goes back to diagnose, up to a capped number of attempts. Nothing is

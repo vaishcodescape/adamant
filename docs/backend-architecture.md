@@ -249,8 +249,13 @@ on `runs`, in checkpoints, in the CLI, or in Electron.
 The graph does not `interrupt()` for a human. After a passing sandbox the
 graph opens the PR and merges it. HITL `interrupt()` is later.
 
-Worker death: lock TTL; resume the checkpoint. Do not start a second graph
-for the same run.
+Worker death: the job's lock expires and graphile-worker retries it. The
+retry claims the same `running` row, starts the graph over on the same
+thread with a fresh worktree and a fresh attempt budget (`initialState`), and
+each attempt's `sandbox_results` and `patch_attempts` row is replaced, so the
+push and merge gates read the retry's verdict and not the dead run's. A
+thrown attempt that will be retried is a `run.attempt_failed` event on the
+feed. Do not start a second job for the same run.
 
 ## Agent tools
 
@@ -614,7 +619,7 @@ Host clones, strips remotes and credentials, then starts the container.
 | Case                       | What happens                                   |
 | -------------------------- | ---------------------------------------------- |
 | Duplicate webhook          | `delivery_id` PK, ACK, no second run           |
-| Worker death               | lock TTL; resume checkpoint                    |
+| Worker death               | lock TTL; the retry restarts the graph         |
 | git / API 403              | fail the run; do not retry from the sandbox    |
 | Actions timeout            | treat as fail evidence; sandbox still required |
 | Merge without sandbox pass | denied; run stays unmerged                     |

@@ -169,5 +169,3 @@ export function createActivityRoute(service?: ActivityService, options: Activity
 
   return activity
 }
-
-export const activity = createActivityRoute()

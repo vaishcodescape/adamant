@@ -280,12 +280,6 @@ export class GitWorkspace {
   }
 
   /**
-   * Reads a file from the checkout for the prompt. `fromLog` is a path as a CI
-   * log prints it, often absolute on the runner, so the longest suffix that
-   * names a file here wins. Nothing outside the worktree or under `.git` is
-   * readable, symlinks included. Null when no suffix matches.
-   */
-  /**
    * The checked-out base, with nothing applied. `clean -fd` keeps ignored paths, so an
    * install the sandbox made (node_modules) survives for the next candidate.
    */
@@ -326,6 +320,12 @@ export class GitWorkspace {
     }
   }
 
+  /**
+   * Reads a file from the checkout for the prompt. `fromLog` is a path as a CI
+   * log prints it, often absolute on the runner, so the longest suffix that
+   * names a file here wins. Nothing outside the worktree or under `.git` is
+   * readable, symlinks included. Null when no suffix matches.
+   */
   async readFile(fromLog: string): Promise<{ path: string; text: string } | null> {
     const segments = fromLog
       .replace(/\\/g, '/')

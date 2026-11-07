@@ -8,6 +8,7 @@ import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import { run } from 'graphile-worker'
 import { evictStaleCaches, warmSandboxImage } from './sandbox-provider.ts'
 import { compileDeepHealGraph, type DeepRepairOptions } from '../agent/deep.ts'
+import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
 import { type GitProvider, type SandboxProvider } from '../agent/deps.ts'
@@ -26,8 +27,9 @@ import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } 
  * own job-claiming (SELECT ... FOR UPDATE SKIP LOCKED). Nothing here
  * duplicates that — see server/db for why there is no hand-rolled jobs table.
  *
- * A thrown step is retried on the same thread (`thread_id = run_id`) so a
- * dead worker resumes the checkpoint instead of starting a second graph.
+ * A thrown step is retried on the same thread (`thread_id = run_id`). The
+ * retry starts the graph over from `initialState`; see that function for why
+ * the dead worker's checkpoint must not leak into it.
  */
 export type GraphStepHelpers = {
   logger: { info: (message: string, meta?: Record<string, unknown>) => void }
@@ -45,6 +47,8 @@ export type GraphStepDependencies = {
   loadRun: (runId: string) => Promise<HealRun | null>
   markRunning: (runId: string, retry: boolean) => Promise<boolean>
   markFinished: (runId: string, status: FinishedStatus, reason?: string) => Promise<void>
+  /** Called when an attempt throws and the queue will try again. Optional for tests. */
+  recordAttemptFailure?: (runId: string, attempt: number, reason: string) => Promise<void>
   /** Absent in tests that do not care; the graph then merges. */
   autoMerge?: (runId: string) => Promise<boolean>
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
@@ -111,6 +115,39 @@ export async function drainExpiredOAuthStates(deleteBatch: () => Promise<number>
   return deleted
 }
 
+/**
+ * The graph's input, with every per-attempt field named rather than left to its
+ * default. The checkpoint for `thread_id = run_id` outlives a worker that died,
+ * and LangGraph folds a new input into that saved state; without these a
+ * retried run began at the dead run's attempt count, holding its candidate and
+ * verdict, and could give up before it had tried anything.
+ */
+export function initialState(run: HealRun): Partial<AgentState> {
+  return {
+    runId: run.runId,
+    repository: {
+      owner: run.owner,
+      name: run.name,
+      installationId: run.installationId,
+      defaultBranch: run.defaultBranch,
+    },
+    baseSha: run.baseSha,
+    status: 'queued',
+    failure: null,
+    sources: [],
+    diagnostics: null,
+    plan: null,
+    candidatePatch: null,
+    candidateHash: null,
+    lastAttemptFailure: null,
+    attemptNumber: 0,
+    sandboxResult: null,
+    error: null,
+    prNumber: null,
+    prUrl: null,
+  }
+}
+
 export async function graphStep(
   payload: unknown,
   helpers: GraphStepHelpers,
@@ -151,19 +188,9 @@ export async function graphStep(
         ...(checkpointer ? { checkpointer } : {}),
       },
     )
-    const finalState = await graph.invoke(
-      {
-        runId,
-        repository: {
-          owner: run.owner,
-          name: run.name,
-          installationId: run.installationId,
-          defaultBranch: run.defaultBranch,
-        },
-        baseSha: run.baseSha,
-      },
-      { configurable: { thread_id: runId } },
-    )
+    const finalState = await graph.invoke(initialState(run), {
+      configurable: { thread_id: runId },
+    })
     const status: FinishedStatus =
       finalState.status === 'completed'
         ? 'succeeded'
@@ -172,12 +199,13 @@ export async function graphStep(
           : 'failed'
     await deps.markFinished(runId, status)
   } catch (error) {
+    const reason = error instanceof Error ? error.message : 'graph_step failed'
     if (isLastAttempt(helpers)) {
-      await deps.markFinished(
-        runId,
-        'failed',
-        error instanceof Error ? error.message : 'graph_step failed',
-      )
+      await deps.markFinished(runId, 'failed', reason)
+    } else {
+      // The queue retries after a backoff; until then the feed showed a run
+      // that started and went quiet, with nothing to say why.
+      await deps.recordAttemptFailure?.(runId, helpers.job?.attempts ?? 1, reason)
     }
     throw error
   } finally {

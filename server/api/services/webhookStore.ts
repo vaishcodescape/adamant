@@ -41,7 +41,11 @@ export interface RepositoryInput {
   readonly githubRepoId: number
   readonly owner: string
   readonly name: string
-  readonly defaultBranch: string
+  /**
+   * Null when the source did not say (`installation` payloads list repositories
+   * without one). The row then keeps what it has, or the column's default.
+   */
+  readonly defaultBranch: string | null
 }
 
 export interface QueuedRunInput {
@@ -115,7 +119,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
           githubRepoId: input.githubRepoId,
           owner: input.owner,
           name: input.name,
-          defaultBranch: input.defaultBranch,
+          ...(input.defaultBranch === null ? {} : { defaultBranch: input.defaultBranch }),
         })
         .onConflictDoUpdate({
           target: repositories.githubRepoId,
@@ -123,7 +127,10 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             installationId: input.installationId,
             owner: input.owner,
             name: input.name,
-            defaultBranch: input.defaultBranch,
+            // An `installation` event names no branch. Writing `main` over the one a
+            // `workflow_run` or the sync recorded made the heal PR target a branch
+            // the repository does not have.
+            ...(input.defaultBranch === null ? {} : { defaultBranch: input.defaultBranch }),
             updatedAt: new Date(),
           },
         })
@@ -220,6 +227,8 @@ export interface MemoryWebhookStore extends WebhookStore {
   readonly publishedPrs: Map<string, string>
   readonly runStatuses: Map<string, string>
   readonly boundRepoIds: number[]
+  /** Every upsert as it was asked for, so a test can see what a payload said. */
+  readonly boundRepositories: RepositoryInput[]
   readonly boundInstallations: InstallationInput[]
 }
 
@@ -231,6 +240,7 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
   const publishedPrs = new Map<string, string>()
   const runStatuses = new Map<string, string>()
   const boundRepoIds: number[] = []
+  const boundRepositories: RepositoryInput[] = []
   const boundInstallations: InstallationInput[] = []
   const installations = new Map<number, string>()
   const repos = new Map<number, string>()
@@ -244,6 +254,7 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
     publishedPrs,
     runStatuses,
     boundRepoIds,
+    boundRepositories,
     boundInstallations,
     transaction(callback) {
       return callback(store)
@@ -257,6 +268,7 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
       return id
     },
     async upsertRepository(input) {
+      boundRepositories.push(input)
       if (!boundRepoIds.includes(input.githubRepoId)) boundRepoIds.push(input.githubRepoId)
       const existing = repos.get(input.githubRepoId)
       if (existing) return existing

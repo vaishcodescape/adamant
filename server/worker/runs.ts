@@ -30,6 +30,8 @@ export type RunStore = {
   markRunning: (runId: string, retry: boolean) => Promise<boolean>
   /** `reason` is why a run failed outside the graph, such as a missing key. */
   markFinished: (runId: string, status: FinishedStatus, reason?: string) => Promise<void>
+  /** An attempt that threw and will be retried by the queue. The status does not change. */
+  recordAttemptFailure: (runId: string, attempt: number, reason: string) => Promise<void>
   /**
    * Whether this run may merge its own PR. The terminal's approval mode decides: the
    * mode of whoever started the run with /trigger, else of the Adamant user signed in
@@ -107,6 +109,14 @@ export function createRunStore(db: Db): RunStore {
           // Error text can quote a token; it is redacted like any audit payload.
           payload: reason ? { reason: redactText(reason).slice(0, MAX_REASON_LENGTH) } : {},
         })
+      })
+    },
+
+    async recordAttemptFailure(runId, attempt, reason) {
+      await db.insert(auditEvents).values({
+        runId,
+        eventType: 'run.attempt_failed',
+        payload: { attempt, reason: redactText(reason).slice(0, MAX_REASON_LENGTH) },
       })
     },
 
