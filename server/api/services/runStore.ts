@@ -8,7 +8,7 @@ import {
   type RunDetail,
   type RunSummary,
 } from '@adamant/contract'
-import { auditEvents, createDb, repositories, runs, type Db } from '../../db/client.ts'
+import { auditEvents, createDb, runs, type Db } from '../../db/client.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { enqueueGraphStep } from './jobs.ts'
 
@@ -246,13 +246,4 @@ export function createDefaultRunApiStore(): RunApiStore {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL is required for run routes')
   return createPostgresRunApiStore(createDb(url))
-}
-
-export async function repositoryExists(store: Db, repositoryId: string): Promise<boolean> {
-  const rows = await store
-    .select({ id: repositories.id })
-    .from(repositories)
-    .where(eq(repositories.id, repositoryId))
-    .limit(1)
-  return rows.length > 0
 }

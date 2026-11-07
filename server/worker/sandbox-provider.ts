@@ -186,8 +186,11 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
 
         if (!install.success) {
           installed = null
+          const verdict = verdictFor(install)
           return {
-            verdict: verdictFor(install) === 'pass' ? 'error' : verdictFor(install),
+            // A failed install is never a pass; a pass-shaped result here is an
+            // infrastructure problem, not a verdict on the candidate.
+            verdict: verdict === 'pass' ? 'error' : verdict,
             commands,
             output: combine(install),
             ...(install.exitCode === null ? {} : { exitCode: install.exitCode }),

@@ -4,13 +4,6 @@ import { type Db } from '../../db/client.ts'
 type Executor = Pick<Db, 'execute'>
 
 /**
- * Queues the heal for a run. Call it inside the transaction that inserted the
- * run, so a run row never exists without its job.
- *
- * The payload is bound as one `::json` parameter. `json_build_object('runId',
- * $1)` cannot infer a type for `$1` (Postgres 42P18), which failed every insert.
- */
-/**
  * Asks the worker to read installations and red builds from GitHub now, instead of at
  * the next scheduled sync. A pending request absorbs the next one: the key keeps one
  * job queued and `preserve_run_at` stops repeat asks from pushing it back.
@@ -37,6 +30,13 @@ export function throttle(
   }
 }
 
+/**
+ * Queues the heal for a run. Call it inside the transaction that inserted the
+ * run, so a run row never exists without its job.
+ *
+ * The payload is bound as one `::json` parameter. `json_build_object('runId',
+ * $1)` cannot infer a type for `$1` (Postgres 42P18), which failed every insert.
+ */
 export async function enqueueGraphStep(executor: Executor, runId: string): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
     'graph_step', ${JSON.stringify({ runId })}::json,

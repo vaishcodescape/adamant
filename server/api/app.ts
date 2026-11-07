@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Hono, type Hono as HonoApp } from 'hono'
+import { type ActivityService } from './services/activityService.ts'
 
 export type JsonRecord = Record<string, unknown>
 
@@ -216,8 +217,6 @@ function withoutImmutableFields(input: JsonRecord, primaryKey: string) {
 
   return mutable
 }
-
-import { type ActivityService } from './services/activityService.ts'
 
 export function createApp(
   stores = createStores(),
