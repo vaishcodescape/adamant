@@ -3,7 +3,11 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { type SandboxOutcome, type SandboxProvider } from '../agent/deps.ts'
 import { CACHE_MOUNT, DockerSandbox } from '../sandbox/index.ts'
-import { type SandboxExecutionOptions, type SandboxResult } from '../sandbox/types.ts'
+import {
+  REGISTRY_NETWORK,
+  type SandboxExecutionOptions,
+  type SandboxResult,
+} from '../sandbox/types.ts'
 import { NO_FAILED_CHECKS, type FailedChecks, type FailedCommand } from './failed-steps.ts'
 import { focusTestCommand } from './focus.ts'
 
@@ -12,15 +16,18 @@ import { focusTestCommand } from './focus.ts'
  * workspace (`applyPatch` put it there), so this only runs commands and turns
  * the exit code into a verdict.
  *
- * Install may reach the network; tests never do. That split is the only reason
- * `network` is configurable at all — see docs/backend-architecture.md#sandbox.
+ * Install may reach package registries and nothing else; tests have no network.
+ * That split is the only reason `network` is configurable at all — see
+ * docs/backend-architecture.md#sandbox.
  */
 export interface SandboxRunnerOptions {
   readonly runId: string
   readonly workspacePath: string
   readonly workdir?: string
-  /** Run once before the test command, with the network on. Skipped when empty. */
+  /** Run once before the test command, reaching only package registries. Skipped when empty. */
   readonly installCommand?: string
+  /** Used instead of `installCommand` for a candidate, when the two differ. */
+  readonly candidateInstallCommand?: string
   readonly testCommand: string
   readonly image?: string
   /** The image's own user when it has one; `node` otherwise, as DockerSandbox defaults. */
@@ -71,6 +78,12 @@ const DEPENDENCY_MANIFESTS = [
   'Cargo.lock',
   'Gemfile.lock',
 ]
+
+/** npm, pnpm and Yarn classic read the first; modern Yarn reads the second and rejects others. */
+const NO_LIFECYCLE_SCRIPTS = {
+  npm_config_ignore_scripts: 'true',
+  YARN_ENABLE_SCRIPTS: 'false',
+}
 
 /** What a previous successful install in this run left behind. */
 interface InstallRecord {
@@ -199,7 +212,7 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
 
   return {
     async runValidation(input) {
-      const { durationMs, failure } = await installDependencies()
+      const { durationMs, failure } = await installDependencies({ candidate: true })
       if (failure) {
         const verdict = verdictFor(failure)
         return {
@@ -222,7 +235,7 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       }
 
       const install = commands.slice(0, -1)
-      const { durationMs: installMs, failure } = await installDependencies()
+      const { durationMs: installMs, failure } = await installDependencies({ candidate: false })
       if (failure) {
         const status =
           unseenStatus(failure) ?? (checks.installFailed ? 'reproduced' : 'install_failed')
@@ -267,9 +280,12 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
 
   /**
    * Installs unless the last install still holds. `failure` is the install that
-   * did not succeed; `durationMs` is the time it spent either way.
+   * did not succeed; `durationMs` is the time it spent either way. A candidate's
+   * install never runs lifecycle scripts: a patch could add a dependency with a
+   * postinstall, or edit a file an existing script runs. The project's own code
+   * installed earlier, on the unpatched commit, is what those scripts are for.
    */
-  async function installDependencies(): Promise<{
+  async function installDependencies({ candidate }: { candidate: boolean }): Promise<{
     durationMs: number
     failure: SandboxResult | null
   }> {
@@ -282,10 +298,15 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
     if (await canReuseInstall(print)) return { durationMs: 0, failure: null }
 
     const before = await entries(installDir)
-    const install = await execute(options.installCommand, {
-      network: 'bridge',
+    const cache = await installCache()
+    const command = candidate
+      ? (options.candidateInstallCommand ?? options.installCommand)
+      : options.installCommand
+    const install = await execute(command, {
+      network: REGISTRY_NETWORK,
       timeoutMs: options.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
-      ...(await installCache()),
+      ...cache,
+      env: { ...cache.env, ...(candidate ? NO_LIFECYCLE_SCRIPTS : {}) },
     })
     if (!install.success) {
       installed = null

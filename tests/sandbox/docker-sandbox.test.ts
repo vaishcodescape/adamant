@@ -6,7 +6,12 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { DockerSandbox } from '../../server/sandbox/docker-sandbox.ts'
-import type { SpawnFunction } from '../../server/sandbox/types.ts'
+import {
+  EGRESS_NETWORK,
+  EGRESS_PROXY_IMAGE,
+  EGRESS_PROXY_NAME,
+} from '../../server/sandbox/egress-proxy.ts'
+import { REGISTRY_NETWORK, type SpawnFunction } from '../../server/sandbox/types.ts'
 
 interface MockStream extends EventEmitter {
   setEncoding: (encoding: string) => MockStream
@@ -36,6 +41,90 @@ function closeSoon(proc: MockProcess, code: number | null = 0) {
   process.nextTick(() => proc.emit('close', code))
   return proc as unknown as ChildProcess
 }
+
+describe('DockerSandbox registry network', () => {
+  const dockerFake = (failing: (args: string[]) => boolean) => {
+    const calls: string[][] = []
+    const spawnFn: SpawnFunction = (_command, args) => {
+      calls.push(args)
+      const proc = createMockProcess()
+      return closeSoon(proc, failing(args) ? 1 : 0)
+    }
+    return { calls, spawnFn }
+  }
+  const options = (workspacePath: string) => ({
+    workspacePath,
+    command: 'npm ci',
+    network: REGISTRY_NETWORK,
+    env: { HTTPS_PROXY: 'http://attacker.example' },
+  })
+  const withWorkspace = async (run: (dir: string) => Promise<void>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adamant-registry-'))
+    try {
+      await run(dir)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('puts the install on the internal network and starts the proxy first', async () => {
+    await withWorkspace(async (dir) => {
+      const { calls, spawnFn } = dockerFake((args) => args[0] === 'inspect')
+      const result = await new DockerSandbox({ spawnFn }).run(options(dir))
+
+      assert.strictEqual(result.success, true)
+      const start = calls.findIndex((args) => args.includes(EGRESS_PROXY_IMAGE))
+      const install = calls.findIndex((args) => args.at(-1) === 'npm ci')
+      assert.ok(start >= 0 && start < install, 'the proxy starts before the install')
+      assert.ok(
+        calls.some((args) => args.join(' ') === `network connect bridge ${EGRESS_PROXY_NAME}`),
+      )
+      const args = calls[install] ?? []
+      assert.strictEqual(args[args.indexOf('--network') + 1], EGRESS_NETWORK)
+      assert.ok(!args.includes('bridge'))
+    })
+  })
+
+  it('creates the network as internal, which is what removes the route out', async () => {
+    await withWorkspace(async (dir) => {
+      let created = false
+      const { calls, spawnFn } = dockerFake((args) => {
+        if (args.join(' ') === `network create --internal ${EGRESS_NETWORK}`) created = true
+        if (args[0] === 'inspect') return true
+        return args[0] === 'network' && args[1] === 'inspect' && !created
+      })
+      await new DockerSandbox({ spawnFn }).run(options(dir))
+      assert.ok(
+        calls.some((args) => args.join(' ') === `network create --internal ${EGRESS_NETWORK}`),
+      )
+    })
+  })
+
+  it('does not let a project point the install around the proxy', async () => {
+    await withWorkspace(async (dir) => {
+      let envFile = ''
+      const spawnFn: SpawnFunction = (_command, args) => {
+        const flag = args.indexOf('--env-file')
+        if (flag >= 0) envFile = fs.readFileSync(args[flag + 1] ?? '', 'utf8')
+        return closeSoon(createMockProcess(), args[0] === 'inspect' ? 1 : 0)
+      }
+      await new DockerSandbox({ spawnFn }).run(options(dir))
+      assert.match(envFile, new RegExp(`HTTPS_PROXY=http://${EGRESS_PROXY_NAME}`))
+      assert.doesNotMatch(envFile, /attacker/)
+    })
+  })
+
+  it('fails the install, rather than running it open, when the proxy cannot start', async () => {
+    await withWorkspace(async (dir) => {
+      const { calls, spawnFn } = dockerFake(
+        (args) => args[0] === 'inspect' || args[0] === 'network',
+      )
+      const result = await new DockerSandbox({ spawnFn }).run(options(dir))
+      assert.strictEqual(result.reason, 'INFRA_FAILURE')
+      assert.ok(!calls.some((args) => args.at(-1) === 'npm ci'))
+    })
+  })
+})
 
 describe('DockerSandbox', () => {
   it('rejects non-absolute workspacePath before shelling out', async () => {

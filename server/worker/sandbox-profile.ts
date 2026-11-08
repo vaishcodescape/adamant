@@ -9,6 +9,8 @@ export const DEFAULT_NODE_TEST = 'npm test'
 export interface SandboxSettings {
   readonly image: string
   readonly installCommand: string
+  /** Yarn classic ignores every environment switch for lifecycle scripts; it needs the flag. */
+  readonly candidateInstallCommand?: string
   readonly testCommand: string
   readonly workdir?: string
   /** Absent: the sandbox's default, the Node image's `node` user. */
@@ -165,7 +167,10 @@ async function nodeVersion(
   return engine.match(/^\s*(?:>=|\^|~)?\s*v?(\d+)/)?.[1] ?? null
 }
 
-type NodeCommands = Pick<SandboxSettings, 'installCommand' | 'testCommand'> & {
+type NodeCommands = Pick<
+  SandboxSettings,
+  'installCommand' | 'candidateInstallCommand' | 'testCommand'
+> & {
   readonly env: Readonly<Record<string, string>>
 }
 
@@ -199,8 +204,10 @@ async function nodeCommands(root: string, manifest: PackageManifest): Promise<No
         ? `@yarnpkg/cli-dist@${version ?? DEFAULT_YARN_BERRY}`
         : `yarn@${!berry && version ? version : DEFAULT_YARN_CLASSIC}`
     const frozen = locked ? (berry ? ' --immutable' : ' --frozen-lockfile') : ''
+    const installCommand = `${installTool(spec)} && yarn install${frozen}`
     return {
-      installCommand: `${installTool(spec)} && yarn install${frozen}`,
+      installCommand,
+      ...(berry ? {} : { candidateInstallCommand: `${installCommand} --ignore-scripts` }),
       testCommand: 'yarn test',
       // Plug'n'Play needs the cache at test time, and the cache mount is install-only.
       env: { ...toolsOnPath, ...(berry ? { YARN_NODE_LINKER: 'node-modules' } : {}) },
@@ -240,7 +247,13 @@ async function nodeSettings(
     // `-slim` exists for every Node release; a Debian-named tag does not.
     ...(version ? { image: `node:${version}-slim` } : {}),
     ...(detected
-      ? { installCommand: detected.installCommand, testCommand: detected.testCommand }
+      ? {
+          installCommand: detected.installCommand,
+          testCommand: detected.testCommand,
+          ...(detected.candidateInstallCommand
+            ? { candidateInstallCommand: detected.candidateInstallCommand }
+            : {}),
+        }
       : {}),
     // What CI itself sets; pnpm and some test runners change behaviour without it.
     env: { ...configured.env, CI: 'true', ...detected?.env },

@@ -312,7 +312,7 @@ sandbox is merged. Refused:
   `# type: ignore`, `# pylint: disable`, `#[allow(…)]`, `//nolint`,
   `@SuppressWarnings`)
 - editing package registry configuration (`.npmrc`, `.yarnrc`, `pip.conf`, …),
-  since install runs with the network on
+  since install reaches package registries
 
 Some files mix what a fix may change with what it may not, and the diff does not
 say which part a line is in. For these the gateway reads the file before and
@@ -652,11 +652,18 @@ sequenceDiagram
 
 Host clones, strips remotes and credentials, then starts the container.
 
-- network off during tests. Install runs on Docker's default bridge with the
-  network on; there is no registry allowlist yet, so anything the install runs
-  can reach the internet and the host's network
-- on a cloud host, block the instance metadata address for containers, or an
-  install script can read the host's cloud credentials:
+- network off during tests. Install runs on an internal Docker network with no
+  route out; its only way off is `adamant-egress-proxy`, which tunnels HTTPS to
+  package registries and refuses everything else, the cloud metadata address
+  included. `ADAMANT_SANDBOX_REGISTRY_HOSTS` adds hosts (a private registry, or
+  `github.com` for git dependencies); until then those installs fail
+- the unpatched install runs lifecycle scripts, since that is the project's own
+  code. A candidate's install does not, so a patch cannot add a postinstall or
+  edit a file one runs. It can still change the manifests, because a dependency
+  bump is a legitimate fix. Python builds have no equivalent switch, so a
+  candidate's `setup.py` still runs, limited by the proxy
+- on a cloud host, also block the instance metadata address at the host, as a
+  second layer behind the proxy:
   `iptables -I DOCKER-USER -d 169.254.169.254 -j DROP` (AWS, GCP and Azure all
   serve credentials there; make the rule persistent)
 - no `docker.sock`, dropped caps, memory / CPU / PID / time limits

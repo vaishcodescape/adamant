@@ -97,7 +97,7 @@ describe('sandbox provider failed CI steps', () => {
     assert.deepEqual(
       seen.map((call) => [call.command, call.network, call.workdir]),
       [
-        ['npm ci', 'bridge', undefined],
+        ['npm ci', 'registry-only', undefined],
         [lint.command, 'none', 'web'],
         ['npm test', 'none', undefined],
       ],
@@ -192,9 +192,41 @@ describe('sandbox provider reproducing a failure', () => {
     assert.deepEqual(
       seen.map((call) => [call.command, call.network, call.workdir]),
       [
-        ['npm ci', 'bridge', undefined],
+        ['npm ci', 'registry-only', undefined],
         [lint.command, 'none', 'web'],
       ],
+    )
+  })
+
+  it('lets the unpatched install run its scripts, and a candidate’s never', async () => {
+    const reproducing = setup([ok, red], { commands: [lint] })
+    await reproducing.sandbox.reproduce({})
+    assert.equal(reproducing.seen[0]?.env?.npm_config_ignore_scripts, undefined)
+
+    const candidate = setup([ok, ok])
+    await candidate.sandbox.runValidation({ attemptNumber: 1, candidateHash: 'a' })
+    assert.equal(candidate.seen[0]?.env?.npm_config_ignore_scripts, 'true')
+    assert.equal(candidate.seen[0]?.env?.YARN_ENABLE_SCRIPTS, 'false')
+  })
+
+  it('uses the candidate install command only for a candidate', async () => {
+    const { seen, sandbox: fake } = fakeDocker([ok, red, ok, ok])
+    const dir = '/tmp/adamant/run-1'
+    const sandbox = createDockerSandboxProvider({
+      runId: 'run-1',
+      workspacePath: dir,
+      installCommand: 'yarn install',
+      candidateInstallCommand: 'yarn install --ignore-scripts',
+      testCommand: 'npm test',
+      sandbox: fake,
+    })
+
+    await sandbox.reproduce({})
+    await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'a' })
+
+    assert.deepEqual(
+      seen.map((call) => call.command),
+      ['yarn install', 'npm test', 'yarn install --ignore-scripts', 'npm test'],
     )
   })
 
@@ -297,7 +329,7 @@ describe('sandbox provider reproducing a failure', () => {
 })
 
 describe('sandbox provider', () => {
-  it('installs with a network and runs the tests with none', async () => {
+  it('installs through the registry network and runs the tests with none', async () => {
     const { seen, provider: sandbox } = provider([ok, ok])
 
     const outcome = await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'hash' })
@@ -306,7 +338,7 @@ describe('sandbox provider', () => {
     assert.deepEqual(
       seen.map((call) => [call.command, call.network]),
       [
-        ['npm ci', 'bridge'],
+        ['npm ci', 'registry-only'],
         ['npm test', 'none'],
       ],
     )
@@ -470,7 +502,7 @@ describe('sandbox provider', () => {
 
     await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'hash' })
 
-    assert.deepEqual(seen[0]?.env, { PIP_NO_CACHE_DIR: '1' })
+    assert.equal(seen[0]?.env?.PIP_NO_CACHE_DIR, '1')
     assert.equal(seen[0]?.cacheDir, undefined)
   })
 
@@ -545,7 +577,7 @@ describe('sandbox focused tests', () => {
       assert.deepEqual(
         seen.map((call) => [call.command, call.network]),
         [
-          ['npm ci', 'bridge'],
+          ['npm ci', 'registry-only'],
           [focused, 'none'],
           ['npm test', 'none'],
         ],

@@ -123,6 +123,9 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         workspacePath,
         image: settings.image,
         installCommand: settings.installCommand,
+        ...(settings.candidateInstallCommand
+          ? { candidateInstallCommand: settings.candidateInstallCommand }
+          : {}),
         testCommand: settings.testCommand,
         ...(settings.workdir ? { workdir: settings.workdir } : {}),
         ...(settings.user ? { user: settings.user } : {}),

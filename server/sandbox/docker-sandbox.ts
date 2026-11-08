@@ -2,7 +2,22 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
-import type { SandboxExecutionOptions, SandboxResult, SpawnFunction } from './types.ts'
+import {
+  EGRESS_LABEL,
+  EGRESS_NETWORK,
+  EGRESS_PROXY_ENV,
+  EGRESS_PROXY_IMAGE,
+  EGRESS_PROXY_NAME,
+  EGRESS_PROXY_SOURCE,
+  egressFingerprint,
+  registryHosts,
+} from './egress-proxy.ts'
+import {
+  REGISTRY_NETWORK,
+  type SandboxExecutionOptions,
+  type SandboxResult,
+  type SpawnFunction,
+} from './types.ts'
 
 const MAX_BUFFER_BYTES = 512 * 1024 // 512KB bounded tail
 /** Set on every container so leftovers can be found by run, whoever started them. */
@@ -68,6 +83,71 @@ export class DockerSandbox {
   async pullImage(image: string): Promise<boolean> {
     const pulled = await this.docker(['pull', '--quiet', image], PULL_TIMEOUT_MS)
     return pulled.ok
+  }
+
+  /**
+   * Starts the registry proxy if it is not already running with these rules.
+   * It outlives any one run and is shared by every run on this Docker host, so
+   * a worker that loses the race to start it just uses the winner's.
+   */
+  private async ensureEgressProxy(): Promise<boolean> {
+    const hosts = registryHosts()
+    const wanted = `true ${egressFingerprint(hosts)}`
+    const inspect = () =>
+      this.docker([
+        'inspect',
+        '-f',
+        `{{.State.Running}} {{index .Config.Labels "${EGRESS_LABEL}"}}`,
+        EGRESS_PROXY_NAME,
+      ])
+    const matches = (found: { ok: boolean; stdout: string }) =>
+      found.ok && found.stdout.trim() === wanted
+
+    const current = await inspect()
+    if (matches(current)) return true
+
+    if (!(await this.docker(['network', 'inspect', EGRESS_NETWORK])).ok) {
+      await this.docker(['network', 'create', '--internal', EGRESS_NETWORK])
+      if (!(await this.docker(['network', 'inspect', EGRESS_NETWORK])).ok) return false
+    }
+    if (current.ok) await this.docker(['rm', '-f', EGRESS_PROXY_NAME])
+
+    const started = await this.docker(
+      [
+        'run',
+        '-d',
+        '--name',
+        EGRESS_PROXY_NAME,
+        '--label',
+        `${EGRESS_LABEL}=${egressFingerprint(hosts)}`,
+        '--restart',
+        'unless-stopped',
+        '--network',
+        EGRESS_NETWORK,
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--read-only',
+        '--user',
+        'node',
+        '--memory',
+        '128m',
+        '--cpus',
+        '0.5',
+        '--pids-limit',
+        '64',
+        '-e',
+        `ALLOWED_HOSTS=${hosts.join(',')}`,
+        EGRESS_PROXY_IMAGE,
+        'node',
+        '-e',
+        EGRESS_PROXY_SOURCE,
+      ],
+      PULL_TIMEOUT_MS,
+    )
+    if (!started.ok) return matches(await inspect())
+    return (await this.docker(['network', 'connect', 'bridge', EGRESS_PROXY_NAME])).ok
   }
 
   /** A short docker CLI call. `ok` is false, with empty output, when it fails or hangs. */
@@ -168,12 +248,25 @@ export class DockerSandbox {
       }
     }
 
+    const registryOnly = options.network === REGISTRY_NETWORK
+    if (registryOnly && !(await this.ensureEgressProxy())) {
+      return {
+        success: false,
+        exitCode: null,
+        stdout: '',
+        stderr: 'Could not start the package registry proxy for the install.',
+        timedOut: false,
+        durationMs: Date.now() - startTime,
+        reason: 'INFRA_FAILURE',
+      }
+    }
+
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs
     const image = options.image ?? this.defaultImage
     const memoryLimit = options.memoryLimit ?? '1g'
     const cpuLimit = options.cpuLimit ?? '1.0'
     const pidsLimit = options.pidsLimit ?? '100'
-    const network = options.network ?? 'none'
+    const network = registryOnly ? EGRESS_NETWORK : (options.network ?? 'none')
     const runId = options.runId ?? 'run'
     const user = options.user ?? 'node'
     const containerName = `adamant-sb-${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -243,9 +336,11 @@ export class DockerSandbox {
     }
 
     let envFilePath: string | null = null
-    if (options.env && Object.keys(options.env).length > 0) {
+    // After the caller's, so a project's own variables cannot point around the proxy.
+    const env = registryOnly ? { ...options.env, ...EGRESS_PROXY_ENV } : options.env
+    if (env && Object.keys(env).length > 0) {
       const safeLines: string[] = []
-      for (const [key, val] of Object.entries(options.env)) {
+      for (const [key, val] of Object.entries(env)) {
         const isSecret = FORBIDDEN_SECRET_KEYS.some((f) => key.toUpperCase().includes(f))
         if (!isSecret) {
           const sanitizedVal = val.replace(/[\r\n]+/g, ' ')
