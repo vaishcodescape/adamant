@@ -7,7 +7,12 @@ import { createGitHubGitProvider } from './git-provider.ts'
 import { createGitHubClient, readGitHubAppConfig, type GitHubClient } from './github.ts'
 import { GitWorkspace } from './git.ts'
 import { createDockerSandboxProvider } from './sandbox-provider.ts'
-import { createDetectingSandbox, type SandboxSettings } from './sandbox-profile.ts'
+import {
+  createDetectingSandbox,
+  DEFAULT_NODE_INSTALL,
+  DEFAULT_NODE_TEST,
+  type SandboxSettings,
+} from './sandbox-profile.ts'
 import { type HealRun } from './runs.ts'
 import { type Db } from '../db/client.ts'
 
@@ -42,8 +47,8 @@ export { type SandboxSettings }
 export function readSandboxSettings(env = process.env): SandboxSettings {
   return {
     image: env.ADAMANT_SANDBOX_IMAGE ?? 'node:22-bookworm-slim',
-    installCommand: env.ADAMANT_SANDBOX_INSTALL ?? 'npm ci --no-audit --no-fund',
-    testCommand: env.ADAMANT_SANDBOX_TEST ?? 'npm test',
+    installCommand: env.ADAMANT_SANDBOX_INSTALL ?? DEFAULT_NODE_INSTALL,
+    testCommand: env.ADAMANT_SANDBOX_TEST ?? DEFAULT_NODE_TEST,
     ...(env.ADAMANT_SANDBOX_WORKDIR ? { workdir: env.ADAMANT_SANDBOX_WORKDIR } : {}),
   }
 }
@@ -120,6 +125,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         testCommand: settings.testCommand,
         ...(settings.workdir ? { workdir: settings.workdir } : {}),
         ...(settings.user ? { user: settings.user } : {}),
+        ...(settings.env ? { env: settings.env } : {}),
         ...(cacheDir ? { cacheDir } : {}),
       }),
   )

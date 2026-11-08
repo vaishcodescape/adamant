@@ -34,7 +34,12 @@ function fakeDocker(results: readonly SandboxResult[]) {
 
 const provider = (
   results: readonly SandboxResult[],
-  overrides: { installCommand?: string; workdir?: string; cacheDir?: string } = {},
+  overrides: {
+    installCommand?: string
+    workdir?: string
+    cacheDir?: string
+    env?: Record<string, string>
+  } = {},
 ) => {
   const { seen, sandbox } = fakeDocker(results)
   return {
@@ -65,6 +70,17 @@ describe('sandbox provider', () => {
       ],
     )
     assert.deepEqual(outcome.commands, ['npm ci', 'npm test'])
+  })
+
+  it('sets the configured environment on both the install and the tests', async () => {
+    const { seen, provider: sandbox } = provider([ok, ok], { env: { CI: 'true' } })
+
+    await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'hash' })
+
+    assert.deepEqual(
+      seen.map((call) => call.env?.CI),
+      ['true', 'true'],
+    )
   })
 
   it('skips the install step when none is configured', async () => {

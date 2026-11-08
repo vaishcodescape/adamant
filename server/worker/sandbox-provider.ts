@@ -24,6 +24,8 @@ export interface SandboxRunnerOptions {
   readonly image?: string
   /** The image's own user when it has one; `node` otherwise, as DockerSandbox defaults. */
   readonly user?: string
+  /** Set on every container, install and tests alike. */
+  readonly env?: Readonly<Record<string, string>>
   /**
    * This repository's package cache on the host, mounted into the install
    * container only. Created on first use. Absent: every install is cold.
@@ -146,6 +148,7 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       ...(options.image === undefined ? {} : { image: options.image }),
       ...(options.user === undefined ? {} : { user: options.user }),
       ...extra,
+      ...(options.env || extra.env ? { env: { ...extra.env, ...options.env } } : {}),
     })
   }
 
