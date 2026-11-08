@@ -181,7 +181,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
 
         const runId = rows[0]?.id
         if (!runId) return null
-        await enqueueGraphStep(tx, runId)
+        await enqueueGraphStep(tx, runId, input.repositoryId)
         return runId
       })
     },

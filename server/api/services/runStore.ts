@@ -105,7 +105,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 
         const created = inserted[0]
         if (created) {
-          await enqueueGraphStep(tx, runId)
+          await enqueueGraphStep(tx, runId, input.repositoryId)
           // The webhook path records the same event. Without it a run started
           // here never reached `adamant watch`, and `adamant run` showed an
           // empty trail until the worker wrote something.
