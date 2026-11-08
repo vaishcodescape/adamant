@@ -5,6 +5,7 @@ import {
   type AgentDependencies,
   type GitProvider,
   type Reproduction,
+  RunBudgetExceededError,
   type SandboxProvider,
   type LlmProvider,
 } from '../../server/agent/deps.ts'
@@ -123,6 +124,29 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(finalState.status, 'failed')
     assert.match(String(finalState.error), /without a passing sandbox/)
     assert.strictEqual(deps.recorder.publications.length, 0)
+  })
+
+  it('stops the run, without another attempt, when the budget is spent', async () => {
+    let repairs = 0
+    const recorder = createMemoryRecorder()
+    const graph = compileHealGraph({
+      git: mockGit(),
+      sandbox: { runValidation: async () => ({ verdict: 'pass', commands: [], output: '' }) },
+      recorder,
+      repair: {
+        repair: async () => {
+          repairs += 1
+          throw new RunBudgetExceededError('this run used its 100 token allowance')
+        },
+      },
+    })
+
+    const finalState = await graph.invoke({ runId: 'run-b', repository, baseSha: 'abc' })
+
+    assert.strictEqual(repairs, 1)
+    assert.strictEqual(finalState.status, 'failed')
+    assert.match(finalState.error ?? '', /100 token allowance/)
+    assert.ok(recorder.audits.some((row) => row.eventType === 'run.budget_exceeded'))
   })
 
   describe('reproducing the failure first', () => {

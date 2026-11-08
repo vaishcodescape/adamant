@@ -407,7 +407,8 @@ delegates and summarization, and 160 graph steps. Exhausting the model or
 graph budget spends an outer attempt. Provider errors propagate to the worker.
 The agent has no persistent cross-run memory or inner checkpointer. Only the
 outer graph checkpoints with `thread_id = run_id`; model credentials stay in
-worker memory. LangSmith tracing is explicitly disabled for customer code.
+worker memory. LangSmith tracing is forced off for the whole worker process, even
+when the environment turns it on, because graph state holds customer code.
 
 A trial is evidence for the model only. The graph reapplies the final diff,
 independently validates it, persists `sandbox_results`, and only then can the
@@ -467,6 +468,14 @@ A step the sandbox cannot run truthfully (a `uses:` action, CI secrets, a `${{ }
 expression, a shell other than bash or sh, or a step it cannot find) makes the
 result `error`, never `pass`. A step that only installs dependencies is covered by
 the sandbox's own install.
+
+### Limits on one run
+
+Runs of one repository go through their own job queue, `heal:{repository_id}`, so
+two red builds cannot heal at once and open duplicate PRs. A run stops with
+`run.budget_exceeded`, without another attempt, once it has used
+`ADAMANT_RUN_MAX_TOKENS` tokens at full price (default 1,500,000; cached input does
+not count) or `ADAMANT_RUN_MAX_MINUTES` of repair time (default 45).
 
 ### Reproducing first
 

@@ -6,6 +6,7 @@ import {
   LlmTruncatedError,
   type PreviousAttempt,
   type Reproduction,
+  RunBudgetExceededError,
 } from './deps.ts'
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
@@ -206,6 +207,14 @@ export const createNodes = (deps: AgentDependencies) => {
           })
         }
       } catch (error) {
+        if (error instanceof RunBudgetExceededError) {
+          await deps.recorder.audit('run.budget_exceeded', {
+            stage: 'patch',
+            attempt: attemptNumber,
+            reason: error.message,
+          })
+          return { attemptNumber, status: 'failed', error: error.message }
+        }
         // A reply the model did not finish is a spent attempt with a known
         // cause, not a crashed run; anything else is still one.
         if (!(error instanceof LlmTruncatedError)) throw error

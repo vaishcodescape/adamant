@@ -100,6 +100,14 @@ export class LlmTruncatedError extends Error {
   }
 }
 
+/** The run spent its token or time allowance. Unlike a cut-off reply, a retry cannot help. */
+export class RunBudgetExceededError extends Error {
+  constructor(reason: string) {
+    super(`Repair stopped: ${reason}.`)
+    this.name = 'RunBudgetExceededError'
+  }
+}
+
 export interface LlmProvider {
   diagnose(input: {
     failure: FailureContext

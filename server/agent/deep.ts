@@ -11,6 +11,7 @@ import { traceable } from 'langsmith/traceable'
 import { z } from 'zod'
 import {
   LlmTruncatedError,
+  RunBudgetExceededError,
   type GitProvider,
   type RepairProvider,
   type SandboxProvider,
@@ -27,6 +28,7 @@ import {
 } from './repair-tools.ts'
 import { describeSources } from './sources.ts'
 import { SecureGitClient } from './tools.ts'
+import { forbidRemoteTracing } from './tracing.ts'
 import { describeFailure } from './triage.ts'
 
 const Repair = z
@@ -73,6 +75,23 @@ export interface DeepRepairOptions {
   chatModel?: BaseChatModel
   maxModelCalls?: number
   tries?: number
+  /** Across the whole run: tokens billed at full price, so input cache hits don't count. */
+  maxRunTokens?: number
+  /** Across the whole run, from the first repair. */
+  maxRunMs?: number
+}
+
+const positive = (value: string | undefined, fallback: number) => {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+
+/** One high-effort attempt can use 40 model calls, so the call limit alone does not cap spend. */
+export function readRunBudget(env = process.env): { maxRunTokens: number; maxRunMs: number } {
+  return {
+    maxRunTokens: positive(env.ADAMANT_RUN_MAX_TOKENS, 1_500_000),
+    maxRunMs: positive(env.ADAMANT_RUN_MAX_MINUTES, 45) * 60_000,
+  }
 }
 
 const models = new Map<string, Map<string, ChatOpenAI>>()
@@ -102,6 +121,15 @@ export function deepModel(options: DeepRepairOptions): BaseChatModel {
   return client
 }
 
+function limitBehind(error: unknown): LlmTruncatedError | RunBudgetExceededError | null {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if (current instanceof LlmTruncatedError || current instanceof RunBudgetExceededError) {
+      return current
+    }
+  }
+  return null
+}
+
 const bounded = (text: string, max = 24_000) => redactText(text).slice(0, max)
 const Usage = z.object({
   input_tokens: z.number().optional(),
@@ -117,8 +145,25 @@ export function createDeepRepair(
   options: DeepRepairOptions = {},
 ): RepairProvider {
   const model = deepModel(options)
+  const budget = { ...readRunBudget(), ...options }
+  // One provider serves one run, so these span every attempt.
+  let billedTokens = 0
+  let deadline: number | null = null
+  const stopIfOverBudget = () => {
+    if (billedTokens >= budget.maxRunTokens) {
+      throw new RunBudgetExceededError(`this run used its ${budget.maxRunTokens} token allowance`)
+    }
+    if (deadline !== null && Date.now() >= deadline) {
+      throw new RunBudgetExceededError(
+        `this run reached its ${Math.round(budget.maxRunMs / 60_000)} minute time limit`,
+      )
+    }
+  }
+
   return {
     async repair({ failure, sources, previousAttempt }) {
+      deadline ??= Date.now() + budget.maxRunMs
+      stopIfOverBudget()
       let calls = 0
       let delegations = 0
       const maxCalls = options.maxModelCalls ?? 40
@@ -128,6 +173,7 @@ export function createDeepRepair(
       // Callbacks also see the harness's summarization calls and delegated work.
       const accounting = BaseCallbackHandler.fromMethods({
         handleChatModelStart() {
+          stopIfOverBudget()
           if (++calls > maxCalls)
             throw new LlmTruncatedError('Deep Agents exhausted its model-call budget')
         },
@@ -139,10 +185,17 @@ export function createDeepRepair(
             usage.cached += spent?.input_token_details?.cache_read ?? 0
             usage.output += spent?.output_tokens ?? 0
             usage.reasoning += spent?.output_token_details?.reasoning ?? 0
+            billedTokens +=
+              (spent?.input_tokens ?? 0) -
+              (spent?.input_token_details?.cache_read ?? 0) +
+              (spent?.output_tokens ?? 0)
           }
         },
       })
       accounting.raiseError = true
+      // LangChain runs handlers on a background queue by default, where a thrown
+      // limit is logged and lost and the model call goes ahead anyway.
+      accounting.awaitHandlers = true
       const boundary = (readOnly: boolean) =>
         createMiddleware({
           name: 'AdamantBoundary',
@@ -207,7 +260,9 @@ export function createDeepRepair(
               }
               return result
             } catch (error) {
-              if (error instanceof LlmTruncatedError) throw error
+              if (error instanceof LlmTruncatedError || error instanceof RunBudgetExceededError) {
+                throw error
+              }
               if (outcome !== 'denied') outcome = 'error'
               return new ToolMessage({
                 tool_call_id: id ?? '',
@@ -311,7 +366,9 @@ export function createDeepRepair(
       } catch (error) {
         if (error instanceof GraphRecursionError)
           throw new LlmTruncatedError('Deep Agents exhausted its graph-step budget')
-        throw error
+        // LangChain rewraps what middleware throws, which would hide the limit from the graph.
+        const stop = limitBehind(error)
+        throw stop ?? error
       } finally {
         await recorder.audit('agent.run', {
           step: 'repair',
@@ -337,6 +394,7 @@ export function compileDeepHealGraph(
   options: DeepRepairOptions & { checkpointer?: BaseCheckpointSaver } = {},
 ) {
   const { checkpointer, ...repairOptions } = options
+  forbidRemoteTracing()
   return compileHealGraph(
     {
       ...deps,
