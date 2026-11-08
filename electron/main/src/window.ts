@@ -14,6 +14,7 @@ export function createMainWindow(): BrowserWindow {
     show: false,
     backgroundColor: '#0b0d12',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: preloadScript,
       contextIsolation: true,
@@ -29,7 +30,9 @@ export function createMainWindow(): BrowserWindow {
   const devUrl = devServerUrl(process.env, app.isPackaged)
   if (devUrl) {
     void window.loadURL(devUrl)
-    window.webContents.openDevTools({ mode: 'detach' })
+    if (process.env.DEBUG_DEVTOOLS) {
+      window.webContents.openDevTools({ mode: 'detach' })
+    }
   } else {
     void window.loadFile(rendererEntry)
   }
