@@ -4,7 +4,11 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
-import { type GitProvider, type SandboxProvider } from '../../server/agent/deps.ts'
+import {
+  type GitProvider,
+  type SandboxOutcome,
+  type SandboxProvider,
+} from '../../server/agent/deps.ts'
 import { createMemoryRecorder } from '../../server/agent/recorder.ts'
 import { ScriptedDeepModel, finalRepair } from '../helpers/deep-model.ts'
 import {
@@ -185,6 +189,7 @@ describe('worker', () => {
   it('reclaims a running run after a transient first-attempt failure', async () => {
     const { client } = recordingClient()
     const retryFlags: boolean[] = []
+    const noted: string[] = []
     let runStatus: 'queued' | 'running' | FinishedStatus = 'queued'
     let finished: FinishedStatus | undefined
     let fetchAttempts = 0
@@ -207,6 +212,9 @@ describe('worker', () => {
       markFinished: async (_runId, status) => {
         runStatus = status
         finished = status
+      },
+      recordAttemptFailure: async (_runId, attempt, reason) => {
+        noted.push(`${attempt}: ${reason}`)
       },
       createTools: () => ({
         git: retryingGit,
@@ -235,6 +243,44 @@ describe('worker', () => {
 
     assert.deepEqual(retryFlags, [false, true])
     assert.equal(finished, 'succeeded')
+    // The feed hears about the attempt the queue will retry, not only the final failure.
+    assert.deepEqual(noted, ['1: transient GitHub failure'])
+  })
+
+  it('starts a retried run with a fresh attempt budget, not the dead run’s count', async () => {
+    // Four distinct candidates: a repeated diff is refused without a sandbox run.
+    const client = new ScriptedDeepModel(['a', 'b', 'c', 'd'].map((p) => finalRepair(`patch ${p}`)))
+    const checkpointer = new MemorySaver()
+    const recorder = createMemoryRecorder()
+    const verdicts: SandboxOutcome['verdict'][] = ['fail', 'fail', 'fail', 'pass']
+    const scriptedSandbox: SandboxProvider = {
+      runValidation: async () => ({
+        verdict: verdicts.shift() ?? 'pass',
+        commands: ['pnpm test'],
+        output: 'not yet',
+      }),
+    }
+    const finished: FinishedStatus[] = []
+    const retryDeps = deps({
+      markFinished: async (_runId, status) => {
+        finished.push(status)
+      },
+      createTools: () => ({ git, sandbox: scriptedSandbox, recorder }),
+      repairOptions: { chatModel: client, model: 'gpt-6' },
+      checkpointer,
+    })
+
+    // Two failing candidates: the graph gives up with attempt 2 in the checkpoint.
+    await graphStep({ runId: 'run-1' }, { logger: { info: () => {} } }, retryDeps)
+    // The same thread again, as a retry would be. One failure, then a pass. Had the
+    // checkpoint's count carried over, attempt 3 would have failed and given up.
+    await graphStep({ runId: 'run-1' }, { logger: { info: () => {} } }, retryDeps)
+
+    assert.deepEqual(finished, ['failed', 'succeeded'])
+    assert.deepEqual(
+      recorder.sandboxes.map((row) => row.attemptNumber),
+      [1, 2, 1, 2],
+    )
   })
 
   it('does not let a duplicate first attempt reclaim a running run', async () => {

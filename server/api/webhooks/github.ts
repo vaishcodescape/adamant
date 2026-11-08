@@ -83,5 +83,3 @@ export function createGithubWebhookRoute(service?: WebhookService) {
 
   return github
 }
-
-export const github = createGithubWebhookRoute()

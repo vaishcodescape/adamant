@@ -27,8 +27,8 @@ word does not make sense.
 | **Hosted backend** | The always-on API + worker + Postgres the GitHub App and the CLI both talk to.                                                                 |
 | **Graph**          | The LangGraph state machine a worker runs to heal one build. Its nodes are listed in [backend-architecture.md](backend-architecture.md#graph). |
 | **Node**           | One step of the graph (`diagnose`, `patch`, …).                                                                                                |
-| **Thread ID**      | LangGraph's key for one conversation's saved state. For us it is always the run id, so a resumed run picks up exactly where it stopped.        |
-| **Checkpoint**     | LangGraph's saved graph state, written to Postgres and keyed by thread id. Lets a worker that died mid-run resume instead of restarting.       |
+| **Thread ID**      | LangGraph's key for one conversation's saved state. For us it is always the run id, so every attempt at a run writes to one thread.            |
+| **Checkpoint**     | LangGraph's saved graph state, written to Postgres and keyed by thread id. A retry after a worker death starts the graph over on that thread.  |
 | **Worktree**       | A second checkout of an already-cloned repo (`git worktree add`). Cheaper than cloning again for every run.                                    |
 | **Sandbox**        | A throwaway container that runs the repo's tests with the network off. One per attempt, destroyed afterwards.                                  |
 | **Verdict**        | What the sandbox concluded: `pass`, `fail`, `timeout`, or `error`. Only `pass` may publish.                                                    |
