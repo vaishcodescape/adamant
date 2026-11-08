@@ -16,6 +16,7 @@ import { deleteExpiredOAuthStates } from '../api/services/authService.ts'
 import { installationProblems, webhookProblems } from './doctor.ts'
 import { createGitHubClient, privateKeyProblem, readGitHubAppConfig } from './github.ts'
 import { createRunProviders } from './providers.ts'
+import { purgeExpiredData, readRetentionDays } from './retention.ts'
 import { createRunStore, createWorkerDb, type FinishedStatus, type HealRun } from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 
@@ -334,6 +335,7 @@ async function main() {
     concurrency,
     crontab: [
       '0 * * * * cleanup_oauth_states',
+      '30 3 * * * cleanup_retention',
       // Catches what webhooks missed: unbound installs and red builds.
       '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
     ].join('\n'),
@@ -344,6 +346,10 @@ async function main() {
       cleanup_oauth_states: async (_payload, helpers) => {
         const deleted = await drainExpiredOAuthStates(() => deleteExpiredOAuthStates(db))
         helpers.logger.info('expired OAuth states deleted', { deleted })
+      },
+      cleanup_retention: async (_payload, helpers) => {
+        const deleted = await purgeExpiredData(db, readRetentionDays())
+        helpers.logger.info('expired history deleted', deleted)
       },
       sync_github: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })
