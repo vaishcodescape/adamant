@@ -16,6 +16,7 @@ export const compileHealGraph = (
 
   const graph = new StateGraph(AgentStateAnnotation)
     .addNode('retrieveNode', nodes.retrieveNode)
+    .addNode('reproduceNode', nodes.reproduceNode)
     .addNode('diagnoseNode', nodes.diagnoseNode)
     .addNode('planNode', nodes.planNode)
     .addNode('patchNode', nodes.patchNode)
@@ -25,7 +26,10 @@ export const compileHealGraph = (
     .addNode('giveUpNode', nodes.giveUpNode)
 
     .addEdge(START, 'retrieveNode')
-    .addEdge('retrieveNode', repairStep)
+    .addEdge('retrieveNode', 'reproduceNode')
+    .addConditionalEdges('reproduceNode', (state: AgentState) =>
+      state.status === 'failed' ? END : repairStep,
+    )
     .addEdge('diagnoseNode', 'planNode')
     .addEdge('planNode', 'patchNode')
     // A diff that would not apply never reaches the sandbox; it is one spent attempt.

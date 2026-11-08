@@ -283,6 +283,9 @@ export function createDetectingSandbox(
     async runValidation(input): Promise<SandboxOutcome> {
       return (await sandbox()).runValidation(input)
     },
+    async reproduce(input) {
+      return (await sandbox()).reproduce(input)
+    },
     async dispose() {
       if (inner) await (await inner).dispose()
     },

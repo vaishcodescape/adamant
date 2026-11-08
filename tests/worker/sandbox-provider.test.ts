@@ -159,6 +159,143 @@ describe('sandbox provider failed CI steps', () => {
   })
 })
 
+describe('sandbox provider reproducing a failure', () => {
+  const lint: FailedCommand = {
+    script: 'npm run lint',
+    command: "bash -e -c 'npm run lint'",
+    workdir: 'web',
+  }
+  const red: SandboxResult = { ...ok, success: false, exitCode: 1, stdout: 'red' }
+  const setup = (results: readonly SandboxResult[], checks: Partial<FailedChecks> = {}) => {
+    const { seen, sandbox } = fakeDocker(results)
+    return {
+      seen,
+      sandbox: createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: '/tmp/adamant/run-1',
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+        failedChecks: async () => ({ ...NO_FAILED_CHECKS, ...checks }),
+      }),
+    }
+  }
+
+  it('has reproduced it when a failed step fails, without running the tests', async () => {
+    const { seen, sandbox } = setup([ok, red, ok], { commands: [lint] })
+
+    const result = await sandbox.reproduce({})
+
+    assert.equal(result.status, 'reproduced')
+    assert.deepEqual(result.commands, ['npm ci', 'npm run lint'])
+    assert.equal(result.durationMs, 20)
+    assert.deepEqual(
+      seen.map((call) => [call.command, call.network, call.workdir]),
+      [
+        ['npm ci', 'bridge', undefined],
+        [lint.command, 'none', 'web'],
+      ],
+    )
+  })
+
+  it('runs a step that is the test command too', async () => {
+    const same = { script: 'npm test', command: "bash -e -c 'npm test'", workdir: '.' }
+    const { seen, sandbox } = setup([ok, red], { commands: [same] })
+
+    assert.equal((await sandbox.reproduce({})).status, 'reproduced')
+    assert.equal(seen[1]?.command, same.command)
+  })
+
+  it('reports passed when every failed step passes', async () => {
+    const { sandbox } = setup([ok, ok], { commands: [lint] })
+    assert.equal((await sandbox.reproduce({})).status, 'passed')
+  })
+
+  it('falls back on the tests when no failed step is known', async () => {
+    const { seen, sandbox } = setup([ok, red])
+
+    assert.equal((await sandbox.reproduce({})).status, 'reproduced')
+    assert.deepEqual(
+      seen.map((call) => [call.command, call.workdir]),
+      [
+        ['npm ci', undefined],
+        ['npm test', undefined],
+      ],
+    )
+  })
+
+  it('stops at once, with no container, when a step cannot be run', async () => {
+    const { seen, sandbox } = setup([ok], { blocked: ['needs CI secrets'] })
+
+    const result = await sandbox.reproduce({})
+
+    assert.equal(result.status, 'blocked')
+    assert.match(result.output, /needs CI secrets/)
+    assert.equal(seen.length, 0)
+  })
+
+  it('counts a failed install only when an install step is what failed in CI', async () => {
+    const expected = setup([red], { installFailed: true })
+    assert.equal((await expected.sandbox.reproduce({})).status, 'reproduced')
+
+    const unrelated = setup([red], { commands: [lint] })
+    assert.equal((await unrelated.sandbox.reproduce({})).status, 'install_failed')
+    assert.equal(unrelated.seen.length, 1, 'nothing runs without dependencies')
+  })
+
+  it('does not call an install that now works a reproduction', async () => {
+    const { sandbox } = setup([ok, ok], { installFailed: true })
+    assert.equal((await sandbox.reproduce({})).status, 'passed')
+  })
+
+  for (const exitCode of [126, 127]) {
+    it(`treats exit ${exitCode} as a command the sandbox lacks, not the failure`, async () => {
+      const { sandbox } = setup([ok, { ...red, exitCode }], { commands: [lint] })
+      assert.equal((await sandbox.reproduce({})).status, 'missing_command')
+    })
+  }
+
+  it('reports a timeout and an infrastructure problem as neither pass nor failure', async () => {
+    const timedOut = setup([ok, { ...red, reason: 'TIMEOUT', exitCode: null }], {
+      commands: [lint],
+    })
+    assert.equal((await timedOut.sandbox.reproduce({})).status, 'timeout')
+
+    const broken = setup([{ ...red, reason: 'INFRA_FAILURE', exitCode: null }], {
+      installFailed: true,
+    })
+    assert.equal((await broken.sandbox.reproduce({})).status, 'error')
+  })
+
+  it('leaves the install for the first candidate when nothing changed it', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'adamant-reproduce-'))
+    try {
+      await fs.writeFile(path.join(dir, 'package.json'), '{}')
+      const run = async (options: SandboxExecutionOptions) => {
+        calls.push(options.command)
+        if (options.command === 'npm ci') await fs.mkdir(path.join(dir, 'node_modules'))
+        return options.command === lint.command && calls.length === 2 ? red : ok
+      }
+      const calls: string[] = []
+      const sandbox = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox: { run },
+        failedChecks: async () => ({ ...NO_FAILED_CHECKS, commands: [lint] }),
+      })
+
+      await sandbox.reproduce({})
+      await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'a' })
+
+      assert.deepEqual(calls, ['npm ci', lint.command, lint.command, 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('sandbox provider', () => {
   it('installs with a network and runs the tests with none', async () => {
     const { seen, provider: sandbox } = provider([ok, ok])

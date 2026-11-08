@@ -176,6 +176,24 @@ pub fn activity_line(event: &SseEvent) -> Option<Out> {
                 .unwrap_or_default();
             (Tone::Normal, format!("  {run} read the failing log{at}"))
         }
+        "run.reproduced" => (
+            Tone::Normal,
+            format!("  {run} saw the same failure in the sandbox"),
+        ),
+        "run.not_reproduced" => {
+            let why = match text("reason").as_deref() {
+                Some("passed") => "it did not fail again, so it may be flaky",
+                Some("blocked") => "the failed step cannot run in the sandbox",
+                Some("install_failed") => "the project would not install",
+                Some("missing_command") => "the sandbox lacks a command the step needs",
+                Some("timeout") => "the sandbox timed out",
+                _ => "the sandbox could not run the step",
+            };
+            (
+                Tone::Error,
+                format!("✗ {run} stopped before fixing anything: {why}"),
+            )
+        }
         "run.sandboxed" => {
             let attempt = number("attempt").unwrap_or(1);
             match text("verdict").as_deref() {
@@ -477,6 +495,22 @@ mod tests {
                 r#"{{"runId":"1a2b3c4d-0000","createdAt":"2026-10-15T09:40:00.000Z","payload":{payload}}}"#
             ),
         ))
+    }
+
+    #[test]
+    fn reproducing_a_failure_reads_as_status() {
+        assert_eq!(
+            line("audit:run.reproduced", r#"{"commands":["npm run lint"]}"#)
+                .unwrap()
+                .plain(),
+            "09:40    1a2b3c4d saw the same failure in the sandbox"
+        );
+        assert_eq!(
+            line("audit:run.not_reproduced", r#"{"reason":"passed"}"#)
+                .unwrap()
+                .plain(),
+            "09:40  ✗ 1a2b3c4d stopped before fixing anything: it did not fail again, so it may be flaky"
+        );
     }
 
     #[test]

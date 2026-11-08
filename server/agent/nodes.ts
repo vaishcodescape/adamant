@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { type AgentState } from './state.ts'
-import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from './deps.ts'
+import {
+  type AgentDependencies,
+  LlmTruncatedError,
+  type PreviousAttempt,
+  type Reproduction,
+} from './deps.ts'
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
@@ -26,6 +31,26 @@ function previousAttempt(state: AgentState): PreviousAttempt | null {
     attemptNumber: state.attemptNumber,
     patch: state.candidatePatch ?? '',
     failure: state.lastAttemptFailure,
+  }
+}
+
+/** What the user reads on a run that stopped before any repair. */
+function notReproducedMessage(seen: Reproduction): string {
+  const stopped = 'Adamant changed nothing.'
+  switch (seen.status) {
+    case 'passed':
+      return `The failure did not happen again in the sandbox, so it may be flaky or specific to the CI machine. ${stopped}`
+    case 'blocked':
+      return `The sandbox cannot check this failure. ${seen.output} ${stopped}`
+    case 'install_failed':
+      return `The sandbox could not install this project, so it could not look for the failure. ${stopped}`
+    case 'missing_command':
+      return `A failed CI step needs a command the sandbox does not have. ${stopped}`
+    case 'timeout':
+      return `The sandbox timed out before it could look for the failure. ${stopped}`
+    case 'error':
+    case 'reproduced':
+      return `The sandbox could not run the failed CI step. ${stopped}`
   }
 }
 
@@ -58,6 +83,33 @@ export const createNodes = (deps: AgentDependencies) => {
       })
 
       return { failure, sources, status: 'diagnosing' }
+    },
+
+    reproduceNode: async (state: AgentState): Promise<Partial<AgentState>> => {
+      if (!deps.sandbox.reproduce) return {}
+
+      const seen = await deps.sandbox.reproduce({ focus: state.failure?.failingTests ?? [] })
+      // The commands ran on the checkout the repair is about to read.
+      await gateway(state).resetToBase()
+
+      const timing = seen.durationMs === undefined ? {} : { durationMs: seen.durationMs }
+      if (seen.status === 'reproduced') {
+        await deps.recorder.audit('run.reproduced', {
+          stage: 'reproduce',
+          commands: seen.commands,
+          ...timing,
+        })
+        return {}
+      }
+
+      await deps.recorder.audit('run.not_reproduced', {
+        stage: 'reproduce',
+        reason: seen.status,
+        commands: seen.commands,
+        output: seen.output,
+        ...timing,
+      })
+      return { status: 'failed', error: redactText(notReproducedMessage(seen)) }
     },
 
     diagnoseNode: async (state: AgentState): Promise<Partial<AgentState>> => {

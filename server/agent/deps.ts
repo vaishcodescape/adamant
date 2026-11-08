@@ -54,6 +54,15 @@ export interface SandboxOutcome {
   readonly durationMs?: number
 }
 
+export interface Reproduction {
+  /** Anything but `reproduced` means the failure was not seen here, and the run stops. */
+  readonly status:
+    'reproduced' | 'passed' | 'blocked' | 'install_failed' | 'missing_command' | 'timeout' | 'error'
+  readonly commands: readonly string[]
+  readonly output: string
+  readonly durationMs?: number
+}
+
 export interface SandboxProvider {
   /**
    * The candidate is already applied to the workspace by `applyPatch`. `focus`
@@ -64,6 +73,12 @@ export interface SandboxProvider {
     candidateHash: string
     focus?: readonly string[]
   }): Promise<SandboxOutcome>
+  /**
+   * Runs what failed in CI against the unpatched checkout. A patch can only be
+   * shown to fix a failure the sandbox has seen, and a run that cannot see one
+   * should stop before paying for a model.
+   */
+  reproduce?(input: { focus?: readonly string[] }): Promise<Reproduction>
 }
 
 export interface PreviousAttempt {

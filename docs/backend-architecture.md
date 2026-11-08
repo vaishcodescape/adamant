@@ -73,7 +73,8 @@ The `adamant` terminal (`tui/`) on the laptop, **always pointed at the hosted AP
 (SSE, reconnect on drop; history from before launch is skipped) and its own
 coding agent works on the local checkout. Closing the CLI does not stop heals.
 
-The graph writes `run.retrieved`, `run.sandboxed` (each attempt's verdict),
+The graph writes `run.retrieved`, `run.reproduced` or `run.not_reproduced`,
+`run.sandboxed` (each attempt's verdict),
 `run.pr_opened` and `run.merged` to `audit_events`, and the webhook's
 `run.queued` names the repository, so the feed shows every step of a heal.
 
@@ -466,6 +467,17 @@ A step the sandbox cannot run truthfully (a `uses:` action, CI secrets, a `${{ }
 expression, a shell other than bash or sh, or a step it cannot find) makes the
 result `error`, never `pass`. A step that only installs dependencies is covered by
 the sandbox's own install.
+
+### Reproducing first
+
+Before any model call, `reproduceNode` installs and runs the failed steps against
+the unpatched checkout, or the tests when no step is known. The repair starts only
+if one of them fails there. The run stops as `failed`, having changed nothing, when
+they all pass (flaky, or specific to the CI machine), a step cannot be run, the
+project will not install, a command is missing from the image (exit 126 or 127), or
+the sandbox times out. A failed install counts as reproducing only when an install
+step is what failed in CI. This writes no `sandbox_results` row, so it can never
+satisfy the merge gate.
 
 ## Run state
 

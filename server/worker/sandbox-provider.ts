@@ -41,6 +41,7 @@ export interface SandboxRunnerOptions {
 }
 
 export interface DockerSandboxProvider extends SandboxProvider {
+  reproduce: NonNullable<SandboxProvider['reproduce']>
   /** Removes any container still running for this run. Call it when the run ends. */
   dispose(): Promise<void>
 }
@@ -128,6 +129,17 @@ function verdictFor(result: SandboxResult): SandboxOutcome['verdict'] {
   return result.success ? 'pass' : 'fail'
 }
 
+/**
+ * Why this result says nothing about the project, if it doesn't. 126 and 127
+ * are the shell failing to start a command: the sandbox lacks a tool CI has,
+ * which would otherwise look exactly like reproducing the failure.
+ */
+function unseenStatus(result: SandboxResult): 'timeout' | 'error' | 'missing_command' | null {
+  const verdict = verdictFor(result)
+  if (verdict === 'timeout' || verdict === 'error') return verdict
+  return result.exitCode === 126 || result.exitCode === 127 ? 'missing_command' : null
+}
+
 export function createDockerSandboxProvider(options: SandboxRunnerOptions): DockerSandboxProvider {
   const docker = options.sandbox ?? new DockerSandbox()
   const commands = [options.installCommand, options.testCommand].filter(
@@ -187,53 +199,107 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
 
   return {
     async runValidation(input) {
-      const focus = input.focus ?? []
-      if (options.installCommand?.trim()) {
-        const print = await fingerprint(
-          [options.workspacePath, installDir],
-          [options.installCommand, options.image ?? ''],
-        )
-        if (await canReuseInstall(print)) {
-          return runTests(0, focus)
+      const { durationMs, failure } = await installDependencies()
+      if (failure) {
+        const verdict = verdictFor(failure)
+        return {
+          // A failed install is never a pass; a pass-shaped result here is an
+          // infrastructure problem, not a verdict on the candidate.
+          verdict: verdict === 'pass' ? 'error' : verdict,
+          commands,
+          output: combine(failure),
+          ...(failure.exitCode === null ? {} : { exitCode: failure.exitCode }),
+          durationMs,
         }
+      }
+      return runTests(durationMs, input.focus ?? [])
+    },
 
-        const before = await entries(installDir)
-        const install = await execute(options.installCommand, {
-          network: 'bridge',
-          timeoutMs: options.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
-          ...(await installCache()),
-        })
-
-        if (!install.success) {
-          installed = null
-          const verdict = verdictFor(install)
-          return {
-            // A failed install is never a pass; a pass-shaped result here is an
-            // infrastructure problem, not a verdict on the candidate.
-            verdict: verdict === 'pass' ? 'error' : verdict,
-            commands,
-            output: combine(install),
-            ...(install.exitCode === null ? {} : { exitCode: install.exitCode }),
-            durationMs: install.durationMs,
-          }
-        }
-
-        const after = await entries(installDir)
-        installed = {
-          fingerprint: print,
-          outputs: [...after]
-            .filter((name) => !before.has(name))
-            .map((name) => path.join(installDir, name)),
-        }
-        return runTests(install.durationMs, focus)
+    async reproduce(input) {
+      const checks = await loadChecks()
+      if (checks.blocked.length > 0) {
+        return { status: 'blocked', commands: [], output: checks.blocked.join('\n'), durationMs: 0 }
       }
 
-      return runTests(0, focus)
+      const install = commands.slice(0, -1)
+      const { durationMs: installMs, failure } = await installDependencies()
+      if (failure) {
+        const status =
+          unseenStatus(failure) ?? (checks.installFailed ? 'reproduced' : 'install_failed')
+        return { status, commands: install, output: combine(failure), durationMs: installMs }
+      }
+
+      const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
+      const focused = await focusedCommand(input.focus ?? [])
+      // Without a failed step to go on (no Actions run names one), the tests are the evidence.
+      const steps: readonly { script: string; command: string; workdir?: string }[] =
+        checks.commands.length > 0
+          ? checks.commands
+          : [focused, options.testCommand]
+              .filter((command): command is string => command !== null)
+              .map((command) => ({ script: command, command }))
+
+      let spent = installMs
+      const ran: string[] = [...install]
+      let last = ''
+      for (const step of steps) {
+        const result = await execute(step.command, {
+          network: 'none',
+          timeoutMs,
+          ...(step.workdir === undefined ? {} : { workdir: step.workdir }),
+        })
+        spent += result.durationMs
+        ran.push(step.script)
+        last = combine(result)
+        const unseen = unseenStatus(result)
+        if (unseen) return { status: unseen, commands: ran, output: last, durationMs: spent }
+        if (!result.success) {
+          return { status: 'reproduced', commands: ran, output: last, durationMs: spent }
+        }
+      }
+      return { status: 'passed', commands: ran, output: last, durationMs: spent }
     },
 
     async dispose() {
       await docker.removeRunContainers?.(options.runId)
     },
+  }
+
+  /**
+   * Installs unless the last install still holds. `failure` is the install that
+   * did not succeed; `durationMs` is the time it spent either way.
+   */
+  async function installDependencies(): Promise<{
+    durationMs: number
+    failure: SandboxResult | null
+  }> {
+    if (!options.installCommand?.trim()) return { durationMs: 0, failure: null }
+
+    const print = await fingerprint(
+      [options.workspacePath, installDir],
+      [options.installCommand, options.image ?? ''],
+    )
+    if (await canReuseInstall(print)) return { durationMs: 0, failure: null }
+
+    const before = await entries(installDir)
+    const install = await execute(options.installCommand, {
+      network: 'bridge',
+      timeoutMs: options.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
+      ...(await installCache()),
+    })
+    if (!install.success) {
+      installed = null
+      return { durationMs: install.durationMs, failure: install }
+    }
+
+    const after = await entries(installDir)
+    installed = {
+      fingerprint: print,
+      outputs: [...after]
+        .filter((name) => !before.has(name))
+        .map((name) => path.join(installDir, name)),
+    }
+    return { durationMs: install.durationMs, failure: null }
   }
 
   /**

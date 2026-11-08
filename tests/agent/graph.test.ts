@@ -4,6 +4,7 @@ import { compileHealGraph } from '../../server/agent/graph.ts'
 import {
   type AgentDependencies,
   type GitProvider,
+  type Reproduction,
   type SandboxProvider,
   type LlmProvider,
 } from '../../server/agent/deps.ts'
@@ -122,6 +123,107 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(finalState.status, 'failed')
     assert.match(String(finalState.error), /without a passing sandbox/)
     assert.strictEqual(deps.recorder.publications.length, 0)
+  })
+
+  describe('reproducing the failure first', () => {
+    const reproducing = (seen: Reproduction) => {
+      let models = 0
+      const focuses: (readonly string[] | undefined)[] = []
+      let resets = 0
+      const deps = {
+        ...createMockDeps(),
+        git: mockGit({
+          getFailureLogs: async () => 'FAIL src/sum.test.ts > sum > adds',
+          resetToBase: async () => {
+            resets += 1
+          },
+        }),
+      }
+      deps.llm.diagnose = async () => {
+        models += 1
+        return 'diagnostics-result'
+      }
+      deps.sandbox.reproduce = async (input) => {
+        focuses.push(input.focus)
+        return seen
+      }
+      return { deps, models: () => models, focuses, resets: () => resets }
+    }
+    const run = { runId: 'run-r', repository, baseSha: 'abc' }
+
+    it('goes on to the repair once the sandbox has seen the failure', async () => {
+      const { deps, models, resets } = reproducing({
+        status: 'reproduced',
+        commands: ['npm run lint'],
+        output: 'no-undef',
+        durationMs: 40,
+      })
+
+      const finalState = await compileHealGraph(deps).invoke(run)
+
+      assert.strictEqual(finalState.status, 'completed')
+      assert.strictEqual(models(), 1)
+      assert.ok(resets() >= 1, 'what the commands wrote is gone before the repair reads the code')
+      const audit = deps.recorder.audits.find((row) => row.eventType === 'run.reproduced')
+      assert.deepStrictEqual(audit?.payload, {
+        stage: 'reproduce',
+        commands: ['npm run lint'],
+        durationMs: 40,
+      })
+    })
+
+    it('hands the failing tests to the sandbox', async () => {
+      const { deps, focuses } = reproducing({ status: 'reproduced', commands: [], output: '' })
+
+      await compileHealGraph(deps).invoke(run)
+
+      assert.deepStrictEqual(focuses, [['src/sum.test.ts > sum > adds']])
+    })
+
+    it('stops before any model, patch, sandbox row or PR when it passes', async () => {
+      const { deps, models } = reproducing({
+        status: 'passed',
+        commands: ['npm run lint'],
+        output: 'clean',
+      })
+
+      const finalState = await compileHealGraph(deps).invoke(run)
+
+      assert.strictEqual(finalState.status, 'failed')
+      assert.match(finalState.error ?? '', /flaky/)
+      assert.strictEqual(models(), 0)
+      assert.deepStrictEqual(deps.recorder.patches, [])
+      assert.deepStrictEqual(deps.recorder.sandboxes, [], 'it must not satisfy the merge gate')
+      assert.deepStrictEqual(deps.recorder.publications, [])
+      const audit = deps.recorder.audits.find((row) => row.eventType === 'run.not_reproduced')
+      assert.strictEqual(audit?.payload.reason, 'passed')
+    })
+
+    it('says which step could not be checked, with secrets masked', async () => {
+      const token = `ghs_${'a'.repeat(24)}`
+      const { deps } = reproducing({
+        status: 'blocked',
+        commands: [],
+        output: `CI step "Deploy --token ${token}" needs CI secrets`,
+      })
+
+      const finalState = await compileHealGraph(deps).invoke(run)
+
+      assert.strictEqual(finalState.status, 'failed')
+      assert.match(finalState.error ?? '', /needs CI secrets/)
+      assert.doesNotMatch(finalState.error ?? '', /ghs_/)
+    })
+
+    for (const status of ['install_failed', 'missing_command', 'timeout', 'error'] as const) {
+      it(`stops on ${status}`, async () => {
+        const { deps, models } = reproducing({ status, commands: [], output: '' })
+
+        const finalState = await compileHealGraph(deps).invoke(run)
+
+        assert.strictEqual(finalState.status, 'failed')
+        assert.strictEqual(models(), 0)
+      })
+    }
   })
 
   it('parses the failure once and reuses it across attempts', async () => {

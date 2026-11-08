@@ -273,6 +273,7 @@ describe('sandbox profile', () => {
             commands: [settings.testCommand],
             output: '',
           }),
+          reproduce: async () => ({ status: 'reproduced', commands: [], output: '' }),
           dispose: async () => {
             disposed += 1
           },
