@@ -162,6 +162,52 @@ describe('webhook triggers a heal', () => {
     workflow_run: failedRun,
   }
 
+  describe('when the App loses access', () => {
+    const repoPayload = (id: number) => ({ id, name: `r${id}`, full_name: `acme/r${id}` })
+
+    it('marks the installation and its repositories on an uninstall', async () => {
+      const { store, webhooks } = service()
+      await webhooks.processEvent('d-del', 'installation', {
+        action: 'deleted',
+        installation,
+        repositories: [repoPayload(1)],
+      })
+      assert.deepEqual(store.removedInstallations, [installation.id])
+    })
+
+    it('suspends and restores an installation', async () => {
+      const { store, webhooks } = service()
+      await webhooks.processEvent('d-sus', 'installation', { action: 'suspend', installation })
+      assert.ok(store.suspendedInstallations.has(installation.id))
+
+      await webhooks.processEvent('d-uns', 'installation', { action: 'unsuspend', installation })
+      assert.equal(store.suspendedInstallations.has(installation.id), false)
+    })
+
+    it('marks repositories taken off the installation', async () => {
+      const { store, webhooks } = service()
+      await webhooks.processEvent('d-rem', 'installation_repositories', {
+        action: 'removed',
+        installation,
+        repositories_removed: [repoPayload(7), repoPayload(8)],
+      })
+      assert.deepEqual(store.removedRepoIds, [7, 8])
+    })
+
+    it('leaves other installation events alone', async () => {
+      const { store, webhooks } = service()
+      await webhooks.processEvent('d-new', 'installation', { action: 'created', installation })
+      await webhooks.processEvent('d-add', 'installation_repositories', {
+        action: 'added',
+        installation,
+        repositories_added: [repoPayload(9)],
+      })
+      assert.deepEqual(store.removedInstallations, [])
+      assert.deepEqual(store.removedRepoIds, [])
+      assert.equal(store.suspendedInstallations.size, 0)
+    })
+  })
+
   it('queues a run and enqueues graph_step for a failed workflow run', async () => {
     const { store, enqueued, webhooks } = service()
 

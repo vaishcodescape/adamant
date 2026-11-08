@@ -497,6 +497,19 @@ the sandbox times out. A failed install counts as reproducing only when an insta
 step is what failed in CI. This writes no `sandbox_results` row, so it can never
 satisfy the merge gate.
 
+## Keeping data
+
+`installation` events `deleted`, `suspend` and `unsuspend`, and
+`installation_repositories` `removed`, hide those repositories and refuse new runs
+on them. Rows stay, because runs reference them. The minute sync catches any such
+event that never arrived, but removes nothing on a read that came back empty or
+incomplete.
+
+`cleanup_retention` runs nightly and deletes webhook deliveries, audit events, tool
+calls, patch attempts, triage results and the graph checkpoints of finished runs
+once older than `ADAMANT_RETENTION_DAYS` (default 90). `sandbox_results` and
+`pr_publications` stay as the record of what was merged and why.
+
 ## Run state
 
 ```mermaid

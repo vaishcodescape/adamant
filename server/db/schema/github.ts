@@ -57,6 +57,12 @@ export const repositories = pgTable(
     defaultBranch: text('default_branch').notNull().default('main'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * When the App lost access: the repository was taken off the installation, or
+     * the App was uninstalled. The row stays because runs reference it. Null again
+     * if GitHub names the repository to the App later.
+     */
+    removedAt: timestamp('removed_at', { withTimezone: true }),
   },
   (table) => [
     uniqueIndex('repositories_github_repo_id_uidx').on(table.githubRepoId),

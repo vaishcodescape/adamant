@@ -8,7 +8,14 @@ import {
   type RunDetail,
   type RunSummary,
 } from '@adamant/contract'
-import { auditEvents, createDb, runs, type Db } from '../../db/client.ts'
+import {
+  auditEvents,
+  createDb,
+  githubInstallations,
+  repositories,
+  runs,
+  type Db,
+} from '../../db/client.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { enqueueGraphStep } from './jobs.ts'
 
@@ -84,6 +91,18 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       if (!UUID.test(input.repositoryId)) throw new UnknownRepositoryError()
 
       return db.transaction(async (tx) => {
+        // No token can be minted for it, so the heal could only fail.
+        const [target] = await tx
+          .select({
+            removedAt: repositories.removedAt,
+            suspendedAt: githubInstallations.suspendedAt,
+          })
+          .from(repositories)
+          .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+          .where(eq(repositories.id, input.repositoryId))
+          .limit(1)
+        if (target && (target.removedAt || target.suspendedAt)) throw new UnknownRepositoryError()
+
         const runId = randomUUID()
         const inserted = await tx
           .insert(runs)

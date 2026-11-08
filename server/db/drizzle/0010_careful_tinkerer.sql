@@ -1,0 +1,1 @@
+ALTER TABLE "repositories" ADD COLUMN "removed_at" timestamp with time zone;

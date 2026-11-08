@@ -85,6 +85,7 @@ function memoryStore(review: ReviewRun[] = []) {
     transaction: (callback) => callback(store),
     upsertInstallation: (input) => webhooks.upsertInstallation(input),
     upsertRepository: (input) => webhooks.upsertRepository(input),
+    reconcileInstallations: async () => {},
     createQueuedRun: (input) => webhooks.createQueuedRun(input),
     recordAudit: (runId, eventType, payload) => webhooks.recordAudit(runId, eventType, payload),
     async awaitingReview() {
@@ -165,6 +166,7 @@ describe('GitHub sync', () => {
       transaction: (callback) => callback(store),
       upsertInstallation: (input) => webhooks.upsertInstallation(input),
       upsertRepository: (input) => webhooks.upsertRepository(input),
+      reconcileInstallations: async () => {},
       createQueuedRun: (input) => webhooks.createQueuedRun(input),
       recordAudit: (runId, eventType, payload) => webhooks.recordAudit(runId, eventType, payload),
       awaitingReview: async () => [],

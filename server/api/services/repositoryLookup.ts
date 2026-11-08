@@ -1,11 +1,14 @@
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull } from 'drizzle-orm'
 import {
   GithubInstallationStatusSchema,
   GithubRepositorySchema,
   type GithubInstallationStatus,
   type GithubRepository,
 } from '@adamant/contract'
-import { repositories, type Db } from '../../db/client.ts'
+import { githubInstallations, repositories, type Db } from '../../db/client.ts'
+
+/** Removed from the App, or its installation suspended or uninstalled: not offered to anyone. */
+const stillInstalled = and(isNull(repositories.removedAt), isNull(githubInstallations.suspendedAt))
 
 /**
  * Exact `owner` and `name`. Equality, not LIKE, so `_` and `%` are never
@@ -24,7 +27,8 @@ export async function findInstalledRepository(
       defaultBranch: repositories.defaultBranch,
     })
     .from(repositories)
-    .where(and(eq(repositories.owner, owner), eq(repositories.name, name)))
+    .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+    .where(and(eq(repositories.owner, owner), eq(repositories.name, name), stillInstalled))
     .orderBy(desc(repositories.updatedAt))
     .limit(1)
 
@@ -47,6 +51,8 @@ export async function listInstalledRepositories(db: Db): Promise<GithubRepositor
       defaultBranch: repositories.defaultBranch,
     })
     .from(repositories)
+    .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+    .where(stillInstalled)
     .orderBy(asc(repositories.owner), asc(repositories.name), desc(repositories.updatedAt))
 
   const listed: GithubRepository[] = []

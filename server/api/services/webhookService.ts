@@ -44,8 +44,8 @@ type EventPayload = {
   /** `installation` events list repos here, not on `repository`. */
   repositories?: RepositoryPayload[]
   /**
-   * `installation_repositories` lists the change here. `removed` is not
-   * applied: dropping a repo from the installation must not delete the row.
+   * `installation_repositories` lists the change here. A removed repository's
+   * row stays, because runs reference it, and is marked removed.
    */
   repositories_added?: RepositoryPayload[]
   repositories_removed?: RepositoryPayload[]
@@ -130,8 +130,7 @@ export function createWebhookService(deps: WebhookDependencies) {
     const listed = [
       ...(payload.repository ? [payload.repository] : []),
       ...(payload.repositories ?? []),
-      // `added` is the only action that names new repos. `removed` stays stored
-      // so a later failure on that repo can still heal; this event never starts one.
+      // `added` is the only action that names new repos.
       ...(payload.action === 'added' ? (payload.repositories_added ?? []) : []),
     ]
     const seen = new Set<number>()
@@ -158,6 +157,14 @@ export function createWebhookService(deps: WebhookDependencies) {
     // An installation-wide event names many repos. Don't pin the delivery to one of them.
     const repositoryRowId = primaryRowId ?? (count === 1 ? onlyRowId : null)
     return { installationRowId, repositoryRowId }
+  }
+
+  async function applyInstallationAction(store: WebhookStore, payload: EventPayload) {
+    const id = payload.installation?.id
+    if (!id) return
+    if (payload.action === 'deleted') await store.removeInstallation(id)
+    if (payload.action === 'suspend') await store.setInstallationSuspended(id, true)
+    if (payload.action === 'unsuspend') await store.setInstallationSuspended(id, false)
   }
 
   async function handleWorkflowRun(
@@ -232,9 +239,17 @@ export function createWebhookService(deps: WebhookDependencies) {
       case 'pull_request':
         return handlePullRequest(store, deliveryId, payload, repositoryRowId)
       case 'installation':
+        await applyInstallationAction(store, payload)
+        return null
       case 'installation_repositories':
+        if (payload.action === 'removed') {
+          await store.removeRepositories(
+            (payload.repositories_removed ?? []).flatMap((repo) => (repo.id ? [repo.id] : [])),
+          )
+        }
+        return null
       case 'ping':
-        // The delivery row already stores `event`. Repos were upserted in bind().
+        // The delivery row already stores `event`.
         return null
       default:
         return null
