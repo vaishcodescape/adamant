@@ -87,5 +87,9 @@ export function createGitHubGitProvider(
     async getFailureLogs() {
       return github.failedJobLogs({ ...repo, headSha: context.baseSha })
     },
+
+    async baseStatus(defaultBranch) {
+      return github.baseStatus({ ...repo, branch: defaultBranch, baseSha: context.baseSha })
+    },
   }
 }

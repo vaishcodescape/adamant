@@ -6,6 +6,12 @@ export interface PullRequestRef {
   readonly url: string
 }
 
+/**
+ * Where the default branch stands against the run's base: still on it, moved on
+ * to a commit whose CI is green (someone else fixed it), or moved on otherwise.
+ */
+export type BaseStatus = 'current' | 'superseded' | 'moved'
+
 export interface GitProvider {
   fetch(repo: { owner: string; name: string }): Promise<void>
   checkout(sha: string): Promise<void>
@@ -34,6 +40,7 @@ export interface GitProvider {
   listFiles(): Promise<string[]>
   /** Lines of tracked files containing `text` literally, as `path:line:content`. */
   search(text: string): Promise<string>
+  baseStatus?(defaultBranch: string): Promise<BaseStatus>
 }
 
 /** A window of a file the failure points at, so the model edits what is there. */

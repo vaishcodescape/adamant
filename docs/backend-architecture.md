@@ -477,6 +477,15 @@ two red builds cannot heal at once and open duplicate PRs. A run stops with
 `ADAMANT_RUN_MAX_TOKENS` tokens at full price (default 1,500,000; cached input does
 not count) or `ADAMANT_RUN_MAX_MINUTES` of repair time (default 45).
 
+### When the default branch moves
+
+A fix is proven only against the commit it was tested on. The gateway's read-only
+`git_base_status` compares the default branch with the run's base before the first
+sandbox, before opening the PR and before merging. A move before the PR stops the
+run (`run.superseded` if the new commit's CI is green, otherwise `run.base_moved`);
+a still-red branch gets its own run from the new commit's failure. A move after the
+PR leaves it open for a person (`run.awaiting_review`).
+
 ### Reproducing first
 
 Before any model call, `reproduceNode` installs and runs the failed steps against

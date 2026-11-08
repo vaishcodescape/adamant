@@ -187,6 +187,55 @@ describe('GitHub App client', () => {
     )
   })
 
+  describe('base status', () => {
+    const status = (head: string, checks: unknown) => {
+      const { fetchImpl } = stubFetch({
+        '/access_tokens': { token: 'ghs_minted' },
+        '/branches/main': { commit: { sha: head } },
+        ...(checks === undefined ? {} : { '/check-runs': checks }),
+      })
+      return createGitHubClient(config, fetchImpl).baseStatus({
+        installationId: '99',
+        owner: 'acme',
+        name: 'eval',
+        branch: 'main',
+        baseSha: 'base',
+      })
+    }
+    const run = (run_status: string, conclusion: string | null) => ({
+      status: run_status,
+      conclusion,
+    })
+
+    it('is current while the branch is still on the base', async () => {
+      assert.equal(await status('base', undefined), 'current')
+    })
+
+    it('is superseded when the new head finished green', async () => {
+      assert.equal(
+        await status('new', {
+          check_runs: [run('completed', 'success'), run('completed', 'skipped')],
+        }),
+        'superseded',
+      )
+    })
+
+    it('is moved while the new head is red, unfinished or has no checks', async () => {
+      assert.equal(
+        await status('new', {
+          check_runs: [run('completed', 'success'), run('completed', 'failure')],
+        }),
+        'moved',
+      )
+      assert.equal(await status('new', { check_runs: [run('in_progress', null)] }), 'moved')
+      assert.equal(await status('new', { check_runs: [] }), 'moved')
+    })
+
+    it('is moved when the checks cannot be read', async () => {
+      assert.equal(await status('new', undefined), 'moved')
+    })
+  })
+
   it('names only the steps that failed, with the workflow each came from', async () => {
     const { calls, fetchImpl } = stubFetch({
       '/access_tokens': { token: 'ghs_minted' },
