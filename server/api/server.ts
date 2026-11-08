@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { Hono, type MiddlewareHandler } from 'hono'
 
 import { createDb, type Db } from '../db/client.ts'
@@ -22,6 +23,7 @@ import {
   createPostgresRunApiStore,
   type RunApiStore,
 } from './services/runStore.ts'
+import { createHealthCheck } from './services/health.ts'
 import { enqueueGithubSync, throttle } from './services/jobs.ts'
 import { findInstalledRepository, listInstalledRepositories } from './services/repositoryLookup.ts'
 import { createPostgresSettingsStore } from './services/settingsStore.ts'
@@ -132,7 +134,12 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),
     )
-    app.get('/health', (c) => c.json({ status: 'ok' }))
+    const healthy = createHealthCheck(() => database.execute(sql`select 1`))
+    app.get('/health', async (c) =>
+      (await healthy())
+        ? c.json({ status: 'ok' })
+        : c.json({ status: 'unavailable', database: 'unreachable' }, 503),
+    )
   } else {
     app.route('/github', createGithubInstallUnavailableRoute(alreadyAuthenticated))
     // Without Postgres no heal runs, so there is no merge to decide.
