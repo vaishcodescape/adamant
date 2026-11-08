@@ -6,6 +6,7 @@ import {
   type GithubRepository,
 } from '@adamant/contract'
 import { githubInstallations, repositories, type Db } from '../../db/client.ts'
+import { canSeeRepository } from './repositoryAccess.ts'
 
 /** Removed from the App, or its installation suspended or uninstalled: not offered to anyone. */
 const stillInstalled = and(isNull(repositories.removedAt), isNull(githubInstallations.suspendedAt))
@@ -17,6 +18,7 @@ const stillInstalled = and(isNull(repositories.removedAt), isNull(githubInstalla
  */
 export async function findInstalledRepository(
   db: Db,
+  userId: string,
   owner: string,
   name: string,
 ): Promise<GithubInstallationStatus | null> {
@@ -28,7 +30,14 @@ export async function findInstalledRepository(
     })
     .from(repositories)
     .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
-    .where(and(eq(repositories.owner, owner), eq(repositories.name, name), stillInstalled))
+    .where(
+      and(
+        eq(repositories.owner, owner),
+        eq(repositories.name, name),
+        stillInstalled,
+        canSeeRepository(userId, repositories.id),
+      ),
+    )
     .orderBy(desc(repositories.updatedAt))
     .limit(1)
 
@@ -39,10 +48,13 @@ export async function findInstalledRepository(
 }
 
 /**
- * Repositories the webhook has already written. No GitHub call and no user
- * token: a session only authorizes reading this table.
+ * Repositories the App is on that this user has access to. No GitHub call and
+ * no user token: this reads the list saved at sign-in.
  */
-export async function listInstalledRepositories(db: Db): Promise<GithubRepository[]> {
+export async function listInstalledRepositories(
+  db: Db,
+  userId: string,
+): Promise<GithubRepository[]> {
   const rows = await db
     .select({
       id: repositories.id,
@@ -52,7 +64,7 @@ export async function listInstalledRepositories(db: Db): Promise<GithubRepositor
     })
     .from(repositories)
     .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
-    .where(stillInstalled)
+    .where(and(stillInstalled, canSeeRepository(userId, repositories.id)))
     .orderBy(asc(repositories.owner), asc(repositories.name), desc(repositories.updatedAt))
 
   const listed: GithubRepository[] = []

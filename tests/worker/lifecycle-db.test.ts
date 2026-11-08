@@ -21,6 +21,8 @@ import {
   patchAttempts,
   repositories,
   runs,
+  userRepositoryAccess,
+  users,
   webhookDeliveries,
   type Db,
 } from '../../server/db/client.ts'
@@ -39,6 +41,7 @@ describe(
       if (!database) throw new Error('The database is not open')
       return database
     }
+    const viewer = randomUUID()
     const installationIds: string[] = []
     const repositoryIds: string[] = []
     const webhooks = () => createPostgresWebhookStore(db())
@@ -48,12 +51,14 @@ describe(
       await migrate(database, {
         migrationsFolder: path.resolve(import.meta.dirname, '../../server/db/drizzle'),
       })
+      await database.insert(users).values({ id: viewer, username: `viewer-${viewer}` })
     })
 
     after(async () => {
       await db().delete(runs).where(inArray(runs.repositoryId, repositoryIds))
       await db().delete(repositories).where(inArray(repositories.id, repositoryIds))
       await db().delete(githubInstallations).where(inArray(githubInstallations.id, installationIds))
+      await db().delete(users).where(eq(users.id, viewer))
       await db().$client.end()
     })
 
@@ -75,11 +80,12 @@ describe(
         defaultBranch: 'main',
       })
       repositoryIds.push(repositoryId)
+      await db().insert(userRepositoryAccess).values({ userId: viewer, githubRepoId })
       return { githubInstallationId, installationId, githubRepoId, repositoryId, name }
     }
     const visible = async (name: string) => ({
-      found: (await findInstalledRepository(db(), 'acme', name)) !== null,
-      listed: (await listInstalledRepositories(db())).some((repo) => repo.name === name),
+      found: (await findInstalledRepository(db(), viewer, 'acme', name)) !== null,
+      listed: (await listInstalledRepositories(db(), viewer)).some((repo) => repo.name === name),
     })
     const hidden = { found: false, listed: false }
     const shown = { found: true, listed: true }
@@ -130,8 +136,8 @@ describe(
           repositoryId: repo.repositoryId,
           sourceSha: 'a'.repeat(40),
           idempotencyKey: randomUUID(),
-          userId: null,
-        } as never),
+          userId: viewer,
+        }),
         UnknownRepositoryError,
       )
     })

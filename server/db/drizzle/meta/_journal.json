@@ -78,6 +78,13 @@
       "when": 1794156675072,
       "tag": "0010_careful_tinkerer",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794157402845,
+      "tag": "0011_public_master_chief",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 export * from './users.ts'
+export * from './access.ts'
 export * from './github.ts'
 export * from './webhooks.ts'
 export * from './runs.ts'

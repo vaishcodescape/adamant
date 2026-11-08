@@ -25,6 +25,7 @@ import {
 } from './services/runStore.ts'
 import { createHealthCheck } from './services/health.ts'
 import { enqueueGithubSync, throttle } from './services/jobs.ts'
+import { createActivityVisibility } from './services/repositoryAccess.ts'
 import { findInstalledRepository, listInstalledRepositories } from './services/repositoryLookup.ts'
 import { createPostgresSettingsStore } from './services/settingsStore.ts'
 import { createWebhookService } from './services/webhookService.ts'
@@ -116,8 +117,9 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
       '/github',
       createGithubInstallRoute(
         {
-          findRepository: (owner, name) => findInstalledRepository(database, owner, name),
-          listRepositories: () => listInstalledRepositories(database),
+          findRepository: (userId, owner, name) =>
+            findInstalledRepository(database, userId, owner, name),
+          listRepositories: (userId) => listInstalledRepositories(database, userId),
           readAppSlug: () => process.env.GITHUB_APP_SLUG,
           requestSync: throttle(() => enqueueGithubSync(database), SYNC_REQUEST_INTERVAL_MS),
         },
@@ -156,7 +158,13 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
       database ? createWebhookService({ store: createPostgresWebhookStore(database) }) : undefined,
     ),
   )
-  app.route('/activity', createActivityRoute(resolvedActivityService))
+  app.route(
+    '/activity',
+    createActivityRoute(
+      resolvedActivityService,
+      database ? { visibility: createActivityVisibility(database) } : {},
+    ),
+  )
 
   return app
 }

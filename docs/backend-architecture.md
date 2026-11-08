@@ -497,6 +497,25 @@ the sandbox times out. A failed install counts as reproducing only when an insta
 step is what failed in CI. This writes no `sandbox_results` row, so it can never
 satisfy the merge gate.
 
+## Who can see what
+
+If you can open a repository on GitHub, you can see its runs and activity. At
+GitHub sign-in the API asks GitHub which installations and repositories the person
+can access (`GET /user/installations`), and saves only that list
+(`user_repository_access`), never the token. A list counts for 7 days, until the
+next sign-in replaces it. The account the App is installed on also counts, and so
+does whoever installed it for the first 7 days, so a fresh install shows up at once.
+
+This filters `/runs`, `/runs/:id`, `/github/repositories`,
+`/github/installations/status` and every event on `/activity`, history and live.
+Starting a heal needs the same access. Anything not confirmed shows nothing: a
+Google-only user sees only runs they started, and an event tied to no run,
+repository or installation goes to nobody.
+
+Only a GitHub App's own user token can list installations, so
+`GITHUB_OAUTH_CLIENT_ID` must be the App's client ID. With any other, GitHub
+refuses, the API logs why, and users see only their own runs.
+
 ## Keeping data
 
 `installation` events `deleted`, `suspend` and `unsuspend`, and
