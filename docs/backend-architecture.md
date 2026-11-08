@@ -454,6 +454,19 @@ A repository with Python packaging runs in `python:<CI version>-slim` with a ven
 in the worktree (`.adamant-venv`, excluded from the run's git) and `pytest`.
 `ADAMANT_SANDBOX_PROFILE=fixed` turns detection off.
 
+### Re-running the step that failed
+
+Tests alone say nothing about a failure in lint, a type check or a build, so a
+patch has to pass the CI step that failed as well. The worker asks GitHub which
+steps failed at the failing commit, finds each in its workflow file and runs its
+script with no network, from the step's own folder, after any focused tests and
+before the full suite. `pass` needs all of them.
+
+A step the sandbox cannot run truthfully (a `uses:` action, CI secrets, a `${{ }}`
+expression, a shell other than bash or sh, or a step it cannot find) makes the
+result `error`, never `pass`. A step that only installs dependencies is covered by
+the sandbox's own install.
+
 ## Run state
 
 ```mermaid

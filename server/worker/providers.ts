@@ -6,6 +6,7 @@ import { createPostgresRecorder } from './recorder.ts'
 import { createGitHubGitProvider } from './git-provider.ts'
 import { createGitHubClient, readGitHubAppConfig, type GitHubClient } from './github.ts'
 import { GitWorkspace } from './git.ts'
+import { loadFailedChecks } from './failed-steps.ts'
 import { createDockerSandboxProvider } from './sandbox-provider.ts'
 import {
   createDetectingSandbox,
@@ -127,6 +128,21 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         ...(settings.user ? { user: settings.user } : {}),
         ...(settings.env ? { env: settings.env } : {}),
         ...(cacheDir ? { cacheDir } : {}),
+        failedChecks: () =>
+          loadFailedChecks(
+            () =>
+              github.failedSteps({
+                installationId: run.installationId,
+                owner: run.owner,
+                name: run.name,
+                headSha: run.baseSha,
+              }),
+            async (file) => {
+              // readFile falls back to a shorter suffix, which would be some other file.
+              const found = await workspace.readFile(file)
+              return found?.path === file ? found.text : null
+            },
+          ),
       }),
   )
 

@@ -187,6 +187,67 @@ describe('GitHub App client', () => {
     )
   })
 
+  it('names only the steps that failed, with the workflow each came from', async () => {
+    const { calls, fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      '/actions/runs?head_sha': {
+        workflow_runs: [
+          { id: 1, conclusion: 'failure', path: '.github/workflows/ci.yml' },
+          { id: 2, conclusion: 'success', path: '.github/workflows/ok.yml' },
+          { id: 3, conclusion: 'failure', path: '.github/workflows/lint.yml@refs/heads/main' },
+        ],
+      },
+      '/actions/runs/1/jobs': {
+        jobs: [
+          {
+            id: 10,
+            name: 'build',
+            conclusion: 'failure',
+            steps: [
+              { name: 'Install', conclusion: 'success' },
+              { name: 'Compile', conclusion: 'failure' },
+              { name: 'Package', conclusion: 'skipped' },
+            ],
+          },
+          {
+            id: 11,
+            name: 'docs',
+            conclusion: 'success',
+            steps: [{ name: 'Render', conclusion: 'success' }],
+          },
+        ],
+      },
+      '/actions/runs/3/jobs': {
+        jobs: [
+          {
+            id: 12,
+            name: 'lint',
+            conclusion: 'failure',
+            steps: [{ name: 'ESLint', conclusion: 'failure' }],
+          },
+        ],
+      },
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    const steps = await client.failedSteps({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      headSha: 'deadbeef',
+    })
+
+    assert.deepEqual(steps, [
+      { workflowPath: '.github/workflows/ci.yml', job: 'build', step: 'Compile' },
+      { workflowPath: '.github/workflows/lint.yml', job: 'lint', step: 'ESLint' },
+    ])
+    assert.equal(
+      calls.some((call) => call.url.includes('/actions/runs/2/jobs')),
+      false,
+      'a workflow run that passed is never inspected',
+    )
+  })
+
   it('returns an empty log when nothing failed for that sha', async () => {
     const { fetchImpl } = stubFetch({
       '/access_tokens': { token: 'ghs_minted' },
