@@ -786,7 +786,7 @@ mod session {
     async fn saves_the_mode_with_a_put() {
         let (origin, seen) = fake::serve(vec![(200, r#"{"autoMerge":false}"#)]).await;
         let (client, _) = counted(origin, Some("tok-123"));
-        assert_eq!(client.put_settings(false).await.unwrap(), false);
+        assert!(!client.put_settings(false).await.unwrap());
         let request = seen.lock().unwrap()[0].clone();
         assert!(request.starts_with("PUT /settings "), "{request}");
         assert!(request.contains("authorization: Bearer tok-123"));

@@ -310,7 +310,7 @@ fn working_line(app: &App) -> Line<'static> {
         .map(|since| since.elapsed())
         .unwrap_or_default();
     let motion = app.animating();
-    let lit = !motion || (elapsed.as_millis() / BLINK_MS) % 2 == 0;
+    let lit = !motion || (elapsed.as_millis() / BLINK_MS).is_multiple_of(2);
     let mut spans = vec![Span::styled(
         if lit { "• " } else { "◦ " },
         Style::new()

@@ -78,20 +78,18 @@ async fn session(
     let (tx, mut rx) = mpsc::unbounded_channel();
     let events = tx.clone();
     let mut late = theme::LateReply::new(late);
-    thread::spawn(move || loop {
-        let event = match event::read() {
-            Ok(event) => event,
-            Err(_) => break,
-        };
-        let msg = match event {
-            Event::Key(key) if late.swallows(&key) => continue,
-            Event::Key(key) => Msg::Key(key),
-            Event::Paste(text) => Msg::Paste(text),
-            Event::Resize(cols, rows) => Msg::Resize(cols, rows),
-            _ => continue,
-        };
-        if events.send(msg).is_err() {
-            break;
+    thread::spawn(move || {
+        while let Ok(event) = event::read() {
+            let msg = match event {
+                Event::Key(key) if late.swallows(&key) => continue,
+                Event::Key(key) => Msg::Key(key),
+                Event::Paste(text) => Msg::Paste(text),
+                Event::Resize(cols, rows) => Msg::Resize(cols, rows),
+                _ => continue,
+            };
+            if events.send(msg).is_err() {
+                break;
+            }
         }
     });
 
