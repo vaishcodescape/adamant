@@ -120,6 +120,29 @@ describe('Deep Agents repair', () => {
     assert.equal(f.recorder.audits.find((a) => a.eventType === 'agent.run')?.payload.requests, 5)
   })
 
+  it('reports a refused diff as refused, without applying it or running the sandbox', async () => {
+    const f = fixture()
+    const skipTheTest =
+      "diff --git a/test/sum.test.ts b/test/sum.test.ts\n--- a/test/sum.test.ts\n+++ b/test/sum.test.ts\n@@ -3 +3 @@\n-it('adds', () => {\n+it.skip('adds', () => {\n"
+    const model = new ScriptedDeepModel([
+      call('try_patch', { patch: skipTheTest }),
+      finalRepair(GOOD),
+    ])
+
+    await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+
+    assert.deepEqual(f.journal.applied, [])
+    assert.deepEqual(f.journal.focus, [], 'the sandbox never ran')
+    const refusal = outputs(model).find((text) => text.startsWith('Patch refused'))
+    assert.match(String(refusal), /it skips or narrows the tests in test\/sum\.test\.ts/)
+    // The diff lined up; telling the model to re-read the lines would send it the wrong way.
+    assert.doesNotMatch(String(refusal), /match their lines/)
+    assert.deepEqual(f.recorder.audits.find((a) => a.eventType === 'run.agent_tried')?.payload, {
+      try: 1,
+      verdict: 'refused',
+    })
+  })
+
   it('uses isolated scratch files without writing to the repository', async () => {
     const f = fixture()
     const model = new ScriptedDeepModel([
