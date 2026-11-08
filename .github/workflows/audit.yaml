@@ -1,0 +1,48 @@
+name: Dependency audit
+
+# Only when a lockfile changes, and weekly for advisories published since. An
+# advisory that appears overnight should not block every unrelated pull request.
+on:
+  pull_request:
+    paths:
+      - pnpm-lock.yaml
+      - tui/Cargo.lock
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      # Moderate findings today are in build tools only and have no fix yet.
+      - name: Audit
+        run: pnpm audit --audit-level high
+
+  cargo:
+    name: Rust crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.22.2 --locked
+
+      - name: Audit
+        working-directory: tui
+        run: cargo audit
