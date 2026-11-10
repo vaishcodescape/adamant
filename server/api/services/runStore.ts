@@ -1,14 +1,31 @@
-import { and, desc, eq, isNull, or } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import {
   AuditEventSchema,
+  PATCH_DIFF_MAX_LENGTH,
+  PR_BODY_MAX_LENGTH,
   RunDetailSchema,
   RunSummarySchema,
+  SandboxVerdictSchema,
   type AuditEvent,
+  type LatestPatch,
+  type PrPublication,
   type RunDetail,
   type RunSummary,
+  type SandboxResult,
+  type SandboxVerdict,
 } from '@adamant/contract'
-import { auditEvents, createDb, runs, type Db } from '../../db/client.ts'
+import {
+  auditEvents,
+  createDb,
+  patchAttempts,
+  prPublications,
+  runs,
+  sandboxResults,
+  type Db,
+} from '../../db/client.ts'
+import { summarizePatch } from '../../shared/diff.ts'
+import { redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { enqueueGraphStep } from './jobs.ts'
 
@@ -54,7 +71,24 @@ export interface RunApiStore {
   detail(userId: string, runId: string): Promise<RunDetail | null>
 }
 
-function toRunSummary(run: typeof runs.$inferSelect): RunSummary {
+/** What a summary adds to the run itself, from the rows the worker writes. */
+type RunProgress = {
+  pr?: { number: number; url: string } | undefined
+  sandboxVerdict?: string | undefined
+  attempts?: number | undefined
+}
+
+// Absent rather than null or zero, so a run with nothing recorded yet reads the
+// same as it did before these fields existed.
+function progressFields(progress: RunProgress) {
+  return {
+    ...(progress.pr ? { prNumber: progress.pr.number, prUrl: progress.pr.url } : {}),
+    ...(progress.sandboxVerdict ? { sandboxVerdict: progress.sandboxVerdict } : {}),
+    ...(progress.attempts ? { attempts: progress.attempts } : {}),
+  }
+}
+
+function toRunSummary(run: typeof runs.$inferSelect, progress: RunProgress = {}): RunSummary {
   return RunSummarySchema.parse({
     id: run.id,
     repositoryId: run.repositoryId,
@@ -64,7 +98,66 @@ function toRunSummary(run: typeof runs.$inferSelect): RunSummary {
     version: run.version,
     createdAt: run.createdAt.toISOString(),
     updatedAt: run.updatedAt.toISOString(),
+    ...progressFields(progress),
   })
+}
+
+type StoredPublication = {
+  number: number
+  url: string
+  headSha: string | null
+  body: string | null
+}
+
+// buildPrBody redacts the model's sections only; paths, test names and commands
+// go in as the log had them. Reading it back is one more place a secret must not pass.
+function toPrPublication(publication: StoredPublication): PrPublication {
+  return {
+    number: publication.number,
+    url: publication.url,
+    headSha: publication.headSha,
+    body:
+      publication.body === null ? null : redactText(publication.body).slice(0, PR_BODY_MAX_LENGTH),
+  }
+}
+
+/**
+ * Redacted before it is cut, so a secret across the cut is masked whole, and
+ * cut at a line end so the inspector never shows half a line. `files` counts
+ * the whole diff.
+ */
+function toLatestPatch(diff: string): LatestPatch {
+  const redacted = redactText(diff)
+  const truncated = redacted.length > PATCH_DIFF_MAX_LENGTH
+  const lineEnd = redacted.lastIndexOf('\n', PATCH_DIFF_MAX_LENGTH - 1)
+  return {
+    diff: truncated
+      ? redacted.slice(0, lineEnd >= 0 ? lineEnd + 1 : PATCH_DIFF_MAX_LENGTH)
+      : redacted,
+    truncated,
+    files: summarizePatch(redacted)
+      .filter((file) => file.path.length > 0)
+      .map((file) => ({ path: file.path, additions: file.added, deletions: file.removed })),
+  }
+}
+
+function toSandboxResult(row: {
+  attemptNumber: number
+  verdict: string
+  startedAt: Date
+  finishedAt: Date | null
+  createdAt: Date
+}): SandboxResult {
+  return {
+    attempt: row.attemptNumber,
+    verdict: SandboxVerdictSchema.parse(row.verdict),
+    // The worker counts started_at back from the finish by the containers' run time.
+    durationMs: row.finishedAt
+      ? Math.max(0, row.finishedAt.getTime() - row.startedAt.getTime())
+      : null,
+    // A retried attempt rewrites its row; created_at is still the first try's.
+    createdAt: (row.finishedAt ?? row.createdAt).toISOString(),
+  }
 }
 
 function toAuditEvent(event: typeof auditEvents.$inferSelect): AuditEvent {
@@ -134,14 +227,56 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       })
     },
 
-    list(userId) {
-      return db
+    async list(userId) {
+      const rows = await db
         .select()
         .from(runs)
         .where(visibleTo(userId))
         .orderBy(desc(runs.createdAt))
         .limit(RUN_LIST_LIMIT)
-        .then((rows) => rows.map(toRunSummary))
+      if (rows.length === 0) return []
+
+      // One query per table for the whole page, never one per run.
+      const ids = rows.map((run) => run.id)
+      const [publications, verdicts, attempts] = await Promise.all([
+        db
+          .select({
+            runId: prPublications.runId,
+            number: prPublications.githubPrNumber,
+            url: prPublications.prUrl,
+          })
+          .from(prPublications)
+          .where(inArray(prPublications.runId, ids)),
+        // The newest sandbox run per run, ordered as the worker's merge gate reads it.
+        db
+          .selectDistinctOn([sandboxResults.runId], {
+            runId: sandboxResults.runId,
+            verdict: sandboxResults.verdict,
+          })
+          .from(sandboxResults)
+          .where(inArray(sandboxResults.runId, ids))
+          .orderBy(
+            sandboxResults.runId,
+            desc(sandboxResults.startedAt),
+            desc(sandboxResults.attemptNumber),
+          ),
+        db
+          .select({ runId: patchAttempts.runId, attempts: count() })
+          .from(patchAttempts)
+          .where(inArray(patchAttempts.runId, ids))
+          .groupBy(patchAttempts.runId),
+      ])
+
+      const prs = new Map(publications.map((row) => [row.runId, row]))
+      const verdictOf = new Map(verdicts.map((row) => [row.runId, row.verdict]))
+      const attemptsOf = new Map(attempts.map((row) => [row.runId, row.attempts]))
+      return rows.map((run) =>
+        toRunSummary(run, {
+          pr: prs.get(run.id),
+          sandboxVerdict: verdictOf.get(run.id),
+          attempts: attemptsOf.get(run.id),
+        }),
+      )
     },
 
     async detail(userId, runId) {
@@ -155,14 +290,64 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         .limit(1)
       const run = rows[0]
       if (!run) return null
-      const events = await db
-        .select()
-        .from(auditEvents)
-        .where(eq(auditEvents.runId, runId))
-        .orderBy(auditEvents.createdAt)
+
+      // Independent reads, once the run is known to be visible.
+      const [events, sandboxRows, publications, patches] = await Promise.all([
+        db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.runId, runId))
+          .orderBy(auditEvents.createdAt),
+        db
+          .select({
+            attemptNumber: sandboxResults.attemptNumber,
+            verdict: sandboxResults.verdict,
+            startedAt: sandboxResults.startedAt,
+            finishedAt: sandboxResults.finishedAt,
+            createdAt: sandboxResults.createdAt,
+          })
+          .from(sandboxResults)
+          .where(eq(sandboxResults.runId, runId))
+          .orderBy(sandboxResults.startedAt, sandboxResults.attemptNumber),
+        db
+          .select({
+            number: prPublications.githubPrNumber,
+            url: prPublications.prUrl,
+            headSha: prPublications.headSha,
+            body: prPublications.body,
+          })
+          .from(prPublications)
+          .where(eq(prPublications.runId, runId))
+          .limit(1),
+        // Every attempt is counted, but only a passing diff is read: the failed
+        // ones can be as large and are never shown.
+        db
+          .select({
+            outcome: patchAttempts.outcome,
+            diff: sql<
+              string | null
+            >`case when ${patchAttempts.outcome} = 'success' then ${patchAttempts.patchDiff} end`,
+          })
+          .from(patchAttempts)
+          .where(eq(patchAttempts.runId, runId))
+          .orderBy(
+            sql`${patchAttempts.finishedAt} desc nulls last`,
+            desc(patchAttempts.attemptNumber),
+          ),
+      ])
+
+      const publication = publications[0]
+      const passed = patches.find((patch) => patch.outcome === 'success')
       return RunDetailSchema.parse({
-        run: toRunSummary(run),
+        run: toRunSummary(run, {
+          pr: publication,
+          sandboxVerdict: sandboxRows.at(-1)?.verdict,
+          attempts: patches.length,
+        }),
         auditEvents: events.map(toAuditEvent),
+        sandboxResults: sandboxRows.map(toSandboxResult),
+        prPublication: publication ? toPrPublication(publication) : null,
+        latestPatch: passed ? toLatestPatch(passed.diff ?? '') : null,
       })
     },
   }
@@ -171,6 +356,52 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 // The stand-in keeps the newest runs only; a dev server can stay up for days.
 const MEMORY_RUN_LIMIT = 1_000
 
+type PatchOutcome = 'success' | 'failed_validation' | 'generation_error'
+
+/**
+ * The rows the worker's recorder writes, for a store no worker writes to. Shaped
+ * like the recorder's records so a test can pass the same object to both. An
+ * unknown or evicted run id is ignored.
+ */
+export interface MemoryRunRecords {
+  sandboxResult(
+    runId: string,
+    record: { attemptNumber: number; verdict: SandboxVerdict; durationMs?: number },
+  ): void
+  patchAttempt(
+    runId: string,
+    record: { attemptNumber: number; outcome: PatchOutcome; patchDiff: string },
+  ): void
+  prPublication(
+    runId: string,
+    record: { prNumber: number; prUrl: string; headSha?: string; body?: string },
+  ): void
+}
+
+export type MemoryRunApiStore = RunApiStore & MemoryRunRecords
+
+type MemoryEntry = {
+  run: RunSummary
+  userId: string
+  key: string
+  events: AuditEvent[]
+  // Newest last, as Postgres orders them; a rewritten attempt moves to the end.
+  sandboxResults: SandboxResult[]
+  patches: { attemptNumber: number; outcome: PatchOutcome; patchDiff: string }[]
+  publication: StoredPublication | null
+}
+
+function memorySummary(entry: MemoryEntry): RunSummary {
+  return RunSummarySchema.parse({
+    ...entry.run,
+    ...progressFields({
+      pr: entry.publication ?? undefined,
+      sandboxVerdict: entry.sandboxResults.at(-1)?.verdict,
+      attempts: entry.patches.length,
+    }),
+  })
+}
+
 /**
  * `/runs` without a database. Same contract as Postgres, so the CLI works
  * against a database-free API; the schema CRUD it replaces answered in another
@@ -178,11 +409,8 @@ const MEMORY_RUN_LIMIT = 1_000
  */
 export function createMemoryRunApiStore(
   options: { activity?: Pick<ActivityService, 'publish'> } = {},
-): RunApiStore {
-  const entries = new Map<
-    string,
-    { run: RunSummary; userId: string; key: string; events: AuditEvent[] }
-  >()
+): MemoryRunApiStore {
+  const entries = new Map<string, MemoryEntry>()
   const idsByKey = new Map<string, string>()
   const keyOf = (repositoryId: string, idempotencyKey: string) =>
     JSON.stringify([repositoryId, idempotencyKey])
@@ -213,7 +441,15 @@ export function createMemoryRunApiStore(
         actorUserId: input.userId,
         createdAt: now,
       }
-      entries.set(id, { run, userId: input.userId, key, events: [toAuditEvent(queued)] })
+      entries.set(id, {
+        run,
+        userId: input.userId,
+        key,
+        events: [toAuditEvent(queued)],
+        sandboxResults: [],
+        patches: [],
+        publication: null,
+      })
       idsByKey.set(key, id)
       if (entries.size > MEMORY_RUN_LIMIT) {
         const [oldestId, oldest] = entries.entries().next().value ?? []
@@ -229,15 +465,62 @@ export function createMemoryRunApiStore(
     async list(userId) {
       return [...entries.values()]
         .filter((entry) => entry.userId === userId)
-        .map((entry) => entry.run)
         .reverse()
         .slice(0, RUN_LIST_LIMIT)
+        .map(memorySummary)
     },
 
     async detail(userId, runId) {
       const entry = entries.get(runId)
       if (!entry || entry.userId !== userId) return null
-      return { run: entry.run, auditEvents: [...entry.events] }
+      const passed = entry.patches.findLast((patch) => patch.outcome === 'success')
+      return {
+        run: memorySummary(entry),
+        auditEvents: [...entry.events],
+        sandboxResults: entry.sandboxResults.map((result) => ({ ...result })),
+        prPublication: entry.publication ? toPrPublication(entry.publication) : null,
+        latestPatch: passed ? toLatestPatch(passed.patchDiff) : null,
+      }
+    },
+
+    // Keyed on (run, attempt) and rewritten in place, as the worker's upserts are.
+    sandboxResult(runId, record) {
+      const entry = entries.get(runId)
+      if (!entry) return
+      entry.sandboxResults = [
+        ...entry.sandboxResults.filter((result) => result.attempt !== record.attemptNumber),
+        {
+          attempt: record.attemptNumber,
+          verdict: record.verdict,
+          durationMs: record.durationMs ?? null,
+          createdAt: new Date().toISOString(),
+        },
+      ]
+    },
+
+    patchAttempt(runId, record) {
+      const entry = entries.get(runId)
+      if (!entry) return
+      entry.patches = [
+        ...entry.patches.filter((patch) => patch.attemptNumber !== record.attemptNumber),
+        {
+          attemptNumber: record.attemptNumber,
+          outcome: record.outcome,
+          patchDiff: record.patchDiff,
+        },
+      ]
+    },
+
+    // One PR per run; the first publication stays, as the unique index keeps it.
+    prPublication(runId, record) {
+      const entry = entries.get(runId)
+      if (!entry || entry.publication) return
+      entry.publication = {
+        number: record.prNumber,
+        url: record.prUrl,
+        headSha: record.headSha ?? null,
+        body: record.body ?? null,
+      }
     },
   }
 }

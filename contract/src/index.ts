@@ -18,6 +18,17 @@ export const RunStatusSchema = z.enum([
 
 export type RunStatus = z.infer<typeof RunStatusSchema>
 
+export const SandboxVerdictSchema = z.enum(['pass', 'fail', 'timeout', 'error'])
+
+export type SandboxVerdict = z.infer<typeof SandboxVerdictSchema>
+
+const PrNumberSchema = z.number().int().positive()
+const PrUrlSchema = z.url({ protocol: /^https$/ })
+
+/**
+ * The PR fields, verdict and attempt count are absent until the run has rows
+ * for them, and on a store that does not record them.
+ */
 export const RunSummarySchema = z
   .object({
     id: IdentifierSchema,
@@ -28,6 +39,12 @@ export const RunSummarySchema = z
     version: z.number().int().nonnegative(),
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
+    prNumber: PrNumberSchema.optional(),
+    prUrl: PrUrlSchema.optional(),
+    /** The newest sandbox run's verdict, the one the merge gate reads. */
+    sandboxVerdict: SandboxVerdictSchema.optional(),
+    /** Patch attempts recorded, including ones that never reached the sandbox. */
+    attempts: z.number().int().nonnegative().optional(),
   })
   .strict()
 
@@ -46,10 +63,66 @@ export const AuditEventSchema = z
 
 export type AuditEvent = z.infer<typeof AuditEventSchema>
 
+export const SandboxResultSchema = z
+  .object({
+    attempt: z.number().int().nonnegative(),
+    verdict: SandboxVerdictSchema,
+    durationMs: z.number().int().nonnegative().nullable(),
+    createdAt: TimestampSchema,
+  })
+  .strict()
+
+export type SandboxResult = z.infer<typeof SandboxResultSchema>
+
+/** PR bodies are sections of a few thousand characters each; this bounds a bad row. */
+export const PR_BODY_MAX_LENGTH = 20_000
+
+export const PrPublicationSchema = z
+  .object({
+    number: PrNumberSchema,
+    url: PrUrlSchema,
+    /** Null on publications recorded before the pushed head was. */
+    headSha: IdentifierSchema.nullable(),
+    /** Redacted. Null on publications recorded before the body was. */
+    body: z.string().max(PR_BODY_MAX_LENGTH).nullable(),
+  })
+  .strict()
+
+export type PrPublication = z.infer<typeof PrPublicationSchema>
+
+/** Past this the diff is cut and `truncated` is set; `files` still counts all of it. */
+export const PATCH_DIFF_MAX_LENGTH = 200_000
+
+export const PatchFileSchema = z
+  .object({
+    path: z.string().min(1),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+  })
+  .strict()
+
+export type PatchFile = z.infer<typeof PatchFileSchema>
+
+export const LatestPatchSchema = z
+  .object({
+    /** Redacted. */
+    diff: z.string().max(PATCH_DIFF_MAX_LENGTH),
+    truncated: z.boolean(),
+    files: z.array(PatchFileSchema),
+  })
+  .strict()
+
+export type LatestPatch = z.infer<typeof LatestPatchSchema>
+
 export const RunDetailSchema = z
   .object({
     run: RunSummarySchema,
     auditEvents: z.array(AuditEventSchema),
+    /** Oldest first. */
+    sandboxResults: z.array(SandboxResultSchema),
+    prPublication: PrPublicationSchema.nullable(),
+    /** The newest patch attempt that passed the sandbox. */
+    latestPatch: LatestPatchSchema.nullable(),
   })
   .strict()
 

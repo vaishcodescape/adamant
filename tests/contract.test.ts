@@ -53,10 +53,14 @@ describe('@adamant/contract', () => {
 
   it('accepts valid run summaries and run details', () => {
     assert.deepEqual(RunSummarySchema.parse(run), run)
-    assert.deepEqual(RunDetailSchema.parse({ run, auditEvents: [auditEvent] }), {
+    const detail = {
       run,
       auditEvents: [auditEvent],
-    })
+      sandboxResults: [],
+      prPublication: null,
+      latestPatch: null,
+    }
+    assert.deepEqual(RunDetailSchema.parse(detail), detail)
   })
 
   it('accepts a valid activity event envelope', () => {
