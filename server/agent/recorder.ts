@@ -46,6 +46,8 @@ export interface PrPublicationRecord {
   readonly candidateHash: string
   /** The commit pushed after the sandbox passed; the only head a merge accepts. */
   readonly headSha: string
+  /** The body sent to GitHub, as buildPrBody wrote it; the run inspector reads it back. */
+  readonly body?: string
 }
 
 export interface RunRecorder {

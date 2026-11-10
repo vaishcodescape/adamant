@@ -1,0 +1,1 @@
+ALTER TABLE "pr_publications" ADD COLUMN "body" text;

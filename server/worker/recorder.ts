@@ -101,6 +101,7 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
           baseSha: record.baseSha,
           candidateHash: record.candidateHash,
           headSha: record.headSha,
+          body: record.body ?? null,
         })
         .onConflictDoNothing()
     },
