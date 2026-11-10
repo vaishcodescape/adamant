@@ -194,7 +194,11 @@ describe('DockerSandbox', () => {
       cacheDir: '/var/adamant/cache/repo-1',
     })
 
-    assert.ok(capturedArgs.includes('type=bind,src=/var/adamant/cache/repo-1,dst=/adamant-cache'))
+    assert.ok(
+      capturedArgs.includes(
+        `type=bind,src=${path.resolve('/var/adamant/cache/repo-1')},dst=/adamant-cache`,
+      ),
+    )
   })
 
   it('rejects a relative cache directory before shelling out', async () => {

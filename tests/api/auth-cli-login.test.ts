@@ -435,7 +435,9 @@ describe('CLI login confirmation', () => {
     const { cookie } = await browser.signIn(login.beginPath)
     const html = await (await browser.page(cookie)).text()
 
-    now += 15 * 60 * 1000 + 1
+    // The route sets the expiry from the real clock, after `now` was read, so
+    // landing just past it fails whenever the machine is busy.
+    now += 16 * 60 * 1000
     const shown = await browser.page(cookie)
     const decided = await browser.decide(cookie, { token: formToken(html), action: 'confirm' })
 
