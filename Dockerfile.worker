@@ -38,6 +38,7 @@ COPY server/worker server/worker
 COPY server/agent server/agent
 COPY server/sandbox server/sandbox
 COPY server/db server/db
+COPY server/shared server/shared
 # The hourly cleanup_oauth_states task runs the API's authService query.
 COPY server/api server/api
 

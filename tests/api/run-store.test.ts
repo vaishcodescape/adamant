@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type ActivityEvent } from '../../server/api/services/activityService.ts'
+import { PATCH_DIFF_MAX_LENGTH, PR_BODY_MAX_LENGTH, RunDetailSchema } from '@adamant/contract'
 import { createMemoryRunApiStore, RUN_LIST_LIMIT } from '../../server/api/services/runStore.ts'
 
 // ---------------------------------------------------------------------------
@@ -226,5 +227,274 @@ describe('createMemoryRunApiStore', () => {
     assert.equal(event.payload['eventType'], 'run.queued')
     assert.equal(event.payload['actorUserId'], 'user-1')
     assert.deepEqual(event.payload['payload'], { sourceSha: 'abc123' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Sandbox results, PR publication and patch on the run
+// ---------------------------------------------------------------------------
+
+const PR = { prNumber: 7, prUrl: 'https://github.com/acme/app/pull/7' }
+
+function fileDiff(path: string, added: number, removed: number): string {
+  const lines = [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    `@@ -1,${removed} +1,${added} @@`,
+    ...Array.from({ length: removed }, (_, i) => `-old line ${i}`),
+    ...Array.from({ length: added }, (_, i) => `+new line ${i}`),
+  ]
+  return lines.join('\n') + '\n'
+}
+
+async function setup() {
+  const store = createMemoryRunApiStore()
+  const { run } = await store.create(makeInput())
+  return { store, id: run.id }
+}
+
+async function detailOf(store: ReturnType<typeof createMemoryRunApiStore>, id: string) {
+  const detail = await store.detail('user-1', id)
+  assert.ok(detail !== null)
+  // What the store returns must satisfy the contract the CLI parses.
+  RunDetailSchema.parse(detail)
+  return detail
+}
+
+describe('run progress fields in the memory store', () => {
+  it('leaves the summary keys absent on a run with no rows', async () => {
+    const { store, id } = await setup()
+    const [listed] = await store.list('user-1')
+    const detail = await detailOf(store, id)
+
+    for (const run of [listed, detail.run]) {
+      assert.ok(run !== undefined)
+      assert.equal('prNumber' in run, false)
+      assert.equal('prUrl' in run, false)
+      assert.equal('sandboxVerdict' in run, false)
+      assert.equal('attempts' in run, false)
+    }
+    assert.deepEqual(detail.sandboxResults, [])
+    assert.equal(detail.prPublication, null)
+    assert.equal(detail.latestPatch, null)
+  })
+
+  it('sets the summary fields once rows exist, in list and in detail', async () => {
+    const { store, id } = await setup()
+    store.patchAttempt(id, { attemptNumber: 1, outcome: 'failed_validation', patchDiff: 'x' })
+    store.patchAttempt(id, {
+      attemptNumber: 2,
+      outcome: 'success',
+      patchDiff: fileDiff('a.ts', 1, 0),
+    })
+    store.sandboxResult(id, { attemptNumber: 1, verdict: 'fail' })
+    store.sandboxResult(id, { attemptNumber: 2, verdict: 'pass' })
+    store.prPublication(id, PR)
+
+    const [listed] = await store.list('user-1')
+    const detail = await detailOf(store, id)
+    for (const run of [listed, detail.run]) {
+      assert.ok(run !== undefined)
+      assert.equal(run.prNumber, 7)
+      assert.equal(run.prUrl, PR.prUrl)
+      assert.equal(run.sandboxVerdict, 'pass')
+      assert.equal(run.attempts, 2)
+    }
+  })
+
+  it('lists sandbox results oldest first with null duration when none was given', async () => {
+    const { store, id } = await setup()
+    store.sandboxResult(id, { attemptNumber: 1, verdict: 'fail', durationMs: 1500 })
+    store.sandboxResult(id, { attemptNumber: 2, verdict: 'pass' })
+
+    const detail = await detailOf(store, id)
+    assert.deepEqual(
+      detail.sandboxResults.map(({ attempt, verdict, durationMs }) => ({
+        attempt,
+        verdict,
+        durationMs,
+      })),
+      [
+        { attempt: 1, verdict: 'fail', durationMs: 1500 },
+        { attempt: 2, verdict: 'pass', durationMs: null },
+      ],
+    )
+    assert.equal(detail.run.sandboxVerdict, 'pass')
+  })
+
+  it('rewrites a repeated attempt in place and counts it as the newest result', async () => {
+    const { store, id } = await setup()
+    store.sandboxResult(id, { attemptNumber: 1, verdict: 'fail' })
+    store.sandboxResult(id, { attemptNumber: 2, verdict: 'error' })
+    store.sandboxResult(id, { attemptNumber: 1, verdict: 'timeout' })
+
+    const detail = await detailOf(store, id)
+    assert.deepEqual(
+      detail.sandboxResults.map((result) => [result.attempt, result.verdict]),
+      [
+        [2, 'error'],
+        [1, 'timeout'],
+      ],
+    )
+    assert.equal(detail.run.sandboxVerdict, 'timeout')
+  })
+
+  it('cuts a large diff at a line end and counts files over the whole diff', async () => {
+    const { store, id } = await setup()
+    // ~250 KB: 2 500 added lines of ~100 chars in one file, plus a second file.
+    const bigLine = '+' + 'x'.repeat(98)
+    const big = [
+      'diff --git a/big.ts b/big.ts',
+      '--- a/big.ts',
+      '+++ b/big.ts',
+      '@@ -1,3 +1,2500 @@',
+      '-gone 1',
+      '-gone 2',
+      '-gone 3',
+      ...Array.from({ length: 2500 }, () => bigLine),
+    ].join('\n')
+    const diff = big + '\n' + fileDiff('tail.ts', 4, 2)
+    assert.ok(diff.length > 250_000)
+    store.patchAttempt(id, { attemptNumber: 1, outcome: 'success', patchDiff: diff })
+    store.sandboxResult(id, { attemptNumber: 1, verdict: 'pass', durationMs: 900 })
+    store.prPublication(id, { ...PR, headSha: 'deadbeef' })
+
+    const { latestPatch, prPublication } = await detailOf(store, id)
+    assert.ok(latestPatch !== null)
+    assert.equal(latestPatch.truncated, true)
+    assert.ok(latestPatch.diff.length <= PATCH_DIFF_MAX_LENGTH)
+    assert.ok(latestPatch.diff.endsWith('\n'))
+    assert.ok(diff.startsWith(latestPatch.diff))
+    assert.deepEqual(latestPatch.files, [
+      { path: 'big.ts', additions: 2500, deletions: 3 },
+      { path: 'tail.ts', additions: 4, deletions: 2 },
+    ])
+    assert.equal(prPublication?.headSha, 'deadbeef')
+  })
+
+  it('does not truncate a diff under the limit', async () => {
+    const { store, id } = await setup()
+    const diff = fileDiff('small.ts', 2, 1)
+    store.patchAttempt(id, { attemptNumber: 1, outcome: 'success', patchDiff: diff })
+
+    const { latestPatch } = await detailOf(store, id)
+    assert.equal(latestPatch?.truncated, false)
+    assert.equal(latestPatch?.diff, diff)
+  })
+
+  it('redacts token-shaped strings in the diff and the PR body', async () => {
+    const { store, id } = await setup()
+    const ghp = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0'
+    const bearer = 'Bearer ' + 'Zy9Xw8Vu7Ts6Rq5Po4Nm'
+    store.patchAttempt(id, {
+      attemptNumber: 1,
+      outcome: 'success',
+      patchDiff: fileDiff('a.ts', 1, 0) + `+const token = '${ghp}'\n`,
+    })
+    store.prPublication(id, { ...PR, body: `Fixed it.\nAuthorization: ${bearer}\n` })
+
+    const detail = await detailOf(store, id)
+    const out = JSON.stringify(detail)
+    assert.equal(out.includes(ghp), false)
+    assert.equal(out.includes('a1B2c3D4e5F6g7H8i9J0'), false)
+    assert.equal(out.includes('Zy9Xw8Vu7Ts6Rq5Po4Nm'), false)
+    assert.ok(detail.latestPatch?.diff.includes('[redacted]'))
+    assert.ok(detail.prPublication?.body?.includes('[redacted]'))
+  })
+
+  it('answers null body and headSha for a publication recorded without them', async () => {
+    const { store, id } = await setup()
+    store.prPublication(id, PR)
+
+    const { prPublication } = await detailOf(store, id)
+    assert.deepEqual(prPublication, {
+      number: 7,
+      url: PR.prUrl,
+      headSha: null,
+      body: null,
+    })
+  })
+
+  it('cuts a PR body longer than the limit', async () => {
+    const { store, id } = await setup()
+    store.prPublication(id, { ...PR, body: 'b'.repeat(PR_BODY_MAX_LENGTH + 5_000) })
+
+    const { prPublication } = await detailOf(store, id)
+    assert.ok(prPublication?.body !== null && prPublication?.body !== undefined)
+    assert.ok(prPublication.body.length <= PR_BODY_MAX_LENGTH)
+  })
+
+  it('has no latestPatch when only failed attempts exist', async () => {
+    const { store, id } = await setup()
+    store.patchAttempt(id, { attemptNumber: 1, outcome: 'failed_validation', patchDiff: 'a' })
+    store.patchAttempt(id, { attemptNumber: 2, outcome: 'generation_error', patchDiff: '' })
+
+    const detail = await detailOf(store, id)
+    assert.equal(detail.latestPatch, null)
+    assert.equal(detail.run.attempts, 2)
+  })
+
+  it('uses the newest success, and a rewritten attempt becomes the newest', async () => {
+    const { store, id } = await setup()
+    store.patchAttempt(id, {
+      attemptNumber: 1,
+      outcome: 'success',
+      patchDiff: fileDiff('one.ts', 1, 0),
+    })
+    store.patchAttempt(id, {
+      attemptNumber: 2,
+      outcome: 'success',
+      patchDiff: fileDiff('two.ts', 2, 0),
+    })
+    assert.deepEqual(
+      (await detailOf(store, id)).latestPatch?.files.map((f) => f.path),
+      ['two.ts'],
+    )
+
+    store.patchAttempt(id, {
+      attemptNumber: 1,
+      outcome: 'success',
+      patchDiff: fileDiff('redo.ts', 3, 0),
+    })
+    const detail = await detailOf(store, id)
+    assert.deepEqual(
+      detail.latestPatch?.files.map((f) => f.path),
+      ['redo.ts'],
+    )
+    assert.equal(detail.run.attempts, 2)
+  })
+
+  it('ignores records for unknown run ids', async () => {
+    const { store } = await setup()
+    store.sandboxResult('nope', { attemptNumber: 1, verdict: 'pass' })
+    store.patchAttempt('nope', { attemptNumber: 1, outcome: 'success', patchDiff: 'x' })
+    store.prPublication('nope', PR)
+
+    assert.equal(await store.detail('user-1', 'nope'), null)
+    const [listed] = await store.list('user-1')
+    assert.ok(listed !== undefined)
+    assert.equal('attempts' in listed, false)
+  })
+
+  it('keeps the first publication when a second is recorded', async () => {
+    const { store, id } = await setup()
+    store.prPublication(id, { ...PR, body: 'first' })
+    store.prPublication(id, {
+      prNumber: 99,
+      prUrl: 'https://github.com/acme/app/pull/99',
+      body: 'second',
+    })
+
+    const { prPublication, run } = await detailOf(store, id)
+    assert.equal(prPublication?.number, 7)
+    assert.equal(prPublication?.body, 'first')
+    assert.equal(run.prNumber, 7)
+  })
+
+  it('hides the new fields from another user', async () => {
+    const { store, id } = await setup()
+    store.prPublication(id, PR)
+    assert.equal(await store.detail('user-2', id), null)
   })
 })

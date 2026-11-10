@@ -1,4 +1,4 @@
-import { type AuditEvent, type RunDetail } from '../types/workbench'
+import { type AuditEvent, type RunDetail } from '@/types/workbench'
 
 export type StageState = 'done' | 'failed' | 'active' | 'waiting' | 'pending'
 

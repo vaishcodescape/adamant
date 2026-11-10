@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import { getTableConfig } from 'drizzle-orm/pg-core'
 import {
   ActivityEventEnvelopeSchema,
+  PATCH_DIFF_MAX_LENGTH,
+  PR_BODY_MAX_LENGTH,
   RunDetailSchema,
   RunStatusSchema,
   RunSummarySchema,
@@ -53,10 +55,14 @@ describe('@adamant/contract', () => {
 
   it('accepts valid run summaries and run details', () => {
     assert.deepEqual(RunSummarySchema.parse(run), run)
-    assert.deepEqual(RunDetailSchema.parse({ run, auditEvents: [auditEvent] }), {
+    const detail = {
       run,
       auditEvents: [auditEvent],
-    })
+      sandboxResults: [],
+      prPublication: null,
+      latestPatch: null,
+    }
+    assert.deepEqual(RunDetailSchema.parse(detail), detail)
   })
 
   it('accepts a valid activity event envelope', () => {
@@ -89,5 +95,80 @@ describe('@adamant/contract', () => {
         occurredAt: '2026-09-29T10:01:00.000Z',
       }),
     )
+  })
+
+  it('accepts the optional run progress fields', () => {
+    const progress = {
+      ...run,
+      prNumber: 7,
+      prUrl: 'https://github.com/acme/app/pull/7',
+      sandboxVerdict: 'pass',
+      attempts: 0,
+    }
+    assert.deepEqual(RunSummarySchema.parse(progress), progress)
+  })
+
+  it('rejects bad run progress fields', () => {
+    assert.throws(() =>
+      RunSummarySchema.parse({ ...run, prUrl: 'http://github.com/acme/app/pull/7' }),
+    )
+    assert.throws(() => RunSummarySchema.parse({ ...run, prNumber: 1.5 }))
+    assert.throws(() => RunSummarySchema.parse({ ...run, prNumber: 0 }))
+    assert.throws(() => RunSummarySchema.parse({ ...run, sandboxVerdict: 'maybe' }))
+    assert.throws(() => RunSummarySchema.parse({ ...run, attempts: -1 }))
+  })
+
+  describe('run detail sandbox, PR and patch', () => {
+    const full = {
+      run,
+      auditEvents: [auditEvent],
+      sandboxResults: [
+        { attempt: 1, verdict: 'fail', durationMs: 1200, createdAt: '2026-09-29T10:02:00.000Z' },
+        { attempt: 2, verdict: 'pass', durationMs: null, createdAt: '2026-09-29T10:03:00.000Z' },
+      ],
+      prPublication: {
+        number: 7,
+        url: 'https://github.com/acme/app/pull/7',
+        headSha: null,
+        body: 'Fixes the build',
+      },
+      latestPatch: {
+        diff: 'diff --git a/a.ts b/a.ts\n',
+        truncated: false,
+        files: [{ path: 'a.ts', additions: 1, deletions: 0 }],
+      },
+    }
+
+    it('accepts a full detail', () => {
+      assert.deepEqual(RunDetailSchema.parse(full), full)
+    })
+
+    it('rejects a detail without sandboxResults', () => {
+      assert.throws(() => RunDetailSchema.parse({ ...full, sandboxResults: undefined }))
+    })
+
+    it('rejects extra keys inside prPublication and latestPatch', () => {
+      assert.throws(() =>
+        RunDetailSchema.parse({ ...full, prPublication: { ...full.prPublication, extra: 1 } }),
+      )
+      assert.throws(() =>
+        RunDetailSchema.parse({ ...full, latestPatch: { ...full.latestPatch, extra: 1 } }),
+      )
+    })
+
+    it('rejects a diff or PR body over the limit', () => {
+      assert.throws(() =>
+        RunDetailSchema.parse({
+          ...full,
+          latestPatch: { ...full.latestPatch, diff: 'x'.repeat(PATCH_DIFF_MAX_LENGTH + 1) },
+        }),
+      )
+      assert.throws(() =>
+        RunDetailSchema.parse({
+          ...full,
+          prPublication: { ...full.prPublication, body: 'x'.repeat(PR_BODY_MAX_LENGTH + 1) },
+        }),
+      )
+    })
   })
 })

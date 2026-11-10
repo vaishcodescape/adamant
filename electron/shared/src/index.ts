@@ -22,6 +22,15 @@ export const IpcChannel = {
   ActivitySubscribe: 'activity:subscribe',
   ActivityUnsubscribe: 'activity:unsubscribe',
   ActivityEvent: 'activity:event',
+  GetLocalSettings: 'app:get-local-settings',
+  SetLocalSettings: 'app:set-local-settings',
+  SetChromeColors: 'window:set-chrome-colors',
+  CheckApiHealth: 'app:check-api-health',
+  GetResourceUsage: 'app:get-resource-usage',
+  SetPreventSleep: 'app:set-prevent-sleep',
+  GetLogTail: 'app:get-log-tail',
+  RevealLogFile: 'app:reveal-log-file',
+  ProvidersDetect: 'providers:detect',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -145,6 +154,81 @@ export function externalUrl(url: string): string | null {
   return parsed.href
 }
 
+/**
+ * The renderer's persisted stores, each saved by main as one serialized value in a JSON file in
+ * `userData`. Main refuses any other key, so the renderer cannot grow the file without bound.
+ */
+export const LOCAL_SETTINGS_KEYS = [
+  'adamant:settings',
+  'adamant:theme-library',
+  'adamant:keybindings',
+  'adamant:side-tab-strip',
+  'adamant:layout',
+  'adamant:tabs',
+  'adamant:title-bar-drag',
+  'adamant:command-palette',
+  'adamant:settings-section',
+  'adamant:heal-reads',
+  'adamant:session',
+] as const
+
+export type LocalSettingsKey = (typeof LOCAL_SETTINGS_KEYS)[number]
+
+/** Largest serialized value main stores for one key (custom themes are the big ones). */
+export const LOCAL_SETTING_MAX_LENGTH = 512 * 1024
+
+/** Every saved store, keyed by `LocalSettingsKey`, as zustand's `persist` serialized it. */
+export type LocalSettingsSnapshot = Partial<Record<LocalSettingsKey, string>>
+
+/**
+ * Colours the renderer's theme resolves to, pushed to main so the window's native parts match:
+ * the Windows and Linux title-bar overlay, the background Chromium clears to on reload, and the
+ * `backgroundColor` the next launch opens with.
+ */
+export interface ChromeColors {
+  /** The title band's fill, e.g. `#0b0b0d` or `rgb(11, 11, 13)`. */
+  color: string
+  symbolColor: string
+  themeSource: 'system' | 'light' | 'dark'
+}
+
+/** Whether the Adamant API answered GET /health, and how fast. */
+export interface ApiHealth {
+  ok: boolean
+  latencyMs: number | null
+  /** Safe to show; set when `ok` is false. */
+  error: string | null
+  checkedAt: string
+}
+
+/** What the desktop app itself is using, summed over Electron's processes. */
+export interface ResourceUsage {
+  /** Percent of one core, so it can pass 100 on a busy multi-core machine. */
+  cpuPercent: number
+  memoryBytes: number
+  processCount: number
+}
+
+/** The tail of main's log file, for Settings ▸ Diagnostics. */
+export interface LogTail {
+  path: string
+  lines: string[]
+}
+
+export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const
+export type ProviderId = (typeof PROVIDER_IDS)[number]
+
+/**
+ * A coding-agent CLI on this machine. Detection only looks for the binary; signing in, models
+ * and usage limits belong to the Providers settings (a later ticket).
+ */
+export interface DetectedProvider {
+  id: ProviderId
+  installed: boolean
+  /** Where the binary was found, or null. */
+  path: string | null
+}
+
 /** The surface `preload` exposes on `window.adamant`. */
 export interface AdamantApi {
   getAppInfo(): Promise<AppInfo>
@@ -167,6 +251,19 @@ export interface AdamantApi {
 
   /** Starts relaying GET /activity; returns a function that stops it. */
   subscribeActivity(callback: (message: ActivityMessage) => void): () => void
+
+  getLocalSettings(): Promise<LocalSettingsSnapshot>
+  /** Saves one store's serialized value; `null` removes it. */
+  setLocalSetting(key: LocalSettingsKey, value: string | null): Promise<void>
+  setChromeColors(colors: ChromeColors): Promise<void>
+
+  checkApiHealth(): Promise<ApiHealth>
+  getResourceUsage(): Promise<ResourceUsage>
+  /** Keeps the computer awake while true; main releases it on quit. */
+  setPreventSleep(enabled: boolean): Promise<void>
+  getLogTail(): Promise<LogTail>
+  revealLogFile(): Promise<void>
+  detectProviders(): Promise<DetectedProvider[]>
 }
 
 declare global {

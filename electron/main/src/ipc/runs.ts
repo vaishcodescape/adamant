@@ -1,0 +1,30 @@
+import { ipcMain } from 'electron'
+import { IpcChannel, type CreateRunRequest } from '@adamant/shared'
+import * as api from '../api-client'
+
+// The renderer is untrusted: every argument is checked here, at runtime.
+function runId(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 200) {
+    throw new Error('Invalid run id')
+  }
+  return value
+}
+
+function createRunRequest(value: unknown): CreateRunRequest {
+  if (typeof value !== 'object' || value === null) throw new Error('Invalid run request')
+  const { repositoryId, sourceSha } = value as Record<string, unknown>
+  if (typeof repositoryId !== 'string' || repositoryId.length === 0 || repositoryId.length > 200) {
+    throw new Error('Choose a repository')
+  }
+  if (typeof sourceSha !== 'string') throw new Error('Enter a commit SHA')
+  return { repositoryId, sourceSha: sourceSha.trim().toLowerCase() }
+}
+
+export function registerRunsIpc(): void {
+  ipcMain.handle(IpcChannel.RunsList, () => api.listRuns())
+  ipcMain.handle(IpcChannel.RunsGet, (_event, id: unknown) => api.getRun(runId(id)))
+  ipcMain.handle(IpcChannel.RunsCreate, (_event, request: unknown) =>
+    api.createRun(createRunRequest(request)),
+  )
+  ipcMain.handle(IpcChannel.ReposList, () => api.listRepositories())
+}

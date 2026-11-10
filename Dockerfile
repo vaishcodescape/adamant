@@ -31,6 +31,7 @@ COPY server/package.json server/package.json
 COPY contract contract
 COPY server/api server/api
 COPY server/db server/db
+COPY server/shared server/shared
 
 WORKDIR /app/server
 

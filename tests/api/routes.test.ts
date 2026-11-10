@@ -33,7 +33,13 @@ describe('CLI run routes', () => {
     const store = {
       create: async () => ({ run, created: true }),
       list: async () => [run],
-      detail: async () => ({ run, auditEvents: [] }),
+      detail: async () => ({
+        run,
+        auditEvents: [],
+        sandboxResults: [],
+        prPublication: null,
+        latestPatch: null,
+      }),
     } satisfies RunApiStore
     const route = routeFor(store)
     assert.equal((await route.request('/')).status, 401)
