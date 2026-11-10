@@ -8,6 +8,20 @@
 
 export const IpcChannel = {
   GetAppInfo: 'app:get-info',
+  AuthStatus: 'auth:status',
+  AuthStartGithub: 'auth:start-github',
+  AuthCancel: 'auth:cancel',
+  AuthSignOut: 'auth:sign-out',
+  AuthChanged: 'auth:changed',
+  RunsList: 'runs:list',
+  RunsGet: 'runs:get',
+  RunsCreate: 'runs:create',
+  ReposList: 'repos:list',
+  SettingsGet: 'settings:get',
+  SettingsSetAutoMerge: 'settings:set-auto-merge',
+  ActivitySubscribe: 'activity:subscribe',
+  ActivityUnsubscribe: 'activity:unsubscribe',
+  ActivityEvent: 'activity:event',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -25,6 +39,88 @@ export interface AppInfo {
     node: string
     v8: string
   }
+}
+
+/** Mirrors `RunStatusSchema` in contract/src/index.ts. */
+export type RunStatus =
+  | 'queued'
+  | 'running'
+  | 'report_only'
+  | 'awaiting_hitl'
+  | 'changes_requested'
+  | 'publishing'
+  | 'succeeded'
+  | 'aborted'
+  | 'failed'
+
+/** Mirrors `RunSummarySchema`. */
+export interface RunSummary {
+  id: string
+  repositoryId: string
+  sourceSha: string
+  targetBranch: string
+  status: RunStatus
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** Mirrors `AuditEventSchema`. */
+export interface AuditEvent {
+  id: string
+  runId: string | null
+  eventType: string
+  payload: Record<string, unknown>
+  actorUserId: string | null
+  createdAt: string
+}
+
+/** Mirrors `RunDetailSchema` (GET /runs/:id). */
+export interface ApiRunDetail {
+  run: RunSummary
+  auditEvents: AuditEvent[]
+}
+
+/** Mirrors `GithubRepositorySchema`. */
+export interface Repository {
+  id: string
+  owner: string
+  name: string
+  defaultBranch: string
+}
+
+/** GET /auth/me's `user`. */
+export interface ApiUser {
+  id: string
+  username: string
+  email: string | null
+  providers: string[]
+}
+
+/** Mirrors `UserSettingsSchema`. */
+export interface UserSettings {
+  autoMerge: boolean
+}
+
+/**
+ * Where sign-in stands. The session token never appears here: main keeps it,
+ * and the renderer only learns who is signed in.
+ */
+export type AuthStatus =
+  | { state: 'signed-out'; apiUrl: string; error?: string }
+  | { state: 'pending'; apiUrl: string; userCode: string; verificationUrl: string }
+  | { state: 'signed-in'; apiUrl: string; user: ApiUser }
+
+/** One event from GET /activity, relayed by main. */
+export interface ActivityMessage {
+  id: string
+  type: string
+  data: Record<string, unknown>
+}
+
+export interface CreateRunRequest {
+  repositoryId: string
+  sourceSha: string
 }
 
 /**
@@ -52,6 +148,25 @@ export function externalUrl(url: string): string | null {
 /** The surface `preload` exposes on `window.adamant`. */
 export interface AdamantApi {
   getAppInfo(): Promise<AppInfo>
+
+  getAuthStatus(): Promise<AuthStatus>
+  /** Opens GitHub in the system browser; resolves once the login is waiting there. */
+  startGithubSignIn(): Promise<AuthStatus>
+  cancelSignIn(): Promise<AuthStatus>
+  signOut(): Promise<AuthStatus>
+  /** Called whenever sign-in changes; returns an unsubscribe function. */
+  onAuthChanged(callback: (status: AuthStatus) => void): () => void
+
+  listRuns(): Promise<RunSummary[]>
+  getRun(id: string): Promise<ApiRunDetail>
+  createRun(request: CreateRunRequest): Promise<RunSummary>
+  listRepositories(): Promise<Repository[]>
+
+  getSettings(): Promise<UserSettings>
+  setAutoMerge(autoMerge: boolean): Promise<UserSettings>
+
+  /** Starts relaying GET /activity; returns a function that stops it. */
+  subscribeActivity(callback: (message: ActivityMessage) => void): () => void
 }
 
 declare global {

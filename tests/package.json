@@ -5,7 +5,13 @@
   "dependencies": {
     "@adamant/contract": "workspace:*",
     "@langchain/langgraph-checkpoint": "^1.2.1",
+    "@openai/agents": "0.21.0",
     "drizzle-orm": "^0.45.4",
-    "openai": "^7.45.1"
+    "hono": "4.13.14",
+    "openai": "^7.45.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }
