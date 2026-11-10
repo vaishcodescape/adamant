@@ -32,6 +32,12 @@ export default tseslint.config(
       globals: { ...globals.browser },
     },
     extends: [reactHooks.configs.flat['recommended-latest'], reactRefresh.configs.vite],
+    rules: {
+      // The renderer is ported from Traycer's gui-app, whose modules keep a component beside its
+      // variants, context and helpers (the shadcn layout). Fast refresh reloads those files
+      // instead of hot-swapping them, which is the only cost.
+      'react-refresh/only-export-components': 'off',
+    },
   },
 
   {
