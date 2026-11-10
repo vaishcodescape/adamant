@@ -89,7 +89,8 @@ export function parseLocalSettings(
   }
   let chrome: ChromeColors | null
   try {
-    chrome = parsed.chrome === null || parsed.chrome === undefined ? null : chromeColors(parsed.chrome)
+    chrome =
+      parsed.chrome === null || parsed.chrome === undefined ? null : chromeColors(parsed.chrome)
   } catch {
     chrome = null
   }

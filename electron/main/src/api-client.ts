@@ -4,6 +4,7 @@ import {
   IpcChannel,
   externalUrl,
   type ActivityMessage,
+  type ApiHealth,
   type ApiRunDetail,
   type AuthStatus,
   type CreateRunRequest,
@@ -205,6 +206,23 @@ export async function signOut(): Promise<AuthStatus> {
   await clearToken()
   broadcast({ state: 'signed-out', apiUrl })
   return status
+}
+
+/** GET /health, unauthenticated: the Connection panel and the status bar's API reading. */
+export async function checkHealth(): Promise<ApiHealth> {
+  const checkedAt = new Date().toISOString()
+  const started = performance.now()
+  try {
+    await request('/health', {}, { auth: false })
+    return { ok: true, latencyMs: Math.round(performance.now() - started), error: null, checkedAt }
+  } catch (error) {
+    return {
+      ok: false,
+      latencyMs: null,
+      error: error instanceof Error ? error.message : 'The API did not answer.',
+      checkedAt,
+    }
+  }
 }
 
 export async function listRuns(): Promise<RunSummary[]> {

@@ -25,6 +25,12 @@ export const IpcChannel = {
   GetLocalSettings: 'app:get-local-settings',
   SetLocalSettings: 'app:set-local-settings',
   SetChromeColors: 'window:set-chrome-colors',
+  CheckApiHealth: 'app:check-api-health',
+  GetResourceUsage: 'app:get-resource-usage',
+  SetPreventSleep: 'app:set-prevent-sleep',
+  GetLogTail: 'app:get-log-tail',
+  RevealLogFile: 'app:reveal-log-file',
+  ProvidersDetect: 'providers:detect',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -161,6 +167,9 @@ export const LOCAL_SETTINGS_KEYS = [
   'adamant:tabs',
   'adamant:title-bar-drag',
   'adamant:command-palette',
+  'adamant:settings-section',
+  'adamant:heal-reads',
+  'adamant:session',
 ] as const
 
 export type LocalSettingsKey = (typeof LOCAL_SETTINGS_KEYS)[number]
@@ -181,6 +190,43 @@ export interface ChromeColors {
   color: string
   symbolColor: string
   themeSource: 'system' | 'light' | 'dark'
+}
+
+/** Whether the Adamant API answered GET /health, and how fast. */
+export interface ApiHealth {
+  ok: boolean
+  latencyMs: number | null
+  /** Safe to show; set when `ok` is false. */
+  error: string | null
+  checkedAt: string
+}
+
+/** What the desktop app itself is using, summed over Electron's processes. */
+export interface ResourceUsage {
+  /** Percent of one core, so it can pass 100 on a busy multi-core machine. */
+  cpuPercent: number
+  memoryBytes: number
+  processCount: number
+}
+
+/** The tail of main's log file, for Settings ▸ Diagnostics. */
+export interface LogTail {
+  path: string
+  lines: string[]
+}
+
+export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const
+export type ProviderId = (typeof PROVIDER_IDS)[number]
+
+/**
+ * A coding-agent CLI on this machine. Detection only looks for the binary; signing in, models
+ * and usage limits belong to the Providers settings (a later ticket).
+ */
+export interface DetectedProvider {
+  id: ProviderId
+  installed: boolean
+  /** Where the binary was found, or null. */
+  path: string | null
 }
 
 /** The surface `preload` exposes on `window.adamant`. */
@@ -210,6 +256,14 @@ export interface AdamantApi {
   /** Saves one store's serialized value; `null` removes it. */
   setLocalSetting(key: LocalSettingsKey, value: string | null): Promise<void>
   setChromeColors(colors: ChromeColors): Promise<void>
+
+  checkApiHealth(): Promise<ApiHealth>
+  getResourceUsage(): Promise<ResourceUsage>
+  /** Keeps the computer awake while true; main releases it on quit. */
+  setPreventSleep(enabled: boolean): Promise<void>
+  getLogTail(): Promise<LogTail>
+  revealLogFile(): Promise<void>
+  detectProviders(): Promise<DetectedProvider[]>
 }
 
 declare global {

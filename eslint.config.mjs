@@ -5,7 +5,9 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', 'release/**', 'node_modules/**'] },
+  {
+    ignores: ['**/dist/**', 'release/**', 'node_modules/**', 'electron/adamant/src/routeTree.gen.ts'],
+  },
 
   js.configs.recommended,
   tseslint.configs.recommended,

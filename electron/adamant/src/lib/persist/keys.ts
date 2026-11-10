@@ -9,12 +9,15 @@ export const PERSIST_PREFIX = 'adamant'
 export const STORE_KEYS = {
   settings: 'settings',
   themeLibrary: 'theme-library',
-  keybindings: 'keybindings',
+  keybinding: 'keybindings',
   sideTabStrip: 'side-tab-strip',
   layout: 'layout',
   tabs: 'tabs',
   titleBarDrag: 'title-bar-drag',
   commandPalette: 'command-palette',
+  settingsSection: 'settings-section',
+  healReads: 'heal-reads',
+  session: 'session',
 } as const
 
 export type StoreKeyName = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]

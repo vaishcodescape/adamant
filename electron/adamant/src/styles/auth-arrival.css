@@ -1,0 +1,99 @@
+/* Ported from traycer clients/gui-app/src/styles/auth-arrival.css (MIT). The mark's pieces and the
+   copy arrive as Traycer's do; the selectors name Adamant's mark (three paths, no group). The
+   launch splash and the host boot card's shimmer are not ported (dropped: mobile, hosts). */
+@keyframes brand-mark-arrive {
+  from {
+    opacity: 0;
+    transform: translate(var(--mark-arrival-x, 0%), var(--mark-arrival-y, 16%))
+      scale(var(--mark-arrival-scale, 1));
+  }
+  to {
+    opacity: var(--mark-rest-opacity, 1);
+    transform: translate(0%, 0%) scale(1);
+  }
+}
+
+@keyframes brand-copy-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* The whole mark easing down onto its resting size while the pieces arrive
+   inside it - one settle across the assembly, not a second motion after it. */
+@keyframes auth-mark-settle {
+  0% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* A card that replaces the sign-in button (the device code) arrives the way the copy does. */
+@keyframes auth-card-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(0.375rem) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-entrance-mark {
+    animation: auth-mark-settle 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .brand-entrance-mark > path {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: brand-mark-arrive 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* The outline: the diamond drops into place. */
+  .brand-entrance-mark > path:nth-child(1) {
+    --mark-arrival-x: 0%;
+    --mark-arrival-y: -12%;
+    --mark-arrival-scale: 1.08;
+  }
+
+  /* The inner facet rises to meet it. Its resting opacity is the mark's own. */
+  .brand-entrance-mark > path:nth-child(2) {
+    --mark-arrival-x: 0%;
+    --mark-arrival-y: 22%;
+    --mark-arrival-scale: 0.7;
+    --mark-rest-opacity: 0.2;
+
+    animation-delay: 100ms;
+  }
+
+  /* The four cuts draw in last, from the centre out. */
+  .brand-entrance-mark > path:nth-child(3) {
+    --mark-arrival-x: 0%;
+    --mark-arrival-y: 0%;
+    --mark-arrival-scale: 0.55;
+    --mark-rest-opacity: 0.55;
+
+    animation-delay: 180ms;
+  }
+
+  .brand-entrance-copy {
+    animation: brand-copy-arrive 600ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .brand-entrance-actions {
+    animation: brand-copy-arrive 600ms 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .auth-card-arrive {
+    animation: auth-card-arrive 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}

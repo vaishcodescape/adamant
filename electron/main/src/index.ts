@@ -2,6 +2,7 @@ import { app, BrowserWindow, session, shell } from 'electron'
 import { denyPermissions, guardNavigation } from './harden.mjs'
 import { registerIpcHandlers } from './ipc'
 import { flushLocalSettings } from './local-settings-file'
+import { installLogFile } from './log-file'
 import { createMainWindow } from './window'
 
 // A second launch should focus the running window instead of starting a rival
@@ -21,6 +22,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(() => {
+    installLogFile()
     denyPermissions(session.defaultSession)
     registerIpcHandlers()
     createMainWindow()
