@@ -71,6 +71,13 @@
       "when": 1793304184544,
       "tag": "0009_installation_installed_by",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794313031268,
+      "tag": "0010_fresh_gamma_corps",
+      "breakpoints": true
     }
   ]
 }

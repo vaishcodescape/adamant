@@ -1,0 +1,163 @@
+import { z } from 'zod'
+
+export const TaskOutput = z.object({
+  summary: z.string().min(1).max(16_000),
+  patch: z.string().max(200_000).default(''),
+})
+export type TaskOutput = z.infer<typeof TaskOutput>
+
+export const TaskSpec = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
+  prompt: z.string().min(1).max(16_000),
+  dependsOn: z.array(z.string().max(64)).max(32).default([]),
+  harness: z
+    .string()
+    .regex(/^[a-z][a-z0-9_-]{0,63}$/)
+    .default('deepagents'),
+})
+export type TaskSpec = z.infer<typeof TaskSpec>
+
+export const WorkflowInput = z
+  .object({
+    repositoryId: z.uuid(),
+    idempotencyKey: z.string().min(1).max(128),
+    tasks: z.array(TaskSpec).min(1).max(32),
+  })
+  .superRefine(({ tasks }, ctx) => {
+    const names = new Set(tasks.map((task) => task.name))
+    if (names.size !== tasks.length)
+      ctx.addIssue({ code: 'custom', message: 'Duplicate task name' })
+    const visited = new Set<string>()
+    const visiting = new Set<string>()
+    const visit = (name: string): boolean => {
+      if (visiting.has(name)) return false
+      if (visited.has(name)) return true
+      visiting.add(name)
+      const task = tasks.find((task) => task.name === name)
+      if (!task) return false
+      for (const dependency of task.dependsOn) {
+        if (!visit(dependency)) return false
+      }
+      visiting.delete(name)
+      visited.add(name)
+      return true
+    }
+    if (!tasks.every((task) => visit(task.name)))
+      ctx.addIssue({ code: 'custom', message: 'Dependencies must exist and form an acyclic graph' })
+  })
+export type WorkflowInput = z.infer<typeof WorkflowInput>
+
+export const Repository = z.object({
+  id: z.uuid(),
+  path: z.string(),
+  maxAgents: z.number().int().min(1).max(16),
+  paused: z.boolean().default(false),
+})
+export type Repository = z.infer<typeof Repository>
+
+export const RepositorySettings = z
+  .object({
+    maxAgents: z.number().int().min(1).max(16).optional(),
+    paused: z.boolean().optional(),
+  })
+  .refine(
+    (value) => value.maxAgents !== undefined || value.paused !== undefined,
+    'Supply maxAgents or paused',
+  )
+export type RepositorySettings = z.infer<typeof RepositorySettings>
+
+export const Task = z.object({
+  id: z.uuid(),
+  runId: z.uuid(),
+  name: z.string(),
+  prompt: z.string(),
+  harness: z.string(),
+  status: z.enum(['waiting', 'queued', 'running', 'succeeded', 'failed', 'cancelled']),
+  attempt: z.number().int(),
+  output: TaskOutput.nullable(),
+  error: z.string().nullable(),
+})
+export type Task = z.infer<typeof Task>
+
+export const Workflow = z.object({
+  id: z.uuid(),
+  repositoryId: z.uuid(),
+  baseSha: z.string(),
+  status: z.enum(['running', 'succeeded', 'failed', 'cancelled']),
+})
+export type Workflow = z.infer<typeof Workflow>
+
+export interface TaskContext {
+  task: Task
+  workflow: Workflow
+  repository: Repository
+  dependencies: { name: string; output: TaskOutput }[]
+  peers: { id: string; name: string }[]
+  signal: AbortSignal
+  sendMessage(recipientId: string, body: string): Promise<void>
+  readMessages(): Promise<{ from: string; body: string }[]>
+  audit(type: string, payload: Record<string, unknown>): Promise<void>
+}
+
+export interface AgentHarness {
+  execute(context: TaskContext): Promise<TaskOutput>
+}
+
+export function repairWorkflow(repositoryId: string, prompt: string, idempotencyKey: string) {
+  return WorkflowInput.parse({
+    repositoryId,
+    idempotencyKey,
+    tasks: [
+      {
+        name: 'code-investigator',
+        prompt: `Investigate the implementation and likely cause. ${prompt}`,
+      },
+      {
+        name: 'test-investigator',
+        prompt: `Investigate tests, edge cases and verification needed. ${prompt}`,
+      },
+      {
+        name: 'integrator',
+        prompt: `Use both investigations to propose the smallest complete unified diff. Explain what requires verification. ${prompt}`,
+        dependsOn: ['code-investigator', 'test-investigator'],
+      },
+    ],
+  })
+}
+
+export const HostRequest = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('repositories') }),
+  z.object({
+    method: z.literal('register'),
+    directory: z.string().min(1).max(4096),
+    maxAgents: z.number().int().min(1).max(16).default(2),
+  }),
+  z.object({
+    method: z.literal('configure'),
+    repositoryId: z.uuid(),
+    settings: RepositorySettings,
+  }),
+  z.object({ method: z.literal('status') }),
+  z.object({ method: z.literal('start'), input: WorkflowInput }),
+  z.object({
+    method: z.literal('repair'),
+    repositoryId: z.uuid(),
+    prompt: z.string().min(1).max(12_000),
+    idempotencyKey: z.string().min(1).max(128),
+  }),
+  z.object({ method: z.literal('workflows'), repositoryId: z.uuid() }),
+  z.object({
+    method: z.literal('snapshot'),
+    runId: z.uuid(),
+    after: z.number().int().min(0).default(0),
+    includeOutputs: z.boolean().default(true),
+  }),
+  z.object({
+    method: z.literal('task'),
+    runId: z.uuid(),
+    taskId: z.uuid(),
+    offset: z.number().int().min(0).default(0),
+    length: z.number().int().min(1).max(8000).default(8000),
+  }),
+  z.object({ method: z.literal('cancel'), runId: z.uuid() }),
+])

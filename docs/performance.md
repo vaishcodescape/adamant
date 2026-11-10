@@ -1,5 +1,20 @@
 # Performance
 
+## Local desktop orchestration
+
+The local host schedules from SQLite and wakes on submission/completion/cancellation
+or the next retry deadline; it does not poll GitHub or spin a model while idle.
+Independent task reads use separate committed snapshots. Dependencies consume no
+execution slots. The limits are four active tasks globally and two per repository
+by default. Model/tool calls are bounded and timed, and model usage is audited.
+
+Task worktrees are retained; no shared repository mirror has been implemented.
+A parallel three-agent proposal costs additional model calls and worktree creation
+compared with the single-agent repair path. Live latency, spend and fix-quality
+improvements are unmeasured. Run the same evaluation commits before making claims.
+
+The checklist below continues to govern the retained CI-healing path.
+
 Time goes to installs, tests, model calls, and waiting on people — not to Hono
 vs Fastify.
 

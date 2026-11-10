@@ -3,9 +3,11 @@
 Adamant diagnoses a red CI build, proves a fix in a sandbox, opens a pull
 request, and merges **that** PR. It does not merge anyone else's work.
 
-The product is a hosted backend (GitHub App + worker) plus a CLI that stays
-connected to that API, with one heal-and-merge.
-Start at [docs/tasks.md](docs/tasks.md).
+The primary architecture is a local desktop host: Electron supervises a utility
+process running the custom TypeScript orchestrator, SQLite and Deep Agents.
+Start at [docs/local-orchestrator.md](docs/local-orchestrator.md). Hono/Postgres/
+Graphile and the CI healer remain a separate compatibility path; Electron does
+not require or launch them. Docker deployment files have been removed.
 
 Read before larger changes:
 
@@ -21,8 +23,9 @@ Read before larger changes:
 
 ```
 contract/           @adamant/contract shared zod schemas
-electron/           desktop shell
+electron/           desktop + local host supervision
 server/             @adamant/server   one package.json and one tsconfig.json
+  orchestrator/     local SQLite scheduler, task DAGs, inboxes, Deep Agents adapter
   api/              Hono (webhooks + CLI)
   db/               Drizzle; drizzle.config.ts lives here
   worker/           graphile-worker
@@ -72,7 +75,20 @@ Electron:
 - Don't loosen the Content-Security-Policy in `electron/adamant/index.html` or allow remote code.
 - The renderer does not call the backend directly; main does, and the session token stays in main.
 
-Backend (from docs/backend-architecture.md):
+Local orchestrator:
+
+- SQLite belongs to one utility-process host. Do not open it in the renderer or
+  hold transactions across model calls, Git commands or other asynchronous work.
+- Every task is scoped to a workflow, repository and committed SHA. Reads use
+  Git objects; task worktrees use `--no-checkout` so local filters cannot execute.
+- Waiting dependencies consume no execution slots. Harness adapters must honor
+  `AbortSignal`; late completions cannot revive cancelled workflows.
+- Local workflow success means valid agent outputs, not verified code. No shell,
+  PR publication or merge authority is exposed through local model tools.
+- Model tools fail closed and write redacted per-task events in SQLite. Keep
+  provider keys in the host environment, never in IPC results or persisted state.
+
+Legacy CI healer (from docs/backend-architecture.md):
 
 - The agent force-pushes nowhere and pushes only `refs/heads/adamant/{run_id}`.
   It may merge **only** the PR for that run, after a passing `sandbox_results`

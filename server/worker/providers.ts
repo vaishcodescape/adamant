@@ -99,8 +99,8 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
   const workspaceRoot = options.workspaceRoot ?? path.join(os.tmpdir(), 'adamant-workspaces')
   const workspacePath = path.join(workspaceRoot, run.runId)
   // Keyed by repository, so a run reads only what earlier runs of the same
-  // repository wrote. Under the workspace root because the sandbox host already
-  // mounts that root (docker-compose.yml).
+  // repository wrote. Under the workspace root because the sandbox host mounts
+  // that root into the install container.
   const cacheDir =
     options.cacheRoot === null
       ? undefined

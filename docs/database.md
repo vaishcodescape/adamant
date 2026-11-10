@@ -1,5 +1,10 @@
 # Database
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 Schema for the hosted backend. Tasks in [tasks.md](tasks.md). Why the
 tables exist: [backend-architecture.md](backend-architecture.md).
 
@@ -88,7 +93,7 @@ URL is missing. Run the scripts from the repo root with
 
 ## Local Postgres
 
-R1 lands this first so R2 can migrate. Root `docker-compose.yml`:
+R1 lands this first so R2 can migrate. Historical database provisioning example (not a shipped deployment file):
 
 ```yaml
 services:
@@ -122,7 +127,7 @@ Do not give the API its own env file for secrets the worker also needs. One root
 `DATABASE_URL` is enough for local work.
 
 ```bash
-docker compose up -d postgres
+pg_isready -d "$DATABASE_URL"
 pnpm --filter @adamant/server db:migrate
 ```
 
@@ -529,7 +534,7 @@ A Postgres CI job can wait.
 
 ## Checklist
 
-- [ ] `docker compose up -d postgres` is healthy
+- [ ] `pg_isready -d "$DATABASE_URL"` is healthy
 - [ ] All tables in this file exist; `jobs` does not
 - [ ] First SQL migration is committed; second migrate is a no-op
 - [ ] No token-shaped columns

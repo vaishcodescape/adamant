@@ -8,6 +8,12 @@
 
 export const IpcChannel = {
   GetAppInfo: 'app:get-info',
+  ChooseRepository: 'repositories:choose',
+  ListLocalRepositories: 'repositories:list-local',
+  StartLocalWorkflow: 'workflows:start-local',
+  ListLocalWorkflows: 'workflows:list-local',
+  GetLocalWorkflow: 'workflows:get-local',
+  CancelLocalWorkflow: 'workflows:cancel-local',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -52,10 +58,61 @@ export function externalUrl(url: string): string | null {
 /** The surface `preload` exposes on `window.adamant`. */
 export interface AdamantApi {
   getAppInfo(): Promise<AppInfo>
+  chooseRepository(): Promise<LocalRepository | null>
+  listLocalRepositories(): Promise<LocalRepository[]>
+  startLocalWorkflow(input: LocalWorkflowInput): Promise<LocalWorkflow>
+  listLocalWorkflows(repositoryId: string): Promise<LocalWorkflow[]>
+  getLocalWorkflow(runId: string, after?: number): Promise<LocalWorkflowSnapshot>
+  cancelLocalWorkflow(runId: string): Promise<void>
 }
 
 declare global {
   interface Window {
     adamant: AdamantApi
   }
+}
+
+export interface LocalRepository {
+  id: string
+  path: string
+  maxAgents: number
+}
+export interface LocalTaskSpec {
+  name: string
+  prompt: string
+  dependsOn?: string[]
+  harness?: string
+}
+export interface LocalWorkflowInput {
+  repositoryId: string
+  idempotencyKey: string
+  tasks: LocalTaskSpec[]
+}
+export interface LocalWorkflow {
+  id: string
+  repositoryId: string
+  baseSha: string
+  status: 'running' | 'succeeded' | 'failed' | 'cancelled'
+}
+export interface LocalTask {
+  id: string
+  runId: string
+  name: string
+  prompt: string
+  harness: string
+  status: 'waiting' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  attempt: number
+  output: { summary: string; patch: string } | null
+  error: string | null
+}
+export interface LocalWorkflowSnapshot {
+  workflow: LocalWorkflow
+  tasks: LocalTask[]
+  events: {
+    sequence: number
+    taskId: string | null
+    type: string
+    at: number
+    payload: Record<string, unknown>
+  }[]
 }
