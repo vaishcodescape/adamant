@@ -113,6 +113,14 @@ export interface WorkflowJob {
   readonly id: number
   readonly name: string
   readonly conclusion: string | null
+  readonly steps?: readonly { readonly name: string; readonly conclusion: string | null }[]
+}
+
+/** One failed step of a failed job, by the names GitHub shows. */
+export interface FailedStep {
+  readonly workflowPath: string
+  readonly job: string
+  readonly step: string
 }
 
 export interface AppInstallation {
@@ -157,6 +165,13 @@ export interface GitHubClient {
     name: string
     headSha: string
   }): Promise<string>
+  /** The steps that failed at this commit, so the sandbox can run the same ones. */
+  failedSteps(input: {
+    installationId: string
+    owner: string
+    name: string
+    headSha: string
+  }): Promise<FailedStep[]>
   createPullRequest(input: {
     installationId: string
     owner: string
@@ -383,6 +398,40 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       })
 
       return sections.join('\n\n')
+    },
+
+    async failedSteps({ installationId, owner, name, headSha }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      const runs = await json<{
+        workflow_runs?: { id: number; conclusion: string | null; path?: string }[]
+      }>(
+        token,
+        'GET',
+        `/repos/${repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&status=completed&per_page=20`,
+      )
+
+      const perRun = await Promise.all(
+        (runs.workflow_runs ?? [])
+          .filter((run) => run.conclusion === 'failure' && run.path)
+          .map(async (run) => {
+            const { jobs } = await json<{ jobs?: WorkflowJob[] }>(
+              token,
+              'GET',
+              `/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+            )
+            // A run started from another ref reports its path as `file@ref`.
+            const workflowPath = (run.path ?? '').split('@')[0] ?? ''
+            return (jobs ?? [])
+              .filter((job) => job.conclusion === 'failure')
+              .flatMap((job) =>
+                (job.steps ?? [])
+                  .filter((step) => step.conclusion === 'failure')
+                  .map((step) => ({ workflowPath, job: job.name, step: step.name })),
+              )
+          }),
+      )
+      return perRun.flat()
     },
 
     async createPullRequest({ installationId, owner, name, head, base, title, body }) {

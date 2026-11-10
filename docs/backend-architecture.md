@@ -440,11 +440,32 @@ merges the PR or `aborted` when it is closed.
 
 ### Sandbox profile
 
-The sandbox commands come from the checkout: a repository with a
-`package.json` uses `ADAMANT_SANDBOX_*`; one with Python packaging runs in
-`python:<CI version>-slim` with a venv in the worktree
-(`.adamant-venv`, excluded from the run's git) and `pytest`.
+The sandbox commands come from the checkout. A Node project gets its package
+manager from `packageManager` or its lockfile (npm, pnpm, or Yarn classic or
+modern), and its Node version from the workflow's `node-version`, then `.nvmrc`
+or `.node-version`, then `engines`. pnpm and Yarn are installed into the worktree
+(`.adamant-tools`, excluded from the run's git), because the test containers have
+no network and the newest Node images ship neither Yarn nor Corepack. A project
+with nothing to install at the root runs in the folder its workflow's
+`working-directory` names. Every Node container gets `CI=true`, as CI does.
+`ADAMANT_SANDBOX_*` values changed from their defaults are left alone.
+
+A repository with Python packaging runs in `python:<CI version>-slim` with a venv
+in the worktree (`.adamant-venv`, excluded from the run's git) and `pytest`.
 `ADAMANT_SANDBOX_PROFILE=fixed` turns detection off.
+
+### Re-running the step that failed
+
+Tests alone say nothing about a failure in lint, a type check or a build, so a
+patch has to pass the CI step that failed as well. The worker asks GitHub which
+steps failed at the failing commit, finds each in its workflow file and runs its
+script with no network, from the step's own folder, after any focused tests and
+before the full suite. `pass` needs all of them.
+
+A step the sandbox cannot run truthfully (a `uses:` action, CI secrets, a `${{ }}`
+expression, a shell other than bash or sh, or a step it cannot find) makes the
+result `error`, never `pass`. A step that only installs dependencies is covered by
+the sandbox's own install.
 
 ## Run state
 
