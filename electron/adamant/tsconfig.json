@@ -3,10 +3,14 @@
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "types": ["vite/client"],
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@adamant/shared": ["../shared/src/index.ts"],
+      "@/*": ["./src/*"]
+    }
   },
   "include": ["src", "vite.config.mts"]
 }
