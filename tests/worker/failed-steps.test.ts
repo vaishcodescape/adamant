@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  commandsForFailedSteps,
+  loadFailedChecks,
+  NO_FAILED_CHECKS,
+} from '../../server/worker/failed-steps.ts'
+
+const PATH = '.github/workflows/ci.yml'
+
+const failed = (step: string, job = 'build') => ({ workflowPath: PATH, job, step })
+const reading = (source: string | null) => async () => source
+
+const CI = `
+env:
+  TOKEN: \${{ secrets.TOKEN }}
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        run: npm run lint
+      - run: |
+          npx tsc --noEmit
+          npm run build
+      - name: Package
+        working-directory: web
+        run: npm run package
+      - name: Publish
+        run: ./publish --token "$TOKEN"
+      - name: Secret on the step
+        env:
+          KEY: \${{ secrets.KEY }}
+        run: ./deploy
+      - name: Expression
+        run: echo \${{ github.sha }}
+      - name: Windows
+        shell: pwsh
+        run: Get-Date
+      - name: Moves away
+        working-directory: ../other
+        run: npm test
+      - name: Install
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Action
+        uses: acme/check@v1
+  matrix:
+    name: Test on node
+    strategy:
+      matrix:
+        node: [20, 22]
+    defaults:
+      run:
+        shell: sh
+        working-directory: packages/core
+    steps:
+      - name: Unit
+        run: npm run unit
+`
+
+describe('commands for the failed CI steps', () => {
+  it('runs a named step the way GitHub does', async () => {
+    assert.deepEqual(await commandsForFailedSteps([failed('Lint')], reading(CI)), {
+      commands: [{ script: 'npm run lint', command: "bash -e -c 'npm run lint'", workdir: '.' }],
+      blocked: [],
+      installFailed: false,
+    })
+  })
+
+  it('finds an unnamed step by the first line of its script', async () => {
+    const checks = await commandsForFailedSteps([failed('Run npx tsc --noEmit')], reading(CI))
+    assert.equal(checks.commands[0]?.script, 'npx tsc --noEmit\nnpm run build')
+  })
+
+  it('finds an unnamed step when GitHub cut its name short', async () => {
+    const checks = await commandsForFailedSteps([failed('Run npx tsc')], reading(CI))
+    assert.equal(checks.commands.length, 1)
+  })
+
+  it('keeps the folder the step runs in', async () => {
+    const checks = await commandsForFailedSteps([failed('Package')], reading(CI))
+    assert.equal(checks.commands[0]?.workdir, 'web')
+  })
+
+  it('takes the shell and folder from the job defaults, for any matrix entry', async () => {
+    const checks = await commandsForFailedSteps(
+      [failed('Unit', 'Test on node (20)'), failed('Unit', 'Test on node (22)')],
+      reading(CI),
+    )
+    assert.deepEqual(checks.commands, [
+      { script: 'npm run unit', command: "sh -e -c 'npm run unit'", workdir: 'packages/core' },
+    ])
+  })
+
+  it('quotes a script holding single quotes', async () => {
+    const source = `jobs:\n  a:\n    steps:\n      - name: Q\n        run: echo 'hi'\n`
+    const checks = await commandsForFailedSteps([failed('Q', 'a')], reading(source))
+    assert.equal(checks.commands[0]?.command, `bash -e -c 'echo '\\''hi'\\'''`)
+  })
+
+  it('reports an install step apart from the commands', async () => {
+    assert.deepEqual(await commandsForFailedSteps([failed('Install')], reading(CI)), {
+      commands: [],
+      blocked: [],
+      installFailed: true,
+    })
+  })
+
+  for (const [step, reason] of [
+    ['Action', /runs the action acme\/check@v1/],
+    ['Publish', /needs CI secrets/],
+    ['Secret on the step', /needs CI secrets/],
+    ['Expression', /depends on GitHub expressions/],
+    ['Windows', /runs under pwsh/],
+    ['Moves away', /folder the sandbox cannot resolve/],
+    ['Nothing by this name', /could not be found/],
+  ] as const) {
+    it(`blocks "${step}"`, async () => {
+      const checks = await commandsForFailedSteps([failed(step)], reading(CI))
+      assert.deepEqual(checks.commands, [])
+      assert.match(checks.blocked[0] ?? '', reason)
+    })
+  }
+
+  it('blocks a step whose workflow is missing or is not YAML', async () => {
+    for (const source of [null, 'jobs: [unclosed']) {
+      const checks = await commandsForFailedSteps([failed('Lint')], reading(source))
+      assert.match(checks.blocked[0] ?? '', /could not read \.github\/workflows\/ci\.yml/)
+    }
+  })
+
+  it('treats a run with no failed steps as nothing to check', async () => {
+    assert.deepEqual(await commandsForFailedSteps([], reading(CI)), NO_FAILED_CHECKS)
+  })
+
+  it('turns a failed lookup into a blocked step instead of throwing', async () => {
+    const checks = await loadFailedChecks(async () => {
+      throw new Error('GitHub GET failed: 502')
+    }, reading(CI))
+    assert.deepEqual(checks.commands, [])
+    assert.match(checks.blocked[0] ?? '', /Could not read which CI step failed: .*502/)
+  })
+})

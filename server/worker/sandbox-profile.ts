@@ -66,6 +66,10 @@ export async function detectSandboxSettings(
     // so the environment lives in it. The commit holds only the staged candidate.
     installCommand: `python -m venv --clear ${VENV} && ${VENV}/bin/pip install --quiet --disable-pip-version-check ${packages.join(' ')}`,
     testCommand: `${VENV}/bin/python -m pytest -q`,
+    // A workflow step says `pytest` or `ruff check .`, and expects them on PATH.
+    env: {
+      PATH: `/workspace/${configured.workdir ? `${configured.workdir}/` : ''}${VENV}/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin`,
+    },
     // The python images have no `node` user. 1000 is the uid that user has. It has
     // no home directory, so the sandbox points pip at the repository's cache mount
     // or, without one, tells it not to cache (PIP_NO_CACHE_DIR).

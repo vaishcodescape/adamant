@@ -207,6 +207,9 @@ describe('sandbox profile', () => {
         'python -m venv --clear .adamant-venv && .adamant-venv/bin/pip install --quiet --disable-pip-version-check -e ".[dev]" pytest',
       testCommand: '.adamant-venv/bin/python -m pytest -q',
       user: '1000:1000',
+      env: {
+        PATH: '/workspace/.adamant-venv/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin',
+      },
     })
   })
 
