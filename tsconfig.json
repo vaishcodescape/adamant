@@ -6,7 +6,6 @@
     { "path": "./electron/main" },
     { "path": "./electron/preload" },
     { "path": "./electron/adamant" },
-    { "path": "./server" },
-    { "path": "./cli" }
+    { "path": "./server" }
   ]
 }

@@ -1,5 +1,10 @@
 # Architecture
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 Adamant repairs a repo on a working branch, proves the change in a sealed
 container, opens a pull request, and **merges that PR**. It does not wait
 for a human.

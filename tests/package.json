@@ -4,8 +4,10 @@
   "type": "module",
   "dependencies": {
     "@adamant/contract": "workspace:*",
+    "@langchain/core": "^1.3.6",
     "@langchain/langgraph-checkpoint": "^1.2.1",
     "drizzle-orm": "^0.45.4",
+    "langsmith": "^0.9.0",
     "openai": "^7.45.1"
   }
 }

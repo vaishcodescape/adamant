@@ -1,5 +1,10 @@
 # Tasks
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 One TypeScript repo. The GitHub App stays on. The CLI shows everything.
 
 1. Failed Actions → webhook → run in Postgres → LangGraph heals → merge our PR
@@ -37,7 +42,7 @@ against the GitHub App. The CLI, `POST /runs`, and `/activity` SSE are implement
 
 | ID  | Who | Task                                                                   | Done when                                  |
 | --- | --- | ---------------------------------------------------------------------- | ------------------------------------------ |
-| 1.1 | R1  | Compose Postgres + `DATABASE_URL`                                      | `docker compose up -d postgres` is healthy |
+| 1.1 | R1  | Compose Postgres + `DATABASE_URL`                                      | `pg_isready -d "$DATABASE_URL"` is healthy |
 | 1.2 | R2  | `server/db` tables in [database.md](database.md), no `jobs`            | migrate twice is a no-op                   |
 | 1.3 | R1  | `server/worker` + graphile-worker                                      | a no-op `graph_step` is claimed            |
 | 1.4 | R1  | Host API + worker (Compose or a VM) so GitHub and the CLI can reach it | public HTTPS URL stays up                  |

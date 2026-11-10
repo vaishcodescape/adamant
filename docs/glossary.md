@@ -1,5 +1,10 @@
 # Glossary
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 Words this repo uses in a specific way. If a doc uses a term without explaining
 it, it is defined here.
 

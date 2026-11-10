@@ -1,116 +1,82 @@
-<h1 align="center">Adamant</h1>
+# Adamant
 
-**A build goes red. Adamant works out why, proves a fix in a sealed container, opens a pull
-request, and merges _that_ pull request.** It merges nothing else.
+A local desktop host for repository agents. Adamant coordinates asynchronous
+Deep Agents tasks with a custom TypeScript orchestrator, durable SQLite state,
+peer messages, dependency handoffs and isolated Git worktrees.
 
-[![CI](https://github.com/vaishcodescape/adamant/actions/workflows/ci.yaml/badge.svg)](https://github.com/vaishcodescape/adamant/actions/workflows/ci.yaml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Node](https://img.shields.io/badge/node-%E2%89%A522.12-brightgreen)
+The desktop owns the infrastructure. Closing a window leaves repository work
+running; quitting stops it and reopening recovers interrupted tasks. No Docker,
+Postgres service or hosted API is needed for desktop orchestration.
 
-Adamant is a GitHub App, an always-on backend, and a terminal. GitHub pushes an event the moment
-a workflow fails; a worker diagnoses the failure, patches the code, and ships only once the
-repository's own tests pass in a throwaway Docker container. It targets TypeScript repositories
-on GitHub Actions, with a Python profile for the sandbox.
+[Architecture and implementation plan](docs/local-orchestrator.md) covers the
+contracts, lifecycle, safety boundaries, source research and remaining product work.
 
-Written for the IT-314 software engineering course. [docs/product.md](docs/product.md) is the
-full picture.
+## Development
 
-## How it works
-
-```mermaid
-flowchart LR
-  Red[Failed workflow_run] -->|signed webhook| Api[API]
-  Api -->|queued run + job| Pg[(PostgreSQL)]
-  Pg -->|graph_step| Worker[Worker: heal agent]
-  Worker --> Box[Sandbox container]
-  Box -->|pass or fail| Worker
-  Worker -->|push adamant/run_id, open PR, merge it| Gh[GitHub]
-  Tui[adamant terminal] -. reads .-> Api
-```
-
-1. **Webhook.** A failed `workflow_run` on the default branch reaches `/webhooks/github`. The
-   HMAC is checked and the delivery id stored, so a replay is acknowledged and never run twice.
-2. **Queue.** The API inserts a `queued` run and one `graph_step` job. It never calls a model or
-   Docker.
-3. **Heal.** A worker claims the job and runs the graph with `thread_id = run_id`; if the worker
-   dies, the queue retries the job and the graph starts over. The agent downloads only the failed jobs' logs, parses
-   them in code, reads the files they name, and commits a candidate patch in a per-run worktree.
-4. **Prove.** The sandbox installs with the network on, runs the tests with it off, and writes
-   `pass` or `fail`. A fail goes back to diagnose, up to a capped number of attempts. Nothing is
-   pushed yet.
-5. **Ship.** On a pass, and only then, the agent pushes `refs/heads/adamant/{run_id}`, opens a PR
-   that states cause, evidence, fix, what was verified and what was not, and merges that PR. In
-   manual mode it leaves the PR open for a person.
-
-Every tool call, model call and sandbox run is on `tool_invocations`, `audit_events` and
-`sandbox_results`, keyed by run, with its timing.
-
-## Quick start
-
-You need Node.js 22.12+, pnpm 10+, Docker (Postgres and the sandbox), and a Rust toolchain
-(`cargo`) for the terminal.
-
-### Backend
+Use Node.js 22.16+ and pnpm 10+. Git is required for repository workspaces.
 
 ```bash
 pnpm install
-cp .env.example .env                       # fill in what you need; the comments say which process reads each value
-docker compose up -d postgres
-DATABASE_URL=postgres://adamant:adamant@localhost:5432/adamant \
-  pnpm --filter @adamant/server db:migrate
-docker compose up                          # API on :8787, worker on the queue
+OPENAI_API_KEY=<your-key> pnpm dev
 ```
 
-`curl localhost:8787/health` answers `{"status":"ok"}`. The worker logs
-`@adamant/worker connected and waiting for jobs` once it has the queue, and pulls the sandbox
-image in the background so the first heal does not wait on the registry.
+The model key belongs to the local host environment and never reaches the renderer.
+`OPENAI_MODEL` selects the model (default `gpt-6`). The existing renderer is a runtime
+shell; the backend is available through explicit typed methods on `window.adamant`.
+The repository/task UI is separate product work.
 
-Without Compose, run the two processes in watch mode:
+The built-in workflow runs code and test investigators in parallel, then passes
+both persisted results to an integrator. Custom workflows can supply up to 32 tasks
+with named dependencies and registered harnesses. Four tasks run globally, with
+two per repository by default. A task can send bounded messages to active peers.
+
+Local workflows return findings and optional **unverified candidate diffs**. They
+cannot execute repository scripts, publish PRs or merge. The retained CI healer
+still requires its independent persisted sandbox verdict and tested PR head before
+publication; no local task result bypasses that gate.
+
+## Checks
 
 ```bash
-pnpm --filter @adamant/server dev          # API
-pnpm --filter @adamant/server dev:worker   # worker
+pnpm test
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm build
 ```
 
-GitHub needs a public URL for the webhook. Host the API, or set `ADAMANT_WEBHOOK_PROXY_URL` to a
-smee.io channel and let the launcher below forward it. Creating and subscribing the App is in
-[docs/product.md](docs/product.md#how-the-github-app-works).
+`pnpm package` builds desktop installers. The utility-process host is bundled with
+the app. SQLite lives under Electron's user-data directory, alongside retained task
+worktrees; no external state service starts with the app.
 
-### Terminal
-
-`tui/` is the `adamant` terminal: a Rust client of the API that follows heals live, installs the
-App on repositories you pick, and runs a Codex-style coding agent on your checkout in `auto` or
-`manual` approval mode (Shift+Tab switches). It holds your session and your own `OPENAI_API_KEY`;
-it never receives a GitHub credential and cannot merge a pull request.
+## Run only the local backend
 
 ```bash
-./scripts/adamant install      # once: link `adamant` into a directory on PATH
-adamant                        # start the local API and worker, then open the terminal
-adamant down                   # stop the API and worker the launcher started
+pnpm --silent --filter @adamant/server start:local
 ```
 
-`pnpm adamant [command]` runs the terminal alone against an API that is already up. The
-launcher logs to `.adamant/logs/`.
+The headless process accepts JSON-lines requests on stdin and returns correlated
+responses on stdout. It uses the same scheduler and persistence as the desktop,
+without opening a UI or network listener. Repository pause/resume and concurrency
+settings survive restarts. SQLite migrations preserve existing tasks and results.
+See the [backend protocol and operations](docs/local-orchestrator.md#backend-operations-without-a-desktop-window)
+for requests, limits and state-directory configuration.
 
-Sign in with `/login` when GitHub OAuth is configured on the API. Otherwise mint a session; the
-token is printed once, only its hash is stored, and it lasts 30 days:
+## Legacy API and CLI compatibility
+
+`server/api` (Hono), `server/db` (Postgres), `server/worker` (Graphile Worker), and
+`tui/` remain available for the original hosted CI repair flow. They are not started
+by Electron. The Docker deployment files have been removed. To run these services,
+provide an existing Postgres instance and configure the optional validation adapter:
 
 ```bash
-export ADAMANT_SESSION=$(pnpm --silent --filter @adamant/server session:create)
+pnpm --filter @adamant/server db:migrate
+pnpm --filter @adamant/server dev
+pnpm --filter @adamant/server dev:worker
 ```
 
-Type `/` in the terminal for the commands: `/status`, `/login`, `/me`, `/repos`, `/install`,
-`/runs`, `/run <id>`, `/watch`, `/trigger <repository> <sha>`, `/help`. `?` on an empty prompt
-lists the shortcuts. `status` checks the session as well as the API, so start there when
-something else fails.
-
-### Checks
-
-```bash
-pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm build
-```
-
-Exactly what CI runs.
+The legacy worker uses Deep Agents. Its sandbox adapter still requires Docker when
+invoked; this is independent of the local desktop architecture.
 
 ## Configuration
 
@@ -119,14 +85,14 @@ touch a repository, and the worker does the work but never sees a user session.
 
 | Variable                                                 | Read by     | What it is                                                                                                                           |
 | -------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`                                           | API, worker | Postgres connection string                                                                                                           |
-| `POSTGRES_PASSWORD`                                      | Compose     | Postgres password, default `adamant`; set it on any shared host. Compose publishes Postgres on `127.0.0.1` only                      |
+| `DATABASE_URL`                                           | API, worker | Postgres connection string for an existing database. Compose is no longer shipped                                                    |
 | `PORT`                                                   | API         | HTTP port, default `8787`                                                                                                            |
 | `GITHUB_WEBHOOK_SECRET`                                  | API         | HMAC on every delivery; a bad signature is a 401 and stores nothing                                                                  |
 | `GITHUB_APP_SLUG`                                        | API         | Public App slug for the install URL; not a credential                                                                                |
 | `GITHUB_OAUTH_CLIENT_ID`, `_SECRET`, `_REDIRECT_URI`     | API         | Enables `/auth/github` and `/login`; all three or the provider stays off                                                             |
 | `GOOGLE_OAUTH_CLIENT_ID`, `_SECRET`, `_REDIRECT_URI`     | API         | Same, for `/auth/google`                                                                                                             |
 | `OPENAI_API_KEY`, `OPENAI_MODEL`                         | Worker      | Model calls happen here only, never in the API or the Electron shell                                                                 |
+| `NEON_AI_GATEWAY_BASE_URL`, `NEON_AI_GATEWAY_TOKEN`      | Worker      | Optional Neon AI Gateway. Both are required together; otherwise the worker uses `OPENAI_API_KEY`                                     |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`                | Worker      | Installation tokens are minted on demand, held in worker memory only, and stored nowhere                                             |
 | `ADAMANT_SANDBOX_IMAGE`, `_INSTALL`, `_TEST`, `_PROFILE` | Worker      | What the sandbox runs; `_PROFILE=fixed` turns off project detection                                                                  |
 | `ADAMANT_WORKER_CONCURRENCY`, `ADAMANT_WORKSPACE_ROOT`   | Worker      | Heals in flight per process; where run worktrees live                                                                                |
@@ -157,15 +123,15 @@ terminal in milliseconds, with a one-second poll as the fallback.
 
 ## Commands
 
-| Command                       | What it does                              |
-| ----------------------------- | ----------------------------------------- |
-| `pnpm test`                   | Node's test runner over `tests/`          |
-| `pnpm typecheck`, `pnpm lint` | `tsc --noEmit`; ESLint                    |
-| `pnpm format:check`           | Prettier                                  |
-| `pnpm build`                  | Production bundles for every package      |
-| `pnpm dev`                    | Electron shell with Vite and watch builds |
-| `pnpm adamant [command]`      | The terminal                              |
-| `pnpm package`                | Desktop installers in `release/`          |
+| Command                       | What it does                           |
+| ----------------------------- | -------------------------------------- |
+| `pnpm test`                   | Node's test runner over `tests/`       |
+| `pnpm typecheck`, `pnpm lint` | `tsc --noEmit`; ESLint                 |
+| `pnpm format:check`           | Prettier                               |
+| `pnpm build`                  | Production bundles for every package   |
+| `pnpm dev`                    | Electron app and local repository host |
+| `pnpm adamant [command]`      | The terminal                           |
+| `pnpm package`                | Desktop installers in `release/`       |
 
 Backend scripts run through `pnpm --filter @adamant/server <script>`: `dev` / `start` (API),
 `dev:worker` / `start:worker`, `db:generate`, `db:migrate`, `db:studio`, and

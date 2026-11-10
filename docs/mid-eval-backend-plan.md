@@ -1,5 +1,10 @@
 # Mid-eval calendar
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 **When:** 21 Sep – 17 Oct 2026 (present 17 Oct; freeze 15 Oct; rehearse 16 Oct)
 
 **What:** [tasks.md](tasks.md) — hosted backend always on,

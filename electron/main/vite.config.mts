@@ -22,9 +22,12 @@ export default defineConfig({
     minify: false,
     sourcemap: true,
     lib: {
-      entry: fileURLToPath(new URL('src/index.ts', import.meta.url)),
+      entry: {
+        index: fileURLToPath(new URL('src/index.ts', import.meta.url)),
+        'local-host': fileURLToPath(new URL('src/local-host.ts', import.meta.url)),
+      },
       formats: ['cjs'],
-      fileName: () => 'index.js',
+      fileName: (_format, name) => `${name}.js`,
     },
     rollupOptions: {
       external: ['electron', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],

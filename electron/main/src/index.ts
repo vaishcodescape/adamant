@@ -2,6 +2,7 @@ import { app, BrowserWindow, session, shell } from 'electron'
 import { denyPermissions, guardNavigation } from './harden.mjs'
 import { registerIpcHandlers } from './ipc'
 import { createMainWindow } from './window'
+import { LocalHostClient } from './local-host-client'
 
 // A second launch should focus the running window instead of starting a rival
 // instance that fights over the same workspace state.
@@ -21,7 +22,15 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     denyPermissions(session.defaultSession)
-    registerIpcHandlers()
+    const host = new LocalHostClient(app.getPath('userData'))
+    registerIpcHandlers(host)
+    let quitting = false
+    app.on('before-quit', (event) => {
+      if (quitting) return
+      event.preventDefault()
+      quitting = true
+      void host.stop().finally(() => app.quit())
+    })
     createMainWindow()
 
     // macOS keeps the process alive after the last window closes.
@@ -30,7 +39,6 @@ if (!app.requestSingleInstanceLock()) {
     })
   })
 
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
-  })
+  // Closing a window leaves repository work alive. Explicit Quit stops the host.
+  app.on('window-all-closed', () => {})
 }
