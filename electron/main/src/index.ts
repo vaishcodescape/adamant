@@ -1,6 +1,7 @@
 import { app, BrowserWindow, session, shell } from 'electron'
 import { denyPermissions, guardNavigation } from './harden.mjs'
 import { registerIpcHandlers } from './ipc'
+import { flushLocalSettings } from './local-settings-file'
 import { createMainWindow } from './window'
 
 // A second launch should focus the running window instead of starting a rival
@@ -29,6 +30,8 @@ if (!app.requestSingleInstanceLock()) {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
     })
   })
+
+  app.on('before-quit', flushLocalSettings)
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
