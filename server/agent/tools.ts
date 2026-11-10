@@ -1,4 +1,4 @@
-import { type GitProvider, type PullRequestRef } from './deps.ts'
+import { type BaseStatus, type GitProvider, type PullRequestRef } from './deps.ts'
 import { patchPolicyViolations, settingsFilesIn, settingsViolations } from './patch-policy.ts'
 import { type RunRecorder } from './recorder.ts'
 
@@ -21,6 +21,7 @@ export const ALLOWED_GIT_TOOLS = [
   'git_list_files',
   'git_search',
   'git_reset',
+  'git_base_status',
 ] as const
 
 export type GitToolName = (typeof ALLOWED_GIT_TOOLS)[number]
@@ -196,6 +197,13 @@ export class SecureGitClient {
   /** The text is logged; matches are not, as file contents are not. */
   async search(text: string): Promise<string> {
     return this.guarded('git_search', { text }, () => this.git.search(text))
+  }
+
+  /** Read-only. The base compared against comes from the run, not from the caller. */
+  async baseStatus(defaultBranch: string): Promise<BaseStatus> {
+    const read = this.git.baseStatus?.bind(this.git)
+    if (!read) return 'current'
+    return this.guarded('git_base_status', { defaultBranch }, () => read(defaultBranch))
   }
 
   /** Named dispatch for anything that reaches the gateway by name. Fails closed. */

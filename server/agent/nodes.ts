@@ -6,6 +6,7 @@ import {
   LlmTruncatedError,
   type PreviousAttempt,
   type Reproduction,
+  RunBudgetExceededError,
 } from './deps.ts'
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
@@ -57,6 +58,31 @@ function notReproducedMessage(seen: Reproduction): string {
 export const createNodes = (deps: AgentDependencies) => {
   const gateway = (state: AgentState) => new SecureGitClient(deps.git, state.runId, deps.recorder)
 
+  /**
+   * A fix is only proven against the commit it was tested on. If the default
+   * branch has moved, stop and let the new commit's CI start a fresh run if it
+   * is still red. Returns the update that ends the run, or null to carry on.
+   */
+  const stopIfBaseMoved = async (
+    state: AgentState,
+    stage: string,
+  ): Promise<Partial<AgentState> | null> => {
+    const status = await gateway(state).baseStatus(state.repository.defaultBranch)
+    if (status === 'current') return null
+    const branch = state.repository.defaultBranch
+    await deps.recorder.audit(status === 'superseded' ? 'run.superseded' : 'run.base_moved', {
+      stage,
+      baseSha: state.baseSha,
+    })
+    return {
+      status: 'failed',
+      error:
+        status === 'superseded'
+          ? `${branch} has moved on and its CI is green, so this failure no longer needs a fix.`
+          : `${branch} moved past the failing commit, so a fix for it would be unproven. A new failure starts a new run.`,
+    }
+  }
+
   return {
     retrieveNode: async (state: AgentState): Promise<Partial<AgentState>> => {
       const git = gateway(state)
@@ -86,6 +112,9 @@ export const createNodes = (deps: AgentDependencies) => {
     },
 
     reproduceNode: async (state: AgentState): Promise<Partial<AgentState>> => {
+      // Checked before any spend: a stale failure would only be refused at the PR.
+      const stale = await stopIfBaseMoved(state, 'reproduce')
+      if (stale) return stale
       if (!deps.sandbox.reproduce) return {}
 
       const seen = await deps.sandbox.reproduce({ focus: state.failure?.failingTests ?? [] })
@@ -206,6 +235,14 @@ export const createNodes = (deps: AgentDependencies) => {
           })
         }
       } catch (error) {
+        if (error instanceof RunBudgetExceededError) {
+          await deps.recorder.audit('run.budget_exceeded', {
+            stage: 'patch',
+            attempt: attemptNumber,
+            reason: error.message,
+          })
+          return { attemptNumber, status: 'failed', error: error.message }
+        }
         // A reply the model did not finish is a spent attempt with a known
         // cause, not a crashed run; anything else is still one.
         if (!(error instanceof LlmTruncatedError)) throw error
@@ -370,6 +407,9 @@ export const createNodes = (deps: AgentDependencies) => {
       })
 
       try {
+        const stale = await stopIfBaseMoved(state, 'publish')
+        if (stale) return stale
+
         const git = gateway(state)
         const branch = git.agentBranch
 
@@ -439,6 +479,17 @@ export const createNodes = (deps: AgentDependencies) => {
       }
 
       try {
+        // The PR already exists and may still be wanted, so a person decides.
+        const status = await gateway(state).baseStatus(state.repository.defaultBranch)
+        if (status !== 'current') {
+          await deps.recorder.audit('run.awaiting_review', {
+            prNumber: state.prNumber,
+            prUrl: state.prUrl,
+            reason: status === 'superseded' ? 'superseded' : 'base_moved',
+          })
+          return { status: 'awaiting_hitl' }
+        }
+
         // The expected number comes from the persisted publication, not from
         // graph state, so passing state to both sides cannot make the gateway's
         // cross-check vacuous.

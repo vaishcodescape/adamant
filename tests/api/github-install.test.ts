@@ -92,8 +92,9 @@ describe('GitHub App install routes', () => {
   it('returns 404 until that exact repository is bound, then only owner, name, and branch', async () => {
     let calls = 0
     const app = routeFor(
-      async (owner, name) => {
+      async (userId, owner, name) => {
         calls += 1
+        assert.ok(userId, 'the lookup is scoped to the signed-in user')
         assert.equal(owner, 'acme')
         assert.equal(name, 'eval')
         return calls === 1 ? null : { owner, name, defaultBranch: 'develop' }

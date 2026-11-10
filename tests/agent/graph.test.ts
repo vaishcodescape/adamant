@@ -3,8 +3,10 @@ import * as assert from 'node:assert'
 import { compileHealGraph } from '../../server/agent/graph.ts'
 import {
   type AgentDependencies,
+  type BaseStatus,
   type GitProvider,
   type Reproduction,
+  RunBudgetExceededError,
   type SandboxProvider,
   type LlmProvider,
 } from '../../server/agent/deps.ts'
@@ -123,6 +125,124 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(finalState.status, 'failed')
     assert.match(String(finalState.error), /without a passing sandbox/)
     assert.strictEqual(deps.recorder.publications.length, 0)
+  })
+
+  it('stops the run, without another attempt, when the budget is spent', async () => {
+    let repairs = 0
+    const recorder = createMemoryRecorder()
+    const graph = compileHealGraph({
+      git: mockGit(),
+      sandbox: { runValidation: async () => ({ verdict: 'pass', commands: [], output: '' }) },
+      recorder,
+      repair: {
+        repair: async () => {
+          repairs += 1
+          throw new RunBudgetExceededError('this run used its 100 token allowance')
+        },
+      },
+    })
+
+    const finalState = await graph.invoke({ runId: 'run-b', repository, baseSha: 'abc' })
+
+    assert.strictEqual(repairs, 1)
+    assert.strictEqual(finalState.status, 'failed')
+    assert.match(finalState.error ?? '', /100 token allowance/)
+    assert.ok(recorder.audits.some((row) => row.eventType === 'run.budget_exceeded'))
+  })
+
+  describe('a default branch that moved', () => {
+    const moving = (statuses: readonly BaseStatus[]) => {
+      let checks = 0
+      let merges = 0
+      let pushes = 0
+      let models = 0
+      const deps = {
+        ...createMockDeps(),
+        git: mockGit({
+          baseStatus: async () => statuses[Math.min(checks++, statuses.length - 1)] ?? 'current',
+          push: async () => {
+            pushes += 1
+            return HEAD_SHA
+          },
+          mergePr: async () => {
+            merges += 1
+          },
+        }),
+      }
+      deps.llm.diagnose = async () => {
+        models += 1
+        return 'diagnostics-result'
+      }
+      return { deps, merges: () => merges, pushes: () => pushes, models: () => models }
+    }
+    const events = (deps: { recorder: MemoryRecorder }) =>
+      deps.recorder.audits.map((row) => row.eventType)
+    const run = { runId: 'run-m', repository, baseSha: 'abc' }
+
+    it('merges when it never moved', async () => {
+      const { deps, merges } = moving(['current'])
+      const finalState = await compileHealGraph(deps).invoke(run)
+      assert.strictEqual(finalState.status, 'completed')
+      assert.strictEqual(merges(), 1)
+    })
+
+    it('stops before spending anything when it already moved', async () => {
+      const { deps, models, pushes } = moving(['moved'])
+      const finalState = await compileHealGraph(deps).invoke(run)
+      assert.strictEqual(finalState.status, 'failed')
+      assert.strictEqual(models(), 0)
+      assert.strictEqual(pushes(), 0)
+      assert.ok(events(deps).includes('run.base_moved'))
+    })
+
+    it('marks the run superseded when the new commit is green', async () => {
+      const { deps } = moving(['superseded'])
+      const finalState = await compileHealGraph(deps).invoke(run)
+      assert.strictEqual(finalState.status, 'failed')
+      assert.match(finalState.error ?? '', /no longer needs a fix/)
+      assert.ok(events(deps).includes('run.superseded'))
+    })
+
+    it('pushes nothing when it moved during the repair', async () => {
+      const { deps, pushes } = moving(['current', 'moved'])
+      const finalState = await compileHealGraph(deps).invoke(run)
+      assert.strictEqual(finalState.status, 'failed')
+      assert.strictEqual(pushes(), 0)
+      assert.deepStrictEqual(deps.recorder.publications, [])
+    })
+
+    it('leaves the PR for a person when it moved after the PR opened', async () => {
+      const { deps, merges, pushes } = moving(['current', 'current', 'moved'])
+      const finalState = await compileHealGraph(deps).invoke(run)
+      assert.strictEqual(finalState.status, 'awaiting_hitl')
+      assert.strictEqual(pushes(), 1)
+      assert.strictEqual(merges(), 0)
+      const audit = deps.recorder.audits.find((row) => row.eventType === 'run.awaiting_review')
+      assert.strictEqual(audit?.payload.reason, 'base_moved')
+    })
+
+    it('does not merge when the check itself fails', async () => {
+      let checks = 0
+      const deps = {
+        ...createMockDeps(),
+        git: mockGit({
+          baseStatus: async () => {
+            checks += 1
+            if (checks < 3) return 'current'
+            throw new Error('GitHub GET failed: 502')
+          },
+        }),
+      }
+      const finalState = await compileHealGraph(deps).invoke(run)
+      assert.strictEqual(finalState.status, 'failed')
+      assert.ok(events(deps).includes('run.merge_failed'))
+    })
+
+    it('logs each check through the gateway with the run id', async () => {
+      const { deps } = moving(['current'])
+      await compileHealGraph(deps).invoke(run)
+      assert.ok(deps.recorder.tools.some((row) => row.tool === 'git_base_status'))
+    })
   })
 
   describe('reproducing the failure first', () => {

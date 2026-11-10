@@ -839,6 +839,20 @@ fn render_shortcuts(frame: &mut Frame, body: Rect) {
     );
 }
 
+/// What fits in the prompt. Never silently short: the last row says what was left out, and
+/// the driver has already printed all of it to the transcript.
+fn fit_detail(mut detail: Vec<String>, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    if detail.len() > room {
+        let hidden = detail.len() - room + 1;
+        detail.truncate(room - 1);
+        detail.push(format!(
+            "… {hidden} more lines. Scroll up to read them all."
+        ));
+    }
+    detail
+}
+
 fn render_approval(frame: &mut Frame, body: Rect, pending: &crate::app::Pending) {
     let p = palette();
     let width = body.width.min(100);
@@ -850,8 +864,7 @@ fn render_approval(frame: &mut Frame, body: Rect, pending: &crate::app::Pending)
     for line in &pending.approval.detail {
         detail.extend(wrap(line, inner_width.max(1)));
     }
-    let room = body.height.saturating_sub(6) as usize;
-    detail.truncate(room.max(1));
+    let detail = fit_detail(detail, body.height.saturating_sub(6) as usize);
     let height = (detail.len() as u16 + 6).min(body.height);
     let rect = Rect {
         x: body.x + 1,
@@ -929,6 +942,17 @@ fn tone_color(tone: Tone) -> ratatui::style::Color {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_prompt_too_short_for_the_command_says_so() {
+        let rows = |count: usize| (0..count).map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(fit_detail(rows(3), 3), rows(3));
+        let fitted = fit_detail(rows(10), 3);
+        assert_eq!(fitted.len(), 3);
+        assert_eq!(fitted[0], "0");
+        assert!(fitted[2].starts_with("… 8 more lines"), "{}", fitted[2]);
+        assert_eq!(fit_detail(rows(2), 0).len(), 1);
+    }
+
     use super::*;
     use crate::config::Config;
     use crate::theme::{self, DARK, LIGHT, SOLID};

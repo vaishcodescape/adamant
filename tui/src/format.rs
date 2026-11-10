@@ -194,6 +194,18 @@ pub fn activity_line(event: &SseEvent) -> Option<Out> {
                 format!("✗ {run} stopped before fixing anything: {why}"),
             )
         }
+        "run.superseded" => (
+            Tone::Muted,
+            format!("✗ {run} stopped: the branch moved on and is green, no fix needed"),
+        ),
+        "run.base_moved" => (
+            Tone::Error,
+            format!("✗ {run} stopped: the branch moved past the failing commit"),
+        ),
+        "run.budget_exceeded" => (
+            Tone::Error,
+            format!("✗ {run} stopped: it used its token or time allowance"),
+        ),
         "run.sandboxed" => {
             let attempt = number("attempt").unwrap_or(1);
             match text("verdict").as_deref() {

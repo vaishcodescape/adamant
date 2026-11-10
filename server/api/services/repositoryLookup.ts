@@ -1,11 +1,15 @@
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull } from 'drizzle-orm'
 import {
   GithubInstallationStatusSchema,
   GithubRepositorySchema,
   type GithubInstallationStatus,
   type GithubRepository,
 } from '@adamant/contract'
-import { repositories, type Db } from '../../db/client.ts'
+import { githubInstallations, repositories, type Db } from '../../db/client.ts'
+import { canSeeRepository } from './repositoryAccess.ts'
+
+/** Removed from the App, or its installation suspended or uninstalled: not offered to anyone. */
+const stillInstalled = and(isNull(repositories.removedAt), isNull(githubInstallations.suspendedAt))
 
 /**
  * Exact `owner` and `name`. Equality, not LIKE, so `_` and `%` are never
@@ -14,6 +18,7 @@ import { repositories, type Db } from '../../db/client.ts'
  */
 export async function findInstalledRepository(
   db: Db,
+  userId: string,
   owner: string,
   name: string,
 ): Promise<GithubInstallationStatus | null> {
@@ -24,7 +29,15 @@ export async function findInstalledRepository(
       defaultBranch: repositories.defaultBranch,
     })
     .from(repositories)
-    .where(and(eq(repositories.owner, owner), eq(repositories.name, name)))
+    .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+    .where(
+      and(
+        eq(repositories.owner, owner),
+        eq(repositories.name, name),
+        stillInstalled,
+        canSeeRepository(userId, repositories.id),
+      ),
+    )
     .orderBy(desc(repositories.updatedAt))
     .limit(1)
 
@@ -35,10 +48,13 @@ export async function findInstalledRepository(
 }
 
 /**
- * Repositories the webhook has already written. No GitHub call and no user
- * token: a session only authorizes reading this table.
+ * Repositories the App is on that this user has access to. No GitHub call and
+ * no user token: this reads the list saved at sign-in.
  */
-export async function listInstalledRepositories(db: Db): Promise<GithubRepository[]> {
+export async function listInstalledRepositories(
+  db: Db,
+  userId: string,
+): Promise<GithubRepository[]> {
   const rows = await db
     .select({
       id: repositories.id,
@@ -47,6 +63,8 @@ export async function listInstalledRepositories(db: Db): Promise<GithubRepositor
       defaultBranch: repositories.defaultBranch,
     })
     .from(repositories)
+    .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+    .where(and(stillInstalled, canSeeRepository(userId, repositories.id)))
     .orderBy(asc(repositories.owner), asc(repositories.name), desc(repositories.updatedAt))
 
   const listed: GithubRepository[] = []

@@ -6,6 +6,12 @@ export interface PullRequestRef {
   readonly url: string
 }
 
+/**
+ * Where the default branch stands against the run's base: still on it, moved on
+ * to a commit whose CI is green (someone else fixed it), or moved on otherwise.
+ */
+export type BaseStatus = 'current' | 'superseded' | 'moved'
+
 export interface GitProvider {
   fetch(repo: { owner: string; name: string }): Promise<void>
   checkout(sha: string): Promise<void>
@@ -34,6 +40,7 @@ export interface GitProvider {
   listFiles(): Promise<string[]>
   /** Lines of tracked files containing `text` literally, as `path:line:content`. */
   search(text: string): Promise<string>
+  baseStatus?(defaultBranch: string): Promise<BaseStatus>
 }
 
 /** A window of a file the failure points at, so the model edits what is there. */
@@ -97,6 +104,14 @@ export class LlmTruncatedError extends Error {
   constructor(reason: string) {
     super(`The model reply was cut off before it finished (${reason}).`)
     this.name = 'LlmTruncatedError'
+  }
+}
+
+/** The run spent its token or time allowance. Unlike a cut-off reply, a retry cannot help. */
+export class RunBudgetExceededError extends Error {
+  constructor(reason: string) {
+    super(`Repair stopped: ${reason}.`)
+    this.name = 'RunBudgetExceededError'
   }
 }
 

@@ -54,6 +54,14 @@ command, file write, or heal; shift-tab or `/auto` and `/manual` switch.
 The mode is saved on the server too: in auto a heal merges its PR, in
 manual it stops at an open PR for you to review and merge.
 
+A few things are limited in either mode, because code and logs the model reads
+can carry instructions. Reading or changing `~/.ssh`, `~/.aws`, `~/.netrc` and
+similar logins is refused, and so is any command naming `~/.adamant`. Working
+outside the project, or a command naming one of those logins, always asks. In
+auto, a command the agent runs is otherwise still code running as you: it can
+reach what you can, and a determined one can spell a path so no check sees it.
+Use manual on anything you do not trust.
+
 After `/login` (or on `/repos`) the terminal lists the user's GitHub
 repositories through their own `gh` login, or only their public ones without
 `gh`, since an App's user token sees only repositories the App is already on.

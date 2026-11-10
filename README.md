@@ -35,7 +35,7 @@ flowchart LR
 3. **Heal.** A worker claims the job and runs the graph with `thread_id = run_id`; if the worker
    dies, the queue retries the job and the graph starts over. The agent downloads only the failed jobs' logs, parses
    them in code, reads the files they name, and commits a candidate patch in a per-run worktree.
-4. **Prove.** The sandbox installs with the network on, runs the tests with it off, and writes
+4. **Prove.** The sandbox installs from package registries only, runs the tests with no network, and writes
    `pass` or `fail`. A fail goes back to diagnose, up to a capped number of attempts. Nothing is
    pushed yet.
 5. **Ship.** On a pass, and only then, the agent pushes `refs/heads/adamant/{run_id}`, opens a PR

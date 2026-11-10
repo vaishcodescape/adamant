@@ -3,9 +3,15 @@ import { describe, it } from 'node:test'
 import { AIMessage, ToolMessage } from '@langchain/core/messages'
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
 import { getCurrentRunTree } from 'langsmith/traceable'
-import { createDeepRepair, compileDeepHealGraph, deepModel } from '../../server/agent/deep.ts'
+import {
+  createDeepRepair,
+  compileDeepHealGraph,
+  deepModel,
+  readRunBudget,
+} from '../../server/agent/deep.ts'
 import {
   LlmTruncatedError,
+  RunBudgetExceededError,
   type GitProvider,
   type SandboxProvider,
 } from '../../server/agent/deps.ts'
@@ -270,6 +276,83 @@ describe('Deep Agents repair', () => {
       return generate(messages)
     }
     await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
+  })
+
+  describe('run budget', () => {
+    const spending = (tokens: number, cached = 0) =>
+      Object.assign(call('list_files', {}), {
+        usage_metadata: {
+          input_tokens: tokens,
+          output_tokens: 10,
+          total_tokens: tokens + 10,
+          input_token_details: { cache_read: cached },
+        },
+      })
+
+    it('stops at the next model call once the tokens are spent', async () => {
+      const f = fixture()
+      const model = new ScriptedDeepModel([spending(200), finalRepair(GOOD)])
+      await assert.rejects(
+        createDeepRepair(f.bench, f.sandbox, f.recorder, {
+          chatModel: model,
+          maxRunTokens: 100,
+        }).repair(input),
+        (error: unknown) =>
+          error instanceof RunBudgetExceededError && /100 token allowance/.test(error.message),
+      )
+      assert.equal(model.seen.length, 1)
+    })
+
+    it('does not count cached input against the allowance', async () => {
+      const f = fixture()
+      const model = new ScriptedDeepModel([spending(200, 195), finalRepair(GOOD)])
+      const result = await createDeepRepair(f.bench, f.sandbox, f.recorder, {
+        chatModel: model,
+        maxRunTokens: 100,
+      }).repair(input)
+      assert.equal(result.patch, GOOD)
+    })
+
+    it('carries what was spent into the next attempt of the run', async () => {
+      const f = fixture()
+      const expensiveFinish = Object.assign(finalRepair(GOOD), {
+        usage_metadata: { input_tokens: 200, output_tokens: 10, total_tokens: 210 },
+      })
+      const model = new ScriptedDeepModel([expensiveFinish])
+      const repair = createDeepRepair(f.bench, f.sandbox, f.recorder, {
+        chatModel: model,
+        maxRunTokens: 100,
+      })
+      await repair.repair(input)
+      await assert.rejects(repair.repair(input), RunBudgetExceededError)
+    })
+
+    it('stops when the time limit has passed', async () => {
+      const f = fixture()
+      const model = new ScriptedDeepModel([call('list_files', {}), finalRepair(GOOD)])
+      model._generate = async function (this: ScriptedDeepModel, messages) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return ScriptedDeepModel.prototype._generate.call(this, messages)
+      }
+      await assert.rejects(
+        createDeepRepair(f.bench, f.sandbox, f.recorder, {
+          chatModel: model,
+          maxRunMs: 5,
+        }).repair(input),
+        /time limit/,
+      )
+    })
+
+    it('reads its limits from the environment and ignores nonsense', () => {
+      assert.deepEqual(
+        readRunBudget({ ADAMANT_RUN_MAX_TOKENS: '5000', ADAMANT_RUN_MAX_MINUTES: '2' }),
+        { maxRunTokens: 5000, maxRunMs: 120_000 },
+      )
+      assert.deepEqual(readRunBudget({ ADAMANT_RUN_MAX_TOKENS: '-1' }), {
+        maxRunTokens: 1_500_000,
+        maxRunMs: 2_700_000,
+      })
+    })
   })
 
   it('reuses the model client with a stable prompt cache key', () => {

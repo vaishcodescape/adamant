@@ -163,6 +163,7 @@ describe('worker', () => {
           },
           upsertInstallation: async () => 'i',
           upsertRepository: async () => 'r',
+          reconcileInstallations: async () => {},
           createQueuedRun: async () => null,
           recordAudit: async () => {},
           awaitingReview: async () => [],

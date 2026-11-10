@@ -397,8 +397,19 @@ impl Turn {
                 return format!("error: {message}");
             }
         };
-        if request.needs_approval() && !self.auto.load(Ordering::SeqCst) {
+        let auto = self.auto.load(Ordering::SeqCst);
+        if (request.needs_approval() && !auto) || request.always_asks(&self.cwd) {
             let approval = request.approval(&self.cwd);
+            // A short window cuts the prompt, so what is being approved stays readable here.
+            if approval.detail.len() > 3 || approval.detail.concat().len() > 240 {
+                self.note(AgentNote::Lines(
+                    approval
+                        .detail
+                        .iter()
+                        .map(|line| Out::line(Tone::Muted, format!("  {line}")))
+                        .collect(),
+                ));
+            }
             let (reply, answer) = oneshot::channel();
             self.note(AgentNote::Ask {
                 approval: approval.clone(),

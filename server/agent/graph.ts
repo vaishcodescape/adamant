@@ -34,7 +34,11 @@ export const compileHealGraph = (
     .addEdge('planNode', 'patchNode')
     // A diff that would not apply never reaches the sandbox; it is one spent attempt.
     .addConditionalEdges('patchNode', (state: AgentState) =>
-      state.status === 'diagnosing' ? retryOrGiveUp(state) : 'sandboxNode',
+      state.status === 'failed'
+        ? END
+        : state.status === 'diagnosing'
+          ? retryOrGiveUp(state)
+          : 'sandboxNode',
     )
     .addConditionalEdges('sandboxNode', (state: AgentState) =>
       state.sandboxResult?.verdict === 'pass' ? 'openPrNode' : retryOrGiveUp(state),

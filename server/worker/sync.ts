@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import { type WebhookStore } from '../api/services/webhookStore.ts'
 import {
   auditEvents,
@@ -39,6 +39,8 @@ export interface SyncStore extends Pick<
   WebhookStore,
   'upsertInstallation' | 'upsertRepository' | 'createQueuedRun' | 'recordAudit'
 > {
+  /** Catches an uninstall or suspension whose webhook never arrived. */
+  reconcileInstallations(listing: InstallationListing): Promise<void>
   /** A queued run and its audit row land together or not at all. */
   transaction<T>(
     callback: (store: Pick<WebhookStore, 'createQueuedRun' | 'recordAudit'>) => Promise<T>,
@@ -47,6 +49,18 @@ export interface SyncStore extends Pick<
   awaitingReview(): Promise<ReviewRun[]>
   /** False when the run already left review, as when the merge webhook got there first. */
   finishReview(runId: string, status: 'succeeded' | 'aborted', prNumber: number): Promise<boolean>
+}
+
+/** What one full read of GitHub said. Only a complete read may remove anything. */
+export interface InstallationListing {
+  /** Every installation GitHub returned. Any other is gone. */
+  readonly seen: readonly number[]
+  readonly suspended: readonly number[]
+  /** Installations whose repositories were all read. Any other repository there is gone. */
+  readonly complete: readonly {
+    readonly githubInstallationId: number
+    readonly githubRepoIds: readonly number[]
+  }[]
 }
 
 export interface SyncReport {
@@ -74,7 +88,9 @@ export async function syncGithub(
     errors: [] as string[],
   }
 
-  for (const installation of await github.listInstallations()) {
+  const installations = await github.listInstallations()
+  const complete: { githubInstallationId: number; githubRepoIds: number[] }[] = []
+  for (const installation of installations) {
     // A suspended installation cannot mint tokens; its rows stay for history.
     if (installation.suspended) continue
     try {
@@ -87,6 +103,10 @@ export async function syncGithub(
       report.installations += 1
 
       const listed = await github.listInstallationRepositories(String(installation.id))
+      complete.push({
+        githubInstallationId: installation.id,
+        githubRepoIds: listed.map((repo) => repo.id),
+      })
       for (const repo of listed) {
         const repositoryRowId = await store.upsertRepository({
           installationId: installationRowId,
@@ -115,6 +135,18 @@ export async function syncGithub(
     } catch (error) {
       report.errors.push(`installation ${installation.id}: ${message(error)}`)
     }
+  }
+
+  try {
+    await store.reconcileInstallations({
+      seen: installations.map((installation) => installation.id),
+      suspended: installations
+        .filter((installation) => installation.suspended)
+        .map((installation) => installation.id),
+      complete,
+    })
+  } catch (error) {
+    report.errors.push(`reconcile: ${message(error)}`)
   }
 
   for (const run of await store.awaitingReview()) {
@@ -191,6 +223,71 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
     upsertRepository: (input) => webhookStore.upsertRepository(input),
     createQueuedRun: (input) => webhookStore.createQueuedRun(input),
     recordAudit: (runId, eventType, payload) => webhookStore.recordAudit(runId, eventType, payload),
+
+    async reconcileInstallations({ seen, suspended, complete }) {
+      // An empty answer is far likelier a fault than every customer leaving at once.
+      if (seen.length === 0) return
+      await db.transaction(async (tx) => {
+        const now = new Date()
+        const gone = await tx
+          .update(githubInstallations)
+          .set({ suspendedAt: now, updatedAt: now })
+          .where(
+            and(
+              notInArray(githubInstallations.githubInstallationId, [...seen]),
+              isNull(githubInstallations.suspendedAt),
+            ),
+          )
+          .returning({ id: githubInstallations.id })
+        if (gone.length > 0) {
+          await tx
+            .update(repositories)
+            .set({ removedAt: now, updatedAt: now })
+            .where(
+              and(
+                inArray(
+                  repositories.installationId,
+                  gone.map((row) => row.id),
+                ),
+                isNull(repositories.removedAt),
+              ),
+            )
+        }
+
+        if (suspended.length > 0) {
+          await tx
+            .update(githubInstallations)
+            .set({ suspendedAt: now, updatedAt: now })
+            .where(
+              and(
+                inArray(githubInstallations.githubInstallationId, [...suspended]),
+                isNull(githubInstallations.suspendedAt),
+              ),
+            )
+        }
+
+        for (const { githubInstallationId, githubRepoIds } of complete) {
+          const [row] = await tx
+            .update(githubInstallations)
+            .set({ suspendedAt: null })
+            .where(eq(githubInstallations.githubInstallationId, githubInstallationId))
+            .returning({ id: githubInstallations.id })
+          if (!row) continue
+          await tx
+            .update(repositories)
+            .set({ removedAt: now, updatedAt: now })
+            .where(
+              and(
+                eq(repositories.installationId, row.id),
+                isNull(repositories.removedAt),
+                ...(githubRepoIds.length > 0
+                  ? [notInArray(repositories.githubRepoId, [...githubRepoIds])]
+                  : []),
+              ),
+            )
+        }
+      })
+    },
 
     async awaitingReview() {
       const rows = await db

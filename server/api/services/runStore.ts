@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, or } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import {
   AuditEventSchema,
@@ -8,9 +8,17 @@ import {
   type RunDetail,
   type RunSummary,
 } from '@adamant/contract'
-import { auditEvents, createDb, runs, type Db } from '../../db/client.ts'
+import {
+  auditEvents,
+  createDb,
+  githubInstallations,
+  repositories,
+  runs,
+  type Db,
+} from '../../db/client.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { enqueueGraphStep } from './jobs.ts'
+import { canSeeRepository, canSeeRun } from './repositoryAccess.ts'
 
 export type CreateRunInput = {
   repositoryId: string
@@ -36,16 +44,6 @@ const FOREIGN_KEY_VIOLATION = '23503'
 function isForeignKeyViolation(error: unknown): boolean {
   const cause = error instanceof Error && 'cause' in error ? error.cause : error
   return (cause as { code?: unknown } | null)?.code === FOREIGN_KEY_VIOLATION
-}
-
-/**
- * A user sees the runs they started and the runs the GitHub App started
- * (no creator). Webhook heals are the main path, and `/activity`
- * already shows them to every session; scoping on the creator alone hid
- * every one of them from `adamant runs`.
- */
-function visibleTo(userId: string) {
-  return or(eq(runs.createdByUserId, userId), isNull(runs.createdByUserId))
 }
 
 export interface RunApiStore {
@@ -84,6 +82,25 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       if (!UUID.test(input.repositoryId)) throw new UnknownRepositoryError()
 
       return db.transaction(async (tx) => {
+        // A heal pushes to and can merge into this repository, so the caller must have
+        // access to it. Answered as unknown, so ids cannot be probed. A repository the
+        // App lost could only fail: no token can be minted for it.
+        const [target] = await tx
+          .select({
+            removedAt: repositories.removedAt,
+            suspendedAt: githubInstallations.suspendedAt,
+          })
+          .from(repositories)
+          .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+          .where(
+            and(
+              eq(repositories.id, input.repositoryId),
+              canSeeRepository(input.userId, repositories.id),
+            ),
+          )
+          .limit(1)
+        if (!target || target.removedAt || target.suspendedAt) throw new UnknownRepositoryError()
+
         const runId = randomUUID()
         const inserted = await tx
           .insert(runs)
@@ -105,7 +122,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 
         const created = inserted[0]
         if (created) {
-          await enqueueGraphStep(tx, runId)
+          await enqueueGraphStep(tx, runId, input.repositoryId)
           // The webhook path records the same event. Without it a run started
           // here never reached `adamant watch`, and `adamant run` showed an
           // empty trail until the worker wrote something.
@@ -138,7 +155,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       return db
         .select()
         .from(runs)
-        .where(visibleTo(userId))
+        .where(canSeeRun(userId))
         .orderBy(desc(runs.createdAt))
         .limit(RUN_LIST_LIMIT)
         .then((rows) => rows.map(toRunSummary))
@@ -151,7 +168,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       const rows = await db
         .select()
         .from(runs)
-        .where(and(eq(runs.id, runId), visibleTo(userId)))
+        .where(and(eq(runs.id, runId), canSeeRun(userId)))
         .limit(1)
       const run = rows[0]
       if (!run) return null

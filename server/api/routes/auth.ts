@@ -13,6 +13,7 @@ import {
   type AuthVariables,
 } from '../middleware/auth.ts'
 import { createRateLimit } from '../middleware/rateLimit.ts'
+import { readGithubRepositoryAccess, saveRepositoryAccess } from '../services/repositoryAccess.ts'
 import {
   consumeOAuthState,
   createOAuthState,
@@ -421,6 +422,16 @@ async function identifyUser(
     username: identity.username,
     ...(identity.email ? { email: identity.email } : {}),
   })
+
+  // After the identity exists, and never fatal: signing in still works, showing less.
+  if (provider === 'github') {
+    try {
+      const repositoryIds = await readGithubRepositoryAccess(fetchProvider, accessToken)
+      if (repositoryIds) await saveRepositoryAccess(db, userId, repositoryIds)
+    } catch (error) {
+      console.error('could not save repository access', redactDatabaseError(error))
+    }
+  }
 
   return userId
 }

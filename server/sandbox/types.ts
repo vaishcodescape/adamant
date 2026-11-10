@@ -2,6 +2,9 @@ import type { ChildProcess } from 'node:child_process'
 
 export type SandboxFailureReason = 'COMPLETED' | 'TIMEOUT' | 'INFRA_FAILURE' | 'INVALID_WORKSPACE'
 
+/** A `network` value: no route out except a proxy that reaches package registries. */
+export const REGISTRY_NETWORK = 'registry-only'
+
 export interface SandboxExecutionOptions {
   /** Traceable run ID for tool_invocations / audit_events */
   runId?: string
@@ -17,7 +20,7 @@ export interface SandboxExecutionOptions {
   image?: string
   /**
    * Docker network (default: "none"). Tests always run with "none"; an
-   * install step may ask for a network, and nothing else may.
+   * install step uses `REGISTRY_NETWORK`, and nothing else may have a network.
    */
   network?: string
   /** Memory cap (default: "1g") */

@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import {
   auditEvents,
   githubInstallations,
@@ -59,6 +59,10 @@ export interface WebhookStore {
   transaction<T>(callback: (store: WebhookStore) => Promise<T>): Promise<T>
   upsertInstallation(input: InstallationInput): Promise<string>
   upsertRepository(input: RepositoryInput): Promise<string>
+  setInstallationSuspended(githubInstallationId: number, suspended: boolean): Promise<void>
+  /** The App was uninstalled: suspended for good, every repository removed. */
+  removeInstallation(githubInstallationId: number): Promise<void>
+  removeRepositories(githubRepoIds: readonly number[]): Promise<void>
   /** False when this delivery id was already stored. */
   recordDelivery(input: DeliveryInput): Promise<boolean>
   markDeliveryProcessed(deliveryId: string, status: 'processed' | 'ignored'): Promise<void>
@@ -131,6 +135,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             // `workflow_run` or the sync recorded made the heal PR target a branch
             // the repository does not have.
             ...(input.defaultBranch === null ? {} : { defaultBranch: input.defaultBranch }),
+            removedAt: null,
             updatedAt: new Date(),
           },
         })
@@ -139,6 +144,37 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
       const id = rows[0]?.id
       if (!id) throw new Error('Could not upsert the repository')
       return id
+    },
+
+    async setInstallationSuspended(githubInstallationId, suspended) {
+      await db
+        .update(githubInstallations)
+        .set({ suspendedAt: suspended ? new Date() : null, updatedAt: new Date() })
+        .where(eq(githubInstallations.githubInstallationId, githubInstallationId))
+    },
+
+    async removeInstallation(githubInstallationId) {
+      const now = new Date()
+      const rows = await db
+        .update(githubInstallations)
+        .set({ suspendedAt: now, updatedAt: now })
+        .where(eq(githubInstallations.githubInstallationId, githubInstallationId))
+        .returning({ id: githubInstallations.id })
+      const id = rows[0]?.id
+      if (!id) return
+      await db
+        .update(repositories)
+        .set({ removedAt: now, updatedAt: now })
+        .where(eq(repositories.installationId, id))
+    },
+
+    async removeRepositories(githubRepoIds) {
+      if (githubRepoIds.length === 0) return
+      const now = new Date()
+      await db
+        .update(repositories)
+        .set({ removedAt: now, updatedAt: now })
+        .where(inArray(repositories.githubRepoId, [...githubRepoIds]))
     },
 
     async recordDelivery(input) {
@@ -181,7 +217,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
 
         const runId = rows[0]?.id
         if (!runId) return null
-        await enqueueGraphStep(tx, runId)
+        await enqueueGraphStep(tx, runId, input.repositoryId)
         return runId
       })
     },
@@ -230,6 +266,9 @@ export interface MemoryWebhookStore extends WebhookStore {
   /** Every upsert as it was asked for, so a test can see what a payload said. */
   readonly boundRepositories: RepositoryInput[]
   readonly boundInstallations: InstallationInput[]
+  readonly suspendedInstallations: Set<number>
+  readonly removedInstallations: number[]
+  readonly removedRepoIds: number[]
 }
 
 export function createMemoryWebhookStore(): MemoryWebhookStore {
@@ -242,6 +281,9 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
   const boundRepoIds: number[] = []
   const boundRepositories: RepositoryInput[] = []
   const boundInstallations: InstallationInput[] = []
+  const suspendedInstallations = new Set<number>()
+  const removedInstallations: number[] = []
+  const removedRepoIds: number[] = []
   const installations = new Map<number, string>()
   const repos = new Map<number, string>()
   const idempotencyKeys = new Set<string>()
@@ -256,6 +298,9 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
     boundRepoIds,
     boundRepositories,
     boundInstallations,
+    suspendedInstallations,
+    removedInstallations,
+    removedRepoIds,
     transaction(callback) {
       return callback(store)
     },
@@ -275,6 +320,16 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
       const id = `repository-${input.githubRepoId}`
       repos.set(input.githubRepoId, id)
       return id
+    },
+    async setInstallationSuspended(githubInstallationId, suspended) {
+      if (suspended) suspendedInstallations.add(githubInstallationId)
+      else suspendedInstallations.delete(githubInstallationId)
+    },
+    async removeInstallation(githubInstallationId) {
+      removedInstallations.push(githubInstallationId)
+    },
+    async removeRepositories(githubRepoIds) {
+      removedRepoIds.push(...githubRepoIds)
     },
     async recordDelivery(input) {
       if (deliveries.has(input.deliveryId)) return false

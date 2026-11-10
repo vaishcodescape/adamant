@@ -36,10 +36,18 @@ export function throttle(
  *
  * The payload is bound as one `::json` parameter. `json_build_object('runId',
  * $1)` cannot infer a type for `$1` (Postgres 42P18), which failed every insert.
+ *
+ * Jobs in one graphile queue run one after another. Two red builds on a
+ * repository would otherwise heal at once from the same base and open duplicate
+ * PRs, while different repositories still run side by side.
  */
-export async function enqueueGraphStep(executor: Executor, runId: string): Promise<void> {
+export async function enqueueGraphStep(
+  executor: Executor,
+  runId: string,
+  repositoryId: string,
+): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
     'graph_step', ${JSON.stringify({ runId })}::json,
-    job_key := ${runId}, max_attempts := 3
+    queue_name := ${`heal:${repositoryId}`}, job_key := ${runId}, max_attempts := 3
   )`)
 }

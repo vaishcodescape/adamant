@@ -1,10 +1,13 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
+import { redactDatabaseError } from '../services/databaseErrors.ts'
+import { type AuthVariables } from '../middleware/auth.ts'
 import {
   createActivityService,
   type ActivityEvent,
   type ActivityService,
 } from '../services/activityService.ts'
+import { type ActivityVisibility } from '../services/repositoryAccess.ts'
 
 // Proxies and load balancers close a quiet stream after about a minute, and
 // every reconnect replays history. A comment frame keeps the stream open.
@@ -19,6 +22,8 @@ export type ActivityRouteOptions = {
   heartbeatMs?: number
   /** How many recently sent event ids a connection remembers. */
   dedupeWindow?: number
+  /** Which events this user may receive. Absent only without a database, on a local stand-in. */
+  visibility?: ActivityVisibility
 }
 
 /**
@@ -27,13 +32,26 @@ export type ActivityRouteOptions = {
  * so clients receive chronological, deduplicated activity with graceful abort cleanup.
  */
 export function createActivityRoute(service?: ActivityService, options: ActivityRouteOptions = {}) {
-  const activity = new Hono()
+  const activity = new Hono<{ Variables: AuthVariables }>()
   const activityService = service ?? createActivityService()
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
   const dedupeWindow = options.dedupeWindow ?? DEFAULT_DEDUPE_WINDOW
 
   activity.get('/', async (c) => {
     const lastEventId = c.req.header('last-event-id') ?? c.req.query('lastEventId') ?? null
+    const userId = c.get('userId')
+
+    /** Never throws. If visibility cannot be worked out, nothing is shown. */
+    const visibleOf = async (events: readonly ActivityEvent[]): Promise<ActivityEvent[]> => {
+      if (!options.visibility) return [...events]
+      if (!userId) return []
+      try {
+        return await options.visibility(userId, events)
+      } catch (error) {
+        console.error('could not work out activity visibility', redactDatabaseError(error))
+        return []
+      }
+    }
 
     c.header('Content-Type', 'text/event-stream')
     c.header('Cache-Control', 'no-cache')
@@ -94,7 +112,7 @@ export function createActivityRoute(service?: ActivityService, options: Activity
         isFlushing = true
         while (liveQueue.length > 0 && active) {
           const nextEvt = liveQueue.shift()
-          if (nextEvt) {
+          if (nextEvt && (await visibleOf([nextEvt])).length > 0) {
             const ok = await safeWrite(nextEvt)
             if (!ok) break
           }
@@ -131,9 +149,8 @@ export function createActivityRoute(service?: ActivityService, options: Activity
           }
         }
 
-        for (let i = startIndex; i < history.length; i++) {
-          const evt = history[i]
-          if (!evt || !active) break
+        for (const evt of await visibleOf(history.slice(startIndex))) {
+          if (!active) break
           const ok = await safeWrite(evt)
           if (!ok) break
         }

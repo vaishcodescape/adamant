@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { Hono, type MiddlewareHandler } from 'hono'
 
 import { createDb, type Db } from '../db/client.ts'
@@ -22,7 +23,9 @@ import {
   createPostgresRunApiStore,
   type RunApiStore,
 } from './services/runStore.ts'
+import { createHealthCheck } from './services/health.ts'
 import { enqueueGithubSync, throttle } from './services/jobs.ts'
+import { createActivityVisibility } from './services/repositoryAccess.ts'
 import { findInstalledRepository, listInstalledRepositories } from './services/repositoryLookup.ts'
 import { createPostgresSettingsStore } from './services/settingsStore.ts'
 import { createWebhookService } from './services/webhookService.ts'
@@ -114,8 +117,9 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
       '/github',
       createGithubInstallRoute(
         {
-          findRepository: (owner, name) => findInstalledRepository(database, owner, name),
-          listRepositories: () => listInstalledRepositories(database),
+          findRepository: (userId, owner, name) =>
+            findInstalledRepository(database, userId, owner, name),
+          listRepositories: (userId) => listInstalledRepositories(database, userId),
           readAppSlug: () => process.env.GITHUB_APP_SLUG,
           requestSync: throttle(() => enqueueGithubSync(database), SYNC_REQUEST_INTERVAL_MS),
         },
@@ -132,7 +136,12 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),
     )
-    app.get('/health', (c) => c.json({ status: 'ok' }))
+    const healthy = createHealthCheck(() => database.execute(sql`select 1`))
+    app.get('/health', async (c) =>
+      (await healthy())
+        ? c.json({ status: 'ok' })
+        : c.json({ status: 'unavailable', database: 'unreachable' }, 503),
+    )
   } else {
     app.route('/github', createGithubInstallUnavailableRoute(alreadyAuthenticated))
     // Without Postgres no heal runs, so there is no merge to decide.
@@ -149,7 +158,13 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
       database ? createWebhookService({ store: createPostgresWebhookStore(database) }) : undefined,
     ),
   )
-  app.route('/activity', createActivityRoute(resolvedActivityService))
+  app.route(
+    '/activity',
+    createActivityRoute(
+      resolvedActivityService,
+      database ? { visibility: createActivityVisibility(database) } : {},
+    ),
+  )
 
   return app
 }

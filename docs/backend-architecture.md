@@ -312,7 +312,7 @@ sandbox is merged. Refused:
   `# type: ignore`, `# pylint: disable`, `#[allow(…)]`, `//nolint`,
   `@SuppressWarnings`)
 - editing package registry configuration (`.npmrc`, `.yarnrc`, `pip.conf`, …),
-  since install runs with the network on
+  since install reaches package registries
 
 Some files mix what a fix may change with what it may not, and the diff does not
 say which part a line is in. For these the gateway reads the file before and
@@ -407,7 +407,8 @@ delegates and summarization, and 160 graph steps. Exhausting the model or
 graph budget spends an outer attempt. Provider errors propagate to the worker.
 The agent has no persistent cross-run memory or inner checkpointer. Only the
 outer graph checkpoints with `thread_id = run_id`; model credentials stay in
-worker memory. LangSmith tracing is explicitly disabled for customer code.
+worker memory. LangSmith tracing is forced off for the whole worker process, even
+when the environment turns it on, because graph state holds customer code.
 
 A trial is evidence for the model only. The graph reapplies the final diff,
 independently validates it, persists `sandbox_results`, and only then can the
@@ -468,6 +469,23 @@ expression, a shell other than bash or sh, or a step it cannot find) makes the
 result `error`, never `pass`. A step that only installs dependencies is covered by
 the sandbox's own install.
 
+### Limits on one run
+
+Runs of one repository go through their own job queue, `heal:{repository_id}`, so
+two red builds cannot heal at once and open duplicate PRs. A run stops with
+`run.budget_exceeded`, without another attempt, once it has used
+`ADAMANT_RUN_MAX_TOKENS` tokens at full price (default 1,500,000; cached input does
+not count) or `ADAMANT_RUN_MAX_MINUTES` of repair time (default 45).
+
+### When the default branch moves
+
+A fix is proven only against the commit it was tested on. The gateway's read-only
+`git_base_status` compares the default branch with the run's base before the first
+sandbox, before opening the PR and before merging. A move before the PR stops the
+run (`run.superseded` if the new commit's CI is green, otherwise `run.base_moved`);
+a still-red branch gets its own run from the new commit's failure. A move after the
+PR leaves it open for a person (`run.awaiting_review`).
+
 ### Reproducing first
 
 Before any model call, `reproduceNode` installs and runs the failed steps against
@@ -478,6 +496,38 @@ project will not install, a command is missing from the image (exit 126 or 127),
 the sandbox times out. A failed install counts as reproducing only when an install
 step is what failed in CI. This writes no `sandbox_results` row, so it can never
 satisfy the merge gate.
+
+## Who can see what
+
+If you can open a repository on GitHub, you can see its runs and activity. At
+GitHub sign-in the API asks GitHub which installations and repositories the person
+can access (`GET /user/installations`), and saves only that list
+(`user_repository_access`), never the token. A list counts for 7 days, until the
+next sign-in replaces it. The account the App is installed on also counts, and so
+does whoever installed it for the first 7 days, so a fresh install shows up at once.
+
+This filters `/runs`, `/runs/:id`, `/github/repositories`,
+`/github/installations/status` and every event on `/activity`, history and live.
+Starting a heal needs the same access. Anything not confirmed shows nothing: a
+Google-only user sees only runs they started, and an event tied to no run,
+repository or installation goes to nobody.
+
+Only a GitHub App's own user token can list installations, so
+`GITHUB_OAUTH_CLIENT_ID` must be the App's client ID. With any other, GitHub
+refuses, the API logs why, and users see only their own runs.
+
+## Keeping data
+
+`installation` events `deleted`, `suspend` and `unsuspend`, and
+`installation_repositories` `removed`, hide those repositories and refuse new runs
+on them. Rows stay, because runs reference them. The minute sync catches any such
+event that never arrived, but removes nothing on a read that came back empty or
+incomplete.
+
+`cleanup_retention` runs nightly and deletes webhook deliveries, audit events, tool
+calls, patch attempts, triage results and the graph checkpoints of finished runs
+once older than `ADAMANT_RETENTION_DAYS` (default 90). `sandbox_results` and
+`pr_publications` stay as the record of what was merged and why.
 
 ## Run state
 
@@ -634,11 +684,18 @@ sequenceDiagram
 
 Host clones, strips remotes and credentials, then starts the container.
 
-- network off during tests. Install runs on Docker's default bridge with the
-  network on; there is no registry allowlist yet, so anything the install runs
-  can reach the internet and the host's network
-- on a cloud host, block the instance metadata address for containers, or an
-  install script can read the host's cloud credentials:
+- network off during tests. Install runs on an internal Docker network with no
+  route out; its only way off is `adamant-egress-proxy`, which tunnels HTTPS to
+  package registries and refuses everything else, the cloud metadata address
+  included. `ADAMANT_SANDBOX_REGISTRY_HOSTS` adds hosts (a private registry, or
+  `github.com` for git dependencies); until then those installs fail
+- the unpatched install runs lifecycle scripts, since that is the project's own
+  code. A candidate's install does not, so a patch cannot add a postinstall or
+  edit a file one runs. It can still change the manifests, because a dependency
+  bump is a legitimate fix. Python builds have no equivalent switch, so a
+  candidate's `setup.py` still runs, limited by the proxy
+- on a cloud host, also block the instance metadata address at the host, as a
+  second layer behind the proxy:
   `iptables -I DOCKER-USER -d 169.254.169.254 -j DROP` (AWS, GCP and Azure all
   serve credentials there; make the rule persistent)
 - no `docker.sock`, dropped caps, memory / CPU / PID / time limits

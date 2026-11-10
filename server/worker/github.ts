@@ -1,3 +1,4 @@
+import { type BaseStatus } from '../agent/deps.ts'
 import { createPrivateKey, createSign } from 'node:crypto'
 
 /**
@@ -165,6 +166,14 @@ export interface GitHubClient {
     name: string
     headSha: string
   }): Promise<string>
+  /** Whether `branch` is still on `baseSha`, and if not, whether its new head is green. */
+  baseStatus(input: {
+    installationId: string
+    owner: string
+    name: string
+    branch: string
+    baseSha: string
+  }): Promise<BaseStatus>
   /** The steps that failed at this commit, so the sandbox can run the same ones. */
   failedSteps(input: {
     installationId: string
@@ -398,6 +407,34 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       })
 
       return sections.join('\n\n')
+    },
+
+    async baseStatus({ installationId, owner, name, branch, baseSha }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      const head = await json<{ commit: { sha: string } }>(
+        token,
+        'GET',
+        `/repos/${repo}/branches/${encodeURIComponent(branch)}`,
+      )
+      if (head.commit.sha === baseSha) return 'current'
+
+      // Only separates the two ways of having moved, and both stop the run, so
+      // a token without `checks: read` is not worth failing it over.
+      const checks = await json<{
+        check_runs?: { status: string; conclusion: string | null }[]
+      }>(token, 'GET', `/repos/${repo}/commits/${head.commit.sha}/check-runs?per_page=100`).catch(
+        () => null,
+      )
+      const runs = checks?.check_runs ?? []
+      const green =
+        runs.length > 0 &&
+        runs.every(
+          (run) =>
+            run.status === 'completed' &&
+            ['success', 'neutral', 'skipped'].includes(run.conclusion ?? ''),
+        )
+      return green ? 'superseded' : 'moved'
     },
 
     async failedSteps({ installationId, owner, name, headSha }) {
