@@ -2,6 +2,7 @@
 // through main (the renderer never calls the API itself: AGENTS.md, and the CSP allows only
 // `connect-src 'self'`), and demo, which serves sample data.
 import {
+  type CreateRunRequest,
   type ActivityMessage,
   type AdamantApi,
   type Repository,
@@ -20,7 +21,9 @@ export interface DataClient {
   readonly source: DataSource
   listRuns(): Promise<RunSummary[]>
   getRun(id: string): Promise<RunDetail>
-  createRun(params: { repositoryId: string; sourceSha: string }): Promise<RunSummary>
+  createRun(params: CreateRunRequest): Promise<RunSummary>
+  /** Stops a queued or running heal; one that already finished comes back unchanged. */
+  stopRun(id: string): Promise<RunSummary>
   listRepositories(): Promise<Repository[]>
   getSettings(): Promise<UserSettings>
   setAutoMerge(autoMerge: boolean): Promise<UserSettings>
@@ -52,6 +55,7 @@ export function createLiveClient(bridge: AdamantApi): DataClient {
     listRuns: () => unwrap(bridge.listRuns()),
     getRun: (id) => unwrap(bridge.getRun(id)),
     createRun: (params) => unwrap(bridge.createRun(params)),
+    stopRun: (id) => unwrap(bridge.stopRun(id)),
     listRepositories: () => unwrap(bridge.listRepositories()),
     getSettings: () => unwrap(bridge.getSettings()),
     setAutoMerge: (value) => unwrap(bridge.setAutoMerge(value)),
@@ -87,6 +91,20 @@ export function createDemoClient(): DataClient {
       }
       demoRuns.unshift(created)
       return created
+    },
+    stopRun: async (id) => {
+      const index = demoRuns.findIndex((run) => run.id === id)
+      const run = demoRuns[index]
+      if (run === undefined) throw new Error('Run not found')
+      if (run.status !== 'queued' && run.status !== 'running') return run
+      const stopped: RunSummary = {
+        ...run,
+        status: 'aborted',
+        version: run.version + 1,
+        updatedAt: new Date().toISOString(),
+      }
+      demoRuns[index] = stopped
+      return stopped
     },
     listRepositories: async () => [...DEMO_REPOSITORIES],
     getSettings: async () => ({ autoMerge: demoAutoMerge }),

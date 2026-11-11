@@ -1,3 +1,4 @@
+import { ConflictRepairSchema, HealModelSettingsSchema } from '@adamant/contract'
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
@@ -51,6 +52,8 @@ export type GraphStepDependencies = {
   recordAttemptFailure?: (runId: string, attempt: number, reason: string) => Promise<void>
   /** Absent in tests that do not care; the graph then merges. */
   autoMerge?: (runId: string) => Promise<boolean>
+  /** Whether the run was stopped from the app. Absent in tests that never stop one. */
+  isStopped?: (runId: string) => Promise<boolean>
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
   repairOptions?: DeepRepairOptions
@@ -148,6 +151,39 @@ export function initialState(run: HealRun): Partial<AgentState> {
   }
 }
 
+/** Thrown at the next publishing step of a run that was stopped from the app. */
+export class RunStoppedError extends Error {
+  constructor() {
+    super('The heal was stopped')
+  }
+}
+
+/**
+ * Checks the run is still wanted before each step that leaves the machine: a push, a PR, a
+ * merge. A stop takes effect at the next of these, so a stopped heal never publishes, whatever
+ * the model was doing when it was stopped.
+ */
+export function guardPublishing(git: GitProvider, stopped: () => Promise<boolean>): GitProvider {
+  const wanted = async (): Promise<void> => {
+    if (await stopped()) throw new RunStoppedError()
+  }
+  return {
+    ...git,
+    push: async (branch) => {
+      await wanted()
+      return git.push(branch)
+    },
+    openPr: async (branch, base, title, body) => {
+      await wanted()
+      return git.openPr(branch, base, title, body)
+    },
+    mergePr: async (prNumber, headSha) => {
+      await wanted()
+      return git.mergePr(prNumber, headSha)
+    },
+  }
+}
+
 export async function graphStep(
   payload: unknown,
   helpers: GraphStepHelpers,
@@ -172,23 +208,41 @@ export async function graphStep(
   let tools: RunTools | undefined
 
   try {
-    tools = deps.createTools(run)
+    const conflictRepair =
+      typeof payload === 'object' && payload !== null && 'conflictRepair' in payload
+        ? ConflictRepairSchema.parse(payload.conflictRepair)
+        : undefined
+    if (conflictRepair && conflictRepair.sourceSha !== run.baseSha)
+      throw new Error('Conflict repair source does not match the queued run')
+    const executionRun = conflictRepair
+      ? { ...run, defaultBranch: conflictRepair.sourceBranch, conflictRepair }
+      : run
+    tools = deps.createTools(executionRun)
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
+    const isStopped = deps.isStopped
     const runTools = {
-      git: tools.git,
+      git: isStopped ? guardPublishing(tools.git, () => isStopped(runId)) : tools.git,
       sandbox: tools.sandbox,
       recorder: tools.recorder,
       ...(autoMerge ? { autoMerge: () => autoMerge(runId) } : {}),
     }
+    const chosen = HealModelSettingsSchema.parse(
+      typeof payload === 'object' && payload !== null && 'modelSettings' in payload
+        ? payload.modelSettings
+        : {},
+    )
     const graph = compileDeepHealGraph(
       { runId, ...runTools },
       {
         ...deps.repairOptions,
+        ...(chosen.provider === undefined ? {} : { provider: chosen.provider }),
+        ...(chosen.model === undefined ? {} : { model: chosen.model }),
+        ...(chosen.effort === undefined ? {} : { effort: chosen.effort }),
         ...(checkpointer ? { checkpointer } : {}),
       },
     )
-    const finalState = await graph.invoke(initialState(run), {
+    const finalState = await graph.invoke(initialState(executionRun), {
       configurable: { thread_id: runId },
     })
     const status: FinishedStatus =
@@ -197,8 +251,13 @@ export async function graphStep(
         : finalState.status === 'awaiting_hitl'
           ? 'awaiting_hitl'
           : 'failed'
-    await deps.markFinished(runId, status)
+    await deps.markFinished(runId, status, finalState.error ?? undefined)
   } catch (error) {
+    // Stopped from the app: the run is already aborted and must not be retried or failed.
+    if (error instanceof RunStoppedError) {
+      helpers.logger.info('graph_step stopped by the user', { runId })
+      return
+    }
     const reason = error instanceof Error ? error.message : 'graph_step failed'
     if (isLastAttempt(helpers)) {
       await deps.markFinished(runId, 'failed', reason)

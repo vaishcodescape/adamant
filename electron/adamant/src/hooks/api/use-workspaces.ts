@@ -8,6 +8,7 @@ import {
 } from '@adamant/shared'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { mutationKeys, queryKeys } from '@/lib/query-keys'
+import { filesQueryKeys } from '@/lib/query-keys/files'
 
 const EMPTY_LISTING: WorktreeListing = { root: '', groups: [] }
 
@@ -35,6 +36,15 @@ async function fromMain<T>(call: Promise<T>, fallback: string): Promise<T> {
 function invalidateLists(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces() })
   void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees() })
+}
+
+/**
+ * The lists, and every folder read. Main answers a folder read only for a folder in its list,
+ * so a read made before the folder was added (or after it was removed) holds a stale refusal.
+ */
+export function invalidateListsAndFolders(queryClient: QueryClient): void {
+  invalidateLists(queryClient)
+  void queryClient.invalidateQueries({ queryKey: filesQueryKeys.all() })
 }
 
 /**
@@ -83,7 +93,7 @@ export function useWorkspaceAddMutation() {
     mutationKey: mutationKeys.addWorkspace(),
     mutationFn: async () =>
       fromMain((await requireBridge()).addWorkspace(), 'Could not add that folder.'),
-    onSettled: () => invalidateLists(queryClient),
+    onSettled: () => invalidateListsAndFolders(queryClient),
   })
 }
 
@@ -94,7 +104,7 @@ export function useWorkspaceRemoveMutation() {
     mutationKey: mutationKeys.removeWorkspace(),
     mutationFn: async (path) =>
       fromMain((await requireBridge()).removeWorkspace(path), 'Could not remove that folder.'),
-    onSettled: () => invalidateLists(queryClient),
+    onSettled: () => invalidateListsAndFolders(queryClient),
   })
 }
 

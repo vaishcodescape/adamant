@@ -9,6 +9,7 @@ import { AppDiagnosticsSettingsPanel } from '@/components/settings/panels/app-di
 import { AccountSettingsPanel } from '@/components/settings/panels/account-settings-panel'
 import { ConnectionSettingsPanel } from '@/components/settings/panels/connection-settings-panel'
 import { LayoutSettingsPanel } from '@/components/settings/panels/layout-settings-panel'
+import { HealingSettingsPanel } from '@/components/settings/panels/healing-settings-panel'
 import { MergeModeSettingsPanel } from '@/components/settings/panels/merge-mode-settings-panel'
 import { NotificationsSettingsPanel } from '@/components/settings/panels/notifications-settings-panel'
 import { ProvidersSettingsPanel } from '@/components/settings/panels/providers-settings-panel'
@@ -78,6 +79,7 @@ const SETTINGS_PANELS = {
   connection: ConnectionSettingsPanel,
   repositories: RepositoriesSettingsPanel,
   'merge-mode': MergeModeSettingsPanel,
+  healing: HealingSettingsPanel,
   providers: ProvidersSettingsPanel,
   shell: ShellSettingsPanel,
   worktrees: WorktreesSettingsPanel,

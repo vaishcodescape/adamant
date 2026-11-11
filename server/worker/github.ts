@@ -1,3 +1,5 @@
+import { ConflictRepairSchema, type ConflictRepair } from '@adamant/contract'
+import { z } from 'zod'
 import { createPrivateKey, createSign } from 'node:crypto'
 
 /**
@@ -194,6 +196,7 @@ export interface GitHubClient {
     headRef: string
     headSha: string
     commitTitle: string
+    preserveMergeHistory?: boolean
   }): Promise<void>
   /** Every installation of the App, across all pages. */
   listInstallations(): Promise<AppInstallation[]>
@@ -215,6 +218,11 @@ export interface GitHubClient {
     name: string
     prNumber: number
   }): Promise<{ state: string; merged: boolean }>
+  conflictingPullRequests?(input: {
+    installationId: string
+    owner: string
+    name: string
+  }): Promise<ConflictRepair[]>
   appWebhook(): Promise<AppWebhook>
 }
 
@@ -455,6 +463,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       headRef,
       headSha,
       commitTitle,
+      preserveMergeHistory,
     }) {
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
@@ -482,9 +491,65 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
 
       // `sha` makes GitHub refuse (409) if the head moves after the read above.
       await json(token, 'PUT', `/repos/${repo}/pulls/${prNumber}/merge`, {
-        merge_method: 'squash',
+        merge_method: preserveMergeHistory ? 'merge' : 'squash',
         commit_title: commitTitle,
         sha: headSha,
+      })
+    },
+
+    async conflictingPullRequests({ installationId, owner, name }) {
+      const token = await client.installationToken(installationId)
+      const result = await json<unknown>(token, 'POST', '/graphql', {
+        query: `query($owner: String!, $name: String!) {
+          repository(owner: $owner, name: $name) {
+            pullRequests(first: 20, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+              nodes { number isDraft isCrossRepository mergeable headRefName headRefOid baseRefName baseRefOid }
+            }
+          }
+        }`,
+        variables: { owner, name },
+      })
+      const response = z
+        .object({
+          data: z.object({
+            repository: z.object({
+              pullRequests: z.object({
+                nodes: z
+                  .array(
+                    z.object({
+                      number: z.number().int().positive(),
+                      isDraft: z.boolean(),
+                      isCrossRepository: z.boolean(),
+                      mergeable: z.string(),
+                      headRefName: z.string(),
+                      headRefOid: z.string(),
+                      baseRefName: z.string(),
+                      baseRefOid: z.string(),
+                    }),
+                  )
+                  .max(20),
+              }),
+            }),
+          }),
+        })
+        .parse(result)
+      return response.data.repository.pullRequests.nodes.flatMap((pr) => {
+        if (
+          pr.isDraft ||
+          pr.isCrossRepository ||
+          pr.mergeable !== 'CONFLICTING' ||
+          pr.headRefName.startsWith('adamant/') ||
+          pr.baseRefName.startsWith('adamant/')
+        )
+          return []
+        const repair = ConflictRepairSchema.safeParse({
+          prNumber: pr.number,
+          sourceBranch: pr.headRefName,
+          sourceSha: pr.headRefOid,
+          targetBranch: pr.baseRefName,
+          targetSha: pr.baseRefOid,
+        })
+        return repair.success ? [repair.data] : []
       })
     },
 

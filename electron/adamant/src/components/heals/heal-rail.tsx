@@ -13,6 +13,8 @@ interface HealRailProps {
   readonly counts: Readonly<Partial<Record<HealPanelId, number>>>
   /** Clicked a panel's icon: the owner opens it, or collapses the sidebar if it is the open one. */
   readonly onSelect: (panel: HealPanelId) => void
+  /** A sidebar is open beside the rail. See `ShellRail`. */
+  readonly dividesSidebar: boolean
 }
 
 /** A heal's panels as the shell's rail draws them. */
@@ -38,6 +40,7 @@ export function HealRail(props: HealRailProps): ReactNode {
       panels={healShellPanels(props.counts)}
       activePanel={props.activePanel}
       onSelect={props.onSelect}
+      dividesSidebar={props.dividesSidebar}
     />
   )
 }

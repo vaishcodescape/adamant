@@ -114,7 +114,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     token: () => github.installationToken(run.installationId),
   })
 
-  const sandbox = createDetectingSandbox(
+  const validation = createDetectingSandbox(
     workspacePath,
     options.sandboxSettings ?? readSandboxSettings(),
     (settings) =>
@@ -146,6 +146,23 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
       }),
   )
 
+  const sandbox: SandboxProvider = run.conflictRepair
+    ? {
+        async runValidation(input) {
+          try {
+            await workspace.assertConflictResolved()
+          } catch (error) {
+            return {
+              verdict: 'fail',
+              commands: ['git grep conflict markers'],
+              output: error instanceof Error ? error.message : 'Conflict markers remain',
+            }
+          }
+          return validation.runValidation(input)
+        },
+      }
+    : validation
+
   return {
     git: createGitHubGitProvider(
       {
@@ -154,6 +171,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         name: run.name,
         installationId: run.installationId,
         baseSha: run.baseSha,
+        ...(run.conflictRepair ? { conflictRepair: run.conflictRepair } : {}),
       },
       workspace,
       github,
@@ -162,7 +180,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     recorder,
     // Containers first: one still running holds the worktree open.
     dispose: async () => {
-      await sandbox.dispose()
+      await validation.dispose()
       await workspace.cleanup()
     },
   }

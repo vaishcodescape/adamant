@@ -32,6 +32,14 @@ import {
   type SplitDirection,
 } from '@/stores/workspace-view/pane-layout'
 import {
+  clampNavigatorRatio,
+  isNavigatorPanel,
+  NAVIGATOR_DEFAULT_RATIO,
+  panelAfterRailClick,
+  withSectionCollapsed,
+  type NavigatorPanelId,
+} from '@/stores/workspace-view/workspace-navigator'
+import {
   isSavedWorkspacePaneId,
   isWorkspacePanelId,
   workspacePaneKind,
@@ -40,7 +48,7 @@ import {
 } from '@/stores/workspace-view/workspace-panes'
 
 /** The surfaces drawn on the workspace shell. Each has its own rail, so its own hidden panels. */
-export type ShellSurface = 'heal' | 'workspace'
+export type ShellSurface = 'heal' | 'workspace' | 'repository'
 
 export type WorkspacePaneLayout = PaneLayout<WorkspacePaneId>
 
@@ -122,6 +130,13 @@ interface WorkspaceViewState extends PaneLayoutMemory<WorkspacePaneId> {
   /** The workspace view's open panel; null while its sidebar is collapsed. */
   readonly panel: WorkspacePanelId | null
   readonly lastPanel: WorkspacePanelId
+  /**
+   * Sections folded inside the Changes + Files sidebar. Remembered, so a fold survives
+   * the next time that sidebar opens.
+   */
+  readonly navigatorCollapsed: ReadonlyArray<NavigatorPanelId>
+  /** Changes' share of that sidebar while both sections are open. */
+  readonly navigatorRatio: number
   /** Never persisted: a scroll request is spent by the pane that answers it. */
   readonly reveal: PaneReveal<WorkspacePaneId> | null
   /** By workspace key. Not saved: a diff is read fresh each time the app starts. */
@@ -139,12 +154,15 @@ interface WorkspaceViewState extends PaneLayoutMemory<WorkspacePaneId> {
     hide: boolean,
   ) => void
   readonly resetHiddenPanels: (surface: ShellSurface) => void
-  /** Opens a panel, or collapses the sidebar when that panel is the open one. */
+  /** Opens a panel, or collapses the sidebar when that panel is already on screen. */
   readonly togglePanel: (panel: WorkspacePanelId) => void
-  /** Opens a panel and leaves it open. */
+  /** Opens a panel and leaves it open. A navigator section opens unfolded. */
   readonly showPanel: (panel: WorkspacePanelId) => void
   /** Collapses the sidebar, or reopens the panel it last showed. */
   readonly toggleSidebar: () => void
+  /** Folds or unfolds Changes or Files inside the shared sidebar. */
+  readonly toggleNavigatorSection: (section: NavigatorPanelId) => void
+  readonly setNavigatorRatio: (ratio: number) => void
 
   /** Shows a pane, and with a target also asks that pane to scroll to it. */
   readonly openPane: (workspaceKey: string, pane: WorkspacePaneId, target: string | null) => void
@@ -181,6 +199,8 @@ interface WorkspaceViewState extends PaneLayoutMemory<WorkspacePaneId> {
 
   readonly setChangesView: (workspaceKey: string, view: ChangesView) => void
   readonly toggleDirectory: (workspaceKey: string, directory: string) => void
+  /** Opens each directory that is not already open. Parents first, so a file can be seen. */
+  readonly expandDirectories: (workspaceKey: string, directories: ReadonlyArray<string>) => void
   readonly setAgentDraft: (workspaceKey: string, text: string) => void
 }
 
@@ -230,9 +250,11 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
   persist(
     (set) => ({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      hiddenPanels: { heal: [], workspace: [] },
+      hiddenPanels: { heal: [], workspace: [], repository: [] },
       panel: DEFAULT_PANEL,
       lastPanel: DEFAULT_PANEL,
+      navigatorCollapsed: [],
+      navigatorRatio: NAVIGATOR_DEFAULT_RATIO,
       layouts: {},
       recent: [],
       reveal: null,
@@ -255,15 +277,37 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
       resetHiddenPanels: (surface) =>
         set((state) => ({ hiddenPanels: { ...state.hiddenPanels, [surface]: [] } })),
       togglePanel: (panel) =>
-        set((state) => ({ panel: state.panel === panel ? null : panel, lastPanel: panel })),
+        set((state) => ({
+          panel: panelAfterRailClick(state.panel, panel, state.hiddenPanels.workspace),
+          lastPanel: panel,
+        })),
       showPanel: (panel) =>
-        set((state) => (state.panel === panel ? state : { panel, lastPanel: panel })),
+        set((state) => {
+          const navigatorCollapsed = isNavigatorPanel(panel)
+            ? withSectionCollapsed(state.navigatorCollapsed, panel, false)
+            : state.navigatorCollapsed
+          if (state.panel === panel && navigatorCollapsed === state.navigatorCollapsed) return state
+          return { panel, lastPanel: panel, navigatorCollapsed }
+        }),
       toggleSidebar: () =>
         set((state) =>
           state.panel === null
             ? { panel: state.lastPanel }
             : { panel: null, lastPanel: state.panel },
         ),
+      toggleNavigatorSection: (section) =>
+        set((state) => ({
+          navigatorCollapsed: withSectionCollapsed(
+            state.navigatorCollapsed,
+            section,
+            !state.navigatorCollapsed.includes(section),
+          ),
+        })),
+      setNavigatorRatio: (ratio) =>
+        set((state) => {
+          const navigatorRatio = clampNavigatorRatio(ratio)
+          return navigatorRatio === state.navigatorRatio ? state : { navigatorRatio }
+        }),
 
       openPane: (workspaceKey, pane, target) => {
         set((state) =>
@@ -336,6 +380,20 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
             expandedDirectories: withEntry(state.expandedDirectories, workspaceKey, next),
           }
         }),
+      expandDirectories: (workspaceKey, directories) =>
+        set((state) => {
+          const open = Object.hasOwn(state.expandedDirectories, workspaceKey)
+            ? (state.expandedDirectories[workspaceKey] ?? [])
+            : []
+          const next = [...open]
+          for (const directory of directories) {
+            if (directory.length > 0 && !next.includes(directory)) next.push(directory)
+          }
+          if (next.length === open.length) return state
+          return {
+            expandedDirectories: withEntry(state.expandedDirectories, workspaceKey, next),
+          }
+        }),
       setAgentDraft: (workspaceKey, text) =>
         set((state) => ({ agentDrafts: withEntry(state.agentDrafts, workspaceKey, text) })),
     }),
@@ -346,6 +404,8 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
         sidebarWidth: state.sidebarWidth,
         hiddenPanels: state.hiddenPanels,
         panel: state.panel,
+        navigatorCollapsed: state.navigatorCollapsed,
+        navigatorRatio: state.navigatorRatio,
         layouts: state.layouts,
         recent: state.recent,
       }),
@@ -356,6 +416,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
           savedPanel === null ? null : isWorkspacePanelId(savedPanel) ? savedPanel : DEFAULT_PANEL
         const width = field(persisted, 'sidebarWidth')
         const hidden = field(persisted, 'hiddenPanels')
+        const savedRatio = field(persisted, 'navigatorRatio')
         return {
           ...current,
           ...sanitizePaneLayoutMemory(
@@ -368,9 +429,17 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
           hiddenPanels: {
             heal: stringList(field(hidden, 'heal')),
             workspace: stringList(field(hidden, 'workspace')),
+            repository: stringList(field(hidden, 'repository')),
           },
           panel,
           lastPanel: panel ?? DEFAULT_PANEL,
+          navigatorCollapsed: stringList(field(persisted, 'navigatorCollapsed')).filter(
+            isNavigatorPanel,
+          ),
+          navigatorRatio:
+            typeof savedRatio === 'number'
+              ? clampNavigatorRatio(savedRatio)
+              : NAVIGATOR_DEFAULT_RATIO,
         }
       },
     },

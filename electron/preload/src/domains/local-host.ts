@@ -5,6 +5,7 @@ import {
   type LocalRepository,
   type LocalWorkflow,
   type LocalWorkflowSnapshot,
+  type PerformanceScan,
 } from '@adamant/shared'
 
 export const localHostApi: Pick<
@@ -15,6 +16,9 @@ export const localHostApi: Pick<
   | 'listLocalWorkflows'
   | 'getLocalWorkflow'
   | 'cancelLocalWorkflow'
+  | 'getPerformanceScan'
+  | 'startPerformanceScan'
+  | 'cancelPerformanceScan'
 > = {
   chooseRepository: () =>
     ipcRenderer.invoke(IpcChannel.ChooseRepository) as Promise<LocalRepository | null>,
@@ -28,4 +32,10 @@ export const localHostApi: Pick<
     ipcRenderer.invoke(IpcChannel.GetLocalWorkflow, runId, after) as Promise<LocalWorkflowSnapshot>,
   cancelLocalWorkflow: (runId) =>
     ipcRenderer.invoke(IpcChannel.CancelLocalWorkflow, runId) as Promise<void>,
+  getPerformanceScan: (folderPath) =>
+    ipcRenderer.invoke(IpcChannel.PerformanceScanGet, folderPath) as Promise<PerformanceScan>,
+  startPerformanceScan: (folderPath) =>
+    ipcRenderer.invoke(IpcChannel.PerformanceScanStart, folderPath) as Promise<PerformanceScan>,
+  cancelPerformanceScan: (folderPath) =>
+    ipcRenderer.invoke(IpcChannel.PerformanceScanCancel, folderPath) as Promise<PerformanceScan>,
 }

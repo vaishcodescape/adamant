@@ -19,7 +19,7 @@ import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useWorkspaceFilesRefresh, useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
 import { cn } from '@/lib/utils'
 
-const STATUS_WORD: Readonly<Record<ChangeStatus, string>> = {
+export const STATUS_WORD: Readonly<Record<ChangeStatus, string>> = {
   A: 'Added',
   M: 'Modified',
   D: 'Deleted',
@@ -31,7 +31,7 @@ const STATUS_WORD: Readonly<Record<ChangeStatus, string>> = {
 }
 
 // The letters a reader knows from their editor: U for a new file, ! for a conflict.
-const STATUS_LETTER: Readonly<Record<ChangeStatus, string>> = {
+export const STATUS_LETTER: Readonly<Record<ChangeStatus, string>> = {
   A: 'A',
   M: 'M',
   D: 'D',
@@ -42,7 +42,7 @@ const STATUS_LETTER: Readonly<Record<ChangeStatus, string>> = {
   '?': 'U',
 }
 
-const STATUS_CLASS: Readonly<Record<ChangeStatus, string>> = {
+export const STATUS_CLASS: Readonly<Record<ChangeStatus, string>> = {
   A: 'text-success',
   M: 'text-warning-foreground',
   D: 'text-destructive',
@@ -57,7 +57,7 @@ const ROW_CLASS =
   'flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left text-ui-sm transition-colors outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring active:press-scrim'
 const STAT_CLASS = 'shrink-0 text-ui-xs font-medium tabular-nums'
 
-function totals(files: ReadonlyArray<ChangedFile>): { added: number; removed: number } {
+export function totals(files: ReadonlyArray<ChangedFile>): { added: number; removed: number } {
   return {
     added: files.reduce((sum, file) => sum + (file.additions ?? 0), 0),
     removed: files.reduce((sum, file) => sum + (file.deletions ?? 0), 0),

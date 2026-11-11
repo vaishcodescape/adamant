@@ -262,6 +262,30 @@ Per-run worktree. Credentials through a one-shot `GIT_ASKPASS`, then discarded.
 Allowed: `fetch`, `checkout`, `switch -c`, `status`, `diff`, `log`, `show`,
 `rev-parse`, `add`, `commit`, `push` (agent branch only).
 
+Conflict repairs additionally use trusted `merge-tree`, `write-tree`, and `commit-tree`
+operations inside the run adapter. Their SHAs come from a same-repository GitHub PR,
+never model input. A bounded history fetch produces a private conflict snapshot;
+only text-content conflicts are eligible. Validation rejects remaining conflict
+markers. After a passing sandbox, the adapter creates a clean merge commit with
+the source and target SHAs as parents, excluding the private snapshot from published
+history. It pushes only the run's `adamant/{run_id}` branch and opens its own repair
+PR into the original PR's source branch. Merging that repair uses `merge` to retain
+the ancestry; the original PR is never merged by this run. Forks, drafts, binary,
+rename and delete conflicts stay for review. Repository model/automatic-healing
+policy is persisted in `repository_heal_settings` and frozen into each queue job.
+
+Automatic healing is opt-in per repository and capped per day, so many repositories sharing one
+model provider cannot spend its tokens unattended. `webhookStore.createQueuedRun` is the only
+gate: the GitHub webhook, the one-minute sync and conflict repairs all queue through it. Inside
+one transaction it locks the repository's settings row (`FOR UPDATE`, so the webhook and the
+sync cannot both pass the limit), returns nothing when healing is off or the trigger already has
+a run, then counts the repository's runs in the last 24 hours with `healAllowance` from
+`@adamant/contract`. At the limit it records one `heal.skipped` audit event and queues nothing;
+once a run leaves the window, the sync heals a commit that is still failing. The API's
+`GET /github/repositories/heal-settings` reports each repository's count and next allowed time
+from the same function, and `POST /github/repositories/heal-settings/stop-all` switches off
+every repository the caller manages.
+
 `git_read_file` reads a file from the run's worktree so the model sees the
 code a failure points at. Read-only, confined to the worktree (no `..`, no
 `.git`, no symlink out), bounded, and logged with its path but not its

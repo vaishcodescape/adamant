@@ -30,6 +30,21 @@ function makeInput(overrides: InputOverrides = {}) {
 // ---------------------------------------------------------------------------
 
 describe('createMemoryRunApiStore', () => {
+  it('stops a queued heal once, for the user who can see it', async () => {
+    const store = createMemoryRunApiStore()
+    const { run } = await store.create(makeInput())
+
+    assert.equal(await store.stop('user-2', run.id), null)
+    const first = await store.stop('user-1', run.id)
+    assert.equal(first?.stopped, true)
+    assert.equal(first?.run.status, 'aborted')
+    const again = await store.stop('user-1', run.id)
+    assert.equal(again?.stopped, false)
+    assert.equal(again?.run.status, 'aborted')
+    const detail = await store.detail('user-1', run.id)
+    assert.ok(detail?.auditEvents.some((event) => event.eventType === 'run.stopped'))
+  })
+
   // 1. First creation returns { run, created: true }
   it('returns a run summary and created: true on first create', async () => {
     const store = createMemoryRunApiStore()

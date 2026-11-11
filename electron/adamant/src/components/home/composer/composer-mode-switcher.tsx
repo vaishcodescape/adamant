@@ -13,7 +13,10 @@ interface ComposerModeSwitcherProps {
 const NEXT_MODE: Readonly<Record<ComposerMode, { readonly label: string; readonly hint: string }>> =
   {
     repair: { label: 'Agent', hint: 'Write a task for your own Claude Code, Codex or Cursor' },
-    agent: { label: 'Repair', hint: 'Start a heal for the commit of a red build' },
+    agent: {
+      label: 'Healing',
+      hint: 'Watch automatic healing and switch it on or off per repository',
+    },
   }
 
 export function ComposerModeSwitcher(props: ComposerModeSwitcherProps): ReactNode {

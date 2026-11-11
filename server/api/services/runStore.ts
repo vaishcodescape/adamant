@@ -7,6 +7,7 @@ import {
   RunDetailSchema,
   RunSummarySchema,
   SandboxVerdictSchema,
+  type HealModelSettings,
   type AuditEvent,
   type LatestPatch,
   type PrPublication,
@@ -21,6 +22,7 @@ import {
   patchAttempts,
   prPublications,
   runs,
+  repositoryHealSettings,
   sandboxResults,
   type Db,
 } from '../../db/client.ts'
@@ -34,6 +36,7 @@ export type CreateRunInput = {
   sourceSha: string
   idempotencyKey: string
   userId: string
+  modelSettings?: HealModelSettings
 }
 
 /** The repository id is not a known repository. The route answers 404, not 500. */
@@ -69,7 +72,16 @@ export interface RunApiStore {
   create(input: CreateRunInput): Promise<{ run: RunSummary; created: boolean }>
   list(userId: string): Promise<readonly RunSummary[]>
   detail(userId: string, runId: string): Promise<RunDetail | null>
+  /**
+   * Stops a heal that has not finished: a queued one never starts, and a running one publishes
+   * nothing more (the worker checks before every push, PR and merge). Null for a run the user
+   * cannot see; `stopped: false` with the run as it is when it had already finished.
+   */
+  stop(userId: string, runId: string): Promise<{ run: RunSummary; stopped: boolean } | null>
 }
+
+/** The states a stop applies to. A run waiting on its PR is settled on GitHub instead. */
+const STOPPABLE = ['queued', 'running'] as const
 
 /** What a summary adds to the run itself, from the rows the worker writes. */
 type RunProgress = {
@@ -198,14 +210,23 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 
         const created = inserted[0]
         if (created) {
-          await enqueueGraphStep(tx, runId)
+          const [policy] = await tx
+            .select({ modelSettings: repositoryHealSettings.modelSettings })
+            .from(repositoryHealSettings)
+            .where(eq(repositoryHealSettings.repositoryId, input.repositoryId))
+            .limit(1)
+          const modelSettings = input.modelSettings ?? policy?.modelSettings
+          await enqueueGraphStep(tx, runId, modelSettings)
           // The webhook path records the same event. Without it a run started
           // here never reached `adamant watch`, and `adamant run` showed an
           // empty trail until the worker wrote something.
           await tx.insert(auditEvents).values({
             runId,
             eventType: 'run.queued',
-            payload: { sourceSha: input.sourceSha },
+            payload: {
+              sourceSha: input.sourceSha,
+              ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
+            },
             actorUserId: input.userId,
           })
           return { run: toRunSummary(created), created: true }
@@ -277,6 +298,33 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           attempts: attemptsOf.get(run.id),
         }),
       )
+    },
+
+    async stop(userId, runId) {
+      if (!UUID.test(runId)) return null
+      return db.transaction(async (tx) => {
+        const stopped = await tx
+          .update(runs)
+          .set({ status: 'aborted', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+          .where(and(eq(runs.id, runId), visibleTo(userId), inArray(runs.status, STOPPABLE)))
+          .returning()
+        const run = stopped[0]
+        if (run) {
+          await tx
+            .insert(auditEvents)
+            .values({ runId, eventType: 'run.stopped', actorUserId: userId, payload: {} })
+          // A job no worker has claimed is removed. A claimed one is locked and stays; its run
+          // is aborted now, so it publishes nothing and its result is not recorded.
+          await tx.execute(sql`select graphile_worker.remove_job(${runId})`)
+          return { run: toRunSummary(run), stopped: true }
+        }
+        const rows = await tx
+          .select()
+          .from(runs)
+          .where(and(eq(runs.id, runId), visibleTo(userId)))
+          .limit(1)
+        return rows[0] ? { run: toRunSummary(rows[0]), stopped: false } : null
+      })
     },
 
     async detail(userId, runId) {
@@ -437,7 +485,10 @@ export function createMemoryRunApiStore(
         id: randomUUID(),
         runId: id,
         eventType: 'run.queued',
-        payload: { sourceSha: input.sourceSha },
+        payload: {
+          sourceSha: input.sourceSha,
+          ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
+        },
         actorUserId: input.userId,
         createdAt: now,
       }
@@ -468,6 +519,32 @@ export function createMemoryRunApiStore(
         .reverse()
         .slice(0, RUN_LIST_LIMIT)
         .map(memorySummary)
+    },
+
+    async stop(userId, runId) {
+      const entry = entries.get(runId)
+      if (!entry || entry.userId !== userId) return null
+      if (!STOPPABLE.some((status) => status === entry.run.status)) {
+        return { run: memorySummary(entry), stopped: false }
+      }
+      const now = new Date()
+      entry.run = RunSummarySchema.parse({
+        ...entry.run,
+        status: 'aborted',
+        version: entry.run.version + 1,
+        updatedAt: now.toISOString(),
+      })
+      const event = {
+        id: randomUUID(),
+        runId,
+        eventType: 'run.stopped',
+        payload: {},
+        actorUserId: userId,
+        createdAt: now,
+      }
+      entry.events.push(toAuditEvent(event))
+      options.activity?.publish(auditEvent(event))
+      return { run: memorySummary(entry), stopped: true }
     },
 
     async detail(userId, runId) {

@@ -43,6 +43,11 @@ interface PaneCanvasProps<Id extends string> {
   readonly opener: ReadonlyArray<PaneOpenerItem>
   /** What the split button says while the showing tab is the one that cannot move. */
   readonly splitBlockedReason: string
+  /**
+   * What splitting the anchor does, for a surface that opens a new pane beside it rather than
+   * refusing. Without it the anchor cannot split, because it never moves.
+   */
+  readonly splitAnchor?: (direction: SplitDirection) => void
 }
 
 const KEYBOARD_STEP_RATIO = 0.05
@@ -150,9 +155,12 @@ function PaneGroupView<Id extends string>(
           groupId === 'primary' ? (
             <SplitButton
               testId={testId}
-              enabled={group.active !== policy.anchor}
+              enabled={group.active !== policy.anchor || props.splitAnchor !== undefined}
               blockedReason={props.splitBlockedReason}
-              onSplit={(direction) => controller.split(group.active, direction)}
+              onSplit={(direction) => {
+                if (group.active === policy.anchor) props.splitAnchor?.(direction)
+                else controller.split(group.active, direction)
+              }}
             />
           ) : (
             <TooltipWrapper label="Close group" side="bottom" sideOffset={4} align="end">

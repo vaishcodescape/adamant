@@ -1,3 +1,4 @@
+import { HealModelSettingsSchema } from '../../../../contract/src/heal-settings.ts'
 import { ipcMain } from 'electron'
 import { IpcChannel, type CreateRunRequest } from '@adamant/shared'
 import * as api from '../api-client'
@@ -12,12 +13,27 @@ function runId(value: unknown): string {
 
 function createRunRequest(value: unknown): CreateRunRequest {
   if (typeof value !== 'object' || value === null) throw new Error('Invalid run request')
-  const { repositoryId, sourceSha } = value as Record<string, unknown>
+  const { repositoryId, sourceSha, modelSettings } = value as Record<string, unknown>
   if (typeof repositoryId !== 'string' || repositoryId.length === 0 || repositoryId.length > 200) {
     throw new Error('Choose a repository')
   }
   if (typeof sourceSha !== 'string') throw new Error('Enter a commit SHA')
-  return { repositoryId, sourceSha: sourceSha.trim().toLowerCase() }
+  const chosen = modelSettings === undefined ? null : HealModelSettingsSchema.parse(modelSettings)
+  // Zod's optional fields include `undefined`. The IPC type does not, so only set a field
+  // that was actually sent.
+  const settings =
+    chosen === null
+      ? null
+      : {
+          ...(chosen.provider === undefined ? {} : { provider: chosen.provider }),
+          ...(chosen.model === undefined ? {} : { model: chosen.model }),
+          ...(chosen.effort === undefined ? {} : { effort: chosen.effort }),
+        }
+  return {
+    repositoryId,
+    sourceSha: sourceSha.trim().toLowerCase(),
+    ...(settings === null ? {} : { modelSettings: settings }),
+  }
 }
 
 export function registerRunsIpc(): void {
@@ -26,5 +42,7 @@ export function registerRunsIpc(): void {
   ipcMain.handle(IpcChannel.RunsCreate, (_event, request: unknown) =>
     api.createRun(createRunRequest(request)),
   )
+  ipcMain.handle(IpcChannel.RunsStop, (_event, id: unknown) => api.stopRun(runId(id)))
+  ipcMain.handle(IpcChannel.HealModels, () => api.listHealModels())
   ipcMain.handle(IpcChannel.ReposList, () => api.listRepositories())
 }

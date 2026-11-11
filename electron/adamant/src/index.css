@@ -1227,7 +1227,7 @@
 /* The task surface fills the space beside the strip and under the header
    edge to edge: no inset, no enclosing box. One seam line runs along the edge
    facing the tabs (the header's baseline, or the side strip's edge), and the
-   active tab's join opens it; the epic canvas draws its own border. */
+   active tab's join opens it; the pane frame draws its own border. */
 @utility task-surface-frame {
   anchor-name: --task-frame;
 

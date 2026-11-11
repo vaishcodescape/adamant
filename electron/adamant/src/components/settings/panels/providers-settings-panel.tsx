@@ -8,6 +8,7 @@ import {
 } from '@/components/home/pickers/provider-availability'
 import { ProviderIcon } from '@/components/providers/provider-icon'
 import { SettingsSegmentedControl } from '@/components/settings/controls/settings-segmented-control'
+import { ProviderAccountsGroup } from '@/components/settings/panels/provider-accounts-group'
 import { PROVIDERS } from '@/components/settings/panels/providers-settings.definitions'
 import { EnumSelect } from '@/components/settings/settings-enum-select'
 import { SettingsGroup } from '@/components/settings/settings-group'
@@ -27,12 +28,8 @@ import { useDetectedProvidersQuery } from '@/hooks/api/use-app'
 import { useProviderUsageQuery } from '@/hooks/api/use-provider-usage'
 import { useIsMobileViewport } from '@/hooks/ui/use-mobile-viewport'
 import { useRegionShown } from '@/lib/layout-overrides'
-import {
-  EFFORT_LABEL,
-  effectiveEffort,
-  findModel,
-  MODEL_CATALOG,
-} from '@/lib/providers/model-catalog'
+import { useProviderModels } from '@/hooks/api/use-provider-profiles'
+import { EFFORT_LABEL, effectiveEffort, findModel } from '@/lib/providers/model-catalog'
 import {
   activeProviderId,
   isProviderEnabled,
@@ -255,6 +252,7 @@ function ProviderDetail(props: {
             }
           />
         </SettingsGroup>
+        <ProviderAccountsGroup providerId={providerId} installed={availability === 'installed'} />
         <ProviderDefaultsGroup providerId={providerId} />
         <ProviderUsageGroup providerId={providerId} enabled={enabled} />
       </div>
@@ -346,17 +344,17 @@ function DetectionStatus(props: {
 function ProviderDefaultsGroup(props: { readonly providerId: ProviderId }): ReactNode {
   const { providerId } = props
   const meta = PROVIDER_META[providerId]
-  const catalog = MODEL_CATALOG[providerId]
+  const list = useProviderModels(providerId)
   const modelId = useComposerStore((state) => state.models[providerId])
   const effort = useComposerStore((state) => state.effort)
   const setEffort = useComposerStore((state) => state.setEffort)
   const access = useComposerStore((state) => state.access)
   const setAccess = useComposerStore((state) => state.setAccess)
-  const model = findModel(providerId, modelId)
+  const model = findModel(list.models, modelId)
   const modelLabels: Record<string, string> = Object.fromEntries(
-    catalog.models.map((option) => [option.id, option.label]),
+    [...list.models, model].map((option) => [option.id, option.label]),
   )
-  const onlyModel = catalog.models.length === 1
+  const onlyModel = list.models.length === 1
 
   return (
     <SettingsGroup
@@ -369,9 +367,11 @@ function ProviderDefaultsGroup(props: { readonly providerId: ProviderId }): Reac
       <SettingsRow
         row={PROVIDERS.definitions.model}
         status={
-          onlyModel
-            ? `Adamant offers one choice for ${meta.label}: ${model.description.toLowerCase()}.`
-            : undefined
+          list.error !== null
+            ? `${list.error} Until then ${meta.label} runs its default model.`
+            : onlyModel
+              ? `${meta.label} offers one choice: ${model.description.toLowerCase()}.`
+              : undefined
         }
         control={
           onlyModel ? (
@@ -385,7 +385,7 @@ function ProviderDefaultsGroup(props: { readonly providerId: ProviderId }): Reac
               // the prompt onto this provider, which choosing a default must not do.
               onValueChange={(next) => {
                 useComposerStore.setState((state) => ({
-                  models: { ...state.models, [providerId]: findModel(providerId, next).id },
+                  models: { ...state.models, [providerId]: findModel(list.models, next).id },
                 }))
               }}
               ariaLabel={PROVIDERS.definitions.model.label}
@@ -395,12 +395,12 @@ function ProviderDefaultsGroup(props: { readonly providerId: ProviderId }): Reac
       />
       <SettingsRow
         row={PROVIDERS.definitions.effort}
-        status={catalog.efforts.length === 0 ? `${meta.label} has no effort setting.` : undefined}
+        status={model.efforts.length === 0 ? `${model.label} has no effort setting.` : undefined}
         control={
-          catalog.efforts.length === 0 ? null : (
+          model.efforts.length === 0 ? null : (
             <SettingsSegmentedControl
-              value={effectiveEffort(providerId, effort)}
-              options={catalog.efforts.map((level) => ({
+              value={effectiveEffort(model, effort)}
+              options={model.efforts.map((level) => ({
                 value: level,
                 label: EFFORT_LABEL[level],
               }))}

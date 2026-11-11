@@ -79,6 +79,49 @@ export function pathBaseName(path: string): string {
   return name.length > 0 ? name : path
 }
 
+export interface PathCrumb {
+  readonly name: string
+  /** The directory this crumb opens, from the folder root. */
+  readonly path: string
+}
+
+/**
+ * A file path as the crumbs above it: each parent directory, then the file's own name.
+ * `src/a.ts` is the directory `src` and the name `a.ts`. A name with no slash is just the name.
+ */
+export function pathCrumbs(path: string): {
+  readonly directories: ReadonlyArray<PathCrumb>
+  readonly name: string
+} {
+  const parts = path.split(/[\\/]+/).filter((part) => part.length > 0)
+  const name = parts.length === 0 ? path : (parts[parts.length - 1] ?? path)
+  const directories: PathCrumb[] = []
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    const part = parts[index]
+    if (part === undefined) continue
+    directories.push({ name: part, path: parts.slice(0, index + 1).join('/') })
+  }
+  return { directories, name }
+}
+
+/** `src/components` as `['src', 'src/components']`, so opening one directory opens its parents. */
+export function directoryChain(directory: string): string[] {
+  const parts = directory.split(/[\\/]+/).filter((part) => part.length > 0)
+  const chain: string[] = []
+  for (let index = 0; index < parts.length; index += 1) {
+    chain.push(parts.slice(0, index + 1).join('/'))
+  }
+  return chain
+}
+
+/** The directory a file sits in, or null for a file at the folder root. */
+export function parentDirectory(path: string): string | null {
+  const parts = path.split(/[\\/]+/).filter((part) => part.length > 0)
+  if (parts.length < 2) return null
+  parts.pop()
+  return parts.join('/')
+}
+
 /**
  * The workspace tab that has no folder yet: what the palette opens before any folder is added.
  * It decodes to no path (see the test), so it can never be mistaken for one.

@@ -1,4 +1,18 @@
-import { pgTable, uuid, text, bigint, timestamp, uniqueIndex, index } from 'drizzle-orm/pg-core'
+import {
+  pgTable,
+  uuid,
+  text,
+  bigint,
+  timestamp,
+  uniqueIndex,
+  index,
+  jsonb,
+  boolean,
+  integer,
+  check,
+} from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { type HealModelSettings } from '@adamant/contract'
 
 /**
  * One table per concept (installation, repository), not one combined table, because
@@ -65,5 +79,28 @@ export const repositories = pgTable(
     // here failed every webhook for the new repository.
     index('repositories_owner_name_idx').on(table.owner, table.name),
     index('repositories_installation_id_idx').on(table.installationId),
+  ],
+)
+
+/** Repository policy survives desktop restarts and applies to webhook and sync heals. */
+// Healing is opt-in: a repository heals only once its owner switches it on, and then at most
+// `max_heals_per_day` times in any rolling 24 hours, so connecting many repositories to one
+// model provider cannot spend its tokens unattended.
+export const repositoryHealSettings = pgTable(
+  'repository_heal_settings',
+  {
+    repositoryId: uuid('repository_id')
+      .primaryKey()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    automatic: boolean('automatic').notNull().default(false),
+    modelSettings: jsonb('model_settings').$type<HealModelSettings>().notNull().default({}),
+    maxHealsPerDay: integer('max_heals_per_day').notNull().default(3),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'repository_heal_settings_max_heals_check',
+      sql`${table.maxHealsPerDay} between 1 and 20`,
+    ),
   ],
 )

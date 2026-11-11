@@ -1,3 +1,4 @@
+import { type ConflictRepair, type HealModelSettings } from '@adamant/contract'
 import { sql } from 'drizzle-orm'
 import { type Db } from '../../db/client.ts'
 
@@ -37,9 +38,14 @@ export function throttle(
  * The payload is bound as one `::json` parameter. `json_build_object('runId',
  * $1)` cannot infer a type for `$1` (Postgres 42P18), which failed every insert.
  */
-export async function enqueueGraphStep(executor: Executor, runId: string): Promise<void> {
+export async function enqueueGraphStep(
+  executor: Executor,
+  runId: string,
+  modelSettings?: HealModelSettings,
+  conflictRepair?: ConflictRepair,
+): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
-    'graph_step', ${JSON.stringify({ runId })}::json,
+    'graph_step', ${JSON.stringify({ runId, ...(modelSettings ? { modelSettings } : {}), ...(conflictRepair ? { conflictRepair } : {}) })}::json,
     job_key := ${runId}, max_attempts := 3
   )`)
 }

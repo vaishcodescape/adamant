@@ -125,6 +125,35 @@ export function repairWorkflow(repositoryId: string, prompt: string, idempotency
   })
 }
 
+const PERF_SCOPE = `Ignore tests, fixtures, generated, vendored and lock files. Report only problems you can show in code you read, each with file:line evidence, why it costs time or memory, the impact on users (critical, high, medium or low) and a specific fix. Do not report style, naming or speculative issues. Report at most 15. Do not produce a patch.`
+
+/**
+ * A read-only scan for performance problems: two agents look at different kinds of cost in
+ * parallel, and a third merges, de-duplicates and ranks what they found into one report. The
+ * report is JSON in the last task's summary, which `parsePerfReport` reads.
+ */
+export function performanceWorkflow(repositoryId: string, idempotencyKey: string) {
+  return WorkflowInput.parse({
+    repositoryId,
+    idempotencyKey,
+    tasks: [
+      {
+        name: 'perf-hot-paths',
+        prompt: `Scan this repository for performance problems in computation: algorithmic complexity (nested loops over large collections, repeated work inside loops, quadratic string or array building), needless recomputation, expensive work on startup or on a UI or event-loop thread, re-render costs in UI code, and heavy imports on a hot path. ${PERF_SCOPE}`,
+      },
+      {
+        name: 'perf-io',
+        prompt: `Scan this repository for performance problems in I/O and resources: N+1 or unbounded database queries, queries without an index they need, sequential awaits that could run together, missing caching of repeated expensive reads, synchronous file or network calls, oversized payloads, unbounded memory growth or leaks, polling where events exist, and missing timeouts or limits. ${PERF_SCOPE}`,
+      },
+      {
+        name: 'perf-ranker',
+        dependsOn: ['perf-hot-paths', 'perf-io'],
+        prompt: `Merge the two performance scans into one ranked report. Read both completely with read_dependency, re-check doubtful evidence in the code, drop duplicates and anything without file:line evidence, and order the rest by impact on users, worst first; within one impact put the cheapest fix first. Return in task_result an empty patch and, as the summary, only this JSON object and nothing else: {"findings":[{"title":"short name","impact":"critical|high|medium|low","category":"cpu|memory|io|network|database|rendering|startup|concurrency|other","file":"path/relative/to/repo","line":123,"evidence":"what the code does and why it is slow","fix":"the specific change","effort":"small|medium|large"}]} with at most 25 findings. Use an empty findings list when nothing qualifies.`,
+      },
+    ],
+  })
+}
+
 export const HostRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('repositories') }),
   z.object({

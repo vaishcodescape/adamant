@@ -67,6 +67,14 @@ function runSummary(v: unknown): RunSummary {
     version: v.version,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
+    // Only a GitHub pull request link is passed on: the renderer opens it in the browser.
+    ...(typeof v.prNumber === 'number' &&
+    Number.isInteger(v.prNumber) &&
+    v.prNumber > 0 &&
+    isString(v.prUrl) &&
+    /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(v.prUrl)
+      ? { prNumber: v.prNumber, prUrl: v.prUrl }
+      : {}),
   }
 }
 

@@ -1,3 +1,4 @@
+import { useConnectReposStore } from '@/stores/github/connect-repos-store'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { type TrayCommand } from '@adamant/shared'
@@ -58,7 +59,10 @@ export function TrayBridge(): ReactNode {
           if (signedIn) navigateToTabIntent(navigate, healTabIntent(command.runId), undefined)
           return
         case 'new-heal':
-          if (signedIn) navigateToTabIntent(navigate, homeTabIntent(), undefined)
+          if (signedIn) {
+            navigateToTabIntent(navigate, homeTabIntent(), undefined)
+            useConnectReposStore.getState().setOpen(true)
+          }
           return
         case 'open-history':
           getSystemTabModalApi()?.openHistory()

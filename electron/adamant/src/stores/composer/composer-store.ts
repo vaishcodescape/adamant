@@ -1,17 +1,20 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { PROVIDER_IDS, type ProviderId } from '@adamant/shared'
+import { PROVIDER_IDS, isAgentMode, type AgentMode, type ProviderId } from '@adamant/shared'
 import { basePersistOptions, localSettingsStorage, persistKey, STORE_KEYS } from '@/lib/persist'
 import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL_ID,
-  findModel,
   isEffortLevel,
+  isModelId,
   isProviderId,
   type EffortLevel,
 } from '@/lib/providers/model-catalog'
 
-/** Repair starts a heal on the hosted API; Agent is a prompt for the user's own coding agent. */
+/**
+ * Repair is where automatic healing is watched and switched (heals start on their own from failed
+ * CI/CD runs); Agent is a prompt for the user's own coding agent.
+ */
 export type ComposerMode = 'repair' | 'agent'
 
 // Most restrictive first, the order the access menu lists them in.
@@ -30,6 +33,8 @@ interface ComposerChoices {
   /** One remembered level; a provider without an effort setting ignores it. */
   readonly effort: EffortLevel
   readonly access: AccessMode
+  /** How an Agent prompt asks the agent to work: directly, plan first, debug, or split up. */
+  readonly agentMode: AgentMode
 }
 
 interface ComposerState extends ComposerChoices {
@@ -39,6 +44,7 @@ interface ComposerState extends ComposerChoices {
   readonly setModel: (provider: ProviderId, modelId: string) => void
   readonly setEffort: (effort: EffortLevel) => void
   readonly setAccess: (access: AccessMode) => void
+  readonly setAgentMode: (agentMode: AgentMode) => void
 }
 
 const DEFAULT_MODELS: ProviderModels = {
@@ -54,6 +60,7 @@ const DEFAULT_CHOICES: ComposerChoices = {
   models: DEFAULT_MODELS,
   effort: DEFAULT_EFFORT,
   access: 'supervised',
+  agentMode: 'agent',
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,8 +72,9 @@ function readModels(value: unknown): ProviderModels {
   const models: Record<ProviderId, string> = { ...DEFAULT_MODELS }
   for (const provider of PROVIDER_IDS) {
     const stored = value[provider]
-    // A model the catalogue no longer offers falls back to the provider's default.
-    if (typeof stored === 'string') models[provider] = findModel(provider, stored).id
+    // The lists are the CLIs' own and change under us, so any well-formed id is kept; the picker
+    // shows one an account no longer offers by name.
+    if (isModelId(stored)) models[provider] = stored
   }
   return models
 }
@@ -88,6 +96,7 @@ export function readComposerChoices(saved: unknown): ComposerChoices {
     models: readModels(saved.models),
     effort: isEffortLevel(saved.effort) ? saved.effort : DEFAULT_CHOICES.effort,
     access: ACCESS_MODES.find((mode) => mode === saved.access) ?? DEFAULT_CHOICES.access,
+    agentMode: isAgentMode(saved.agentMode) ? saved.agentMode : DEFAULT_CHOICES.agentMode,
   }
 }
 
@@ -101,10 +110,11 @@ export const useComposerStore = create<ComposerState>()(
       setModel: (provider, modelId) =>
         set((state) => ({
           provider,
-          models: { ...state.models, [provider]: findModel(provider, modelId).id },
+          models: { ...state.models, [provider]: isModelId(modelId) ? modelId : DEFAULT_MODEL_ID },
         })),
       setEffort: (effort) => set({ effort }),
       setAccess: (access) => set({ access }),
+      setAgentMode: (agentMode) => set({ agentMode }),
     }),
     {
       ...basePersistOptions(persistKey(STORE_KEYS.composer)),
@@ -116,6 +126,7 @@ export const useComposerStore = create<ComposerState>()(
         models: state.models,
         effort: state.effort,
         access: state.access,
+        agentMode: state.agentMode,
       }),
       merge: (saved, current) => ({ ...current, ...readComposerChoices(saved) }),
     },

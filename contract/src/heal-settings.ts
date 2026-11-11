@@ -1,0 +1,128 @@
+import { z } from 'zod'
+
+export const HealEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh'])
+export const HealModelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
+
+/**
+ * The model APIs the heal worker can call. Heals run in the worker's own agent loop, not
+ * through a coding-agent CLI, so Cursor (which has no model API) is never one of them.
+ */
+export const HealProviderSchema = z.enum(['codex', 'claude'])
+export type HealProvider = z.infer<typeof HealProviderSchema>
+
+/**
+ * Persisted with the queued job, so retries use the choice made when the heal started. A
+ * setting saved before providers existed has none and means Codex, the only heal model API then.
+ */
+export const HealModelSettingsSchema = z
+  .object({
+    provider: HealProviderSchema.optional(),
+    model: HealModelIdSchema.optional(),
+    effort: HealEffortSchema.optional(),
+  })
+  .strict()
+
+export type HealModelSettings = z.infer<typeof HealModelSettingsSchema>
+export type HealEffort = z.infer<typeof HealEffortSchema>
+
+export const HealModelOptionSchema = z.object({
+  id: HealModelIdSchema,
+  label: z.string().min(1).max(200),
+  efforts: z.array(HealEffortSchema).max(4),
+})
+export type HealModelOption = z.infer<typeof HealModelOptionSchema>
+
+/** One provider's models, and why the worker cannot use it when it cannot. */
+export const HealProviderCatalogSchema = z.object({
+  provider: HealProviderSchema,
+  available: z.boolean(),
+  reason: z.string().max(300).optional(),
+  models: z.array(HealModelOptionSchema).max(100),
+})
+export type HealProviderCatalog = z.infer<typeof HealProviderCatalogSchema>
+export const HealModelCatalogSchema = z.array(HealProviderCatalogSchema).max(4)
+
+/** How many heals a repository may start in any rolling 24 hours, unless its owner changes it. */
+export const DEFAULT_MAX_HEALS_PER_DAY = 3
+export const MAX_HEALS_PER_DAY_LIMIT = 20
+export const HEAL_WINDOW_MS = 24 * 60 * 60 * 1000
+
+export const RepositoryHealSettingsSchema = z
+  .object({
+    automatic: z.boolean(),
+    modelSettings: HealModelSettingsSchema,
+    maxHealsPerDay: z.number().int().min(1).max(MAX_HEALS_PER_DAY_LIMIT),
+  })
+  .strict()
+export type RepositoryHealSettings = z.infer<typeof RepositoryHealSettingsSchema>
+
+/** What a repository with no saved settings gets: healing off until its owner switches it on. */
+export const DEFAULT_REPOSITORY_HEAL_SETTINGS: RepositoryHealSettings = {
+  automatic: false,
+  modelSettings: {},
+  maxHealsPerDay: DEFAULT_MAX_HEALS_PER_DAY,
+}
+
+/** A repository's settings with how much of its daily limit the last 24 hours used. */
+export const RepositoryHealStatusSchema = RepositoryHealSettingsSchema.extend({
+  repositoryId: z.uuid(),
+  healsLast24h: z.number().int().nonnegative(),
+  /** When the next heal may start, while the limit is reached; null otherwise. */
+  nextHealAt: z.iso.datetime().nullable(),
+  /** Whether this user may change the settings (the installation's owner or installer). */
+  canManage: z.boolean(),
+}).strict()
+export type RepositoryHealStatus = z.infer<typeof RepositoryHealStatusSchema>
+export const RepositoryHealStatusListSchema = z.array(RepositoryHealStatusSchema).max(1000)
+
+export type HealAllowance =
+  | { readonly allowed: true; readonly used: number; readonly nextHealAt: null }
+  | {
+      readonly allowed: false
+      readonly reason: 'stopped' | 'daily-limit'
+      readonly used: number
+      readonly nextHealAt: Date | null
+    }
+
+/**
+ * Whether a repository may start another heal now, from the start times of its recent runs.
+ * The window rolls, so the next heal is possible 24 hours after the oldest run still counted.
+ * The run gate and the API both use this, so the app never shows a limit the worker ignores.
+ */
+export function healAllowance(
+  settings: Pick<RepositoryHealSettings, 'automatic' | 'maxHealsPerDay'>,
+  recentRunTimes: ReadonlyArray<Date>,
+  now: Date,
+): HealAllowance {
+  const since = now.getTime() - HEAL_WINDOW_MS
+  const counted = recentRunTimes
+    .map((time) => time.getTime())
+    .filter((time) => time > since)
+    .sort((a, b) => a - b)
+  const used = counted.length
+  if (used >= settings.maxHealsPerDay) {
+    // The oldest runs leave the window first; enough of them must leave to free one slot.
+    const freeing = counted[used - settings.maxHealsPerDay]
+    const nextHealAt = freeing === undefined ? null : new Date(freeing + HEAL_WINDOW_MS)
+    if (!settings.automatic) return { allowed: false, reason: 'stopped', used, nextHealAt }
+    return { allowed: false, reason: 'daily-limit', used, nextHealAt }
+  }
+  if (!settings.automatic) return { allowed: false, reason: 'stopped', used, nextHealAt: null }
+  return { allowed: true, used, nextHealAt: null }
+}
+
+export const ConflictRepairSchema = z
+  .object({
+    prNumber: z.number().int().positive(),
+    sourceBranch: z.string().min(1).max(255),
+    sourceSha: z.string().regex(/^[a-f0-9]{40}$/i),
+    targetBranch: z.string().min(1).max(255),
+    targetSha: z.string().regex(/^[a-f0-9]{40}$/i),
+  })
+  .strict()
+export type ConflictRepair = z.infer<typeof ConflictRepairSchema>

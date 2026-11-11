@@ -269,3 +269,7 @@ export const UserSettingsSchema = z
   .strict()
 
 export type UserSettings = z.infer<typeof UserSettingsSchema>
+
+export * from './heal-settings.ts'
+export * from './performance.ts'
+export * from './workspace-sessions.ts'

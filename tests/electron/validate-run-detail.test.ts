@@ -88,3 +88,19 @@ describe('runDetail', () => {
     )
   })
 })
+
+describe('run summary pull request link', () => {
+  it('passes on a GitHub pull request link and drops anything else', () => {
+    const linked = runDetail({
+      ...full,
+      run: { ...run, prNumber: 97, prUrl: 'https://github.com/vaishcodescape/adamant/pull/97' },
+    })
+    assert.equal(linked.run.prUrl, 'https://github.com/vaishcodescape/adamant/pull/97')
+    assert.equal(linked.run.prNumber, 97)
+    for (const prUrl of ['https://evil.example/pull/97', 'javascript:alert(1)']) {
+      const dropped = runDetail({ ...full, run: { ...run, prNumber: 97, prUrl } })
+      assert.equal(dropped.run.prUrl, undefined)
+      assert.equal(dropped.run.prNumber, undefined)
+    }
+  })
+})

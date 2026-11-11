@@ -2,6 +2,11 @@ import { dialog, ipcMain } from 'electron'
 import { IpcChannel } from '@adamant/shared'
 import { HostRequest } from '../../../../server/orchestrator/contract.ts'
 import { type LocalHostClient } from '../local-host-client'
+import {
+  cancelPerformanceScan,
+  getPerformanceScan,
+  startPerformanceScan,
+} from '../performance-scans'
 
 export function registerLocalHostIpc(host: Pick<LocalHostClient, 'request'>): void {
   const call = (request: unknown) => host.request(HostRequest.parse(request))
@@ -27,4 +32,14 @@ export function registerLocalHostIpc(host: Pick<LocalHostClient, 'request'>): vo
   ipcMain.handle(IpcChannel.CancelLocalWorkflow, async (_event, runId: unknown) => {
     await call({ method: 'cancel', runId })
   })
+  // A folder path from the renderer is checked against the user's own list before it is used.
+  ipcMain.handle(IpcChannel.PerformanceScanGet, (_event, folder: unknown) =>
+    getPerformanceScan(host, folder),
+  )
+  ipcMain.handle(IpcChannel.PerformanceScanStart, (_event, folder: unknown) =>
+    startPerformanceScan(host, folder),
+  )
+  ipcMain.handle(IpcChannel.PerformanceScanCancel, (_event, folder: unknown) =>
+    cancelPerformanceScan(host, folder),
+  )
 }

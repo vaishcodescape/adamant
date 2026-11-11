@@ -1,4 +1,5 @@
-import { and, eq, or, sql } from 'drizzle-orm'
+import { type ConflictRepair } from '@adamant/contract'
+import { and, eq, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
   auditEvents,
@@ -21,6 +22,7 @@ export type HealRun = {
   /** PR base branch. A SHA cannot be one, so it is read from the repo row. */
   defaultBranch: string
   installationId: string
+  conflictRepair?: ConflictRepair
 }
 
 export type FinishedStatus = 'succeeded' | 'failed' | 'awaiting_hitl'
@@ -39,6 +41,8 @@ export type RunStore = {
    * repository, or an owner who never signed in) it merges, as the product does.
    */
   autoMerge: (runId: string) => Promise<boolean>
+  /** Stopped from the desktop app: the run publishes, pushes and merges nothing more. */
+  isStopped: (runId: string) => Promise<boolean>
 }
 
 // Enough to say what broke; the worker log has the stack.
@@ -102,7 +106,8 @@ export function createRunStore(db: Db): RunStore {
 
     async markFinished(runId, status, reason) {
       await db.transaction(async (tx) => {
-        await setStatus(tx, runId, status)
+        // A run stopped while the graph was working stays stopped; its late result is dropped.
+        if (!(await setStatus(tx, runId, status))) return
         await tx.insert(auditEvents).values({
           runId,
           eventType: `run.${status}`,
@@ -110,6 +115,15 @@ export function createRunStore(db: Db): RunStore {
           payload: reason ? { reason: redactText(reason).slice(0, MAX_REASON_LENGTH) } : {},
         })
       })
+    },
+
+    async isStopped(runId) {
+      const rows = await db
+        .select({ status: runs.status })
+        .from(runs)
+        .where(eq(runs.id, runId))
+        .limit(1)
+      return rows[0]?.status === 'aborted'
     },
 
     async recordAttemptFailure(runId, attempt, reason) {
@@ -166,19 +180,22 @@ export function createRunStore(db: Db): RunStore {
   }
 }
 
+/** False when the run was stopped, which nothing the worker finishes later may undo. */
 async function setStatus(
   db: Pick<Db, 'update'>,
   runId: string,
   status: 'running' | FinishedStatus,
-) {
-  await db
+): Promise<boolean> {
+  const rows = await db
     .update(runs)
     .set({
       status,
       updatedAt: new Date(),
       version: sql`${runs.version} + 1`,
     })
-    .where(eq(runs.id, runId))
+    .where(and(eq(runs.id, runId), ne(runs.status, 'aborted')))
+    .returning({ id: runs.id })
+  return rows.length === 1
 }
 
 export function createWorkerDb(url: string, maxConnections?: number) {

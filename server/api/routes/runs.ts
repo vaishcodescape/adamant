@@ -1,3 +1,5 @@
+import { HealModelSettingsSchema } from '@adamant/contract'
+import { readHealCatalog } from '../../agent/heal-models.ts'
 import { Hono } from 'hono'
 import { type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -50,6 +52,8 @@ export function createRunsRoute(
       message: 'Too many runs started. Try again in a minute.',
     })
 
+  route.get('/models', async (c) => c.json(await readHealCatalog()))
+
   route.post('/', limitRunStarts, bodyLimit({ maxSize: MAX_RUN_REQUEST_BYTES }), async (c) => {
     const key = c.req.header('idempotency-key')
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
@@ -69,12 +73,16 @@ export function createRunsRoute(
     if (!COMMIT_SHA.test(sourceSha)) {
       return c.json({ error: 'sourceSha must be a full commit SHA' }, 400)
     }
+    const modelSettings = HealModelSettingsSchema.safeParse(body?.modelSettings ?? {})
+    if (!modelSettings.success)
+      return c.json({ error: 'Invalid heal model or reasoning effort' }, 400)
     try {
       const result = await store.create({
         repositoryId,
         sourceSha,
         idempotencyKey: key,
         userId: c.get('userId'),
+        ...(body?.modelSettings === undefined ? {} : { modelSettings: modelSettings.data }),
       })
       return c.json({ run: result.run }, result.created ? 202 : 200)
     } catch (error) {
@@ -86,6 +94,11 @@ export function createRunsRoute(
   })
 
   route.get('/', async (c) => c.json({ runs: await store.list(c.get('userId')) }))
+  // Stopping only ever makes a run do less, so it needs no budget of its own beyond the session.
+  route.post('/:id/stop', async (c) => {
+    const result = await store.stop(c.get('userId'), c.req.param('id'))
+    return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+  })
   route.get('/:id', async (c) => {
     const detail = await store.detail(c.get('userId'), c.req.param('id'))
     return detail ? c.json(detail) : c.json({ error: 'Run not found' }, 404)

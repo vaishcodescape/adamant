@@ -1,3 +1,4 @@
+import { type ConflictRepair } from '@adamant/contract'
 import { type GitProvider, type PullRequestRef } from '../agent/deps.ts'
 import { type GitHubClient } from './github.ts'
 import { GitDeniedError, type GitWorkspace } from './git.ts'
@@ -13,6 +14,7 @@ export interface GitProviderContext {
   readonly name: string
   readonly installationId: string
   readonly baseSha: string
+  readonly conflictRepair?: ConflictRepair
 }
 
 export function createGitHubGitProvider(
@@ -29,11 +31,13 @@ export function createGitHubGitProvider(
   return {
     async fetch() {
       await workspace.init()
-      await workspace.fetchSha(context.baseSha)
+      if (context.conflictRepair) await workspace.fetchConflictHistory(context.conflictRepair)
+      else await workspace.fetchSha(context.baseSha)
     },
 
     async checkout(sha) {
       await workspace.checkout(sha)
+      if (context.conflictRepair) await workspace.prepareConflictSnapshot(context.conflictRepair)
     },
 
     async applyPatch(patch) {
@@ -64,6 +68,7 @@ export function createGitHubGitProvider(
         prNumber,
         headRef: workspace.agentBranch,
         headSha,
+        ...(context.conflictRepair ? { preserveMergeHistory: true } : {}),
         commitTitle: `Adamant run ${context.runId} (#${prNumber})`,
       })
     },
@@ -85,6 +90,8 @@ export function createGitHubGitProvider(
     },
 
     async getFailureLogs() {
+      if (context.conflictRepair)
+        return `Error: merge conflicts in PR #${context.conflictRepair.prNumber}. The private checkout is the three-way merge of ${context.conflictRepair.sourceBranch} (${context.conflictRepair.sourceSha}) and ${context.conflictRepair.targetBranch} (${context.conflictRepair.targetSha}). Read the conflicted files, resolve all <<<<<<< and >>>>>>> markers while preserving both branches' intended behavior, and return the smallest complete diff against this snapshot. Do not change tests or CI to hide failures. The verified fix PR targets ${context.conflictRepair.sourceBranch}; the original PR is never merged by this run.`
       return github.failedJobLogs({ ...repo, headSha: context.baseSha })
     },
   }
