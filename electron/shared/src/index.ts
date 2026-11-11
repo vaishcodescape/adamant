@@ -78,6 +78,8 @@ export const IpcChannel = {
   GithubInstallGet: 'github:get-install',
   GithubInstallOpen: 'github:open-install',
   GithubInstallationStatus: 'github:get-installation-status',
+  GithubAccountRepos: 'github:list-account-repos',
+  GithubAccountRepoConnect: 'github:connect-account-repo',
   NotifyShow: 'notify:show',
   NotifyReady: 'notify:ready',
   NotifyActivated: 'notify:activated',
@@ -196,7 +198,10 @@ export interface Repository {
 /** GET /auth/me's `user`. */
 export interface ApiUser {
   id: string
+  /** The stored key (`github_<login>`). Not what the account draws. */
   username: string
+  /** The name on the account: the provider profile name, or the login when there is none. */
+  name: string
   email: string | null
   providers: string[]
 }
@@ -786,6 +791,26 @@ export interface GithubInstall {
   reason: string | null
 }
 
+/**
+ * A repository the person can see on GitHub, not only where the App is installed.
+ * `repositoryId` is the Adamant id once it is connected, and null until then.
+ */
+export interface GithubAccountRepo {
+  id: string
+  owner: string
+  name: string
+  private: boolean
+  admin: boolean
+  repositoryId: string | null
+}
+
+/** `gh` includes private repositories. `public` is the profile fallback when `gh` is unavailable. */
+export interface GithubAccountRepoList {
+  source: 'gh' | 'public'
+  repos: GithubAccountRepo[]
+  connectedError: string | null
+}
+
 /** Mirrors `GithubInstallationStatusSchema`: a repository the GitHub App is installed on. */
 export interface GithubInstallationStatus {
   owner: string
@@ -937,6 +962,10 @@ export interface AdamantApi {
   openGithubInstall(): Promise<void>
   /** The repository's installation, or null when the GitHub App is not installed on it. */
   getGithubInstallationStatus(owner: string, name: string): Promise<GithubInstallationStatus | null>
+  /** Repositories on the signed-in person's GitHub account. The `gh` token stays in `gh`. */
+  listGithubAccountRepos(): Promise<GithubAccountRepoList>
+  /** Opens GitHub's install page with one listed repository already selected. */
+  connectGithubAccountRepo(githubRepoId: string): Promise<void>
 
   /** Shows an operating-system notification. Resolves false when this system cannot show one. */
   showNotification(notification: DesktopNotification): Promise<boolean>

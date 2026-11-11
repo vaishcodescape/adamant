@@ -19,10 +19,11 @@ export function DeviceCodeProgress(props: {
     >
       <div className="flex flex-col gap-4 p-5">
         <div className="space-y-1.5 text-center">
-          <h2 className="font-heading font-medium tracking-normal">Confirm in your browser</h2>
+          <h2 className="font-heading font-medium tracking-normal">
+            Paste this code in your browser
+          </h2>
           <p className="mx-auto max-w-[36ch] font-sans text-ui-sm leading-5 text-muted-foreground">
-            GitHub opened in your browser. After you sign in, check that the page shows this code,
-            then confirm.
+            GitHub opened in your browser. After you sign in, paste this code on that page.
           </p>
         </div>
 
@@ -48,7 +49,7 @@ export function DeviceCodeProgress(props: {
         >
           <div className="flex items-center gap-1.5">
             <AgentSpinningDots variant="dots" className="shrink-0" testId="signin-device-spinner" />
-            <span className="shrink-0">Waiting for confirmation</span>
+            <span className="shrink-0">Waiting for the browser</span>
           </div>
           <Button
             type="button"
@@ -68,7 +69,7 @@ export function DeviceCodeProgress(props: {
 }
 
 /**
- * The code, one glyph to a cell, so it can be compared with the browser's at a glance. The cells
+ * The code, one glyph to a cell, so it can be copied onto the browser page. The cells
  * are decoration: a screen reader gets the code once, spelled out, from the group's label.
  */
 function DeviceCode(props: { readonly value: string }): ReactNode {

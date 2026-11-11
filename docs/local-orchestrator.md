@@ -139,12 +139,12 @@ abort work, with a five-second process shutdown deadline.
 
 Environment settings:
 
-| Setting                          | Default                 | Meaning                                                                    |
-| -------------------------------- | ----------------------- | -------------------------------------------------------------------------- |
-| `ADAMANT_LOCAL_STATE_DIR`        | `~/.adamant/local-host` | Absolute directory containing `state.sqlite` and task `worktrees`.         |
-| `ADAMANT_LOCAL_MAX_AGENTS`       | `4`                     | Global active execution limit, 1–32.                                       |
-| `ADAMANT_LOCAL_TASK_TIMEOUT_MS`  | `300000`                | Task deadline, 1 ms–1 hour.                                                |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | No key; `gpt-6`         | Deep Agents provider configuration, retained only in the host environment. |
+| Setting                         | Default                       | Meaning                                                                                   |
+| ------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `ADAMANT_LOCAL_STATE_DIR`       | `~/.adamant/local-host`       | Absolute directory containing `state.sqlite` and task `worktrees`.                        |
+| `ADAMANT_LOCAL_MAX_AGENTS`      | `4`                           | Global active execution limit, 1–32.                                                      |
+| `ADAMANT_LOCAL_TASK_TIMEOUT_MS` | `300000`                      | Task deadline, 1 ms–1 hour.                                                               |
+| `OPENAI_MODEL`                  | Codex CLI model, else `gpt-6` | Deep Agents uses the Codex CLI login on this machine. The login stays in the CLI's store. |
 
 Electron retains its own user-data state location. To operate the same database
 headlessly, set the directory to Electron's `userData/orchestrator` and stop the

@@ -28,6 +28,14 @@ export const users = pgTable(
     email: text('email'),
 
     /**
+     * The name on the provider profile (GitHub's `name`, Google's `name`).
+     * Null when the provider has none; the account then shows the login.
+     * The address in `email` is for linking accounts and is not shown for a
+     * GitHub sign-in.
+     */
+    displayName: text('display_name'),
+
+    /**
      * The terminal's approval mode (auto/manual). A heal on a repository this user's
      * GitHub account owns merges its PR only while this is true; otherwise the PR waits
      * for review. True by default: the product merges.

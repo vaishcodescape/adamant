@@ -216,9 +216,9 @@ const cliLoginId = z.string().min(1).max(200)
 export const CLI_LOGIN_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 
 /**
- * The code the terminal prints and the browser shows before it lets a sign-in reach
- * the terminal. Someone who sends a victim their own sign-in link gets a page whose
- * code matches no terminal the victim has open.
+ * The code Adamant shows. The browser asks for it and accepts the sign-in only
+ * when the pasted code matches. A link sent to someone else accepts no code
+ * their own Adamant is showing.
  */
 export const CliLoginCodeSchema = z
   .string()

@@ -2,13 +2,18 @@ import { ipcRenderer } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
+  type GithubAccountRepoList,
   type GithubInstall,
   type GithubInstallationStatus,
 } from '@adamant/shared'
 
 export const githubApi: Pick<
   AdamantApi,
-  'getGithubInstall' | 'openGithubInstall' | 'getGithubInstallationStatus'
+  | 'getGithubInstall'
+  | 'openGithubInstall'
+  | 'getGithubInstallationStatus'
+  | 'listGithubAccountRepos'
+  | 'connectGithubAccountRepo'
 > = {
   getGithubInstall: () => ipcRenderer.invoke(IpcChannel.GithubInstallGet) as Promise<GithubInstall>,
   openGithubInstall: () => ipcRenderer.invoke(IpcChannel.GithubInstallOpen) as Promise<void>,
@@ -18,4 +23,8 @@ export const githubApi: Pick<
       owner,
       name,
     ) as Promise<GithubInstallationStatus | null>,
+  listGithubAccountRepos: () =>
+    ipcRenderer.invoke(IpcChannel.GithubAccountRepos) as Promise<GithubAccountRepoList>,
+  connectGithubAccountRepo: (githubRepoId) =>
+    ipcRenderer.invoke(IpcChannel.GithubAccountRepoConnect, githubRepoId) as Promise<void>,
 }

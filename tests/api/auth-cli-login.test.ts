@@ -163,9 +163,9 @@ describe('CLI login poll', () => {
     const { fake, start, pollFor, browser } = setUp()
     const login = await start()
 
-    const { decided } = await browser.approve(login.beginPath)
+    const { decided } = await browser.approve(login.beginPath, 'confirm', login.userCode)
     assert.equal(decided.status, 200)
-    assert.match(await decided.text(), /Return to the terminal/)
+    assert.match(await decided.text(), /Return to Adamant/)
 
     const first = await pollFor(login)
     const { token } = (await first.json()) as { token: string }
@@ -187,7 +187,7 @@ describe('CLI login poll', () => {
       [202, 202, 202, 202, 202],
     )
 
-    await browser.approve(login.beginPath)
+    await browser.approve(login.beginPath, 'confirm', login.userCode)
     const racing = await Promise.all(Array.from({ length: 8 }, () => pollFor(login)))
     const statuses = racing.map((response) => response.status).sort()
     assert.deepEqual(statuses, [200, 404, 404, 404, 404, 404, 404, 404])
@@ -196,7 +196,7 @@ describe('CLI login poll', () => {
   it('lets the session it issues sign in, and it is not the browser one', async () => {
     const { app, start, pollFor, browser } = setUp()
     const login = await start()
-    const { callback, decided } = await browser.approve(login.beginPath)
+    const { callback, decided } = await browser.approve(login.beginPath, 'confirm', login.userCode)
     const { token } = (await (await pollFor(login)).json()) as { token: string }
 
     const me = await app.request('/me', { headers: { Authorization: `Bearer ${token}` } })
@@ -254,7 +254,7 @@ describe('CLI login confirmation', () => {
     assert.equal(fake.rows(sessions).length, 0)
   })
 
-  it("shows the terminal's code on a page that cannot be framed and holds no secret", async () => {
+  it('asks for the code on a page that does not reveal it, cannot be framed, and holds no secret', async () => {
     const { start, browser } = setUp()
     const login = await start()
     const { cookie } = await browser.signIn(login.beginPath)
@@ -271,8 +271,10 @@ describe('CLI login confirmation', () => {
     assert.match(csp, /form-action 'self'/)
     assert.equal(shown.headers.get('cache-control'), 'no-store')
     assert.equal(shown.headers.get('referrer-policy'), 'no-referrer')
-    assert.ok(html.includes(login.userCode))
-    assert.match(html, /This is the code in my terminal/)
+    assert.equal(html.includes(login.userCode), false)
+    assert.match(html, /name="code"/)
+    assert.match(html, /Paste the code|Code from Adamant/)
+    assert.match(html, />Sign in</)
     assert.match(html, /Cancel/)
     assert.match(html, /<form method="post" action="\/auth\/github\/cli\/confirm">/)
     for (const secret of [login.pollSecret, login.loginId, cookie ?? '', github.clientSecret]) {
@@ -302,7 +304,7 @@ describe('CLI login confirmation', () => {
     assert.equal(/<script|\son\w+=|style="/i.test(html), false)
   })
 
-  it('escapes what it renders', async () => {
+  it('does not render the stored code, so a hostile one cannot be injected', async () => {
     const hostile = `<img src=x onerror="alert(1)">'&`
     const { app } = setUp({
       cliLogins: { ...createMemoryCliLoginStore(), awaiting: async () => ({ userCode: hostile }) },
@@ -310,8 +312,48 @@ describe('CLI login confirmation', () => {
 
     const html = await (await cliBrowser(app).page('a'.repeat(43))).text()
 
+    assert.equal(html.includes(hostile), false)
     assert.equal(html.includes('<img'), false)
-    assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;'))
+    assert.equal(html.includes('onerror'), false)
+  })
+
+  it('keeps the login waiting until the pasted code matches, and escapes a hostile paste', async () => {
+    const { start, pollFor, browser } = setUp()
+    const login = await start()
+    const { cookie } = await browser.signIn(login.beginPath)
+    const token = formToken(await (await browser.page(cookie)).text())
+    const headers = { 'sec-fetch-site': 'same-origin' }
+    const hostile = `<img src=x onerror="alert(1)">`
+
+    const missing = await browser.decide(cookie, { token, action: 'confirm' }, headers)
+    const wrong = await browser.decide(
+      cookie,
+      { token, action: 'confirm', code: 'BBBB-BBBB' },
+      headers,
+    )
+    const injected = await browser.decide(
+      cookie,
+      { token, action: 'confirm', code: hostile },
+      headers,
+    )
+    const missingHtml = await missing.text()
+    const wrongHtml = await wrong.text()
+    const injectedHtml = await injected.text()
+
+    assert.equal(missing.status, 200)
+    assert.match(missingHtml, /Paste the code Adamant is showing/)
+    assert.equal(wrong.status, 200)
+    assert.match(wrongHtml, /does not match/)
+    assert.equal(wrongHtml.includes(login.userCode), false)
+    assert.equal(injectedHtml.includes('<img'), false)
+    assert.match(injectedHtml, /&lt;img/)
+    assert.equal((await pollFor(login)).status, 202)
+
+    const loose = login.userCode.toLowerCase().replace('-', ' ')
+    const matched = await browser.decide(cookie, { token, action: 'confirm', code: loose }, headers)
+    assert.equal(matched.status, 200)
+    assert.match(await matched.text(), /Return to Adamant/)
+    assert.equal((await pollFor(login)).status, 200)
   })
 
   it('changes nothing when the page is only viewed', async () => {
@@ -346,7 +388,7 @@ describe('CLI login confirmation', () => {
   it('confirms once: a replayed form post or a reopened link changes nothing', async () => {
     const { fake, app, start, pollFor, browser } = setUp()
     const login = await start()
-    const { cookie, html } = await browser.approve(login.beginPath)
+    const { cookie, html } = await browser.approve(login.beginPath, 'confirm', login.userCode)
 
     const replay = await browser.decide(cookie, { token: formToken(html), action: 'confirm' })
     const reopened = await app.request(login.beginPath.replace(/^\/auth/, ''))
@@ -360,7 +402,8 @@ describe('CLI login confirmation', () => {
 
   it('clears the confirmation cookie once the browser has answered', async () => {
     const { start, browser } = setUp()
-    const { decided } = await browser.approve((await start()).beginPath)
+    const login = await start()
+    const { decided } = await browser.approve(login.beginPath, 'confirm', login.userCode)
     const cleared = decided.headers
       .getSetCookie()
       .find((value) => value.startsWith('adamant_cli_confirm='))
@@ -412,7 +455,11 @@ describe('CLI login confirmation', () => {
 
     assert.equal((await pollFor(login)).status, 202)
     // An older browser that sends no Sec-Fetch-Site still confirms with the real token.
-    const real = await browser.decide(cookie, { token, action: 'confirm' })
+    const real = await browser.decide(cookie, {
+      token,
+      action: 'confirm',
+      code: login.userCode,
+    })
     assert.equal(real.status, 200)
     assert.equal((await pollFor(login)).status, 200)
   })
@@ -439,7 +486,11 @@ describe('CLI login confirmation', () => {
     // landing just past it fails whenever the machine is busy.
     now += 16 * 60 * 1000
     const shown = await browser.page(cookie)
-    const decided = await browser.decide(cookie, { token: formToken(html), action: 'confirm' })
+    const decided = await browser.decide(cookie, {
+      token: formToken(html),
+      action: 'confirm',
+      code: login.userCode,
+    })
 
     assert.equal(shown.status, 400)
     assert.equal(decided.status, 400)

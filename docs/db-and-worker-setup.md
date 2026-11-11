@@ -2,8 +2,8 @@
 
 For the primary local desktop architecture, use `pnpm install` and `pnpm dev`.
 Electron starts and supervises the repository host automatically. No database
-service or Docker deployment is required. Set `OPENAI_API_KEY` in the environment
-used to launch the app for live Deep Agents tasks.
+service or Docker deployment is required. Live model calls use the Codex CLI
+login on this machine. No API key is required.
 
 See [Local repository orchestration](local-orchestrator.md) for the durable task
 model, typed backend methods, lifecycle and verification boundaries.

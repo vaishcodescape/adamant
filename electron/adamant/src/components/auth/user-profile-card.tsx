@@ -5,6 +5,7 @@ import { healTone } from '@/components/heals/heal-status'
 import { Badge } from '@/components/ui/badge'
 import { useApiHealthQuery } from '@/hooks/api/use-app'
 import { type DataSource } from '@/lib/api/data-client'
+import { showsAccountEmail } from '@/lib/auth/account-identity'
 import { cn } from '@/lib/utils'
 import { useHealDirectoryStore } from '@/stores/heals/heal-directory-store'
 import { useNeedsYouItems } from '@/stores/notifications/needs-you-items'
@@ -77,6 +78,7 @@ export function UserProfileCard(props: {
 }): ReactNode {
   const { user, source } = props
   const demo = source === 'demo'
+  const showEmail = demo || showsAccountEmail(user)
   const api = useApiReach()
   const counts = useHealCounts()
   return (
@@ -85,14 +87,16 @@ export function UserProfileCard(props: {
       className="flex flex-col gap-3 rounded-lg bg-foreground/3 p-3 ring-1 ring-border/60 ring-inset"
     >
       <div className="flex min-w-0 items-center gap-3">
-        <PersonAvatar userId={user.id} name={user.username} avatarUrl={props.avatarUrl} size="lg" />
+        <PersonAvatar userId={user.id} name={user.name} avatarUrl={props.avatarUrl} size="lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-ui-sm font-medium text-foreground select-text">
-            {user.username}
+            {user.name}
           </span>
-          <span className="truncate text-ui-xs text-muted-foreground select-text">
-            {demo ? 'Exploring with sample heals' : (user.email ?? 'No email on this account')}
-          </span>
+          {showEmail ? (
+            <span className="truncate text-ui-xs text-muted-foreground select-text">
+              {demo ? 'Exploring with sample heals' : (user.email ?? 'No email on this account')}
+            </span>
+          ) : null}
         </div>
       </div>
       <div className="flex min-w-0 items-center gap-1.5">

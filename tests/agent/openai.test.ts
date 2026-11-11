@@ -55,14 +55,18 @@ function recordingClient() {
 }
 
 describe('OpenAI heal model', () => {
-  it('requires the worker API key when no client is injected', () => {
-    const previous = process.env.OPENAI_API_KEY
-    process.env.OPENAI_API_KEY = ''
+  it('uses the Codex login on this machine when no client is injected', () => {
+    const previousKey = process.env.OPENAI_API_KEY
+    const previousHome = process.env.CODEX_HOME
+    delete process.env.OPENAI_API_KEY
+    process.env.CODEX_HOME = '/tmp/adamant-no-codex-login'
     try {
-      assert.throws(() => createOpenAiLlm(), /OPENAI_API_KEY is required in the worker/)
+      assert.throws(() => createOpenAiLlm(), /Sign in with the Codex CLI on this machine/)
     } finally {
-      if (previous === undefined) delete process.env.OPENAI_API_KEY
-      else process.env.OPENAI_API_KEY = previous
+      if (previousKey === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = previousKey
+      if (previousHome === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = previousHome
     }
   })
 

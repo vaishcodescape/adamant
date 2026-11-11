@@ -109,7 +109,7 @@ created.
 | `GET /auth/{github,google}`         | None, rate-limited    | Browser sign-in: state + PKCE, redirect             |
 | `POST /auth/github/cli/start`       | None, rate-limited    | Start a terminal sign-in (below)                    |
 | `GET /auth/github/cli/begin`        | None, rate-limited    | The terminal's browser link to GitHub               |
-| `GET/POST /auth/github/cli/confirm` | Confirmation cookie   | Show the code; confirm or cancel                    |
+| `GET/POST /auth/github/cli/confirm` | Confirmation cookie   | Paste the code, or cancel                           |
 | `POST /auth/github/cli/token`       | Poll secret           | 202 until confirmed, then the token once            |
 
 A session sees the runs it started and the runs the App started. On `GET /runs` the PR number
@@ -132,31 +132,35 @@ scoped to the callback) and a PKCE S256 challenge. The verifier is a new
 column on that `oauth_states` row; the callback deletes the row (one use, 15
 minutes) and sends the verifier only in the token exchange body, never in a
 URL or a log. GitHub is asked for `user:email` only: `/user` gives the
-numeric id and login, `/user/emails` the verified primary address. No
-provider token is kept.
+numeric id, the login, and the profile name, `/user/emails` the verified
+primary address. The account shows that profile picture and name. The address
+is kept for linking and is not drawn on a GitHub account. No provider token
+is kept.
 
 The terminal signs in through the browser, device-flow style:
 
 1. `POST /auth/github/cli/start` returns a login id, a poll secret and a
-   code (`XXXX-XXXX`, RFC 8628's no-vowel alphabet). The terminal prints
-   "Confirm the code XXXX-XXXX in your browser" and opens `beginPath`.
+   code (`XXXX-XXXX`, RFC 8628's no-vowel alphabet). Adamant shows the code
+   and opens `beginPath`.
 2. `begin` makes the OAuth state and binds it to the login (opening the
    link again rebinds it). After GitHub, the callback names the user but
    mints no session: it sets an HttpOnly `adamant_cli_confirm` cookie and
    redirects to `/auth/github/cli/confirm`.
-3. That page shows the code with "This is the code in my terminal" and
-   "Cancel". It runs no script, cannot be framed (`frame-ancestors 'none'`,
-   `X-Frame-Options: DENY`), escapes what it renders, and never holds the
-   poll secret, the cookie or a token. Its POST must carry the cookie
-   (SameSite=Lax) and a form token derived from it, and must not be
-   cross-site (`Sec-Fetch-Site`).
-4. The terminal polls `POST /auth/github/cli/token`. Only after the
-   confirmation does one poll get a token, minted then; a cancel, a decline
-   at GitHub or a failed callback answers 403, an unknown or expired login 404.
+3. That page does not show the code. It asks the person to paste the code
+   Adamant is showing, with "Sign in" and "Cancel". A paste matches with or
+   without the dash, in any case. A wrong or empty paste leaves the login
+   waiting and the page still does not reveal the code. The page runs no
+   script, cannot be framed (`frame-ancestors 'none'`, `X-Frame-Options:
+DENY`), escapes what it renders, and never holds the poll secret, the
+   cookie or a token. Its POST must carry the cookie (SameSite=Lax) and a
+   form token derived from it, and must not be cross-site (`Sec-Fetch-Site`).
+4. The terminal polls `POST /auth/github/cli/token`. Only after a matching
+   paste does one poll get a token, minted then; a cancel, a decline at
+   GitHub or a failed callback answers 403, an unknown or expired login 404.
 
-So a sign-in link sent to someone else shows them a code that matches no
-terminal of theirs, and nothing reaches the sender's terminal unless they
-confirm it anyway.
+So a sign-in link sent to someone else asks them for a code that matches no
+Adamant they have open, and nothing reaches the sender unless they paste
+that code anyway.
 
 Logins live in `cli_logins` (`server/db/schema/cliLogins.ts`), so a restart
 (`node --watch`) or another instance can answer any step: status
@@ -230,8 +234,9 @@ await compileDeepHealGraph({ runId, git, sandbox, recorder }, { checkpointer }).
 )
 ```
 
-`thread_id = run_id`. `OPENAI_API_KEY` lives in the worker environment, never
-on `runs`, in checkpoints, in the CLI, or in Electron.
+`thread_id = run_id`. Model calls use the Codex CLI login already on this
+machine. That login stays in the CLI's own store, never on `runs`, in
+checkpoints, or in Electron.
 
 The graph does not `interrupt()` for a human. After a passing sandbox the
 graph opens the PR and merges it. HITL `interrupt()` is later.

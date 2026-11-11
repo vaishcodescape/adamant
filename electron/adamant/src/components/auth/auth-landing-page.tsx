@@ -69,8 +69,7 @@ export function AuthLandingPage(): ReactNode {
               Welcome to Adamant
             </h1>
             <p className="max-w-[min(88vw,28rem)] font-sans text-ui-sm leading-relaxed text-balance text-white/70">
-              Adamant diagnoses a red CI build, proves a fix in a sandbox, and merges its own pull
-              request.
+              Heal your code as you ship your code.
             </p>
           </div>
           <div className={cn('brand-entrance-actions', SIGN_IN_COLOR_VARS, SIGN_IN_LANE_CLASS)}>

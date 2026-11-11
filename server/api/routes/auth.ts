@@ -1,4 +1,4 @@
-import { CliLoginPollSchema, CliLoginStartSchema } from '@adamant/contract'
+import { CLI_LOGIN_CODE_ALPHABET, CliLoginPollSchema, CliLoginStartSchema } from '@adamant/contract'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { html, raw } from 'hono/html'
@@ -75,7 +75,12 @@ class InvalidOAuthStateError extends Error {}
 class OAuthProviderError extends Error {}
 
 const TokenResponseSchema = z.object({ access_token: z.string().min(1) })
-const GithubUserSchema = z.object({ id: z.number().int().positive(), login: z.string().min(1) })
+const GithubUserSchema = z.object({
+  id: z.number().int().positive(),
+  login: z.string().min(1),
+  // The name on the GitHub profile. Absent, null, or blank means the account shows the login.
+  name: z.string().nullish(),
+})
 const GithubEmailsSchema = z.array(
   z.object({ email: z.string(), verified: z.boolean(), primary: z.boolean() }).partial(),
 )
@@ -89,10 +94,37 @@ const GoogleUserSchema = z.object({
 
 // The confirmation pages run no script and load nothing; their one style block
 // is allowed by hash, so an injected tag could neither run nor restyle the page.
+// Colours are the sign-in ground (`#09090b`) and the light mark (`#f8f7f2`).
+// No remote font: the page's policy loads nothing.
 const PAGE_STYLE =
-  'body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem}' +
-  '.code{font:600 2rem/1.2 ui-monospace,monospace;letter-spacing:.15em}' +
-  'button{font:inherit;padding:.5rem 1rem;margin:0 .5rem .5rem 0}'
+  'html{color-scheme:dark}' +
+  'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#f8f7f2;font:16px/1.5 ui-sans-serif,system-ui,sans-serif}' +
+  'main{box-sizing:border-box;width:min(100% - 3rem,28rem);margin:0 auto;padding:2.5rem 0;text-align:center}' +
+  '.mark{width:4.5rem;height:auto;margin:0 auto 1.25rem;display:block;color:#f8f7f2}' +
+  'h1{margin:0 0 .35rem;font-size:1.75rem;line-height:1.15;font-weight:600;letter-spacing:-.02em}' +
+  'p{margin:.75rem 0;color:rgb(248 247 242 / .72)}' +
+  'form{margin-top:1.35rem;display:flex;flex-direction:column;gap:.75rem;text-align:left}' +
+  'label{font-size:.75rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:rgb(248 247 242 / .62)}' +
+  'input[type="text"]{box-sizing:border-box;width:100%;margin:0;padding:.85rem .5rem;border-radius:.5rem;border:1px solid rgb(248 247 242 / .28);background:#000;color:#f8f7f2;font:600 1.5rem/1.2 ui-monospace,monospace;letter-spacing:.22em;text-align:center;text-transform:uppercase}' +
+  'input[type="text"]:focus{outline:2px solid #f8f7f2;outline-offset:2px}' +
+  'input[type="text"]::placeholder{color:rgb(248 247 242 / .28);letter-spacing:.22em}' +
+  '.hint{margin:0;font-size:.85rem;text-align:center}' +
+  '.notice{margin:0;color:#f8f7f2;font-weight:600;text-align:center}' +
+  'button{font:600 .95rem/1.2 ui-sans-serif,system-ui,sans-serif;border-radius:.5rem;padding:.75rem 1rem;cursor:pointer}' +
+  '.primary{background:#f8f7f2;color:#09090b;border:0}' +
+  '.quiet{background:transparent;color:rgb(248 247 242 / .72);border:0}'
+
+// The six blades from electron/adamant/src/lib/brand/adamant-mark.ts. Inlined:
+// this page may not request an image.
+const PAGE_MARK =
+  '<svg class="mark" viewBox="0 0 240 185" fill="currentColor" aria-hidden="true" focusable="false">' +
+  '<path d="M0 13.6C10.6 43.7 25 72.4 45.1 97.4C54.5 109.1 64.7 120.1 75.5 130.5C82.7 137.6 90.2 144.3 97.3 151.5C99.5 162.4 101.4 173.2 103 184.2C100.2 179.4 97.4 174.5 93.9 170.1C88.3 163 81.3 157.1 74.9 150.7C65.5 141.4 56.5 131.7 48.2 121.3C22.8 89.4 7.8 53.5 0 13.6Z"/>' +
+  '<path d="M15.6 6.7C27.3 37.1 40.2 60.9 61.1 86C74 101.5 89 114.7 103.3 128.8C103.7 136.6 103.9 144.5 104.2 152.4C102.5 149.7 101 146.9 99 144.4C95 139.5 90 135.5 85.5 131C76.2 122 67.3 112.6 59.3 102.5C36.1 73.4 23.6 42.8 15.6 6.7Z"/>' +
+  '<path d="M32 0C50.5 46 72.3 69.5 106.1 104.3C106.2 111.1 106.2 118 106.2 124.9C100.6 116.7 94 110.9 87.2 103.7C80.7 96.8 74.6 89.5 69 81.8C49.9 56 40.4 30.7 32 0Z"/>' +
+  '<path d="M208 0C199.6 30.7 190.1 56 171 81.8C165.4 89.5 159.3 96.8 152.8 103.7C146 110.9 139.4 116.7 133.8 124.9C133.8 118 133.8 111.1 133.9 104.3C167.7 69.5 189.5 46 208 0Z"/>' +
+  '<path d="M224.4 6.7C216.4 42.8 203.9 73.4 180.7 102.5C172.7 112.6 163.8 122 154.5 131C150 135.5 145 139.5 141 144.4C139 146.9 137.5 149.7 135.8 152.4C136.1 144.5 136.3 136.6 136.7 128.8C151 114.7 166 101.5 178.9 86C199.8 60.9 212.7 37.1 224.4 6.7Z"/>' +
+  '<path d="M240 13.6C232.2 53.5 217.2 89.4 191.8 121.3C183.5 131.7 174.5 141.4 165.1 150.7C158.7 157.1 151.7 163 146.1 170.1C142.6 174.5 139.8 179.4 137 184.2C138.6 173.2 140.5 162.4 142.7 151.5C149.8 144.3 157.3 137.6 164.5 130.5C175.3 120.1 185.5 109.1 194.9 97.4C215 72.4 229.4 43.7 240 13.6Z"/>' +
+  '</svg>'
 // One raw piece, so no formatter can add whitespace inside the element and
 // break the hash, which covers the element's exact text.
 const PAGE_STYLE_ELEMENT = `<style>${PAGE_STYLE}</style>`
@@ -112,21 +144,18 @@ function page(title: string, body: ReturnType<typeof html>) {
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <title>${title}</title>
       ${raw(PAGE_STYLE_ELEMENT)}
-      <main>${body}</main>
+      <main>${raw(PAGE_MARK)}${body}</main>
     </html> `
 }
 
 /** Static on purpose: the session token must not be interpolated into any page. */
-const SIGNED_IN_PAGE = page('Adamant', html`<p>Signed in. Return to the terminal.</p>`)
-const CANCELLED_PAGE = page(
-  'Adamant',
-  html`<p>Sign-in cancelled. The terminal was not signed in.</p>`,
-)
+const SIGNED_IN_PAGE = page('Adamant', html`<p>Signed in. Return to Adamant.</p>`)
+const CANCELLED_PAGE = page('Adamant', html`<p>Sign-in cancelled. Adamant was not signed in.</p>`)
 const NOT_WAITING_PAGE = page(
   'Adamant',
   html`<p>
-    No sign-in is waiting for this browser. It may have expired or been answered already. Run /login
-    in the terminal to start again.
+    No sign-in is waiting for this browser. It may have expired or been answered already. Start
+    sign-in in Adamant again.
   </p>`,
 )
 const REFUSED_PAGE = page(
@@ -138,25 +167,60 @@ const UNAVAILABLE_PAGE = page(
   html`<p>Sign-in is unavailable right now. Try again shortly.</p>`,
 )
 
+const USER_CODE_CHAR = new RegExp(`[^${CLI_LOGIN_CODE_ALPHABET}]`, 'g')
+
 /**
- * The browser half of a terminal sign-in. The terminal printed the same code; a
- * phishing link sent to someone else shows them a code no terminal of theirs shows.
- * Only the form's POST lets the terminal's poll collect a session.
+ * `wdjb hkrf` and `WDJB-HKRF` are the same code. Anything that is not eight
+ * letters from the code alphabet is not a code.
  */
-function confirmPage(userCode: string, formToken: string) {
+function normalizeUserCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const compact = value.toUpperCase().replace(USER_CODE_CHAR, '')
+  if (compact.length !== 8) return undefined
+  return `${compact.slice(0, 4)}-${compact.slice(4)}`
+}
+
+/** A short paste is compared at the same length, so it is not a faster reject. */
+function pastedCodeMatches(value: unknown, expected: string): boolean {
+  const pasted = normalizeUserCode(value)
+  if (pasted === undefined || pasted.length !== expected.length) {
+    safeEqual('B'.repeat(expected.length), expected)
+    return false
+  }
+  return safeEqual(pasted, expected)
+}
+
+/**
+ * The browser half of a sign-in. Adamant is showing the code; this page asks
+ * for it and does not print it. A link sent to someone else accepts no code
+ * their Adamant is showing. Only a matching paste lets the poll collect a session.
+ */
+function confirmPage(formToken: string, notice?: string, entered?: string) {
   return page(
-    'Confirm the Adamant sign-in',
-    html`<h1>Sign in to the Adamant terminal</h1>
-      <p>Check that your terminal shows this code:</p>
-      <p class="code">${userCode}</p>
-      <p>
-        If it shows a different code, or you did not just run /login yourself, cancel. Someone may
-        have sent you this link to get a session for your account.
-      </p>
+    'Sign in to Adamant',
+    html`<h1>Sign in to Adamant</h1>
+      <p>Heal your code as you ship your code.</p>
       <form method="post" action="${CLI_CONFIRM_PATH}">
+        <label for="code">Code from Adamant</label>
+        ${notice === undefined ? '' : html`<p class="notice" role="alert">${notice}</p>`}
+        <input
+          id="code"
+          name="code"
+          type="text"
+          autocomplete="one-time-code"
+          autocapitalize="characters"
+          spellcheck="false"
+          maxlength="11"
+          placeholder="XXXX-XXXX"
+          value="${entered ?? ''}"
+        />
+        <p class="hint">
+          Copy it from Adamant. If you did not just start sign-in there, cancel. Someone may have
+          sent you this page to get a session for your account.
+        </p>
         <input type="hidden" name="token" value="${formToken}" />
-        <button type="submit" name="action" value="confirm">This is the code in my terminal</button>
-        <button type="submit" name="action" value="cancel">Cancel</button>
+        <button class="primary" type="submit" name="action" value="confirm">Sign in</button>
+        <button class="quiet" type="submit" name="action" value="cancel">Cancel</button>
       </form>`,
   )
 }
@@ -328,6 +392,7 @@ async function authenticateOAuthUser(
   providerUserId: string
   username: string
   email?: string
+  name?: string
 }> {
   if (provider === 'github') {
     const headers = {
@@ -362,11 +427,13 @@ async function authenticateOAuthUser(
     const verifiedEmail = (verified.find((entry) => entry.primary === true) ?? verified[0])?.email
       ?.trim()
       .toLowerCase()
+    const profileName = user.data.name?.trim()
 
     return {
       providerUserId: String(user.data.id),
       username: user.data.login,
       ...(verifiedEmail ? { email: verifiedEmail } : {}),
+      ...(profileName ? { name: profileName } : {}),
     }
   }
 
@@ -382,11 +449,13 @@ async function authenticateOAuthUser(
   }
 
   const email = user.data.email?.trim().toLowerCase()
+  const profileName = user.data.name?.trim()
   return {
     providerUserId: user.data.sub,
-    username: user.data.name || email || user.data.sub,
+    username: profileName || email || user.data.sub,
     // An unverified address is whatever the user typed; it must not link accounts.
     ...(user.data.email_verified === true && email ? { email } : {}),
+    ...(profileName ? { name: profileName } : {}),
   }
 }
 
@@ -420,6 +489,7 @@ async function identifyUser(
     providerUserId: identity.providerUserId,
     username: identity.username,
     ...(identity.email ? { email: identity.email } : {}),
+    ...(identity.name ? { name: identity.name } : {}),
   })
 
   return userId
@@ -512,8 +582,8 @@ export function createAuthRoute(db: Db, config: OAuthConfig, options: AuthRouteO
       try {
         const userId = await identifyUser(db, config, fetchProvider, provider, code, state)
         if (provider === 'github') {
-          // A terminal login gets no session here: this browser must first say
-          // the code matches the terminal's, and the terminal's poll mints it.
+          // A terminal login gets no session here: this browser must first paste
+          // the code Adamant is showing, and the terminal's poll mints it.
           // A browser copy would also outlive the terminal's in the cookie jar.
           const confirmSecret = randomBytes(32).toString('base64url')
           const waiting = await cliLogins.authorize(state, userId, confirmSecret)
@@ -617,7 +687,7 @@ export function createAuthRoute(db: Db, config: OAuthConfig, options: AuthRouteO
     try {
       const waiting = await cliLogins.awaiting(confirmSecret)
       if (!waiting) return c.html(NOT_WAITING_PAGE, 400)
-      return c.html(confirmPage(waiting.userCode, confirmFormToken(confirmSecret)))
+      return c.html(confirmPage(confirmFormToken(confirmSecret)))
     } catch (error) {
       console.error('GitHub CLI login confirmation failed to load', redactDatabaseError(error))
       return c.html(UNAVAILABLE_PAGE, oauthFailureStatus(error))
@@ -645,6 +715,22 @@ export function createAuthRoute(db: Db, config: OAuthConfig, options: AuthRouteO
     }
 
     try {
+      if (action === 'confirm') {
+        const waiting = await cliLogins.awaiting(confirmSecret)
+        if (!waiting) {
+          deleteCookie(c, CLI_CONFIRM_COOKIE, { secure: true, path: CLI_CONFIRM_PATH })
+          return c.html(NOT_WAITING_PAGE, 400)
+        }
+        // A wrong paste leaves the login waiting. The page never learns the real code.
+        if (!pastedCodeMatches(form.code, waiting.userCode)) {
+          const entered = typeof form.code === 'string' ? form.code.trim().slice(0, 11) : ''
+          const notice =
+            entered === ''
+              ? 'Paste the code Adamant is showing.'
+              : 'That code does not match Adamant. Copy it again.'
+          return c.html(confirmPage(confirmFormToken(confirmSecret), notice, entered))
+        }
+      }
       const decided = await cliLogins.decide(confirmSecret, action)
       deleteCookie(c, CLI_CONFIRM_COOKIE, { secure: true, path: CLI_CONFIRM_PATH })
       if (!decided) return c.html(NOT_WAITING_PAGE, 400)

@@ -342,23 +342,34 @@ describe('worker', () => {
 
   it('disposes the run workspace when model configuration fails', async () => {
     const disposed: string[] = []
+    const previousKey = process.env.OPENAI_API_KEY
+    const previousHome = process.env.CODEX_HOME
+    delete process.env.OPENAI_API_KEY
+    process.env.CODEX_HOME = '/tmp/adamant-no-codex-login'
 
-    await assert.rejects(
-      () =>
-        graphStep(
-          { runId: 'run-1' },
-          { logger: { info: () => {} } },
-          deps({
-            createTools: () => ({
-              git,
-              sandbox,
-              recorder: createMemoryRecorder(),
-              dispose: async () => void disposed.push('configuration failed'),
+    try {
+      await assert.rejects(
+        () =>
+          graphStep(
+            { runId: 'run-1' },
+            { logger: { info: () => {} } },
+            deps({
+              createTools: () => ({
+                git,
+                sandbox,
+                recorder: createMemoryRecorder(),
+                dispose: async () => void disposed.push('configuration failed'),
+              }),
             }),
-          }),
-        ),
-      /OPENAI_API_KEY is required/,
-    )
+          ),
+        /Sign in with the Codex CLI on this machine/,
+      )
+    } finally {
+      if (previousKey === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = previousKey
+      if (previousHome === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = previousHome
+    }
 
     assert.deepEqual(disposed, ['configuration failed'])
   })

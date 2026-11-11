@@ -4,6 +4,7 @@ import {
   AVATAR_MAX_BYTES,
   avatarDataUrl,
   githubAvatarUrl,
+  githubLogin,
   isAvatarHost,
 } from '../../electron/main/src/avatar.mts'
 
@@ -17,6 +18,19 @@ describe('githubAvatarUrl', () => {
       assert.equal(githubAvatarUrl(name, 96), null, name)
     }
     assert.equal(githubAvatarUrl('a'.repeat(40), 96), null)
+  })
+})
+
+describe('githubLogin', () => {
+  it('reads the login out of the stored github_ key', () => {
+    assert.equal(githubLogin('github_octocat'), 'octocat')
+    assert.equal(githubLogin('octocat'), 'octocat')
+  })
+
+  it('refuses the stored key itself and anything that is not a login', () => {
+    assert.equal(githubLogin('github_'), null)
+    assert.equal(githubLogin('github_not a login'), null)
+    assert.equal(githubAvatarUrl('github_octocat', 96), null)
   })
 })
 

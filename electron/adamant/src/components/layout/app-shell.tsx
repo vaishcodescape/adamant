@@ -9,6 +9,7 @@ import {
 import { AppHeader } from '@/components/layout/header/app-header'
 import { WindowCorner } from '@/components/layout/header/window-corner-actions'
 import { isFramelessDesktop } from '@/components/layout/header/title-bar-drag'
+import { ConnectRepositoryDialog } from '@/components/github/connect-repository-dialog'
 import { AppStatusBar } from '@/components/layout/status-bar/app-status-bar'
 import { SideTabStrip } from '@/components/layout/tabs/side-strip/side-tab-strip'
 import { useTabStripPlacement } from '@/components/layout/tabs/use-tab-strip-placement'
@@ -28,28 +29,31 @@ export function AppShell(props: { readonly children: ReactNode }): ReactNode {
   const columnRef = useCallback((_node: HTMLDivElement | null) => {}, [])
   const platform = frameless ? desktopPlatform() : null
   return (
-    <AppColumnFrame
-      {...chrome}
-      columnRef={columnRef}
-      header={<AppHeader variant="app" />}
-      corner={<WindowCorner />}
-      strip={
-        edge === null ? null : (
-          <SideTabStrip
-            edge={edge}
-            ownsTitleBar={sideStripOwnsTitleBar({
-              placement: chrome.placement,
-              frameless,
-              platform,
-            })}
-          />
-        )
-      }
-      banners={null}
-      surface={props.children}
-      mainTail={null}
-      tail={statusBar ? <AppStatusBar /> : null}
-    />
+    <>
+      <AppColumnFrame
+        {...chrome}
+        columnRef={columnRef}
+        header={<AppHeader variant="app" />}
+        corner={<WindowCorner />}
+        strip={
+          edge === null ? null : (
+            <SideTabStrip
+              edge={edge}
+              ownsTitleBar={sideStripOwnsTitleBar({
+                placement: chrome.placement,
+                frameless,
+                platform,
+              })}
+            />
+          )
+        }
+        banners={null}
+        surface={props.children}
+        mainTail={null}
+        tail={statusBar ? <AppStatusBar /> : null}
+      />
+      <ConnectRepositoryDialog />
+    </>
   )
 }
 
