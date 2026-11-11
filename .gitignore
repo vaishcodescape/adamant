@@ -70,7 +70,7 @@ web_modules/
 .env.*
 !.env.example
 
-# Local launcher state from scripts/adamant (pid files and logs).
+# Local Adamant state.
 .adamant/
 
 # parcel-bundler cache (https://parceljs.org/)
@@ -149,9 +149,6 @@ vite.config.ts.timestamp-*
 dist/
 release/
 *.tsbuildinfo
-
-# Rust
-target/
 
 # Editor
 .DS_Store

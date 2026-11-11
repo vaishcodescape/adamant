@@ -11,13 +11,11 @@ What we chose and why. Task list: [tasks.md](tasks.md). Design:
 `@adamant/server` has the Hono API (health, runs, activity, GitHub webhooks),
 Drizzle schema, a graphile-worker process, the LangGraph code in `server/agent`, and a Docker
 sandbox runner. The worker's `graph_step` invokes `compileDeepHealGraph` with
-`thread_id = run_id`. The `adamant` terminal in `tui/` is a Rust (ratatui) client of
-the hosted API with its own coding agent (OpenAI Responses API, local tools).
+`thread_id = run_id`. Electron runs the local orchestrator through its utility-process host.
 
 ## TypeScript everywhere
 
-API, workers, and agent share one pnpm workspace and one CI job. The terminal is the exception: a
-Rust crate in `tui/`, outside the workspace and not yet in CI.
+API, workers, agent and desktop app share one pnpm workspace and one CI job.
 Schemas live in `@adamant/contract` and are imported, not copied.
 
 Deep Agents handles investigation, planning, scratch notes, read-only delegation,
@@ -29,7 +27,6 @@ checkpoints). If it gets in the way, drive the same loop from `runs.status`.
 | Piece                 | Choice                                                              | Notes                                                                                          |
 | --------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | HTTP API              | [Hono](https://hono.dev) on `@hono/node-server`                     | Webhooks + CLI (`GET /runs`, `/activity`); raw body for HMAC                                   |
-| CLI                   | Rust: ratatui + crossterm, in `tui/`                                | Full-screen agent and heal feed; HTTPS to hosted API; user's own model key, no GitHub token    |
 | Validation / contract | `zod`, via `@hono/zod-validator`                                    | One schema package shared by API, workers and app                                              |
 | GitHub App + webhooks | `@octokit/app`, `@octokit/webhooks`                                 | Installation tokens minted on demand, held in worker memory only; webhook signature checks     |
 | Database              | PostgreSQL with Drizzle ORM                                         | Migrations checked in                                                                          |
@@ -55,8 +52,7 @@ const app = new Hono().post('/runs', zValidator('json', CreateRunSchema), async 
 
 Fallback: Fastify. Skip NestJS and Express.
 
-Clients today: GitHub webhooks and the `adamant` terminal against the hosted
-API. Electron can import `typeof app` later via `hc<ApiType>`.
+GitHub webhooks use the hosted API. Electron runs the local host through typed IPC.
 
 ## Layout
 
@@ -70,12 +66,11 @@ server/             @adamant/server — one package.json and one tsconfig.json
   agent/            LangGraph + tools; no HTTP
   sandbox/          Docker runner
   shared/           redaction and diff counting, for the API and the agent
-tui/                adamant terminal (Rust, ratatui)
 ```
 
 `server` is the backend workspace package in `pnpm-workspace.yaml`.
 
 1. `server/agent` **must not import Hono.** The worker imports it. `server/api`
    does not import `server/agent`.
-2. The CLI (and later Electron **main**) call the **hosted** API. Neither
-   holds GitHub or OpenAI secrets.
+2. Electron main supervises the local utility-process host. Provider keys stay in
+   the host environment and never cross into the renderer.

@@ -62,10 +62,10 @@ settings survive restarts. SQLite migrations preserve existing tasks and results
 See the [backend protocol and operations](docs/local-orchestrator.md#backend-operations-without-a-desktop-window)
 for requests, limits and state-directory configuration.
 
-## Legacy API and CLI compatibility
+## Legacy API compatibility
 
-`server/api` (Hono), `server/db` (Postgres), `server/worker` (Graphile Worker), and
-`tui/` remain available for the original hosted CI repair flow. They are not started
+`server/api` (Hono), `server/db` (Postgres), and `server/worker` (Graphile Worker)
+remain available for the original hosted CI repair flow. They are not started
 by Electron. The Docker deployment files have been removed. To run these services,
 provide an existing Postgres instance and configure the optional validation adapter:
 
@@ -97,8 +97,6 @@ touch a repository, and the worker does the work but never sees a user session.
 | `ADAMANT_SANDBOX_IMAGE`, `_INSTALL`, `_TEST`, `_PROFILE` | Worker      | What the sandbox runs; `_PROFILE=fixed` turns off project detection                                                                  |
 | `ADAMANT_WORKER_CONCURRENCY`, `ADAMANT_WORKSPACE_ROOT`   | Worker      | Heals in flight per process; where run worktrees live                                                                                |
 | `ADAMANT_SANDBOX_CACHE_ROOT`, `_MAX_AGE_DAYS`            | Worker      | Package caches, one per repository; default under the workspace root, `none` turns them off; idle ones go after `_MAX_AGE_DAYS` (14) |
-| `ADAMANT_API_URL`, `ADAMANT_SESSION`                     | Terminal    | Hosted API origin and session                                                                                                        |
-| `ADAMANT_WEBHOOK_PROXY_URL`                              | Launcher    | smee.io channel forwarded to the local API                                                                                           |
 
 `.env.example` lists every value with the same notes.
 
@@ -109,17 +107,17 @@ touch a repository, and the worker does the work but never sees a user session.
 | `GET /health`                       | none                  | Liveness                                          |
 | `POST /webhooks/github`             | `X-Hub-Signature-256` | Store the delivery; a failed build starts one run |
 | `GET /auth/{github,google}`         | none, rate-limited    | Browser sign-in                                   |
-| `POST /auth/github/cli/*`           | none, rate-limited    | Terminal sign-in confirmed in the browser         |
+| `POST /auth/github/cli/*`           | none, rate-limited    | Device sign-in confirmed in the browser           |
 | `GET /auth/me`, `POST /auth/logout` | session               | Current user; revoke the session                  |
 | `POST /runs`                        | session               | Start a run; needs an `Idempotency-Key`           |
 | `GET /runs`, `GET /runs/:id`        | session               | List runs; one run with its audit trail           |
-| `GET /activity`                     | session               | Server-Sent Events feed for `/watch`              |
+| `GET /activity`                     | session               | Server-Sent Events feed                           |
 | `GET /github/install`               | session               | Public install URL; 503 without the slug          |
 | `GET /github/installations/status`  | session               | Whether that owner/name is a bound repository     |
 
 A session arrives as `Authorization: Bearer` or the `adamant_session` cookie, never in the URL.
 Postgres stores its SHA-256 only. `/activity` LISTENs on Postgres, so a new row reaches the
-terminal in milliseconds, with a one-second poll as the fallback.
+client in milliseconds, with a one-second poll as the fallback.
 
 ## Commands
 
@@ -130,7 +128,6 @@ terminal in milliseconds, with a one-second poll as the fallback.
 | `pnpm format:check`           | Prettier                               |
 | `pnpm build`                  | Production bundles for every package   |
 | `pnpm dev`                    | Electron app and local repository host |
-| `pnpm adamant [command]`      | The terminal                           |
 | `pnpm package`                | Desktop installers in `release/`       |
 
 Backend scripts run through `pnpm --filter @adamant/server <script>`: `dev` / `start` (API),
@@ -147,11 +144,9 @@ server/            @adamant/server: one package.json, one tsconfig.json
   worker/          graphile-worker: graph_step, GitHub sync, sandbox warm-up
   agent/           heal graph, model steps and tools; no HTTP
   sandbox/         Docker runner
-tui/               adamant terminal (Rust, ratatui)
 electron/          desktop shell (main, preload, renderer, shared types)
 tests/             node:test suites, one folder per area
 docs/              design docs
-scripts/adamant    local API + worker, then the terminal
 .agents/skills/    task instructions for coding agents
 ```
 
@@ -160,7 +155,7 @@ worker is the only process that holds both.
 
 ## Safety rails
 
-These are invariants, not defaults. [AGENTS.md](AGENTS.md) is the version reviewers check against.
+These are invariants, not defaults. [AGENTS.md](.agents/skills/AGENTS.md) is the version reviewers check against.
 
 - The agent pushes exactly one ref, `refs/heads/adamant/{run_id}`. No force-push, no push to a
   default branch. The adapter sets the refspec; the model does not.
@@ -168,7 +163,7 @@ These are invariants, not defaults. [AGENTS.md](AGENTS.md) is the version review
   row back from the table. Push and open-PR use the same gate.
 - Every tool is allowlisted and logged with its `run_id`. Unknown calls fail closed.
 - GitHub installation tokens are minted on demand, reused only from worker memory until shortly
-  before they expire, and kept out of the terminal, checkpoints, prompts, logs, the database and
+  before they expire, and kept out of clients, checkpoints, prompts, logs, the database and
   the sandbox.
 - The sandbox runs one container per command and destroys it: network off during tests, no
   Docker socket, dropped capabilities, read-only `.git`, and memory, CPU, PID and time limits.
@@ -191,7 +186,7 @@ weakened to get a green build.
 | [docs/performance.md](docs/performance.md)                   | Speed rules for the run path        |
 | [docs/glossary.md](docs/glossary.md)                         | Words the other docs use            |
 | [CONTRIBUTING.md](CONTRIBUTING.md)                           | Branches, commits, review, merge    |
-| [AGENTS.md](AGENTS.md)                                       | Rules for agents and reviewers      |
+| [AGENTS.md](.agents/skills/AGENTS.md)                        | Rules for agents and reviewers      |
 
 ## Why "Adamant"?
 
@@ -209,7 +204,7 @@ restraint.
 Branch from `main` as `feat/…`, `fix/…`, `docs/…` or `chore/…`. Never commit to `main`, and
 leave `adamant/*` to the agent. Run the checks above, then open a PR with the template.
 [CONTRIBUTING.md](CONTRIBUTING.md) has the review and merge flow. Claude Code, Cursor and Codex
-read [AGENTS.md](AGENTS.md) and `.agents/skills/`; you still own what you submit.
+read [AGENTS.md](.agents/skills/AGENTS.md) and `.agents/skills/`; you still own what you submit.
 
 ## License
 
