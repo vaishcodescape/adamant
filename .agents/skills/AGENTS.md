@@ -4,20 +4,22 @@ Adamant diagnoses a red CI build, proves a fix in a sandbox, opens a pull
 request, and merges **that** PR. It does not merge anyone else's work.
 
 The primary architecture is a local desktop host: Electron supervises a utility
-process running the custom TypeScript orchestrator, SQLite and Deep Agents.
-Start at [docs/local-orchestrator.md](docs/local-orchestrator.md). Hono/Postgres/
+process running the custom TypeScript orchestrator and SQLite. The desktop agent
+execution direction is the user's installed CLI and its signed-in subscription;
+the API-backed runtime still needs migration.
+Start at [docs/local-orchestrator.md](../../docs/local-orchestrator.md). Hono/Postgres/
 Graphile and the CI healer remain a separate compatibility path; Electron does
 not require or launch them. Docker deployment files have been removed.
 
 Read before larger changes:
 
-- [docs/product.md](docs/product.md): what we are building
-- [docs/tasks.md](docs/tasks.md): task list
-- [docs/backend-architecture.md](docs/backend-architecture.md): how API, worker, and agent connect
-- [docs/database.md](docs/database.md): Postgres schema
-- [docs/tech-stack.md](docs/tech-stack.md): stack and layout
-- [docs/performance.md](docs/performance.md): speed rules for the run path
-- [docs/mid-eval-backend-plan.md](docs/mid-eval-backend-plan.md): calendar only
+- [docs/product.md](../../docs/product.md): what we are building
+- [docs/tasks.md](../../docs/tasks.md): task list
+- [docs/backend-architecture.md](../../docs/backend-architecture.md): how API, worker, and agent connect
+- [docs/database.md](../../docs/database.md): Postgres schema
+- [docs/tech-stack.md](../../docs/tech-stack.md): stack and layout
+- [docs/performance.md](../../docs/performance.md): speed rules for the run path
+- [docs/mid-eval-backend-plan.md](../../docs/mid-eval-backend-plan.md): calendar only
 
 ## Layout
 
@@ -25,18 +27,17 @@ Read before larger changes:
 contract/           @adamant/contract shared zod schemas
 electron/           desktop + local host supervision
 server/             @adamant/server   one package.json and one tsconfig.json
-  orchestrator/     local SQLite scheduler, task DAGs, inboxes, Deep Agents adapter
+  orchestrator/     local SQLite scheduler, task DAGs, inboxes, harness adapters
   api/              Hono (webhooks + CLI)
   db/               Drizzle; drizzle.config.ts lives here
   worker/           graphile-worker
   agent/            LangGraph; must not import Hono
   sandbox/          Docker runner
   shared/           redaction and diff counting, for the API and the agent
-tui/                adamant terminal (Rust, ratatui)
 docs/               design docs
 ```
 
-See [docs/tech-stack.md](docs/tech-stack.md). `server/api` does not import
+See [docs/tech-stack.md](../../docs/tech-stack.md). `server/api` does not import
 `server/agent`.
 
 ## Commands
@@ -76,6 +77,20 @@ Electron:
 - Don't loosen the Content-Security-Policy in `electron/adamant/index.html` or allow remote code.
 - The renderer does not call the backend directly; main does, and the session token stays in main.
 
+Agent execution and authentication:
+
+- Use the user's installed agent CLI and its existing subscription sign-in for
+  desktop agent execution. The CLI owns authentication and model configuration.
+- Do not require `OPENAI_API_KEY`, `OPENAI_MODEL`, or OpenAI SDK client configuration
+  for the desktop agent path. Do not silently fall back to API-key billing.
+- If the CLI is missing or signed out, report that state and direct the user to
+  the CLI's normal setup or sign-in flow.
+- Never extract CLI credentials or copy them into SDK requests, prompts, logs,
+  IPC results or persisted workflow state.
+- API-backed Deep Agents and OpenAI SDK code remains in the current implementation.
+  Treat it as compatibility code pending migration; its presence does not establish
+  that the desktop agent path uses the user's CLI subscription.
+
 Local orchestrator:
 
 - SQLite belongs to one utility-process host. Do not open it in the renderer or
@@ -87,7 +102,7 @@ Local orchestrator:
 - Local workflow success means valid agent outputs, not verified code. No shell,
   PR publication or merge authority is exposed through local model tools.
 - Model tools fail closed and write redacted per-task events in SQLite. Keep
-  provider keys in the host environment, never in IPC results or persisted state.
+  CLI authentication within the CLI, never in IPC results or persisted state.
 
 Legacy CI healer (from docs/backend-architecture.md):
 
@@ -104,7 +119,7 @@ Legacy CI healer (from docs/backend-architecture.md):
 ## Performance
 
 Changes to the worker, agent or sandbox follow the checklist in
-[docs/performance.md](docs/performance.md#checklist-for-changes-to-the-run-path). Use the
+[docs/performance.md](../../docs/performance.md#checklist-for-changes-to-the-run-path). Use the
 `performance-review` skill to check a diff against it.
 
 ## Skills
@@ -124,4 +139,4 @@ Task-specific instructions live in `.agents/skills/` (read by Claude Code, Codex
   reserved for the agent.
 - Follow `.github/pull_request_template.md` and the `write-pull-request` skill: short, specific,
   only claims you verified.
-- See [CONTRIBUTING.md](CONTRIBUTING.md) for the review and merge flow.
+- See [CONTRIBUTING.md](../../CONTRIBUTING.md) for the review and merge flow.

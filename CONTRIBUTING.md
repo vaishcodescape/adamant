@@ -10,7 +10,7 @@ pnpm dev
 ```
 
 The task list is [docs/tasks.md](docs/tasks.md). Layout and
-security: [AGENTS.md](AGENTS.md) (applies to people as well as agents).
+security: [AGENTS.md](.agents/skills/AGENTS.md) (applies to people as well as agents).
 
 ## Workflow
 
@@ -33,7 +33,6 @@ security: [AGENTS.md](AGENTS.md) (applies to people as well as agents).
 The `adamant-protocols` ruleset ([adamant-protocols.json](adamant-protocols.json)) requires:
 
 - one approving review
-- a completed CodeRabbit review of the current commit
 - linear history, so PRs are **squash-merged** and the PR title becomes the commit subject
 - Copilot code review and CodeQL code scanning
 

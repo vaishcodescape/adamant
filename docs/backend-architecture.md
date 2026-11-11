@@ -71,38 +71,12 @@ A merge never starts a heal. Red CI does.
 Webhook URL: `https://<hosted>/webhooks/github`. Smee or ngrok only when
 the API is not hosted yet.
 
-### CLI
+### Activity API
 
-The `adamant` terminal (`tui/`) on the laptop, **always pointed at the hosted API**
-(`ADAMANT_API_URL` + `ADAMANT_SESSION`). It follows the feed from launch
-(SSE, reconnect on drop; history from before launch is skipped) and its own
-coding agent works on the local checkout. Closing the CLI does not stop heals.
-
+The hosted `GET /activity` endpoint streams deliveries and audit events to API clients.
 The graph writes `run.retrieved`, `run.sandboxed` (each attempt's verdict),
 `run.pr_opened` and `run.merged` to `audit_events`, and the webhook's
 `run.queued` names the repository, so the feed shows every step of a heal.
-
-| Command                          | Hosted API                                                          |
-| -------------------------------- | ------------------------------------------------------------------- |
-| `adamant status`                 | `GET /health`                                                       |
-| `adamant runs`                   | `GET /runs`                                                         |
-| `adamant run <id>`               | `GET /runs/:id` (status + `audit_events`)                           |
-| `adamant watch`                  | `GET /activity` SSE                                                 |
-| `adamant install <owner>/<repo>` | `GET /github/install`, then poll `GET /github/installations/status` |
-
-`install` prints `https://github.com/apps/<GITHUB_APP_SLUG>/installations/new`
-and waits until that exact owner and name is a `repositories` row. The CLI
-does not hold the slug, a private key, or an installation token. Without
-Postgres the API says install confirmation needs the hosted API; it does not
-read the in-memory schema maps.
-
-No GitHub token and no merge from the CLI. Its agent calls the model with
-the user's own key, which never reaches the API, the worker or a command the
-agent runs, and it can start a heal only through `POST /runs` like any session.
-The repository picker reads the user's repositories with their local `gh`
-login; that token stays inside `gh`. Until the API is hosted, the CLI defaults
-to `http://localhost:8787`; switch the default to the hosted origin once it
-exists.
 
 ## Identity
 
@@ -436,7 +410,7 @@ binds them, and queues a heal when a default branch's newest commit has a
 failed workflow, with the webhook's idempotency key
 (`workflow_run:{sha}`), so the two paths never heal one commit twice. It
 also settles runs left for review (below). `server/worker/doctor.ts` reads
-the App's webhook settings at boot and from `scripts/adamant` and says when
+the App's webhook settings at boot and says when
 the App sends to a channel this machine does not forward, or has no secret.
 
 ### Merge mode
@@ -671,6 +645,5 @@ HITL before merge, Electron Heal, OAuth, agent-on-checkout, fingerprints,
 ## Ruleset
 
 [`adamant-protocols.json`](../adamant-protocols.json) is the desired live ruleset. It targets
-`~DEFAULT_BRANCH` and requires CodeRabbit's native status so a pull request cannot merge while its
-review is still processing. Repository administrators keep the GitHub ruleset aligned with this
-file.
+`~DEFAULT_BRANCH` and requires an approving review, linear history, Copilot code review and
+CodeQL code scanning. Repository administrators keep the GitHub ruleset aligned with this file.

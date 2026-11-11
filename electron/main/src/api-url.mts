@@ -3,8 +3,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 export const DEFAULT_API_URL = 'http://localhost:8787'
 
 /**
- * The API origin main talks to, from `ADAMANT_API_URL` (the same variable and
- * rules as the terminal in tui/src/config.rs): https, or http only on this
+ * The API origin main talks to, from `ADAMANT_API_URL`: https, or http only on this
  * machine; no credentials, path, query or fragment. A session token is sent to
  * this origin, so anything looser could hand it to someone else.
  */
