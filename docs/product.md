@@ -42,52 +42,11 @@ How to build it: [tasks.md](tasks.md). Wiring:
 Tokens: installation tokens are minted on demand and live only in the
 worker's memory until shortly before they expire. Never store one.
 
-## How the CLI works
+## Desktop and API clients
 
-The `adamant` terminal (`tui/`) talks to the **hosted** API. Set
-`ADAMANT_API_URL` to that origin and give it a session: `/login` keeps one
-in `~/.adamant/session`, or set a seeded one in `ADAMANT_SESSION`. No GitHub
-token. Healing stays on the server.
-
-Plain text is a prompt for the terminal's agent, as in Codex: it runs shell
-commands, reads and edits files in the working directory, and calls the
-hosted API (status, runs, repositories, start a heal). The model key is the
-user's own (`OPENAI_API_KEY` or `~/.adamant/openai_key`); it goes to the model
-API and nowhere else, and commands the agent runs do not inherit it.
-Approvals are `auto` (the default) or `manual`, which asks before each
-command, file write, or heal; shift-tab or `/auto` and `/manual` switch.
-The mode is saved on the server too: in auto a heal merges its PR, in
-manual it stops at an open PR for you to review and merge.
-
-After `/login` (or on `/repos`) the terminal lists the user's GitHub
-repositories through their own `gh` login, or only their public ones without
-`gh`, since an App's user token sees only repositories the App is already on.
-Enter opens GitHub's install page with the picks preselected and waits for
-each one to be bound, by the webhook or, if that never arrives, by the
-worker's GitHub sync within about a minute. From then on the terminal follows the feed by
-itself: each heal shows as queued, started, sandbox verdicts, PR opened, and
-merged.
-
-```
-adamant status              # hosted API up?
-adamant install <owner>/<repo>  # open the App install page; wait until the repo is bound
-adamant runs                # list runs
-adamant run <id>            # one run + audit
-adamant watch               # stay connected: live feed
-```
-
-`install` asks the hosted API for the public GitHub App URL and polls until
-that exact repository is in Postgres. The CLI does not hold `GITHUB_APP_SLUG`,
-a private key, or an installation token. Confirmation is the `repositories`
-row, written by the webhook or by the worker's sync, which reads the App's
-installations from GitHub (and finds red default branches the webhook
-missed).
-
-`watch` opens a long-lived SSE (or reconnecting poll) to
-`GET /activity` on the hosted API. Close the terminal and the backend
-keeps running; open `watch` again and you are back on the same feed.
-
-Electron stays a shell. Heal-from-the-desktop is later.
+Electron runs the local repository host described in
+[Local repository orchestration](local-orchestrator.md). The retained hosted API
+accepts authenticated repair requests and exposes runs and activity to API clients.
 
 ## Rules
 
@@ -101,7 +60,7 @@ PR body: **cause**, **evidence**, **fix**, **verified**, **not checked**.
 ## Later
 
 Electron Heal / inbox / OAuth, HITL before merge, agent-on-your-checkout,
-fingerprints, `.adamant.yml`, Dependabot replay.
+fingerprints, `.adamant.yml`.
 
 | When  | Ships                                                       |
 | ----- | ----------------------------------------------------------- |

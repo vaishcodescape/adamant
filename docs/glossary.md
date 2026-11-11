@@ -28,7 +28,6 @@ word does not make sense.
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Control plane**  | Hosted API + worker. The GitHub App sends webhooks here; the CLI reads the same origin.                                                        |
 | **GitHub App**     | The plugin installed on the repo. Failed CI starts a heal; merged PRs are recorded. Code does not run on GitHub.                               |
-| **CLI**            | The `adamant` terminal in `tui/` — `status` / `runs` / `run` / `watch`. Stays connected to the **hosted** API. No keys.                        |
 | **Hosted backend** | The always-on API + worker + Postgres the GitHub App and the CLI both talk to.                                                                 |
 | **Graph**          | The LangGraph state machine a worker runs to heal one build. Its nodes are listed in [backend-architecture.md](backend-architecture.md#graph). |
 | **Node**           | One step of the graph (`diagnose`, `patch`, …).                                                                                                |
@@ -56,8 +55,8 @@ word does not make sense.
 
 ## Process
 
-| Term              | Meaning                                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **Phase**         | A stage of the roadmap in [product.md](product.md#later). The current product is the hosted backend and CLI.             |
-| **Seat (R1–R10)** | One person's slot on the mid-eval team. Who holds which seat is in [mid-eval-backend-plan.md](mid-eval-backend-plan.md). |
-| **Workstream**    | Database, graph, GitHub App, healing, CLI.                                                                               |
+| Term              | Meaning                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase**         | A stage of the roadmap in [product.md](product.md#later). The desktop uses a local host; the hosted backend remains for compatibility. |
+| **Seat (R1–R10)** | One person's slot on the mid-eval team. Who holds which seat is in [mid-eval-backend-plan.md](mid-eval-backend-plan.md).               |
+| **Workstream**    | Database, graph, GitHub App, healing, desktop.                                                                                         |

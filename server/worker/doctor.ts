@@ -104,7 +104,7 @@ function isDirectRun() {
   return Boolean(entry) && import.meta.url === pathToFileURL(path.resolve(entry ?? '')).href
 }
 
-// `scripts/adamant` runs this before the terminal starts and prints what it finds.
+// Direct invocation prints the same diagnostics used during worker startup.
 if (isDirectRun()) {
   appProblems()
     .then((problems) => {
