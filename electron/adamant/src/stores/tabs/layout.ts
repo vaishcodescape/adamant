@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/layout.ts (MIT). The sample-workspace tab's
-// return selection is gone with that tab (dropped: sample workspace).
 import {
   assignLayoutTabGroup,
   repairTabGroups,
@@ -844,7 +842,7 @@ function repairSystemTabs(systemTabs: SystemTabs): SystemTabs {
   }
 }
 
-/** Traycer drops its ephemeral sample tab here; Adamant has none, so the layout passes through. */
+/** Adamant has no ephemeral sample tab to drop, so the layout passes through. */
 export function withoutSampleWorkspace(
   layout: PersistedTabStripLayout,
   _homeEnabled: boolean,

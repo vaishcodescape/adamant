@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/notification-indicator-tones.ts (MIT)
 import {
   GitFork,
   MessageSquareCheck,

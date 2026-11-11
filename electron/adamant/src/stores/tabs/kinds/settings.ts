@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/kinds/settings.tsx (MIT). Settings lives
-// at `/settings/<section>`; its surface is the route.
 import { Settings } from 'lucide-react'
 import { SETTINGS_ROUTE_PREFIX } from '@/lib/routes'
 import { SETTINGS_SECTIONS, type SettingsSectionId } from '@/lib/settings-sections'

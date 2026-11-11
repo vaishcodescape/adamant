@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/command.tsx (MIT)
 import * as React from 'react'
 import { Command as CommandPrimitive } from 'cmdk'
 

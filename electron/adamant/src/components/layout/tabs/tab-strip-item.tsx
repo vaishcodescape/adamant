@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-item.tsx (MIT). The
-// split member chrome, the pair preview and the pin, duplicate and new-window props are gone with
-// those features; `stripItemId` stays as the anchor the traveller and the entrance measure.
 import { memo, useRef } from 'react'
 import { X } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'

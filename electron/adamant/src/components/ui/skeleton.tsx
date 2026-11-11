@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/skeleton.tsx (MIT)
 import { cn } from '@/lib/utils'
 
 /**

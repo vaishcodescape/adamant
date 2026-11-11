@@ -1,8 +1,6 @@
-// Ported from traycer clients/gui-app/src/lib/rate-limits/status-bar-window-text.ts (MIT)
 /**
- * Whether a reading counts what is spent or what is left. Traycer keeps this in its layout
- * values (`lib/layout/layout-values.ts`, the dropped layout editor's model); Adamant's strip
- * always says `used`, so the type lives beside the words that read it.
+ * Whether a reading counts what is spent or what is left. Adamant's strip always says `used`,
+ * so the type lives beside the words that read it.
  */
 export type AmountMode = 'used' | 'remaining'
 

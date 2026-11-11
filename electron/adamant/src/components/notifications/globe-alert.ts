@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/globe-alert.ts (MIT)
 import { createLucideIcon } from 'lucide-react'
 
 /** A globe with an inset exclamation, shared by browser tabs and the feed. */

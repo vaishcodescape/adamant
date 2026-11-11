@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/themes/appearance-details.tsx (MIT)
 import { useShallow } from 'zustand/react/shallow'
 import { APPEARANCE } from '@/components/settings/panels/appearance-settings.definitions'
 import { FontPicker } from '@/components/settings/controls/font-picker'

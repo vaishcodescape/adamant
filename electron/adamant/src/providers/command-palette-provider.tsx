@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/command-palette-provider.tsx (MIT). The test
-// shell belonged to Traycer's palette tests. Adamant mounts one palette from the root, inside
-// the router, so this provider only publishes the router adapter and the open-palette chord.
 /**
  * Mounts the palette's keybinding bridge and publishes the shared router
  * adapter via `CommandPaletteRouterContext`. The palette itself is rendered

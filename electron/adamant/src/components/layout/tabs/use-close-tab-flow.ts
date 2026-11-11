@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/dialogs/use-close-tab-flow.tsx (MIT).
-// The unsynced-edits gate, the organization (account groups) bookkeeping, tab recovery batching
-// and the "close the window with its last blank tab" rule belong to dropped features (epic
-// documents, organization, multi-window), so a close here is: capture the neighbour, close, focus.
 import { useCallback, useMemo } from 'react'
 import { useNavigate, useRouter } from '@tanstack/react-router'
 import { navigateToTabIntent } from '@/lib/tab-navigation'

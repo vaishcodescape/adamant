@@ -1,6 +1,3 @@
-// Stands in for traycer clients/gui-app/src/components/layout/tabs/group-editor-anchor.tsx (MIT).
-// The group editor is dropped: a repository's name and colour are derived, never edited. The
-// anchor renders its child and does not open a dialog.
 import { type ReactNode } from 'react'
 import { type TabGroup } from '@/stores/tabs/tab-groups'
 

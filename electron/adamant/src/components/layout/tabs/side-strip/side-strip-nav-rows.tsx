@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-nav-rows.tsx (MIT)
 import { type ComponentPropsWithRef, type ReactNode } from 'react'
 import { History, Plus } from 'lucide-react'
 import { useRouterState } from '@tanstack/react-router'
@@ -92,7 +91,7 @@ export function SideStripNewTask(props: {
   )
 }
 
-const NEW_TASK_LABEL = 'New Task'
+const NEW_TASK_LABEL = 'New heal'
 
 /** "Tasks" and the task count, above the task rows (expanded only). */
 export function SideStripTasksLabel(props: { readonly count: number }): ReactNode {
@@ -101,7 +100,7 @@ export function SideStripTasksLabel(props: { readonly count: number }): ReactNod
       data-testid="side-strip-tasks-label"
       className={cn(SIDE_STRIP_SECTION_LABEL_CLASS, 'flex items-center text-muted-foreground')}
     >
-      <span className="min-w-0 flex-1">Tasks</span>
+      <span className="min-w-0 flex-1">Heals</span>
       <span className="tabular-nums">{props.count}</span>
     </div>
   )
@@ -145,7 +144,7 @@ function AllTasksNavRow(props: { readonly variant: SideTabRowVariant }): ReactNo
   const active = isHistoryPath(pathname) || historyOverlayActive
   const chord = useBindingForAction('app.history.open')
   const shortcut = chord === null ? null : formatChordForDisplay(chord)
-  const tooltip = shortcut === null ? 'All tasks' : `All tasks (${shortcut})`
+  const tooltip = shortcut === null ? 'All heals' : `All heals (${shortcut})`
   return (
     <TooltipWrapper
       label={collapsed ? tooltip : null}
@@ -156,7 +155,7 @@ function AllTasksNavRow(props: { readonly variant: SideTabRowVariant }): ReactNo
       <NavRowButton
         variant={props.variant}
         active={active}
-        aria-label="All tasks"
+        aria-label="All heals"
         aria-haspopup="dialog"
         aria-expanded={active}
         data-testid="side-strip-all-tasks"
@@ -166,7 +165,7 @@ function AllTasksNavRow(props: { readonly variant: SideTabRowVariant }): ReactNo
         {collapsed ? null : (
           <>
             <span className={cn(SIDE_TAB_TITLE_CLASS, 'min-w-0 flex-1 truncate text-left')}>
-              All tasks
+              All heals
             </span>
             {shortcut === null ? null : (
               <span className="shrink-0 text-ui-xs text-muted-foreground">{shortcut}</span>

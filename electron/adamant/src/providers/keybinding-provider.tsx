@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/keybinding-provider.tsx (MIT). The armed
-// browser-tile gate (screencast, forwarded chords, address focus) and the artifact editor's link
-// chord are gone with those features; the router comes from context, since Adamant mounts this
-// provider inside the router.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import {

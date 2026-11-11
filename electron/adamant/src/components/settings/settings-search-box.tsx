@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-search-box.tsx (MIT). The
-// layout-editor launch results and analytics are gone (dropped: layout editor, telemetry).
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Search, X } from 'lucide-react'
 import {

@@ -6,7 +6,7 @@ import { savedChromeColors } from './local-settings-file'
 const preloadScript = join(__dirname, '../../preload/dist/index.js')
 const rendererEntry = join(__dirname, '../../adamant/dist/index.html')
 
-// Traycer's dark shell, used until the renderer has reported its theme once.
+// The dark shell, used until the renderer has reported its theme once.
 const FALLBACK_COLOR = '#0b0b0d'
 const FALLBACK_SYMBOL_COLOR = '#e5e5e5'
 // The renderer's title band is 40px tall; the native controls match it.
@@ -18,7 +18,6 @@ export function createMainWindow(): BrowserWindow {
   const chrome = savedChromeColors()
   const color = chrome?.color ?? FALLBACK_COLOR
 
-  // Window chrome after traycer clients/desktop/src/electron-main/windows/window-factory.ts (MIT):
   // macOS keeps its traffic lights over the renderer's title band; Windows and Linux draw the
   // band themselves and keep native min/max/close through Window Controls Overlay.
   const window = new BrowserWindow({

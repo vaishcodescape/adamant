@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/history-button.tsx (MIT)
 import { useColumnOverlayPlacement } from '@/components/layout/column-edge-context'
 import { History } from 'lucide-react'
 import { useRouterState } from '@tanstack/react-router'

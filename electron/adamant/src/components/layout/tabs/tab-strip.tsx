@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip.tsx (MIT). The split
-// item, the fixed Tracy entry, the hydration skeleton (stores are seeded before the first render)
-// and the pin, duplicate and new-window props are gone with those features.
 import { tabRefKey } from '@/stores/tabs/layout'
 import { useLayoutSurface } from '@/components/layout-editor/use-layout-surface'
 import { HiddenTabsMenu } from './hidden-tabs-menu'

@@ -1,7 +1,3 @@
-// Stub for traycer clients/gui-app/src/lib/browser-view/tiles/tile-rect-registry.ts (MIT). Traycer
-// registered browser tiles (dropped: browsers) so toasts could avoid them; Adamant has none, so
-// the registry is always empty.
-
 /** A CSS-pixel rect in viewport coordinates, as `DOMRect` reports them. */
 export interface TileRect {
   readonly left: number

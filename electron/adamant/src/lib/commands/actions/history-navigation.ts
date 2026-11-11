@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/actions/history-navigation.ts (MIT).
-// Traycer steps over entries whose task was closed and restores the landing tile first; every
-// Adamant entry can be landed on, so a step is one `go` when the stack has somewhere to go.
 import { type RouterHistory } from '@tanstack/react-router'
 import { getHistoryController } from '@/lib/persistent-history'
 

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/notifications/unread-count.ts (MIT)
 /** Above this a count reads `99+`, as the bell's badge caps it. */
 const UNREAD_COUNT_CAP = 99
 

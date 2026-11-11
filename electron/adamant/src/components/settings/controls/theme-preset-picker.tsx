@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/theme-preset-picker.tsx (MIT)
 import { type CSSProperties } from 'react'
 import { useRef, useState } from 'react'
 import { ChevronsUpDown } from 'lucide-react'

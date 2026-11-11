@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/header-tab-visual.tsx (MIT).
-// A tab is a heal: its activity is the run's status. The split member chrome, the pair preview and
-// the layout editor's session tab mark are gone with those features (split UI, layout editor).
 import { type ReactNode } from 'react'
 import { useSurfaceNotificationIndicatorState } from '@/components/notifications/notification-indicator-context'
 import { HoverCard } from '@/components/ui/hover-card'
@@ -21,8 +18,8 @@ import { railBadgeOf } from './side-strip/rail-badge-kind'
 import { useSideTabLiveAgents } from './side-strip/side-tab-live-agents'
 
 /**
- * Traycer's label colour for the layout editor's session tab, which sits on a
- * full-strength fill. No Adamant tab is one (the editor is dropped); the side
+ * The label colour for a layout editor's session tab, which sits on a
+ * full-strength fill. No Adamant tab is one (there is no editor); the side
  * strip's row still names the class, so it stays exported.
  */
 export const SESSION_TAB_LABEL_CLASS = 'text-background'
@@ -162,7 +159,7 @@ export function TabChrome(props: {
    */
   readonly concealed: boolean
   readonly color: string | null
-  /** Traycer's layout-editor tab, which keeps a coloured box and never joins. Always false here. */
+  /** A layout-editor tab, which keeps a coloured box and never joins. Always false here. */
   readonly session: boolean
 }) {
   // While the traveller stands in for this box, it wears this box's colour.

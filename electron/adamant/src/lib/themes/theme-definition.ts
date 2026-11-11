@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/themes/theme-definition.ts (MIT)
 import { z } from 'zod'
 import { formatHex8, parse, rgb, wcagContrast } from 'culori'
 import { THEME_PRESETS, type ThemePreset } from '../theme-presets'
@@ -225,7 +224,7 @@ export function deriveThemeColors(
 
 /**
  * VS Code borders can be transparent or match surfaces that differ in
- * Traycer. Returns only the tokens it had to fix up, rather than mutating
+ * Adamant. Returns only the tokens it had to fix up, rather than mutating
  * `colors` in place, so a caller decides when and how to merge them.
  */
 // culori's `wcagContrast` computes relative luminance from RGB channels only

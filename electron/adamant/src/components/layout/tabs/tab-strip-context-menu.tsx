@@ -1,8 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-context-menu.tsx (MIT).
-// A heal tab's menu. Dropped with their features: tab appearance and group editing (repositories
-// are the groups, derived and never edited), title editing, task pinning, duplicate, open in new
-// window, the split commands and reopen-closed-tab. Move left/right stands in for strip drag until
-// P3; "Open repository" and "Copy run ID" are Adamant's own.
 import { useId, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
@@ -37,7 +32,7 @@ interface TabContextMenuContentProps {
 }
 
 export function TabContextMenuContent(props: TabContextMenuContentProps): React.ReactNode {
-  // `epic.close` is the strip tab's chord (Traycer's id, kept by the port).
+  // `epic.close` is the strip tab's chord; the id predates heals.
   const closeChord = useBindingForAction('epic.close')
   const { tab, canClose, canCloseOtherTabs, onClose, onCloseOtherTabs } = props
   return (
@@ -201,7 +196,10 @@ export function TabStripPlacementMenuItems(): ReactNode {
 /** Home's right-click menu: where the tabs sit. */
 export function HomeTabContextMenu(props: { readonly children: ReactNode }): ReactNode {
   return (
-    <LayoutRegionContextMenuWithItems regionId="homeTab" extraItems={<TabStripPlacementMenuItems />}>
+    <LayoutRegionContextMenuWithItems
+      regionId="homeTab"
+      extraItems={<TabStripPlacementMenuItems />}
+    >
       {props.children}
     </LayoutRegionContextMenuWithItems>
   )

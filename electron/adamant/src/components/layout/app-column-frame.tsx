@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/app-column-frame.tsx (MIT)
 import { useLayoutEffect, type ReactNode } from 'react'
 import { JoinedTabDim, SheetJoinBridge } from '@/components/layout/tabs/sheet-join'
 import { DesktopMenuHeader } from '@/components/layout/header/desktop-menu-header'
@@ -9,6 +8,8 @@ export interface AppColumnFrameSlots {
   readonly columnRef: (node: HTMLDivElement | null) => void
   /** Drawn only when `titleBand` is `"header"`. */
   readonly header: ReactNode
+  /** The window's corner controls, drawn over the content's top-right when there is no header. */
+  readonly corner: ReactNode
   /** Drawn only when `placement` is a side. */
   readonly strip: ReactNode
   readonly banners: ReactNode
@@ -64,7 +65,8 @@ export function AppColumnFrame(props: AppColumnFrameProps): ReactNode {
       {titleBand === 'band' ? <DesktopMenuHeader variant="title-band" /> : null}
       <div className="flex min-h-0 flex-1 flex-row">
         {edge === 'left' ? props.strip : null}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {titleBand === 'header' ? null : props.corner}
           {titleBand === 'header' && edge !== null ? props.header : null}
           {props.banners}
           <main className="relative flex min-h-0 flex-1 flex-col">

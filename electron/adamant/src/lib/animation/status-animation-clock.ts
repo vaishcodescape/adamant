@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/animation/status-animation-clock.ts (MIT)
 import { useCallback, useSyncExternalStore } from 'react'
 import { useTileBodyVisible } from '@/components/epic-canvas/hooks/use-tile-body-visible'
 import { isDocumentVisible, subscribeDocumentVisibility } from '@/lib/dom/document-visibility'

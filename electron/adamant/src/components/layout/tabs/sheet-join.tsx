@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/sheet-join.tsx (MIT)
 import { use, useCallback, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { JoinContext, PublishJoinContext, type SheetJoin } from './sheet-join-context'

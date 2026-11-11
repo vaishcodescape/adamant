@@ -1,8 +1,6 @@
-// Ported from traycer clients/gui-app/src/stores/settings/settings-store.ts (MIT). Pruned to the
-// fields Adamant's settings panels and theme pipeline read: theme, fonts, terminal preview,
-// pointer cursors, prevent sleep and the worktree branch prefix. Composer, office view, artifact
-// icon, voice, browser, tile placement, diff viewer, chat dock, chime and soundtrack fields
-// belong to features that are not ported.
+// The app-wide settings store: what the settings panels write and the theme pipeline, the
+// terminals and the worktree forms read. Theme, fonts, the terminal's look, shell and
+// environment, pointer cursors, prevent sleep and the worktree branch prefix.
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { useThemeLibraryStore } from '@/stores/settings/theme-library-store'
@@ -13,7 +11,13 @@ import {
   persistKey,
   STORE_KEYS,
 } from '@/lib/persist'
-import { DEFAULT_THEME_PRESET, type ThemePreset } from '@/lib/theme-presets'
+import {
+  readTerminalEnv,
+  readTerminalShell,
+  readTerminalShellArgs,
+  type TerminalEnvironment,
+} from '@/lib/shell/shell-settings'
+import { DEFAULT_THEME_PRESET, THEME_PRESETS, type ThemePreset } from '@/lib/theme-presets'
 import { worktreeBranchPrefixError } from '@/lib/worktree/worktree-branch-prefix-validation'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -59,6 +63,18 @@ export interface SettingsState {
   terminalFontSize: number | null
   terminalCursorStyle: TerminalCursorStyle
   terminalCursorBlink: boolean
+  /**
+   * The `id` of a shell main detected (`DetectedShell.id`), which new terminals start; `null`
+   * is the system default. Never a path: main resolves the id again when a terminal starts.
+   */
+  terminalShell: string | null
+  /**
+   * What the shell is started with, in place of the terminal's defaults for that shell. `null`
+   * is "the defaults"; the list is never empty.
+   */
+  terminalShellArgs: ReadonlyArray<string> | null
+  /** Variables added to the environment of every new terminal, by name. */
+  terminalEnv: TerminalEnvironment
   worktreeBranchPrefix: string
   setTheme: (theme: ThemeMode) => void
   setThemePreset: (preset: ThemePreset) => void
@@ -72,6 +88,9 @@ export interface SettingsState {
   setTerminalFontSize: (value: number | null) => void
   setTerminalCursorStyle: (value: TerminalCursorStyle) => void
   setTerminalCursorBlink: (value: boolean) => void
+  setTerminalShell: (value: string | null) => void
+  setTerminalShellArgs: (value: ReadonlyArray<string> | null) => void
+  setTerminalEnv: (value: TerminalEnvironment) => void
   setWorktreeBranchPrefix: (value: string) => void
 }
 
@@ -89,6 +108,9 @@ type PersistedSettingsState = Pick<
   | 'terminalFontSize'
   | 'terminalCursorStyle'
   | 'terminalCursorBlink'
+  | 'terminalShell'
+  | 'terminalShellArgs'
+  | 'terminalEnv'
   | 'worktreeBranchPrefix'
 >
 
@@ -138,6 +160,9 @@ function partializeSettingsState(state: SettingsState): PersistedSettingsState {
     terminalFontSize: state.terminalFontSize,
     terminalCursorStyle: state.terminalCursorStyle,
     terminalCursorBlink: state.terminalCursorBlink,
+    terminalShell: state.terminalShell,
+    terminalShellArgs: state.terminalShellArgs,
+    terminalEnv: state.terminalEnv,
     worktreeBranchPrefix: state.worktreeBranchPrefix,
   }
 }
@@ -161,6 +186,9 @@ export const useSettingsStore = create<SettingsState>()(
       terminalFontSize: null,
       terminalCursorStyle: DEFAULT_TERMINAL_CURSOR_STYLE,
       terminalCursorBlink: DEFAULT_TERMINAL_CURSOR_BLINK,
+      terminalShell: null,
+      terminalShellArgs: null,
+      terminalEnv: {},
       worktreeBranchPrefix: DEFAULT_WORKTREE_BRANCH_PREFIX,
       setTheme: makeSetter(set, 'theme'),
       setThemePreset: (themePreset) => {
@@ -179,6 +207,9 @@ export const useSettingsStore = create<SettingsState>()(
       },
       setTerminalCursorStyle: makeSetter(set, 'terminalCursorStyle'),
       setTerminalCursorBlink: makeSetter(set, 'terminalCursorBlink'),
+      setTerminalShell: makeSetter(set, 'terminalShell'),
+      setTerminalShellArgs: makeSetter(set, 'terminalShellArgs'),
+      setTerminalEnv: makeSetter(set, 'terminalEnv'),
       setWorktreeBranchPrefix: makeSetter(set, 'worktreeBranchPrefix'),
     }),
     {
@@ -188,12 +219,22 @@ export const useSettingsStore = create<SettingsState>()(
       // Defensive re-derivation of `worktreeBranchPrefix` on every rehydration:
       // a hand-edited or otherwise corrupted value would otherwise rehydrate
       // verbatim (the default shallow merge takes persisted fields as-is) and
-      // flow straight into branch composition.
+      // flow straight into branch composition. The shell fields get the same
+      // treatment for the same reason: they decide what a terminal is started
+      // with, so only a well-formed value comes back out of the file.
       merge: (persistedState, currentState) => {
         const persisted: Record<string, unknown> = isRecord(persistedState) ? persistedState : {}
         const merged: SettingsState = { ...currentState, ...persisted }
         return {
           ...merged,
+          // A preset this build no longer has (a renamed or removed one) means the default theme;
+          // left as is, the palette lookup finds nothing and the app draws the bare base colours.
+          themePreset:
+            THEME_PRESETS.find((preset) => preset.id === merged.themePreset)?.id ??
+            DEFAULT_THEME_PRESET,
+          terminalShell: readTerminalShell(persisted.terminalShell),
+          terminalShellArgs: readTerminalShellArgs(persisted.terminalShellArgs),
+          terminalEnv: readTerminalEnv(persisted.terminalEnv),
           worktreeBranchPrefix:
             typeof merged.worktreeBranchPrefix === 'string' &&
             worktreeBranchPrefixError(merged.worktreeBranchPrefix) === null

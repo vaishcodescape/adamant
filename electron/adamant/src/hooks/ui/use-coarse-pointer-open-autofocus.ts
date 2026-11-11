@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-coarse-pointer-open-autofocus.ts (MIT)
 import { useCallback, useRef, type RefObject } from 'react'
 
 import { useCoarsePointer } from '@/hooks/ui/use-coarse-pointer'

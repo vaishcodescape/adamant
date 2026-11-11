@@ -1,9 +1,3 @@
-// Adamant's storage for Traycer's persisted zustand stores. Traycer writes them to localStorage;
-// here main owns the file (a JSON document in userData), so the renderer keeps a synchronous
-// in-memory copy seeded once at boot and writes changes back over `app:set-local-settings`.
-// Zustand's `persist` reads its storage synchronously during `create()`, which is why the seed
-// must land before any store module is imported (see main.tsx).
-
 import { type AdamantApi, type LocalSettingsKey, LOCAL_SETTINGS_KEYS } from '@adamant/shared'
 
 const values = new Map<string, string>()

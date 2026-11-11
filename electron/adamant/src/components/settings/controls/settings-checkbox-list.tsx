@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/settings-checkbox-list.tsx (MIT)
 import { type ReactNode } from 'react'
 import { useSettingsRowDescriptionId } from '@/components/settings/settings-row-description'
 import { Checkbox } from '@/components/ui/checkbox'

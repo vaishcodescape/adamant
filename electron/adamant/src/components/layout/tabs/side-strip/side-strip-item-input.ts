@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-item-input.ts
-// (MIT). Split commands, task pinning and strip drag are dropped (drag returns in P3).
 import { type HeaderTab } from '@/stores/tabs/types'
 import { type StripTabItemInput } from '../use-strip-tab-item'
 import { type SideTabRowVariant } from './side-tab-row'

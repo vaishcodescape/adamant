@@ -1,5 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/routes.ts (MIT): Adamant's route paths.
-
 export const LANDING_ROUTE = '/'
 export const HISTORY_ROUTE = '/history'
 export const SETTINGS_ROUTE_PREFIX = '/settings'

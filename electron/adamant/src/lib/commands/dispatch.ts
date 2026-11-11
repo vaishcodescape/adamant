@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/dispatch.ts (MIT)
 /**
  * Single entry point for "run this command". Every path - click,
  * keyboard enter, recent-row re-activation - goes through

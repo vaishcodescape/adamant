@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/card.tsx (MIT)
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'

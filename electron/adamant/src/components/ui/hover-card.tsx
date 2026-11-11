@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/hover-card.tsx (MIT)
 'use client'
 
 import {

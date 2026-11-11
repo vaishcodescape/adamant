@@ -1,9 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/layout/layout-arrangement.ts (MIT). Traycer's
-// arrangement is the layout editor's whole model (dock, toolbars, rail, minimap, per-provider
-// limits); the editor is dropped, so Adamant keeps the fields the chrome reads: where the tabs
-// draw, where the two status readings sit, and the status bar toggle. The functions below are
-// Traycer's, unchanged.
-
 export type BarHost = 'status-bar' | 'header'
 
 export type EdgeSide = 'left' | 'right'
@@ -46,7 +40,6 @@ export const DEFAULT_ARRANGEMENT: LayoutArrangement = {
   resourceHost: 'status-bar',
   resourceSide: 'right',
   statusBarParked: [],
-  // Traycer ships the side strip at the left.
   tabStripPlacement: 'left',
   sidebarSide: 'left',
   taskTabLayout: 'scroll',

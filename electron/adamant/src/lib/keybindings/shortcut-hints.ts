@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/shortcut-hints.ts (MIT)
 import { isMobileApp } from '@/lib/mobile-app'
 
 /**

@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/command-palette.tsx (MIT).
-// The composer-kind hook belonged to the chat composer (dropped). The context is rebuilt each
-// time the palette opens, from the router adapter the provider publishes.
 /**
  * Production palette mount. Builds the `CommandContext` and pulls items from
  * every registered source, then hands both to the shell.

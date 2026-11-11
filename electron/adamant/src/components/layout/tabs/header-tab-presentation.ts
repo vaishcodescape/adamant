@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/header-tab-presentation.ts (MIT).
-// A heal's title is its tab name ("repo · short sha"), so there is no live title to fold in; the
-// indicators come from the heal directory and read marks instead of host notification feeds.
 import { useMemo } from 'react'
 import { useHealDirectoryStore } from '@/stores/heals/heal-directory-store'
 import {

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-inline-rename.ts (MIT)
 import {
   useCallback,
   useLayoutEffect,

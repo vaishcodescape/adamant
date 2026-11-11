@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/chord.ts (MIT)
 import { altLabel, ctrlLabel, isMac, modLabel, shiftLabel } from '@/lib/keybindings/platform'
 import {
   formatChord,

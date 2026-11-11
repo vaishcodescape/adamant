@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/dom/document-visibility.ts (MIT)
 /**
  * Whether this WINDOW can be seen, from two inputs:
  *

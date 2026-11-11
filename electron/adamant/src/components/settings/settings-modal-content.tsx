@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-modal-content.tsx (MIT). The
-// panel registry is Adamant's sections; the Personal page frame is gone with hosts (dropped).
 import { type ReactNode } from 'react'
 import { SettingsDensityContext } from '@/providers/settings-density-context'
 import { SettingsSidebar } from '@/components/settings/settings-sidebar'
@@ -10,13 +8,13 @@ import { KeybindingsSettingsPanel } from '@/components/settings/panels/keybindin
 import { AppDiagnosticsSettingsPanel } from '@/components/settings/panels/app-diagnostics-settings-panel'
 import { AccountSettingsPanel } from '@/components/settings/panels/account-settings-panel'
 import { ConnectionSettingsPanel } from '@/components/settings/panels/connection-settings-panel'
+import { LayoutSettingsPanel } from '@/components/settings/panels/layout-settings-panel'
 import { MergeModeSettingsPanel } from '@/components/settings/panels/merge-mode-settings-panel'
-import {
-  NotificationsSettingsPanel,
-  ProvidersSettingsPanel,
-  ShellSettingsPanel,
-  WorktreesSettingsPanel,
-} from '@/components/settings/panels/upcoming-settings-panels'
+import { NotificationsSettingsPanel } from '@/components/settings/panels/notifications-settings-panel'
+import { ProvidersSettingsPanel } from '@/components/settings/panels/providers-settings-panel'
+import { RepositoriesSettingsPanel } from '@/components/settings/panels/repositories-settings-panel'
+import { ShellSettingsPanel } from '@/components/settings/panels/shell-settings-panel'
+import { WorktreesSettingsPanel } from '@/components/settings/panels/worktrees-settings-panel'
 import { useSystemTabModalActions } from '@/stores/tabs/use-system-tab-modal'
 import { useSettingsAnchorReveal } from '@/components/settings/use-settings-anchor-reveal'
 import { SettingsSectionContext } from '@/components/settings/settings-section-context'
@@ -74,9 +72,11 @@ const SETTINGS_PANELS = {
   general: GeneralSettingsPanel,
   appearance: AppearanceSettingsPanel,
   keybindings: KeybindingsSettingsPanel,
+  layout: LayoutSettingsPanel,
   'app-diagnostics': AppDiagnosticsSettingsPanel,
   account: AccountSettingsPanel,
   connection: ConnectionSettingsPanel,
+  repositories: RepositoriesSettingsPanel,
   'merge-mode': MergeModeSettingsPanel,
   providers: ProvidersSettingsPanel,
   shell: ShellSettingsPanel,

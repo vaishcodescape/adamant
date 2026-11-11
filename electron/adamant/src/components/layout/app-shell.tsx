@@ -7,6 +7,7 @@ import {
   sideStripOwnsTitleBar,
 } from '@/components/layout/header/app-title-band-kind'
 import { AppHeader } from '@/components/layout/header/app-header'
+import { WindowCorner } from '@/components/layout/header/window-corner-actions'
 import { isFramelessDesktop } from '@/components/layout/header/title-bar-drag'
 import { AppStatusBar } from '@/components/layout/status-bar/app-status-bar'
 import { SideTabStrip } from '@/components/layout/tabs/side-strip/side-tab-strip'
@@ -31,6 +32,7 @@ export function AppShell(props: { readonly children: ReactNode }): ReactNode {
       {...chrome}
       columnRef={columnRef}
       header={<AppHeader variant="app" />}
+      corner={<WindowCorner />}
       strip={
         edge === null ? null : (
           <SideTabStrip

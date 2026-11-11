@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/use-settings-anchor-reveal.ts (MIT)
 import { cssEscape } from '@/lib/dom/css-escape'
 import { useCallback, useEffect, useRef } from 'react'
 import { useSettingsSearchStore } from '@/stores/settings/settings-search-store'

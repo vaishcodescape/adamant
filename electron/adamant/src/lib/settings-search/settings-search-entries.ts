@@ -1,18 +1,17 @@
-// Ported from traycer clients/gui-app/src/lib/settings-search/settings-search-entries.ts (MIT):
-// the index, assembled from Adamant's sections.
+// The settings search index, assembled from every section's definitions.
 import { ACCOUNT } from '@/components/settings/panels/account-settings.definitions'
 import { APP_DIAGNOSTICS } from '@/components/settings/panels/app-diagnostics-settings.definitions'
 import { APPEARANCE } from '@/components/settings/panels/appearance-settings.definitions'
 import { CONNECTION } from '@/components/settings/panels/connection-settings.definitions'
 import { GENERAL } from '@/components/settings/panels/general-settings.definitions'
 import { KEYBINDINGS } from '@/components/settings/panels/keybindings-settings.definitions'
+import { LAYOUT } from '@/components/settings/panels/layout-settings.definitions'
 import { MERGE_MODE } from '@/components/settings/panels/merge-mode-settings.definitions'
-import {
-  NOTIFICATIONS,
-  PROVIDERS,
-  SHELL,
-  WORKTREES,
-} from '@/components/settings/panels/upcoming-settings.definitions'
+import { NOTIFICATIONS } from '@/components/settings/panels/notifications-settings.definitions'
+import { PROVIDERS } from '@/components/settings/panels/providers-settings.definitions'
+import { REPOSITORIES } from '@/components/settings/panels/repositories-settings.definitions'
+import { SHELL } from '@/components/settings/panels/shell-settings.definitions'
+import { WORKTREES } from '@/components/settings/panels/worktrees-settings.definitions'
 import {
   assembleSettingsSearchEntries,
   type AnySettingsSectionCollection,
@@ -30,9 +29,11 @@ export const SETTINGS_SEARCH_COLLECTIONS: ReadonlyArray<AnySettingsSectionCollec
   GENERAL,
   APPEARANCE,
   KEYBINDINGS,
+  LAYOUT,
   APP_DIAGNOSTICS,
   ACCOUNT,
   CONNECTION,
+  REPOSITORIES,
   MERGE_MODE,
   PROVIDERS,
   SHELL,

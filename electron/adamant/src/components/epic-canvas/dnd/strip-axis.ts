@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/epic-canvas/dnd/strip-axis.ts (MIT)
 /**
  * The axis a header strip lays its items out along.
  *

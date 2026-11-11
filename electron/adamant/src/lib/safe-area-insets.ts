@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/safe-area-insets.ts (MIT)
 /**
  * Runtime read of the safe-area insets `index.css` declares on `:root`.
  *

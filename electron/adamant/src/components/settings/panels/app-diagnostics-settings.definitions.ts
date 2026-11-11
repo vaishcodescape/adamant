@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/app-diagnostics-settings.definitions.ts (MIT)
 import { alwaysAvailable } from '@/lib/settings/settings-availability'
 import { defineSettingsSection } from '@/lib/settings-search/settings-definitions'
 
@@ -6,8 +5,7 @@ export const APP_DIAGNOSTICS = defineSettingsSection('app-diagnostics', {
   page: {
     availableWhen: alwaysAvailable,
     label: 'Diagnostics',
-    description:
-      'Logging and memory capture for the Traycer app itself - this window, whichever host it points at.',
+    description: 'The desktop app’s own log, and the CPU, memory and processes it is using.',
     keywords: ['logs', 'debug', 'troubleshoot', 'verbose', 'renderer', 'app', 'support'],
   },
   logDetail: {
@@ -17,18 +15,7 @@ export const APP_DIAGNOSTICS = defineSettingsSection('app-diagnostics', {
     description: null,
     breadcrumb: null,
     availableWhen: alwaysAvailable,
-    keywords: ['verbosity', 'level', 'debug', 'trace', 'logging', 'info'],
-  },
-  // Rendered only with the desktop log-levels bridge, which the availability
-  // context does not model, so it folds into the card that always renders.
-  appLogLevel: {
-    kind: 'row',
-    group: 'logDetail',
-    search: { contributesTo: 'logDetail' },
-    label: 'App log level',
-    description: "Verbosity of the desktop app's own logs. Applies to this app, not to a host.",
-    availableWhen: alwaysAvailable,
-    keywords: [],
+    keywords: ['log file', 'log tail', 'debug', 'logging', 'show log file'],
   },
   memory: {
     kind: 'group',

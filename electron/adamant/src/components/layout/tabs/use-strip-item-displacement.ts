@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-strip-item-displacement.ts (MIT)
 import { useLayoutEffect, type RefObject } from 'react'
 import { animate, useMotionValue, type MotionValue, type Transition } from 'motion/react'
 import { registerHeaderStripItem, syncHeaderStripItem } from './header-strip-commit-handoff'

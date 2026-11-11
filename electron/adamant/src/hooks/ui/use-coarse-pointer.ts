@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-coarse-pointer.ts (MIT)
 import { useSyncExternalStore } from 'react'
 import { isPhoneLayoutOnly } from '@/lib/mobile-app'
 

@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/system-overlay-types.ts (MIT). The rule
-// draft and host scope options belonged to Traycer's permissions and host settings (dropped).
 import { type SettingsSectionId } from '@/lib/settings-sections'
 
 export type SystemOverlayKind = 'history' | 'settings'

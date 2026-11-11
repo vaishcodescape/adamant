@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/open-menus.ts (MIT)
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 
 /**

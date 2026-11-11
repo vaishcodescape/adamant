@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/status-bar/status-bar-mini-bar.tsx (MIT)
 import { type ReactNode } from 'react'
 import {
   rateLimitWindowFillPercent,

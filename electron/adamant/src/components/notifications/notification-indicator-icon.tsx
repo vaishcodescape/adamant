@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/notification-indicator-icon.tsx (MIT)
 import { type CSSProperties, type ReactNode } from 'react'
 import { UnknownActivityGlyph } from '@/components/notifications/unknown-activity-glyph'
 import { type AgentActivityCoverage } from '@/lib/agent-activity'

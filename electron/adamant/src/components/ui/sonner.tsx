@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/sonner.tsx (MIT)
 import { definedProps } from '@/lib/defined-props'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTheme } from 'next-themes'

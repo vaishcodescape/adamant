@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/scopes.ts (MIT)
 /**
  * Declarative scope <-> prefix <-> chip map. Adding a new scope is
  * a single file edit - update `SCOPE_DESCRIPTORS` and the renderer

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/settings-segmented-control.tsx (MIT)
 import { type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 

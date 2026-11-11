@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/epic-canvas/hooks/use-tile-body-visible.ts (MIT)
 import { useTabBodySelected } from '@/components/epic-canvas/canvas/tab-body-selected-context'
 import { usePaneVisible } from '@/components/epic-tabs/pane-visibility-context'
 

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/auth/brand-surface.ts (MIT)
 /**
  * The dark ground the brand surfaces are painted on.
  *

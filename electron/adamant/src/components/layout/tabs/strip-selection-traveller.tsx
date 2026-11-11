@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/strip-selection-traveller.tsx (MIT)
 import { type CSSProperties, type Ref } from 'react'
 import { usePublishSheetJoin } from './sheet-join-context'
 import { useHeaderStripItem } from '@/stores/tabs/use-header-tabs'

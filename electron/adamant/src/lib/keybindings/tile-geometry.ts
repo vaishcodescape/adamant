@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/tile-geometry.ts (MIT)
 export type FocusDirection = 'up' | 'down' | 'left' | 'right'
 
 export interface TileRect {

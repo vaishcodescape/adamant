@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-monogram.ts (MIT)
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 const graphemeSegmenter = new Intl.Segmenter(undefined, {
   granularity: 'grapheme',

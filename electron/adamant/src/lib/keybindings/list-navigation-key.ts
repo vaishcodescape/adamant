@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/list-navigation-key.ts (MIT)
 import { isMac } from '@/lib/keybindings/platform'
 
 /** The fields read off a DOM or React keydown; both event types satisfy it. */

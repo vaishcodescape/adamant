@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/layout/side-tab-strip-store.ts (MIT)
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import {

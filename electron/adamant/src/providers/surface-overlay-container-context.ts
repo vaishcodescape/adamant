@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/surface-overlay-container-context.ts (MIT)
 import { createContext, use } from 'react'
 
 /**

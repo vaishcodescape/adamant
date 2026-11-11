@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-sections.tsx (MIT)
 import { use, useEffect, useMemo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useActiveHeaderTab } from '@/components/epic-canvas/dnd/dnd-store'

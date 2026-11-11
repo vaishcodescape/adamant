@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-group-chip-frame.tsx (MIT)
 import { type ReactNode } from 'react'
 import * as m from 'motion/react-m'
 import { useHeaderStripGroupPlacement } from '@/components/epic-canvas/dnd/dnd-store'

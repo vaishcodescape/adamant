@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/rolling-number.tsx (MIT)
 import NumberFlow, { useIsSupported, type Format } from '@number-flow/react'
 
 import { useMotionEnabled } from '@/lib/animation/use-motion-enabled'

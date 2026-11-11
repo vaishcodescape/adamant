@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/worktree/worktree-branch-prefix-validation.ts (MIT)
 const ILLEGAL_CHARACTERS_PATTERN = /[~^:?*[\\]/
 // Intentional: matches git's own "no ASCII control characters" ref-name rule
 // (bytes below 0x20, plus DEL).

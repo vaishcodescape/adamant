@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { HealPlaceholderSurface } from '@/components/surfaces/heal-placeholder-surface'
+import { HealSurface } from '@/components/heals/heal-surface'
 
 export const Route = createFileRoute('/heals/$runId')({
   component: HealRoute,
@@ -7,5 +7,5 @@ export const Route = createFileRoute('/heals/$runId')({
 
 function HealRoute() {
   const { runId } = Route.useParams()
-  return <HealPlaceholderSurface runId={runId} />
+  return <HealSurface runId={runId} />
 }

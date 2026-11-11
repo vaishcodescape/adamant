@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/neighbor.ts (MIT)
 import { type HeaderTab } from '@/stores/tabs/types'
 
 interface NeighborSearch {

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-group-label.tsx (MIT)
 import { type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { type TabGroup } from '@/stores/tabs/tab-groups'

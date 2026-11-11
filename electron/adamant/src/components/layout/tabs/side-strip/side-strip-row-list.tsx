@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-row-list.tsx (MIT)
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useEpicDndStore } from '@/components/epic-canvas/dnd/dnd-store'
 import { VERTICAL_STRIP_AXIS } from '@/components/epic-canvas/dnd/strip-axis'

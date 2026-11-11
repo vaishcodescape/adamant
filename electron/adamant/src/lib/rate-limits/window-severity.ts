@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/rate-limits/window-severity.ts (MIT). The severity
-// type and its thresholds come from traycer protocol/src/host/rate-limit/semantics.ts, which is
-// not ported; they are restated here so the bar, the number and the tooltip classify one way.
 /** How close a usage window is to its limit. */
 export type LiveProviderRateLimitSeverity = 'healthy' | 'running_low' | 'limited'
 
@@ -75,7 +72,7 @@ const SHORT_WINDOW_RUNNING_LOW_USED_PERCENT = 80
 const LONG_WINDOW_RUNNING_LOW_USED_PERCENT = 95
 
 /**
- * Classifies one usage window by consumed percentage, as Traycer's protocol does: short
+ * Classifies one usage window by consumed percentage: short
  * (at-most-24-hour) windows warn at 80%, long or undated windows at 95%, and every window is
  * limited at 100%.
  */

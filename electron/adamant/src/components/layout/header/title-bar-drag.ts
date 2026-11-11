@@ -1,13 +1,10 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/title-bar-drag.ts (MIT)
 import { type CSSProperties } from 'react'
 
-// Frameless-desktop detection. Adamant's preload exposes `window.adamant`.
-// Traycer's `window.runnerHost` is accepted too, so a copied check still
-// matches. A plain browser never sees either.
+// Frameless-desktop detection: the preload exposes `window.adamant`, which a
+// plain browser never sees.
 export function isFramelessDesktop(): boolean {
   if (typeof window === 'undefined') return false
-  const host = window as { adamant?: unknown; runnerHost?: unknown }
-  return host.adamant !== undefined || host.runnerHost !== undefined
+  return (window as { adamant?: unknown }).adamant !== undefined
 }
 
 // `-webkit-app-region` isn't in the standard CSSProperties typings.

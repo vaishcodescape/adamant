@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-is-text-truncated.ts (MIT)
 import { useLayoutEffect, useState } from 'react'
 
 export interface UseIsTextTruncatedResult<T extends HTMLElement> {

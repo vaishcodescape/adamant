@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/input-group-text.tsx (MIT)
 import { type ComponentProps } from 'react'
 
 import { cn } from '@/lib/utils'

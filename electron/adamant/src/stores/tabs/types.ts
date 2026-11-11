@@ -1,10 +1,6 @@
-// Stands in for traycer clients/gui-app/src/stores/tabs/types.ts (MIT). The shapes are Traycer's;
-// the kinds are Adamant's: a heal (one run) takes the place of an epic, a repository is the
-// second content kind, and Home, History and Settings keep Traycer's system tabs. Draft, Tracy
-// and sample-workspace tabs are dropped features.
 import { type ComponentType } from 'react'
 
-export type HeaderTabKind = 'heal' | 'repository' | 'home' | 'history' | 'settings'
+export type HeaderTabKind = 'heal' | 'repository' | 'workspace' | 'home' | 'history' | 'settings'
 
 export interface TabRef {
   readonly kind: HeaderTabKind
@@ -42,6 +38,18 @@ export type HeaderTab = { readonly appearance?: HeaderTabAppearance | null } & (
       readonly kind: 'repository'
       readonly id: string
       readonly repositoryId: string
+      readonly route: string
+      readonly name: string
+      readonly icon: TabIcon | null
+      readonly canClose: boolean
+      readonly canDuplicate: boolean
+      readonly canOpenInNewWindow: boolean
+    }
+  | {
+      readonly kind: 'workspace'
+      readonly id: string
+      /** `workspaceKeyOf(path)` for a folder, or `EMPTY_WORKSPACE_KEY` for none yet. */
+      readonly workspaceKey: string
       readonly route: string
       readonly name: string
       readonly icon: TabIcon | null

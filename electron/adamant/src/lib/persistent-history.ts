@@ -1,7 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/persistent-history.ts (MIT). Traycer persists its
-// memory history across launches and prunes dead entries; Adamant keeps the controller surface
-// the back/forward buttons and the overlay close read (entries, index, can go back or forward),
-// over TanStack's own memory history, for this session only.
 import { createMemoryHistory, type RouterHistory } from '@tanstack/react-router'
 
 export interface PersistentHistoryController {

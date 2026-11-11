@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-surface.tsx (MIT). Adamant's
-// route names the section (`/settings/$section`), so the surface takes it as a prop instead of
-// reading the path; the phone drill-down is gone with the mobile shell (dropped).
 import { SettingsSidebar } from '@/components/settings/settings-sidebar'
 import { SettingsPanelForSection } from '@/components/settings/settings-modal-content'
 import { isSettingsSectionVisible, type SettingsSectionId } from '@/lib/settings-sections'

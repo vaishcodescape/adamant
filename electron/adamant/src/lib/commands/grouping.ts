@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/grouping.ts (MIT)
 /**
  * Pure helpers for organizing palette items into the groups the
  * renderer draws. No React; unit-testable in isolation.

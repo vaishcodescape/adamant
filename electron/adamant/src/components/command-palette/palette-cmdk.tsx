@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/palette-cmdk.tsx (MIT). The
-// agent, artifact, file and browser sub-page trees belonged to the in-pane opener (dropped:
-// canvas, files, diffs, browser). Adamant's sub-pages are flat lists.
 /**
  * Shared cmdk list view for the modal command palette: the sub-page.
  * Non-component helpers live in `palette-cmdk-controller.ts`.

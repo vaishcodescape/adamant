@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/text/format-single-line.ts (MIT)
 /**
  * Single-line text formatting, kept free of any rendering dependency.
  *

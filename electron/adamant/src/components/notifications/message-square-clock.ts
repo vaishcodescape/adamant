@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/message-square-clock.ts (MIT)
 import { createLucideIcon } from 'lucide-react'
 
 /**

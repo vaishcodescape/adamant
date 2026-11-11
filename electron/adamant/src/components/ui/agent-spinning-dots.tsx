@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/agent-spinning-dots.tsx (MIT)
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useTileBodyVisible } from '@/components/epic-canvas/hooks/use-tile-body-visible'
 import {

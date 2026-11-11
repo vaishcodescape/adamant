@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/strip-motion.ts (MIT)
 import { tabRefKey } from './layout'
 import { type TabRef } from './types'
 

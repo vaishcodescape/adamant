@@ -4,7 +4,7 @@ import { getHealEntry, type HealEntry } from '@/stores/heals/heal-directory-stor
 import { type HeaderTab } from '@/stores/tabs/types'
 
 /**
- * A heal tab, Adamant's counterpart of Traycer's epic tab: one run, titled "repo · short sha",
+ * A heal tab: one run, titled "repo · short sha",
  * grouped under its repository. A tab whose run is not in the directory yet (the list is still
  * loading, or the run is older than the list) keeps a title from its id until it arrives.
  */

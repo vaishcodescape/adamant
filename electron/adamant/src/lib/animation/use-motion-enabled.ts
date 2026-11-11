@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/animation/use-motion-enabled.ts (MIT)
 import { usePaneVisible } from '@/components/epic-tabs/pane-visibility-context'
 import { useReducedMotion } from '@/lib/animation/status-animation-clock'
 import { useThemeLibraryStore } from '@/stores/settings/theme-library-store'

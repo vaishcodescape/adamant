@@ -9,8 +9,8 @@ import {
 } from '@/stores/notifications/notification-indicator-state'
 
 /**
- * What the strip's rows read about a heal, in the vocabulary Traycer's rows read about an epic
- * (`useSideTabLiveAgents`, `useEpicActivityStatus`). A heal has one agent, the hosted pipeline,
+ * What the strip's rows read about a heal, in the vocabulary of `useSideTabLiveAgents` and
+ * `useEpicActivityStatus`. A heal has one agent, the hosted pipeline,
  * so its meter is one pip that is lit while the run is active; there is no background tier, and
  * the API always answers for its own runs, so coverage is always served.
  */
@@ -22,7 +22,7 @@ export interface HealActivity {
 
 export type HealActivityStatus = 'idle' | 'turn' | 'background'
 
-/** What a waiting row waits on, in Traycer's vocabulary; a heal only ever waits on review. */
+/** What a waiting row waits on; a heal only ever waits on review. */
 export type WaitingReason = 'approval' | 'reply'
 
 /** Why a heal needs the user: a PR waiting on review, a run that failed, a merge not yet seen. */
@@ -125,7 +125,7 @@ export function useHealIndicatorState(runId: string | null): NotificationIndicat
   return healIndicatorState(useHealAttention(runId))
 }
 
-/** Traycer's waiting reason: what an amber row is waiting on. A heal only waits on review. */
+/** What an amber row is waiting on. A heal only waits on review. */
 export function useHealWaitingReason(runId: string | null): 'approval' | null {
   return useHealAttention(runId) === 'approval' ? 'approval' : null
 }

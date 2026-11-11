@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-needs-you-scope.tsx
-// (MIT). The layout editor's sample scene is gone with the editor.
 import { useMemo, type ReactNode } from 'react'
 import { groupNeedsYouByEpic, useNeedsYouItems } from '@/stores/notifications/needs-you-items'
 import { stripItemTabsOf, stripRunIdsOf, type StripItemsSource } from './strip-item-tabs'

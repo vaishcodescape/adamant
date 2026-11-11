@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/toaster-anchor.ts (MIT)
 import { rectsIntersect, type TileRect } from '@/lib/browser-view/tiles/tile-rect-registry'
 
 /** One of sonner's six fixed `Toaster` `position` values. */

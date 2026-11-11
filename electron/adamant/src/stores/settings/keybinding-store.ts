@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/settings/keybinding-store.ts (MIT). Storage is
-// main's local settings file, and Traycer's migrations of its own older chords and renamed ids
-// are gone: no Adamant profile predates this table.
 /**
  * Update the keybindings docs whenever the persisted shape or storage key changes.
  */

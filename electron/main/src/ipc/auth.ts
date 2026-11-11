@@ -7,4 +7,5 @@ export function registerAuthIpc(): void {
   ipcMain.handle(IpcChannel.AuthStartGithub, () => api.startGithubSignIn())
   ipcMain.handle(IpcChannel.AuthCancel, () => api.cancelSignIn())
   ipcMain.handle(IpcChannel.AuthSignOut, () => api.signOut())
+  ipcMain.handle(IpcChannel.AuthAvatar, () => api.getAvatar())
 }

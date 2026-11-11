@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/theme-applier.ts (MIT)
 import { formatHex8, parse, rgb, wcagContrast, type Rgb } from 'culori'
 import { buildFontFamilyValue, DEFAULT_UI_FONT_STACK } from '@/lib/default-font-stacks'
 import { useSettingsStore, type ThemeMode } from '@/stores/settings/settings-store'
@@ -92,9 +91,9 @@ function applyFromState(): void {
     root.style.setProperty(`--${token}`, color)
   }
   root.style.setProperty(
-    '--traycer-font-prompt',
+    '--adamant-font-prompt',
     library.promptFontFamily === null
-      ? 'var(--traycer-font-ui)'
+      ? 'var(--adamant-font-ui)'
       : buildFontFamilyValue(library.promptFontFamily, DEFAULT_UI_FONT_STACK),
   )
   root.style.setProperty('--prompt-font-size', `${library.promptFontSize}px`)

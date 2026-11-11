@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/leader-scope.ts (MIT)
 /**
  * Leader-scope stack: the single coordination point for "which surface owns a
  * leader modifier (mod/alt) right now". A scope bundles one or more digit

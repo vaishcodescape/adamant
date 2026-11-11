@@ -1,7 +1,3 @@
-// After traycer clients/gui-app/src/components/layout/header/sign-in-button.tsx and its
-// sign-in/* parts (MIT), in the hero layout only: the error, the primary button, and the device
-// card that takes the button's place while a sign-in waits in the browser. Adamant signs in with
-// GitHub through its own API (PR #104's device flow), and offers the sample session beside it.
 import { type ReactNode, type SVGProps } from 'react'
 import { DeviceCodeProgress } from '@/components/auth/device-code-progress'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
@@ -13,7 +9,7 @@ import {
   useSession,
 } from '@/hooks/api/use-auth-status'
 
-/** Traycer's hero button, a little wider for the longer label. */
+/** The hero button, a little wider for the longer label. */
 const HERO_PRIMARY_BUTTON_CLASS =
   'h-[clamp(2.5rem,5.2vh,3rem)] w-[min(100%,15rem)] self-center gap-2 text-ui-sm transition-colors duration-200 hover:border-white/60 hover:bg-transparent hover:text-white'
 

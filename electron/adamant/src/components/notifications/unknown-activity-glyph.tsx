@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/unknown-activity-glyph.tsx (MIT)
 import { CircleDashed } from 'lucide-react'
 
 interface UnknownActivityGlyphProps {

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-section-hold.ts (MIT)
 import { useEffect, useMemo, useState } from 'react'
 import {
   groupEntriesBySection,

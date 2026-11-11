@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-item.tsx (MIT).
-// Split pairs have no side-strip UI, and a heal nests no agent rows. A stored split draws its
-// focused side as one row until the split data is unused.
 import { memo, useCallback, useRef, useState, type ReactNode } from 'react'
 import * as m from 'motion/react-m'
 import { useAppearanceHeaderStripItem, type HeaderStripItem } from '@/stores/tabs/use-header-tabs'

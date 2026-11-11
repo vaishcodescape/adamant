@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-sections-scope.tsx (MIT)
 import { useLayoutEffect, type ReactNode } from 'react'
 import { useNeedsYouTaskCountStore } from '@/stores/notifications/needs-you-task-count-store'
 import { type StripItemsSource } from './strip-item-tabs'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/context-menu.tsx (MIT)
 import { definedProps } from '@/lib/defined-props'
 import * as React from 'react'
 import { ContextMenu as ContextMenuPrimitive } from 'radix-ui'

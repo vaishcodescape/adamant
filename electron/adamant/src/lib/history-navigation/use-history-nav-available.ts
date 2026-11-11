@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/history-navigation/use-history-nav-available.ts (MIT)
 import { useRouter } from '@tanstack/react-router'
 import { type RouterHistory } from '@tanstack/react-router'
 import { getHistoryController } from '@/lib/persistent-history'

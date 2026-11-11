@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-tab-close-command.ts (MIT).
-// Traycer closes through its tab command coordinator (epic sessions, drafts, split pairs); an
-// Adamant tab owns nothing, so closing one is removing its ref from the strip.
 import { tabRequestClose } from '@/stores/tabs/registry'
 import { useTabsStore } from '@/stores/tabs/store'
 import { markClosingTabs } from '@/stores/tabs/strip-motion'

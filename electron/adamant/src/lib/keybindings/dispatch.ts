@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/dispatch.ts (MIT). Pruned to Adamant's
-// actions: the chord and digit lookup, the dynamic handler registry and the leader scopes are
-// Traycer's; the canvas, tile, composer, draft and Tracy handlers belong to dropped features.
 import { inVisualOrder } from '@/stores/tabs/tab-visual-order-store'
 import { getHeaderTabs } from '@/stores/tabs/use-header-tabs'
 import { type HeaderTab } from '@/stores/tabs/types'
@@ -22,6 +19,7 @@ import {
   type ActionId,
   type TerminalPolicy,
   effectiveBinding,
+  isPaneActionId,
 } from '@/lib/keybindings/actions'
 import {
   digitFromCode,
@@ -355,12 +353,13 @@ export function dispatchAction(id: ActionId, router: KeybindingRouter): boolean 
 // Actions that are listed/rebindable here but dispatched OUTSIDE this central
 // dispatcher (owned by a capture-phase hook). The provider must NOT reserve
 // (preventDefault/stopPropagation) their chords, or it would swallow the key
-// when the external owner is inactive. Adamant has none yet; Traycer's were its
-// composer's dictation and suggestion chords.
+// when the external owner is inactive. The pane actions are these: the heal or
+// workspace on screen handles them (`use-shell-keybindings.ts`), and with neither
+// open their chords, mod+w among them, keep what they do everywhere else.
 const EXTERNALLY_HANDLED_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>()
 
 export function isExternallyHandled(id: ActionId): boolean {
-  return EXTERNALLY_HANDLED_ACTIONS.has(id)
+  return isPaneActionId(id) || EXTERNALLY_HANDLED_ACTIONS.has(id)
 }
 
 // Actions whose chord must fire once per physical press, never on OS key-repeat.
@@ -372,6 +371,8 @@ const REPEAT_SENSITIVE_ACTIONS: ReadonlySet<ActionId> = new Set<ActionId>([
   'app.tabs.vertical.toggle',
   'app.tabs.vertical.collapse',
   'app.palette.open',
+  'app.resources.open',
+  'app.rate-limits.open',
   'app.sign-out',
 ])
 

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/themes/theme-editor-panel.tsx (MIT)
 import {
   useCallback,
   useEffect,

@@ -6,12 +6,29 @@ directories:
   output: release
   buildResources: build
 
-# Every dependency is bundled by Vite, so only the built output ships.
+# Every dependency but one is bundled by Vite, so only the built output ships. The exception is
+# the PTY library behind terminals (@lydell/node-pty), which loads a prebuilt native binary from
+# its own package and so cannot be bundled. It is a dependency of the root package.json, which is
+# what makes electron-builder copy it, and the binary package for the platform being built, into
+# the app's node_modules.
 files:
   - package.json
   - electron/main/dist/**/*
   - electron/preload/dist/**/*
   - electron/adamant/dist/**/*
+
+# The PTY binary is loaded, and its spawn helper is run, as real files on disk, so both of its
+# packages stay outside the archive.
+asarUnpack:
+  - node_modules/@lydell/node-pty*/**
+
+# The menu-bar icons and the alternate app icons are read from disk by main
+# (electron/main/src/tray.ts, app-icon.ts), so they ship beside the archive rather than inside it.
+extraResources:
+  - from: electron/main/resources/tray
+    to: tray
+  - from: electron/main/resources/app-icons
+    to: app-icons
 
 asar: true
 npmRebuild: false

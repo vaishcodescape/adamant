@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-row.tsx (MIT)
 import { useId, type ReactNode } from 'react'
 import { SETTINGS_ROW_STACK } from '@/components/settings/settings-row-layout'
 import { SettingsRowDescriptionContext } from '@/components/settings/settings-row-description'

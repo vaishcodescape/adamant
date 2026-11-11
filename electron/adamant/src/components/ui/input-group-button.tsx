@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/input-group-button.tsx (MIT)
 import { type ComponentProps } from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 

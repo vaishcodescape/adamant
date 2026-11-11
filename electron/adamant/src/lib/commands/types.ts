@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/types.ts (MIT). Artifact, agent and file-tree
-// row metadata belonged to the in-pane opener (dropped: canvas, files, diffs). Adamant's rows are
-// flat: a label, an optional badge, and either an action id or a run function.
 /**
  * Framework-free command-palette type definitions. The keybinding
  * module owns keyboard dispatch; this module owns the palette's data

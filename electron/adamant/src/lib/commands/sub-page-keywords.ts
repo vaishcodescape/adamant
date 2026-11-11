@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/sub-page-keywords.ts (MIT)
 /**
  * Merges base keywords with the lowercased labels of every leaf
  * inside a sub-page. Lets fuzzy search match an entry row via a

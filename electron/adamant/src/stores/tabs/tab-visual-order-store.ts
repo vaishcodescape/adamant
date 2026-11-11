@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/tab-visual-order-store.ts (MIT)
 import { create } from 'zustand'
 import { tabRefKey } from '@/stores/tabs/layout'
 import { type HeaderTab } from '@/stores/tabs/types'

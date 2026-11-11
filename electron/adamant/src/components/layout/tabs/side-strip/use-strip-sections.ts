@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/use-strip-sections.ts
-// (MIT). Traycer reads a task's indicator, live agents and prompts off the notification feeds
-// and the activity plane; a heal's all come from its run status: the strip's indicator scope,
-// the heal directory and the strip's one needs-you read.
 import { useContext, useMemo } from 'react'
 import {
   NotificationIndicatorsContext,

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/palette-query-context.ts (MIT)
 /**
  * Per-surface live query channel. Each palette surface owns its own query state
  * - the modal ⌘K palette keeps it in the command-palette store, while every

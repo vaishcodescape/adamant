@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/strip-exit-ghost-spacer.tsx (MIT)
 import { animate, useReducedMotion } from 'motion/react'
 import { useLayoutEffect, useRef } from 'react'
 import { type StripExitGhost } from './strip-exit-ghosts'

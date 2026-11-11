@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/app-title-band-kind.ts (MIT)
 import { type EdgeSide, type TabStripPlacement } from '@/lib/layout/layout-arrangement'
 
 /** What a window with a side tab strip draws above its content column. */

@@ -1,7 +1,6 @@
-// Ported from traycer clients/gui-app/src/lib/layout/panel-resizing-class.ts (MIT)
 /**
  * Global "a panel resize drag is in progress" signal, expressed as the
- * `traycer-panel-resizing` class on `<html>`. Before the class is added,
+ * `adamant-panel-resizing` class on `<html>`. Before the class is added,
  * registered transcript surfaces imperatively snapshot their currently
  * visible rows. Descendant selectors keep those marked rows live, freeze only
  * unmarked/off-screen rows, and suppress transient resize chrome without any
@@ -11,7 +10,7 @@
  */
 import { appLogger } from '@/lib/logger'
 
-export const PANEL_RESIZING_CLASS_NAME = 'traycer-panel-resizing'
+export const PANEL_RESIZING_CLASS_NAME = 'adamant-panel-resizing'
 
 let stopPanelResizeInteraction: (() => void) | null = null
 

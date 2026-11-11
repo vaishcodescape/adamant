@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-tab-strip-placement.ts (MIT).
-// The phone shell's strip form and the mobile header are dropped (mobile), so the effective
-// placement is the stored one.
 import { useArrangementValue } from '@/lib/layout-overrides'
 import { type TabStripPlacement } from '@/lib/layout/layout-arrangement'
 

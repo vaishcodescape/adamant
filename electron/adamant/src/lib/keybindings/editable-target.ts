@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/editable-target.ts (MIT)
 /**
  * True when a key event landed inside a text field, so a BARE-LETTER shortcut
  * must defer to normal typing.

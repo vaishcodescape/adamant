@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/palette-cmdk-controller.ts (MIT)
 /**
  * Non-component cmdk helpers shared by the modal command palette and the inline
  * in-pane opener: the fuzzy filter, the cmdk row value, and the controller hook

@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/settings-open-intent-store.ts (MIT). The
-// prepared rule and host scope it also carried belong to dropped permissions and host settings.
 import { create } from 'zustand'
 import { type SettingsSectionId } from '@/lib/settings-sections'
 import { type OpenSettingsModalOpts } from '@/stores/tabs/system-overlay-types'

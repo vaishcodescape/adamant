@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/use-needs-you-announcement.ts
-// (MIT). A task is a heal, keyed by its run id.
 import { useState } from 'react'
 import { needsYouItemEpicId } from '@/stores/notifications/needs-you-items'
 import { tabRefKey } from '@/stores/tabs/layout'

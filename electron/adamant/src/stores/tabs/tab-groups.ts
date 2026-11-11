@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/tab-groups.ts (MIT)
 import { z } from 'zod'
 import {
   findStripItemForRef,

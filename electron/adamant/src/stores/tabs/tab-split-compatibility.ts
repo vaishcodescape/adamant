@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/tab-split-compatibility.ts (MIT)
 export interface TabSplitCompatibility {
   readonly supported: boolean
   readonly reason: string | null

@@ -15,7 +15,7 @@ import { useSettingsDensity } from '@/providers/settings-density-context'
 import { cn } from '@/lib/utils'
 
 /**
- * Settings ▸ Connection, in Traycer's grammar: the API origin (fixed for the
+ * Settings ▸ Connection: the API origin (fixed for the
  * life of the process, so it is shown rather than edited), a health check, and
  * when the activity stream last said anything.
  */

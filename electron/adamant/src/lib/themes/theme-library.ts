@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/themes/theme-library.ts (MIT)
 import { getBuiltinThemeColors } from './builtin-palettes'
 import {
   normalizeThemeColor,

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-group-chrome-motion.ts (MIT)
 import { useLayoutEffect } from 'react'
 import { animate, useMotionValue, useTransform, type MotionValue } from 'motion/react'
 import { type StripGroupPlacement } from '@/components/epic-canvas/dnd/dnd-store'

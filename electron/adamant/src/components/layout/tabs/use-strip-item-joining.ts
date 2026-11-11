@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-strip-item-joining.ts (MIT)
 import { useEpicDndStore } from '@/components/epic-canvas/dnd/dnd-store'
 import { useTabsStore } from '@/stores/tabs/store'
 import { stripItemGroupId } from '@/stores/tabs/tab-groups'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/window-controls-overlay.ts (MIT)
 /**
  * W3C Window Controls Overlay → `.wco` class on `<html>`.
  *

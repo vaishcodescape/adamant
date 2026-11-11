@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/agent-meter.tsx (MIT)
 import { type CSSProperties, type ReactNode } from 'react'
 import { type AgentActivityCoverage } from '@/lib/agent-activity'
 import { useMotionEnabled } from '@/lib/animation/use-motion-enabled'

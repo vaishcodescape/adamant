@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-row.tsx (MIT)
 import { useColumnOverlayPlacement } from '@/components/layout/column-edge-context'
 import { useState } from 'react'
 import {

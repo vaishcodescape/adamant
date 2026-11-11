@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/chord-capture-core.tsx (MIT)
 import { type ReactNode, useEffect, useReducer, useRef } from 'react'
 import { cn } from '@/lib/utils'
 import { Kbd } from '@/components/ui/kbd'

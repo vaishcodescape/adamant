@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-elapsed-time.tsx (MIT)
 import { type ReactNode } from 'react'
 import { useSampledNow } from '@/lib/relative-time'
 

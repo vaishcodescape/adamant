@@ -1,6 +1,3 @@
-// Heals and repositories in the palette. Traycer listed epics here; a heal is one run and a
-// repository is the group those runs belong to. Both come from the directory the query cache
-// copies into, so the palette can list them without a hook into TanStack Query.
 import { useMemo } from 'react'
 import { healTabIntent, repositoryTabIntent } from '@/lib/tab-navigation/intents'
 import {

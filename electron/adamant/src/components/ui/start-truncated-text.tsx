@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/start-truncated-text.tsx (MIT)
 import { type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { TRUNCATE_START_INNER_STYLE, TRUNCATE_START_STYLE } from '@/lib/truncate-start-style'
 

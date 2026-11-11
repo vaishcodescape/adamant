@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/settings-section-store.ts (MIT)
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { basePersistOptions, localSettingsStorage, persistKey, STORE_KEYS } from '@/lib/persist'

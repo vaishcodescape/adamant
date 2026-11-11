@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-skeleton.tsx (MIT)
 /**
  * Pre-hydration placeholder for the header tab strip.
  *

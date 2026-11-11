@@ -6,7 +6,12 @@ import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', 'release/**', 'node_modules/**', 'electron/adamant/src/routeTree.gen.ts'],
+    ignores: [
+      '**/dist/**',
+      'release/**',
+      'node_modules/**',
+      'electron/adamant/src/routeTree.gen.ts',
+    ],
   },
 
   js.configs.recommended,
@@ -35,8 +40,8 @@ export default tseslint.config(
     },
     extends: [reactHooks.configs.flat['recommended-latest'], reactRefresh.configs.vite],
     rules: {
-      // The renderer is ported from Traycer's gui-app, whose modules keep a component beside its
-      // variants, context and helpers (the shadcn layout). Fast refresh reloads those files
+      // The renderer's modules keep a component beside its variants, context and helpers (the
+      // shadcn layout). Fast refresh reloads those files
       // instead of hot-swapping them, which is the only cost.
       'react-refresh/only-export-components': 'off',
     },

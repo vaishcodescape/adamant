@@ -1,8 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/agent-activity.ts (MIT). Traycer reconciles a
-// served plane of live agents per epic and per host (dropped: hosts, multi-agent tasks). A heal
-// has one agent, the hosted pipeline, so only the two vocabularies the strip's meter and status
-// glyphs are typed by remain.
-
 export type AgentActivityTier = 'turn' | 'background'
 
 /**

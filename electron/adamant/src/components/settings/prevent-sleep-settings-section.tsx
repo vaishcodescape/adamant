@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/prevent-sleep-settings-section.tsx
-// (MIT), without the analytics call (dropped: telemetry).
 import { type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { GENERAL } from '@/components/settings/panels/general-settings.definitions'

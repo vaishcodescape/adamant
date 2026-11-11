@@ -1,4 +1,3 @@
-/* Ported from traycer clients/gui-app/src/styles/window-chrome.css (MIT) */
 /* `--app-title-band-height` is the height of whatever sits at the window's
    top edge: the app header (APP_HEADER_HEIGHT_CLASS, h-10) or the slim title
    band, never shorter than the native window controls. It is zero when

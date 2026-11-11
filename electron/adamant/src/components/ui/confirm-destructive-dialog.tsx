@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/confirm-destructive-dialog.tsx (MIT)
 import { definedProps } from '@/lib/defined-props'
 import { useRef, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'

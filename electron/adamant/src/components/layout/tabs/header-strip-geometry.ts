@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/header-strip-geometry.ts (MIT).
-// Only the layout-space reads the strip's overflow and reveal code use. The slot, group and
-// session measurement for the strip drag model is gone with strip drag (returns in P3).
 import { type StripAxis } from '@/components/epic-canvas/dnd/strip-axis'
 
 export const HEADER_STRIP_SCROLL_TEST_ID = 'header-tab-strip-scroll'

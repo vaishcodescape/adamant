@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-chrome-tokens.ts (MIT)
 import { useReducedMotion, type Transition } from 'motion/react'
 import { cn } from '@/lib/utils'
 

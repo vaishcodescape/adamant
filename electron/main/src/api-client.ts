@@ -8,11 +8,14 @@ import {
   type ApiRunDetail,
   type AuthStatus,
   type CreateRunRequest,
+  type GithubInstall,
+  type GithubInstallationStatus,
   type Repository,
   type RunSummary,
   type UserSettings,
 } from '@adamant/shared'
 import { parseSse, resolveApiUrl } from './api-url.mjs'
+import { AVATAR_MAX_BYTES, avatarDataUrl, githubAvatarUrl, isAvatarHost } from './avatar.mjs'
 import { clearToken, loadToken, saveToken } from './session-store'
 import * as parse from './validate.mjs'
 
@@ -208,6 +211,43 @@ export async function signOut(): Promise<AuthStatus> {
   return status
 }
 
+const AVATAR_TIMEOUT_MS = 5_000
+/** One fetch per account for the life of the process; a miss is remembered too. */
+const avatars = new Map<string, string | null>()
+
+/**
+ * The signed-in account's GitHub avatar as a `data:` URL, or null: not signed in, not a GitHub
+ * account, offline, or anything that is not a small image from GitHub.
+ */
+export async function getAvatar(): Promise<string | null> {
+  if (status.state !== 'signed-in') return null
+  const { user } = status
+  if (!user.providers.includes('github')) return null
+  const cached = avatars.get(user.id)
+  if (cached !== undefined) return cached
+  const url = githubAvatarUrl(user.username, 96)
+  if (url === null) return null
+  let avatar: string | null = null
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'image/*' },
+      signal: AbortSignal.timeout(AVATAR_TIMEOUT_MS),
+    })
+    const length = Number(response.headers.get('content-length') ?? 0)
+    if (response.ok && isAvatarHost(response.url) && length <= AVATAR_MAX_BYTES) {
+      avatar = avatarDataUrl(
+        response.headers.get('content-type'),
+        new Uint8Array(await response.arrayBuffer()),
+      )
+    }
+  } catch {
+    // Offline or blocked: not remembered, so the next ask tries again.
+    return null
+  }
+  avatars.set(user.id, avatar)
+  return avatar
+}
+
 /** GET /health, unauthenticated: the Connection panel and the status bar's API reading. */
 export async function checkHealth(): Promise<ApiHealth> {
   const checkedAt = new Date().toISOString()
@@ -247,6 +287,54 @@ export async function createRun(input: CreateRunRequest): Promise<RunSummary> {
 
 export async function listRepositories(): Promise<Repository[]> {
   return parse.repositoryList((await request('/github/repositories')).body)
+}
+
+/**
+ * Whether the GitHub App can be installed from here (GET /github/install). An API with no App
+ * configured answers 503, and an API that cannot be reached answers nothing: both are what the
+ * Repositories page shows beside a disabled button, so they come back as a reason and the call
+ * does not reject.
+ */
+export async function getGithubInstall(): Promise<GithubInstall> {
+  try {
+    const { appSlug } = parse.githubInstallUrl((await request('/github/install')).body)
+    return { available: true, appSlug, reason: null }
+  } catch (error) {
+    return {
+      available: false,
+      appSlug: null,
+      reason: error instanceof Error ? error.message : 'The GitHub App is not available.',
+    }
+  }
+}
+
+/**
+ * Opens the GitHub App's install page in the browser. The URL is asked for again here and never
+ * taken from the renderer, and `githubInstallUrl` lets only the GitHub Apps shape through, so
+ * nothing but `https://github.com/apps/<slug>/installations/new` is handed to the system.
+ */
+export async function openGithubInstall(): Promise<void> {
+  const { url } = parse.githubInstallUrl((await request('/github/install')).body)
+  await shell.openExternal(url)
+}
+
+/**
+ * Whether the GitHub App is installed on one repository (GET /github/installations/status).
+ * The API answers 404 for "not installed yet", and asks the worker to re-read installations
+ * from GitHub when it does, so a check from here also recovers a lost install webhook.
+ */
+export async function getGithubInstallationStatus(
+  owner: string,
+  name: string,
+): Promise<GithubInstallationStatus | null> {
+  const query = new URLSearchParams({ owner, name })
+  try {
+    const { body } = await request(`/github/installations/status?${query.toString()}`)
+    return parse.installationStatus(body)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
 }
 
 export async function getSettings(): Promise<UserSettings> {

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-top-block.tsx (MIT)
 import { useColumnOverlayPlacement } from '@/components/layout/column-edge-context'
 import { type ReactNode } from 'react'
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react'

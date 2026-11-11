@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/overlays/settings.tsx (MIT). The rules-edit
-// hand-off belonged to Traycer's permissions settings (dropped).
 import { Settings } from 'lucide-react'
 import { SettingsModalContent } from '@/components/settings/settings-modal-content'
 import { consumeSettingsEscape } from '@/components/settings/settings-escape-consumers'

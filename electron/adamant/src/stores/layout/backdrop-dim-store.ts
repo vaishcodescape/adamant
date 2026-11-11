@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/layout/backdrop-dim-store.ts (MIT)
 import { create } from 'zustand'
 
 /** A modal backdrop's dim: its `bg-black/<strength>`. */

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/status-glyph-focus.ts (MIT)
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 
 /**

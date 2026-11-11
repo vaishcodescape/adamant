@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/settings-search/settings-search.ts (MIT)
 /**
  * Docs: see `src/components/settings/SETTINGS.md`.
  * Update that file whenever this ranking changes.

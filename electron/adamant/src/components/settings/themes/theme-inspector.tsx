@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/themes/theme-inspector.tsx (MIT)
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { themeTokens, type ThemeToken } from '@/lib/themes/theme-definition'

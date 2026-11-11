@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/dialogs/promotable-modal-frame.tsx (MIT)
 import { useId, useRef, type ReactNode } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { SquareArrowOutUpRight, X } from 'lucide-react'

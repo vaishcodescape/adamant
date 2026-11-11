@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/tabs.tsx (MIT)
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Tabs as TabsPrimitive } from 'radix-ui'

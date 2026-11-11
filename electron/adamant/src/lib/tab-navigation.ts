@@ -1,7 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/tab-navigation.ts (MIT). Traycer's controller
-// (2.3k lines) coordinates epic sessions, drafts, Tracy, hosts and split pairs before it routes.
-// Adamant's tabs have no session to prepare: activating one puts it in the strip, focuses it
-// and navigates to its route, in that order, so the route never renders a tab the strip lacks.
 import { type NavigateFn, type NavigateOptions } from '@tanstack/react-router'
 import { useHealReadStore } from '@/hooks/heals/use-heal-activity'
 import { getHealEntry, getRepositoryEntry } from '@/stores/heals/heal-directory-store'
@@ -9,6 +5,7 @@ import { defaultHistoryTabName } from '@/stores/tabs/kinds/history'
 import { defaultSettingsTabName, settingsSectionPath } from '@/stores/tabs/kinds/settings'
 import { tabRouteOptions } from '@/stores/tabs/registry'
 import { useTabsStore } from '@/stores/tabs/store'
+import { TAB_COLORS } from '@/stores/tabs/tab-groups'
 import { type TabRef } from '@/stores/tabs/types'
 import { type TabNavigationIntent } from '@/lib/tab-navigation/intents'
 
@@ -18,6 +15,7 @@ export {
   homeTabIntent,
   repositoryTabIntent,
   settingsTabIntent,
+  workspaceTabIntent,
   type TabNavigationIntent,
 } from '@/lib/tab-navigation/intents'
 
@@ -65,8 +63,18 @@ export function prepareTabIntent(intent: TabNavigationIntent): void {
       store.focusRef(ref)
       return
     }
+    case 'workspace': {
+      const ref: TabRef = { kind: 'workspace', id: intent.workspaceKey }
+      store.ensurePresent(ref)
+      // Local folders sit together in the strip, the way a repository's heals do.
+      store.setRepositoryGroup(ref, WORKSPACES_GROUP)
+      store.focusRef(ref)
+      return
+    }
   }
 }
+
+const WORKSPACES_GROUP = { id: 'local:workspaces', name: 'Workspaces', color: TAB_COLORS[0].value }
 
 /** Repositories are the strip's groups: name and colour derived, never edited. */
 export function assignRepositoryGroup(ref: TabRef, repositoryId: string | null): void {

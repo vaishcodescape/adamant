@@ -1,6 +1,3 @@
-/* Ported from traycer clients/gui-app/src/index.css (MIT). Dropped: editor-core,
-   usage-analytics chart, image preview, desktop history swipes, comm graph, browser agent
-   cursor, composer editor internals, markdown prose and table chrome, file tree scrollbars. */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
@@ -20,7 +17,7 @@
 /* A phone on its side: too short for what stacks comfortably upright. */
 @custom-variant short-landscape (@media (max-height: 560px) and (orientation: landscape));
 
-/* Geist Pixel Square (SIL OFL, see THIRD_PARTY_NOTICES.md) backs `--traycer-font-pixel`
+/* Geist Pixel Square (SIL OFL, see THIRD_PARTY_NOTICES.md) backs `--adamant-font-pixel`
    for the brand mark; bundled so nothing is fetched at runtime. */
 @font-face {
   font-family: 'Geist Pixel Square';
@@ -682,7 +679,7 @@
    workspace folder picker, where rows are 28px apart and a `side="top"`
    tooltip lands squarely on the row above: the covered row's controls never
    received the click, and the cursor read as a text caret over the tooltip's
-   text (traycerai/traycer#466, #446).
+   text.
 
    Scoped by the direct child so only tooltip wrappers opt out - popovers,
    dropdowns and hover cards hold real controls and must stay hit-testable. */
@@ -871,12 +868,12 @@
      would compile to an opaque fallback on any engine without color-mix - a
      press would paint the control solid black or solid white. */
   --press-scrim: #0000001a;
-  --traycer-font-ui:
+  --adamant-font-ui:
     'Figtree Variable', 'Figtree', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     'Segoe UI', sans-serif;
-  --traycer-font-heading: var(--traycer-font-ui);
-  --traycer-font-pixel: 'Geist Pixel Square', 'Geist Mono', var(--traycer-font-heading);
-  --traycer-font-mono:
+  --adamant-font-heading: var(--adamant-font-ui);
+  --adamant-font-pixel: 'Geist Pixel Square', 'Geist Mono', var(--adamant-font-heading);
+  --adamant-font-mono:
     'SFMono-Regular', 'SF Mono', 'Cascadia Code', 'Roboto Mono', ui-monospace, monospace;
 
   --app-background: var(--background);
@@ -935,7 +932,7 @@
 }
 
 /*
- * The keyboard glide. `traycer-native-keyboard` is set on <html> only by the
+ * The keyboard glide. `adamant-native-keyboard` is set on <html> only by the
  * installed app's native keyboard bridge (iOS overlay mode), so this rule is
  * inert everywhere else - a desktop window resize must never animate.
  * Selecting the safe-height utilities by name is deliberate: every
@@ -943,7 +940,7 @@
  * keyboard with one rule instead of each opting in. 250ms against iOS's
  * keyboard curve; the reduced-motion block above still flattens it.
  */
-.traycer-native-keyboard :is(.h-safe-dvh, .min-h-safe-dvh, .h-safe-svh, .min-h-safe-svh) {
+.adamant-native-keyboard :is(.h-safe-dvh, .min-h-safe-dvh, .h-safe-svh, .min-h-safe-svh) {
   transition:
     height 250ms cubic-bezier(0.38, 0.7, 0.125, 1),
     min-height 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
@@ -958,7 +955,7 @@
  * `top` alone: the dialog's entrance animation owns transform and opacity, so
  * the two never contend, and a transition never runs on first paint.
  */
-.traycer-native-keyboard .top-safe-center-y {
+.adamant-native-keyboard .top-safe-center-y {
   transition: top 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
 }
 
@@ -1054,10 +1051,10 @@
     50% + (var(--safe-area-inset-left) - var(--safe-area-inset-right)) / 2
   );
 
-  --font-sans: var(--traycer-font-ui);
-  --font-heading: var(--traycer-font-heading);
-  --font-pixel: var(--traycer-font-pixel);
-  --font-mono: var(--traycer-font-mono);
+  --font-sans: var(--adamant-font-ui);
+  --font-heading: var(--adamant-font-heading);
+  --font-pixel: var(--adamant-font-pixel);
+  --font-mono: var(--adamant-font-mono);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
 
   --text-micro: 0.625rem;

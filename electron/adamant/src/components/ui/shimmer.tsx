@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/shimmer.tsx (MIT)
 import {
   STATUS_ANIMATION_SMOOTH_CADENCE_MS,
   useStatusAnimation,

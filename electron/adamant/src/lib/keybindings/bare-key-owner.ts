@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/bare-key-owner.ts (MIT)
 /**
  * Single-owner arbitration for bare-letter shortcuts bound at the window.
  *

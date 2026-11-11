@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-group-header.tsx (MIT)
 import { useContext, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import {

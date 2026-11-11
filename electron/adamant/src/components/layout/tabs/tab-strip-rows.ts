@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-rows.ts (MIT). The
-// per-tab pin read is gone with task pinning.
 import { type StripItem } from '@/stores/tabs/layout'
 import {
   drawnTabGroup,

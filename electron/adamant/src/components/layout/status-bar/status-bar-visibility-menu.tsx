@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/status-bar/status-bar-visibility-menu.tsx
-// (MIT). Per-provider switches arrive with Providers (P2d); the door into the layout editor is
-// gone with the editor.
 import { Fragment, type MouseEvent, type ReactNode } from 'react'
 import {
   ContextMenu,
@@ -28,7 +25,7 @@ export const STATUS_BAR_MENU_EXEMPT_ATTRIBUTE = 'data-status-bar-menu-exempt'
 
 const REGION_NAMES: Readonly<Record<BarRegionId, string>> = {
   usageLimits: 'Usage limits',
-  resourceMonitor: 'Adamant status',
+  resourceMonitor: 'Resources and API',
 }
 
 interface StatusBarVisibilityMenuProps {

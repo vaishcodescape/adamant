@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/strip-selection-travel.ts (MIT)
 import { useReducedMotion } from 'motion/react'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { create } from 'zustand'
@@ -150,8 +149,8 @@ function isWhollyInView(scroller: HTMLElement, box: BoxRect): boolean {
 }
 
 /**
- * Traycer's layout-editor session tab never joins the sheet, so no join slides
- * into or out of it. Every Adamant tab joins (the editor is dropped); the
+ * A layout-editor session tab never joins the sheet, so no join slides
+ * into or out of it. Every Adamant tab joins (there is no editor); the
  * predicate stays so the travel logic below is unchanged.
  */
 function joinsSheet(_item: StripItem | undefined): boolean {

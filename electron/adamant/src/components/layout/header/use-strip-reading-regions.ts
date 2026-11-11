@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/use-strip-reading-regions.ts (MIT)
 import { useBarPlacements } from '@/lib/layout-overrides'
 import { BAR_REGION_IDS, type BarRegionId } from '@/lib/layout/layout-arrangement'
 

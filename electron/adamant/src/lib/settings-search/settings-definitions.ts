@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/settings-search/settings-definitions.ts (MIT). The
-// `launch` field, a result that opens the layout editor on a region, is gone with the editor.
 /**
  * Docs: see `src/components/settings/SETTINGS.md` § Search.
  *

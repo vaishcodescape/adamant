@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/dialogs/dialog-outside-guard.ts (MIT)
 /**
  * Pure decision helpers for the promotable-modal outside-dismissal guard.
  *

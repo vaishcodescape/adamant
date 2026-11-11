@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-escape-consumers.ts (MIT)
 /**
  * Escape for a control INSIDE the Settings body, while Settings is the modal.
  *

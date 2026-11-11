@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-group-chip.tsx (MIT). A group
-// is a repository: its name and colour are derived, so the group editor the chip opened in Traycer
-// is replaced by a short menu (open the repository, close its tabs).
 import { type CSSProperties } from 'react'
 import { useId, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'

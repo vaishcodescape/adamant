@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/sidebar.tsx (MIT)
 'use client'
 
 import * as React from 'react'

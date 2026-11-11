@@ -1,7 +1,3 @@
-// Stub for traycer clients/gui-app/src/components/epic-canvas/dnd/dnd-store.ts (MIT). Traycer's
-// store tracks every drag over the canvas and the strip (dropped: canvas; strip drag-to-reorder
-// returns in P3 as a slim sortable). The strip's motion code reads it to stand down during a
-// drag, so the stub answers the one thing that is always true here: nothing is being dragged.
 import { create } from 'zustand'
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'
 import { type HeaderTabAppearance, type HeaderTabKind } from '@/stores/tabs/types'

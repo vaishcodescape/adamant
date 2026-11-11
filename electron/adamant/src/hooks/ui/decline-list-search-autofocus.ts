@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/decline-list-search-autofocus.ts (MIT)
 import { isCoarsePointer } from '@/hooks/ui/use-coarse-pointer'
 
 const FIRST_TABBABLE =

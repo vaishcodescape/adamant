@@ -1,13 +1,8 @@
-// Ported from traycer clients/gui-app/src/components/auth/auth-landing-page.tsx (MIT). The
-// composition is Traycer's landing: the mark, the welcome, the sign-in lane, on the cinematic
-// backdrop. Adamant's differences: its own name, mark and one line of what it does; GitHub
-// sign-in through the Adamant API with the code shown inline; the sample session; and the page
-// is the window's own full-bleed surface, so it draws the title band it sits under. The launch
-// splash and the refused-shell sentences belonged to Traycer's mobile and host shells (dropped).
 import '@/styles/auth-arrival.css'
 import { type ReactNode } from 'react'
 import { BRAND_DARK_GROUND_CLASS, BRAND_DARK_TOKENS_CLASS } from '@/components/auth/brand-surface'
 import { BrandMark, PhotoBloom } from '@/components/auth/cinematic-backdrop'
+import { AdamantLockup } from '@/components/brand/adamant-mark'
 import { SignInControls } from '@/components/auth/sign-in-controls'
 import { DRAG_STYLE } from '@/components/layout/header/title-bar-drag'
 import { useAppInfoQuery } from '@/hooks/api/use-app'
@@ -92,12 +87,15 @@ export function AuthLandingPage(): ReactNode {
         </div>
       </section>
 
-      {/* Pinned to the bottom edge: where sign-in goes on the left, the build on the right. */}
-      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-4 px-[clamp(1.25rem,4vw,4rem)] pb-[max(clamp(1rem,3vh,2rem),var(--safe-area-inset-bottom))] font-mono text-overline text-white/[0.42]">
+      {/* Pinned to the bottom edge: where sign-in goes on the left, the lockup in the middle, the
+          build on the right. Three equal columns, so the lockup stays on the window's axis
+          whatever the two beside it say. */}
+      <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 grid grid-cols-3 items-center gap-4 px-[clamp(1.25rem,4vw,4rem)] pb-[max(clamp(1rem,3vh,2rem),var(--safe-area-inset-bottom))] font-mono text-overline text-white/[0.42]">
         <span data-testid="auth-landing-api-origin" className="truncate">
           {apiUrl === null ? '' : originLabel(apiUrl)}
         </span>
-        <span className="shrink-0">
+        <AdamantLockup className="justify-self-center text-ui-sm text-white/55" optical="small" />
+        <span className="justify-self-end">
           {appInfo.data === undefined ? '' : `v${appInfo.data.version}`}
         </span>
       </footer>

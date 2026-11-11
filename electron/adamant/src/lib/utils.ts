@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/utils.ts (MIT). Traycer compiles its conflict
-// tables with the `cn` package (cn.config.mjs → cn-tables.ts); Adamant registers the same custom
-// groups with tailwind-merge, so `text-ui-sm` and the safe-area tokens conflict the same way.
 import { clsx, type ClassValue } from 'clsx'
 import { extendTailwindMerge } from 'tailwind-merge'
 

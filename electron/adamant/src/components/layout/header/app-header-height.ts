@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/app-header-height.ts (MIT)
 /**
  * The app header's height, and the offset that puts a layer directly below it.
  *

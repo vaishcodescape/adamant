@@ -25,7 +25,7 @@ function apiHost(apiUrl: string): string {
 }
 
 /**
- * Settings ▸ Account, in Traycer's grammar: who is signed in, how the session
+ * Settings ▸ Account: who is signed in, how the session
  * is held, and the way out. Everything shown comes from main's auth status;
  * the token itself never crosses the bridge.
  */

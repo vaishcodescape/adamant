@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-wholly-in-tab-strip.ts (MIT)
 import { useEffect, useState } from 'react'
 
 /**

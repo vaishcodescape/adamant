@@ -1,16 +1,17 @@
-// Ported from traycer clients/gui-app/src/lib/settings-sections.ts (MIT). Pruned to Adamant's
-// sections: Traycer's browser, layout, sounds, alerts, sessions, mobile, usage, credits, MCP,
-// skills, permissions, memories, agents, routing, secrets, sandboxes, storage, members and host
-// sections belong to features that are not ported.
+// The Settings sections, in rail order. A section's `id` is a compatibility surface: routes
+// (`/settings/<id>`), the panel table, the command palette and remembered tab paths key off it,
+// so an id never changes even when its label does.
 import { type LucideIcon } from 'lucide-react'
 import {
   Activity,
   Bell,
   Boxes,
+  FolderGit2,
   GitBranch,
   GitMerge,
   Keyboard,
   Palette,
+  PanelBottom,
   PlugZap,
   Settings as SettingsIcon,
   TerminalSquare,
@@ -21,9 +22,11 @@ export type SettingsSectionId =
   | 'general'
   | 'appearance'
   | 'keybindings'
+  | 'layout'
   | 'app-diagnostics'
   | 'account'
   | 'connection'
+  | 'repositories'
   | 'merge-mode'
   | 'providers'
   | 'shell'
@@ -60,12 +63,19 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
   { id: 'general', label: 'General', icon: SettingsIcon, group: 'app' },
   { id: 'appearance', label: 'Appearance', icon: Palette, group: 'app' },
   { id: 'keybindings', label: 'Keybindings', icon: Keyboard, group: 'app' },
+  // Where the app's own chrome sits. A page of its own, not a group in Appearance: its
+  // controls answer "where does this live", not "what does it look like".
+  { id: 'layout', label: 'Layout', icon: PanelBottom, group: 'app' },
   { id: 'app-diagnostics', label: 'Diagnostics', icon: Activity, group: 'app' },
   { id: 'account', label: 'Account', icon: UserRound, group: 'account' },
   { id: 'connection', label: 'Connection', icon: PlugZap, group: 'account' },
+  // Account, not Environment: which repositories Adamant may work on is decided by the GitHub
+  // App's installation, which the API knows about whichever computer asks.
+  { id: 'repositories', label: 'Repositories', icon: FolderGit2, group: 'account' },
   { id: 'merge-mode', label: 'Merge mode', icon: GitMerge, group: 'account' },
   { id: 'providers', label: 'Providers', icon: Boxes, group: 'personal' },
-  { id: 'shell', label: 'Variables & shells', icon: TerminalSquare, group: 'personal' },
+  // The id stays `shell`: the label names what the page holds now.
+  { id: 'shell', label: 'Shell and environment', icon: TerminalSquare, group: 'personal' },
   { id: 'worktrees', label: 'Worktrees', icon: GitBranch, group: 'personal' },
   { id: 'notifications', label: 'Notifications', icon: Bell, group: 'personal' },
 ]

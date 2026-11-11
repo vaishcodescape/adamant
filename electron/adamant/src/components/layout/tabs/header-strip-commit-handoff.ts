@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/header-strip-commit-handoff.ts (MIT)
 import { animate, type MotionValue, type Transition } from 'motion/react'
 import { appLogger } from '@/lib/logger'
 import { type StripAxis } from '@/components/epic-canvas/dnd/strip-axis'

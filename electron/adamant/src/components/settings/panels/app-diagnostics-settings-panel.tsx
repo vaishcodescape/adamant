@@ -1,6 +1,4 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/app-diagnostics-settings-panel.tsx
-// (MIT). Hosts, replica memory and the runner log bridge are dropped. This page is the desktop
-// app's own log and its own CPU, memory and process count.
+// Settings ▸ Diagnostics: the desktop app's own log and its own CPU, memory and process count.
 import { type ReactNode } from 'react'
 import { SettingsPanelShell } from '@/components/settings/settings-panel-shell'
 import { SettingsGroup } from '@/components/settings/settings-group'
@@ -17,7 +15,7 @@ export function AppDiagnosticsSettingsPanel(): ReactNode {
   return (
     <SettingsPanelShell
       title={APP_DIAGNOSTICS.page.label}
-      description="The desktop app's own log, and the CPU, memory and processes it is using."
+      description={APP_DIAGNOSTICS.page.description}
     >
       <SettingsGroup
         group={APP_DIAGNOSTICS.definitions.memory}

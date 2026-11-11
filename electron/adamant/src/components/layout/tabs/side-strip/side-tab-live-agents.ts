@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-live-agents.ts
-// (MIT). Traycer counts a task's live agents by tier off the served activity plane; a heal has
-// one agent, the hosted pipeline, so this is a thin adapter over `useHealActivity`.
 import { useHealActivity, type HealActivity } from '@/hooks/heals/use-heal-activity'
 import { type SideTabLiveAgents } from './agent-meter'
 

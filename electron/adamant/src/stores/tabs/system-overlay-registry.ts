@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/system-overlay-registry.ts (MIT)
 /**
  * Registry for system overlay kinds (history | settings).
  *

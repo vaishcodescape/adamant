@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/separator.tsx (MIT)
 import * as React from 'react'
 import { Separator as SeparatorPrimitive } from 'radix-ui'
 

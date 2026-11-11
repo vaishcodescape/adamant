@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/backdrop-dim-source.tsx (MIT)
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 
 import { useBackdropDimStore, type BackdropStrength } from '@/stores/layout/backdrop-dim-store'

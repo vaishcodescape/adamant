@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@adamant/shared": "workspace:*"
+    "@adamant/shared": "workspace:*",
+    "@lydell/node-pty": "1.1.0"
   }
 }

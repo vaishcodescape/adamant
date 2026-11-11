@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/tab-structural-lock.ts (MIT)
 import { type TabRef } from '@/stores/tabs/types'
 
 export type TabStructuralLockPredicate = (ref: TabRef) => boolean

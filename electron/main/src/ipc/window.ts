@@ -4,8 +4,7 @@ import { saveChromeColors } from '../local-settings-file'
 import { chromeColors } from '../local-settings.mjs'
 
 export function registerWindowIpc(): void {
-  // Ported from traycer clients/desktop/src/electron-main/app/window-effects.ts (MIT): the
-  // overlay's colours are fixed at window creation, so the renderer pushes its theme here.
+  // The overlay's colours are fixed at window creation, so the renderer pushes its theme here.
   ipcMain.handle(IpcChannel.SetChromeColors, (event, value: unknown) => {
     const colors = chromeColors(value)
     const window = BrowserWindow.fromWebContents(event.sender)

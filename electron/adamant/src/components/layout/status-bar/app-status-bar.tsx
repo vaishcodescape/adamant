@@ -1,10 +1,7 @@
-// Ported from traycer clients/gui-app/src/components/layout/status-bar/app-status-bar.tsx (MIT).
-// The strip, its two clusters and their placement are Traycer's. What fills them differs: the
-// usage cluster's provider readings arrive with Providers (P2d), so its slot is reserved and
-// empty; the resource readout's place holds Adamant's API and worker segment slot. Host scoping
-// is gone with hosts (dropped).
 import { Fragment, type ReactNode } from 'react'
+import { ResourceMonitorPopover } from '@/components/resources/resource-monitor-popover'
 import { AdamantStatusSegment } from '@/components/status/adamant-status-segment'
+import { StatusBarUsageCluster } from '@/components/usage/status-bar-usage-cluster'
 import {
   STATUS_BAR_MENU_EXEMPT_ATTRIBUTE,
   StatusBarVisibilityMenu,
@@ -32,14 +29,26 @@ export function AppStatusBar(): ReactNode {
   ]
 
   const resources = resourcesEnabled ? (
-    <AdamantStatusSegment {...{ [STATUS_BAR_MENU_EXEMPT_ATTRIBUTE]: '' }} />
+    // Exempt from the bar's own right-click menu: both are controls with their own behaviour.
+    <span
+      {...{ [STATUS_BAR_MENU_EXEMPT_ATTRIBUTE]: '' }}
+      className="flex shrink-0 items-center gap-1"
+    >
+      <AdamantStatusSegment />
+      <span aria-hidden className="h-3 w-px shrink-0 bg-border" />
+      <ResourceMonitorPopover placement="status-bar" />
+    </span>
   ) : null
 
   const usage = (
-    // Reserved even when it holds nothing, so nothing beside it shifts into
-    // place when provider readings land.
-    <span data-testid="status-bar-rate-limit-slot" className="flex min-w-0 items-center gap-1">
-      {rateLimitsEnabled ? null : null}
+    // Reserved even when it holds nothing, so nothing beside it shifts into place when the
+    // readings land. Exempt from the bar's own menu: the cluster is a control of its own.
+    <span
+      data-testid="status-bar-rate-limit-slot"
+      {...{ [STATUS_BAR_MENU_EXEMPT_ATTRIBUTE]: '' }}
+      className="flex min-w-0 items-center gap-1"
+    >
+      {rateLimitsEnabled ? <StatusBarUsageCluster placement="status-bar" /> : null}
     </span>
   )
 

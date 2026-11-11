@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/keybindings-settings.definitions.ts (MIT)
 import { alwaysAvailable } from '@/lib/settings/settings-availability'
 import { defineSettingsSection } from '@/lib/settings-search/settings-definitions'
 

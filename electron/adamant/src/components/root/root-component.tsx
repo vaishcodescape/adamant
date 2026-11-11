@@ -5,10 +5,12 @@ import { AdamantMark } from '@/components/brand/adamant-mark'
 import { CommandPalette } from '@/components/command-palette/command-palette'
 import { AppShell } from '@/components/layout/app-shell'
 import { SystemTabModalHost } from '@/components/layout/dialogs/system-tab-modal-host'
+import { HealNotificationWatcher } from '@/components/notifications/heal-notification-watcher'
 import { PreventSleepController } from '@/components/root/prevent-sleep-controller'
+import { TrayBridge } from '@/components/root/tray-bridge'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { useActivitySubscription } from '@/hooks/api/use-activity'
-import { useAuthStatusSubscription, useSession } from '@/hooks/api/use-auth-status'
+import { useAuthStatusSubscription, useSession, type Session } from '@/hooks/api/use-auth-status'
 import { HealDirectoryBridge } from '@/hooks/heals/heal-directory-bridge'
 import { prepareTabIntent } from '@/lib/tab-navigation'
 import { CommandPaletteProvider } from '@/providers/command-palette-provider'
@@ -25,6 +27,16 @@ import { useTabsStore } from '@/stores/tabs/store'
 export function RootComponent(): ReactNode {
   useAuthStatusSubscription()
   const session = useSession()
+  return (
+    <>
+      <TrayBridge />
+      <SessionSurface session={session} />
+    </>
+  )
+}
+
+function SessionSurface(props: { readonly session: Session }): ReactNode {
+  const { session } = props
   if (session.status === 'loading') return <BootScreen />
   if (session.status !== 'signed-in') return <AuthLandingPage />
   // Keyed so switching between the sample session and a live account starts from clean state.
@@ -39,6 +51,7 @@ function SignedInApp(): ReactNode {
         <HealDirectoryBridge />
         <TabRouteBridge />
         <PreventSleepController />
+        <HealNotificationWatcher />
         <AppShell>
           <Outlet />
         </AppShell>

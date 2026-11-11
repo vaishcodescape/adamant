@@ -1,7 +1,7 @@
-// Ported from traycer clients/gui-app/src/lib/theme-presets.ts (MIT)
 export type ThemePreset =
   | 'neutral'
-  | 'traycer-green'
+  | 'adamant'
+  | 'evergreen'
   | 'amoled'
   | 'dracula'
   | 'catppuccin'
@@ -35,8 +35,15 @@ export const THEME_PRESETS: ReadonlyArray<ThemePresetOption> = [
     accent: 'oklch(0.205 0 0)',
   },
   {
-    id: 'traycer-green',
-    label: 'Traycer Green',
+    id: 'adamant',
+    label: 'Adamant',
+    swatch: '#141822',
+    fg: '#FFFFFF',
+    accent: '#FFC914',
+  },
+  {
+    id: 'evergreen',
+    label: 'Evergreen',
     swatch: '#1A2421',
     fg: '#FFFFFF',
     accent: '#257174',
@@ -148,7 +155,7 @@ export const THEME_PRESETS: ReadonlyArray<ThemePresetOption> = [
   },
 ]
 
-export const DEFAULT_THEME_PRESET: ThemePreset = 'traycer-green'
+export const DEFAULT_THEME_PRESET: ThemePreset = 'adamant'
 
 const PRESET_BY_ID: ReadonlyMap<ThemePreset, ThemePresetOption> = new Map(
   THEME_PRESETS.map((preset) => [preset.id, preset]),

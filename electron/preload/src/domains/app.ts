@@ -3,8 +3,10 @@ import {
   IpcChannel,
   type AdamantApi,
   type ApiHealth,
+  type AppIconId,
   type AppInfo,
   type DetectedProvider,
+  type DetectedShell,
   type LocalSettingsSnapshot,
   type LogTail,
   type ResourceUsage,
@@ -21,6 +23,9 @@ export const appApi: Pick<
   | 'getLogTail'
   | 'revealLogFile'
   | 'detectProviders'
+  | 'listShells'
+  | 'getAppIcon'
+  | 'setAppIcon'
 > = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannel.GetAppInfo) as Promise<AppInfo>,
   getLocalSettings: () =>
@@ -35,4 +40,7 @@ export const appApi: Pick<
   revealLogFile: () => ipcRenderer.invoke(IpcChannel.RevealLogFile) as Promise<void>,
   detectProviders: () =>
     ipcRenderer.invoke(IpcChannel.ProvidersDetect) as Promise<DetectedProvider[]>,
+  listShells: () => ipcRenderer.invoke(IpcChannel.ShellsList) as Promise<DetectedShell[]>,
+  getAppIcon: () => ipcRenderer.invoke(IpcChannel.AppIconGet) as Promise<AppIconId>,
+  setAppIcon: (id) => ipcRenderer.invoke(IpcChannel.AppIconSet, id) as Promise<AppIconId>,
 }

@@ -1,4 +1,3 @@
-// Ported from traycer clients/shared/keybindings/chord-core.ts (MIT)
 /**
  * Platform-free core of the canonical `ChordString` format
  * (`mod+ctrl+shift+alt+key`, modifiers in this fixed order and only when

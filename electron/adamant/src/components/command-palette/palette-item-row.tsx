@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/palette-item-row.tsx (MIT)
 /**
  * Palette-specific row wrapper around cmdk's raw
  * `Command.Item`. The shadcn `CommandItem` primitive renders a

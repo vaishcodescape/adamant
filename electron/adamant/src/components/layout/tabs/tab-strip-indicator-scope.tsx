@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-indicator-scope.tsx
-// (MIT). Traycer also scopes chat indicators per host; a heal has one agent and no host.
 import { type ReactNode } from 'react'
 import { NotificationIndicatorsContext } from '@/components/notifications/notification-indicator-context'
 import { type HeaderTabIndicators } from './header-tab-presentation'

@@ -3,9 +3,17 @@ import { type AdamantApi } from '@adamant/shared'
 import { activityApi } from './domains/activity'
 import { appApi } from './domains/app'
 import { authApi } from './domains/auth'
+import { providersApi } from './domains/providers'
 import { runsApi } from './domains/runs'
 import { settingsApi } from './domains/settings'
+import { trayApi } from './domains/tray'
 import { windowApi } from './domains/window'
+import { workspacesApi } from './domains/workspaces'
+import { terminalApi } from './domains/terminal'
+import { browserApi } from './domains/browser'
+import { filesApi } from './domains/files'
+import { githubApi } from './domains/github'
+import { notifyApi } from './domains/notify'
 
 /**
  * The only bridge between the renderer and Node. Each method is an explicit,
@@ -20,6 +28,14 @@ const api: AdamantApi = {
   ...settingsApi,
   ...activityApi,
   ...windowApi,
+  ...providersApi,
+  ...workspacesApi,
+  ...trayApi,
+  ...terminalApi,
+  ...browserApi,
+  ...filesApi,
+  ...githubApi,
+  ...notifyApi,
 }
 
 contextBridge.exposeInMainWorld('adamant', api)

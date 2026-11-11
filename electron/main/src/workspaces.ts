@@ -1,0 +1,488 @@
+import { execFile } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { app, dialog, shell, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import {
+  type CreateWorktreeRequest,
+  type Workspace,
+  type WorkspaceWorktrees,
+  type Worktree,
+  type WorktreeListing,
+} from '@adamant/shared'
+import {
+  countStatusLines,
+  describeGitFailure,
+  gitEnvironment,
+  isPathInside,
+  isReservedBranchName,
+  isValidBaseRef,
+  isValidBranchName,
+  managedWorktreeDir,
+  parseWorkspaceRegistry,
+  parseWorktreePorcelain,
+  remoteSlug,
+  toWorktree,
+  worktreeRemovalRefusal,
+  type GitFailureKind,
+  type PorcelainWorktree,
+} from './git-worktrees.mjs'
+
+/**
+ * The fs and git side of workspaces and worktrees. Every renderer string that reaches this file
+ * is matched against something main already knows (the saved folder list, or a path git
+ * reported) before it is used, and git only ever runs through `execFile` with an argument
+ * array. Nothing here passes `--force`, deletes a branch, or removes a path outside the
+ * worktrees root.
+ */
+
+const MAX_WORKSPACES = 50
+const MAX_CONCURRENT_GIT = 4
+const READ_TIMEOUT_MS = 10_000
+// Checking out or deleting a large repository takes longer than a read, and a `worktree add`
+// killed halfway leaves a half-made folder behind.
+const WRITE_TIMEOUT_MS = 120_000
+const MAX_BUFFER_BYTES = 4 * 1024 * 1024
+
+type GitResult = { ok: true; stdout: string } | { ok: false; kind: GitFailureKind; stderr: string }
+
+let activeGit = 0
+const waitingGit: Array<() => void> = []
+
+/** Holds git to a few processes at once: a listing asks about every worktree of every folder. */
+async function withGitSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeGit >= MAX_CONCURRENT_GIT) {
+    // The finishing call hands its slot straight to this one, so the count never exceeds the cap.
+    await new Promise<void>((resolve) => waitingGit.push(resolve))
+  } else {
+    activeGit += 1
+  }
+  try {
+    return await task()
+  } finally {
+    const next = waitingGit.shift()
+    if (next) next()
+    else activeGit -= 1
+  }
+}
+
+/** One git process: an argument array handed to `execFile`, never a command line for a shell. */
+function execGit(cwd: string, args: readonly string[], timeout: number): Promise<GitResult> {
+  return new Promise<GitResult>((resolve) => {
+    const options = {
+      cwd,
+      timeout,
+      maxBuffer: MAX_BUFFER_BYTES,
+      windowsHide: true,
+      env: gitEnvironment(process.env),
+    }
+    try {
+      execFile('git', [...args], options, (error, stdout, stderr) => {
+        if (error === null) {
+          resolve({ ok: true, stdout })
+          return
+        }
+        // A missing cwd is reported as ENOENT too; only a present one means git is absent.
+        const kind: GitFailureKind =
+          error.code === 'ENOENT' && existsSync(cwd)
+            ? 'missing'
+            : error.killed === true
+              ? 'timeout'
+              : 'failed'
+        resolve({ ok: false, kind, stderr })
+      })
+    } catch {
+      // execFile throws at once for an argument it cannot pass on, such as one holding a NUL.
+      resolve({ ok: false, kind: 'failed', stderr: '' })
+    }
+  })
+}
+
+function runGit(cwd: string, args: readonly string[], timeout: number): Promise<GitResult> {
+  return withGitSlot(() => execGit(cwd, args, timeout))
+}
+
+const readGit = (cwd: string, args: readonly string[]): Promise<GitResult> =>
+  runGit(cwd, args, READ_TIMEOUT_MS)
+
+export type GitOutput =
+  | { ok: true; stdout: string; exitCode: number; truncated: boolean }
+  | { ok: false; kind: GitFailureKind; stderr: string }
+
+/**
+ * A read for the file and diff layer (workspace-files.ts), through the same slots and the same
+ * environment. It differs from `readGit` in two ways: the exit code is part of the answer
+ * (`merge-base --is-ancestor` answers no with 1), and output past `maxBytes` is cut and marked
+ * rather than treated as a failure, so a huge diff still shows its beginning.
+ */
+export function readGitOutput(
+  cwd: string,
+  args: readonly string[],
+  maxBytes: number,
+): Promise<GitOutput> {
+  return withGitSlot(
+    () =>
+      new Promise<GitOutput>((resolve) => {
+        const options = {
+          cwd,
+          timeout: READ_TIMEOUT_MS,
+          maxBuffer: maxBytes,
+          windowsHide: true,
+          env: gitEnvironment(process.env),
+        }
+        try {
+          execFile('git', [...args], options, (error, stdout, stderr) => {
+            if (error === null) {
+              resolve({ ok: true, stdout, exitCode: 0, truncated: false })
+              return
+            }
+            // Node kills git once the buffer is full and hands back what it had read.
+            if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+              resolve({ ok: true, stdout, exitCode: 0, truncated: true })
+              return
+            }
+            if (typeof error.code === 'number' && error.killed !== true) {
+              resolve({ ok: true, stdout, exitCode: error.code, truncated: false })
+              return
+            }
+            const kind: GitFailureKind =
+              error.code === 'ENOENT' && existsSync(cwd)
+                ? 'missing'
+                : error.killed === true
+                  ? 'timeout'
+                  : 'failed'
+            resolve({ ok: false, kind, stderr })
+          })
+        } catch {
+          resolve({ ok: false, kind: 'failed', stderr: '' })
+        }
+      }),
+  )
+}
+
+function isDirectory(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
+}
+
+function pathExists(path: string): boolean {
+  // lstat, so a dangling symbolic link still counts as something in the way.
+  return lstatSync(path, { throwIfNoEntry: false }) !== undefined
+}
+
+let registry: string[] | null = null
+
+function registryPath(): string {
+  return join(app.getPath('userData'), 'workspaces.json')
+}
+
+function loadRegistry(): string[] {
+  if (registry !== null) return registry
+  let raw: string | null
+  try {
+    raw = readFileSync(registryPath(), 'utf8')
+  } catch {
+    raw = null
+  }
+  registry = parseWorkspaceRegistry(raw, MAX_WORKSPACES)
+  return registry
+}
+
+function saveRegistry(next: string[]): void {
+  registry = next
+  const path = registryPath()
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    // Write then rename, so a crash mid-write leaves the previous file rather than half a file.
+    writeFileSync(`${path}.tmp`, JSON.stringify(next))
+    renameSync(`${path}.tmp`, path)
+  } catch (cause) {
+    console.error('Could not save the workspace list', cause)
+  }
+}
+
+/** The renderer's string, only if it is exactly a saved workspace. */
+function registeredWorkspace(path: string): string {
+  const known = loadRegistry().find((entry) => entry === path)
+  if (known === undefined) throw new Error('That folder is not in your list.')
+  return known
+}
+
+/** The saved folders that are still on disk: what the file layer checks a renderer's path against. */
+export function registeredWorkspacePaths(): string[] {
+  return loadRegistry().filter(isDirectory)
+}
+
+function worktreesRoot(): string {
+  return join(homedir(), '.adamant', 'worktrees')
+}
+
+/** The root as written and as the filesystem resolves it; git may report either spelling. */
+function managedRoots(): string[] {
+  const root = worktreesRoot()
+  try {
+    const real = realpathSync(root)
+    return real === root ? [root] : [root, real]
+  } catch {
+    return [root]
+  }
+}
+
+async function describeWorkspace(path: string): Promise<Workspace> {
+  const [branch, remote] = await Promise.all([
+    readGit(path, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    readGit(path, ['remote', 'get-url', 'origin']),
+  ])
+  const branchName = branch.ok ? branch.stdout.trim() : ''
+  return {
+    path,
+    name: basename(path),
+    remote: remote.ok ? remoteSlug(remote.stdout) : null,
+    branch: branchName.length > 0 ? branchName : null,
+  }
+}
+
+export async function listWorkspaces(): Promise<Workspace[]> {
+  return Promise.all(loadRegistry().filter(isDirectory).map(describeWorkspace))
+}
+
+// Paths the last listings reported, so a reveal does not need to run git again.
+let knownWorktreePaths = new Set<string>()
+
+type ListedEntries =
+  { ok: true; entries: PorcelainWorktree[] } | { ok: false; kind: GitFailureKind; stderr: string }
+
+async function listEntries(workspacePath: string): Promise<ListedEntries> {
+  const listed = await readGit(workspacePath, ['worktree', 'list', '--porcelain'])
+  if (!listed.ok) return listed
+  return { ok: true, entries: parseWorktreePorcelain(listed.stdout) }
+}
+
+async function dirtyCount(entry: PorcelainWorktree): Promise<number | null> {
+  // Neither has a working tree to ask about.
+  if (entry.prunable || entry.bare) return null
+  const status = await readGit(entry.path, ['status', '--porcelain'])
+  return status.ok ? countStatusLines(status.stdout) : null
+}
+
+async function listGroup(
+  workspace: Workspace,
+  roots: readonly string[],
+): Promise<WorkspaceWorktrees> {
+  const listed = await listEntries(workspace.path)
+  if (!listed.ok) {
+    const error = describeGitFailure('inspect', listed, { branch: null, baseRef: null })
+    return { workspace, worktrees: [], error }
+  }
+  const worktrees = await Promise.all(
+    listed.entries.map(async (entry, index) =>
+      toWorktree(entry, { isMain: index === 0, roots, dirtyCount: await dirtyCount(entry) }),
+    ),
+  )
+  return { workspace, worktrees, error: null }
+}
+
+export async function listWorktrees(): Promise<WorktreeListing> {
+  const roots = managedRoots()
+  const workspaces = await listWorkspaces()
+  const groups = await Promise.all(workspaces.map((workspace) => listGroup(workspace, roots)))
+  knownWorktreePaths = new Set(
+    groups.flatMap((group) => group.worktrees.map((worktree) => worktree.path)),
+  )
+  return { root: worktreesRoot(), groups }
+}
+
+let pickerOpen = false
+
+/** The native folder picker, one at a time: the renderer cannot stack dialogs by asking again. */
+async function pickFolder(window: BrowserWindow | null): Promise<string | null> {
+  if (pickerOpen) return null
+  pickerOpen = true
+  try {
+    const options: OpenDialogOptions = {
+      title: 'Add a repository folder',
+      buttonLabel: 'Add folder',
+      properties: ['openDirectory'],
+    }
+    const picked = await (window === null
+      ? dialog.showOpenDialog(options)
+      : dialog.showOpenDialog(window, options))
+    return picked.canceled ? null : (picked.filePaths[0] ?? null)
+  } finally {
+    pickerOpen = false
+  }
+}
+
+export async function addWorkspace(window: BrowserWindow | null): Promise<Workspace | null> {
+  const folder = await pickFolder(window)
+  if (folder === null) return null
+
+  const listed = await listEntries(folder)
+  if (!listed.ok) {
+    throw new Error(describeGitFailure('inspect', listed, { branch: null, baseRef: null }))
+  }
+  // The first entry is the repository's main checkout, wherever inside it the user pointed.
+  const main = listed.entries[0]
+  if (main === undefined) throw new Error('That folder is not a git repository.')
+  if (main.bare) throw new Error('That repository is bare, so it has no checkout to work in.')
+  if (!isDirectory(main.path)) throw new Error('The main checkout of that repository is missing.')
+
+  let saved = loadRegistry()
+  if (!saved.includes(main.path)) {
+    // Folders that have since been deleted do not count against the cap.
+    if (saved.length >= MAX_WORKSPACES) saved = saved.filter(isDirectory)
+    if (saved.length >= MAX_WORKSPACES) {
+      throw new Error(`You can add at most ${MAX_WORKSPACES} folders. Remove one first.`)
+    }
+    saveRegistry([...saved, main.path])
+  }
+  return describeWorkspace(main.path)
+}
+
+export function removeWorkspace(path: string): void {
+  const saved = loadRegistry()
+  if (saved.includes(path)) saveRegistry(saved.filter((entry) => entry !== path))
+}
+
+/** Whether `path`, with symbolic links resolved, still sits inside the resolved root. */
+function isReallyInsideRoot(path: string): boolean {
+  try {
+    return isPathInside(realpathSync(worktreesRoot()), realpathSync(path))
+  } catch {
+    return false
+  }
+}
+
+export async function createWorktree(request: CreateWorktreeRequest): Promise<Worktree> {
+  const workspacePath = registeredWorkspace(request.workspacePath)
+  const { branch, baseRef } = request
+  if (!isValidBranchName(branch)) throw new Error('That branch name is not valid.')
+  if (isReservedBranchName(branch)) {
+    throw new Error('Branches under adamant/ are reserved for Adamant’s own heal runs.')
+  }
+  if (baseRef !== null && !isValidBaseRef(baseRef)) {
+    throw new Error('That base branch or commit is not valid.')
+  }
+  if (!isDirectory(workspacePath)) throw new Error('That folder no longer exists.')
+
+  const root = worktreesRoot()
+  const workspace = await describeWorkspace(workspacePath)
+  const target = managedWorktreeDir(root, workspace, branch)
+  if (!isPathInside(root, target)) {
+    throw new Error('That worktree would land outside Adamant’s worktrees folder.')
+  }
+  const parent = dirname(target)
+  try {
+    mkdirSync(parent, { recursive: true })
+  } catch {
+    throw new Error('Adamant could not create its worktrees folder.')
+  }
+  // A symbolic link planted under the root must not carry the new worktree out of it.
+  if (!isReallyInsideRoot(parent)) {
+    throw new Error('That worktree would land outside Adamant’s worktrees folder.')
+  }
+  if (pathExists(target)) throw new Error('The folder for that worktree already exists.')
+
+  // `-b` takes the branch as its value and `--` ends the options, so neither the path nor the
+  // base can be read as one. The base is omitted for HEAD.
+  const args = ['worktree', 'add', '-b', branch, '--', target]
+  if (baseRef !== null) args.push(baseRef)
+  const added = await runGit(workspacePath, args, WRITE_TIMEOUT_MS)
+  if (!added.ok) throw new Error(describeGitFailure('create', added, { branch, baseRef }))
+
+  const listed = await listEntries(workspacePath)
+  const entry = listed.ok
+    ? listed.entries.find((candidate, index) => index > 0 && candidate.branch === branch)
+    : undefined
+  if (entry === undefined) {
+    // Git made it but the follow-up listing failed; say what is known rather than fail the call.
+    knownWorktreePaths.add(target)
+    return {
+      path: target,
+      branch,
+      head: '',
+      isMain: false,
+      managed: true,
+      locked: false,
+      prunable: false,
+      dirtyCount: null,
+    }
+  }
+  knownWorktreePaths.add(entry.path)
+  return toWorktree(entry, {
+    isMain: false,
+    roots: managedRoots(),
+    dirtyCount: await dirtyCount(entry),
+  })
+}
+
+/** The listed worktree with exactly this path, and the saved workspace it belongs to. */
+async function findListedWorktree(
+  path: string,
+): Promise<{ workspacePath: string; entry: PorcelainWorktree; isMain: boolean } | null> {
+  const workspaces = loadRegistry().filter(isDirectory)
+  const listings = await Promise.all(workspaces.map(listEntries))
+  for (const [index, listed] of listings.entries()) {
+    const workspacePath = workspaces[index]
+    if (!listed.ok || workspacePath === undefined) continue
+    const position = listed.entries.findIndex((entry) => entry.path === path)
+    const entry = listed.entries[position]
+    if (entry !== undefined) return { workspacePath, entry, isMain: position === 0 }
+  }
+  return null
+}
+
+export async function removeWorktree(path: string): Promise<void> {
+  const roots = managedRoots()
+  if (!roots.some((root) => isPathInside(root, path))) {
+    throw new Error('Adamant only removes worktrees it created.')
+  }
+  const found = await findListedWorktree(path)
+  if (found === null) throw new Error('That worktree is not in your list.')
+  // Git calls an entry prunable for more reasons than a deleted folder. If the folder is still
+  // there its changes cannot be counted, so it is not treated as gone.
+  if (found.entry.prunable && pathExists(found.entry.path)) {
+    throw new Error('Git reports that worktree as broken. Repair or prune it with git first.')
+  }
+  // Counted now, not taken from what the renderer last saw.
+  const worktree = toWorktree(found.entry, {
+    isMain: found.isMain,
+    roots,
+    dirtyCount: await dirtyCount(found.entry),
+  })
+  const refusal = worktreeRemovalRefusal(worktree)
+  if (refusal !== null) throw new Error(refusal)
+  // A directory that is still there must really be under the root, links resolved. One that is
+  // already gone has only git's own record left to drop.
+  if (pathExists(worktree.path) && !isReallyInsideRoot(worktree.path)) {
+    throw new Error('Adamant only removes worktrees it created.')
+  }
+
+  // No `--force`: git itself refuses a worktree with modified or untracked files, or a lock.
+  const removed = await runGit(
+    found.workspacePath,
+    ['worktree', 'remove', '--', worktree.path],
+    WRITE_TIMEOUT_MS,
+  )
+  if (!removed.ok) {
+    throw new Error(describeGitFailure('remove', removed, { branch: null, baseRef: null }))
+  }
+  knownWorktreePaths.delete(worktree.path)
+}
+
+export async function revealPath(path: string): Promise<void> {
+  const known =
+    loadRegistry().includes(path) ||
+    knownWorktreePaths.has(path) ||
+    (await findListedWorktree(path)) !== null
+  if (!known) throw new Error('Unknown path')
+  shell.showItemInFolder(path)
+}

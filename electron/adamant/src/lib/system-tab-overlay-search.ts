@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/system-tab-overlay-search.ts (MIT)
 import { z } from 'zod'
 
 /**

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-tokens.ts (MIT)
 import {
   resolveReadingDensity,
   type ReadingDensity,

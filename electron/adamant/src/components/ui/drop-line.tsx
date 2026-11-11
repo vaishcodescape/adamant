@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/drop-line.tsx (MIT)
 import { cn } from '@/lib/utils'
 
 type DropLineOrientation = 'horizontal' | 'vertical'

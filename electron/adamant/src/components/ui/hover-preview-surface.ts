@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/hover-preview-surface.ts (MIT)
 /**
  * The single definition of the hover-preview card surface: a normal popover
  * card (bordered, rounded, elevated) rather than a plain tooltip's inverted

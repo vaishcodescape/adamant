@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/safe-area-collision-padding.ts (MIT)
 import * as React from 'react'
 
 import {

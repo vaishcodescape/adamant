@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-horizontal-scroll-edges.ts (MIT)
 import { useEffect, useState, type RefObject } from 'react'
 
 export interface HorizontalScrollEdges {

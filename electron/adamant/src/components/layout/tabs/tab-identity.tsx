@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-identity.tsx (MIT)
 import { type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { type HeaderTabAppearance, type TabIcon } from '@/stores/tabs/types'

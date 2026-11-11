@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/keybinding-context.ts (MIT)
 /**
  * Three leader dimensions, tracked independently:
  *  - **Primary leader** (`mod`, default ⌘/Ctrl): drives the active Epic

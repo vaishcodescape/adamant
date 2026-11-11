@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/conflicts.ts (MIT). The check against
-// chords a focused browser tile claims is gone with browser tiles (dropped).
 import { isActionAvailable, type ActionId } from '@/lib/keybindings/actions'
 import { type ChordString } from '@/lib/keybindings/chord'
 

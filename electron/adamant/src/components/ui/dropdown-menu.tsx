@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/dropdown-menu.tsx (MIT)
 import { definedProps } from '@/lib/defined-props'
 import * as React from 'react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'

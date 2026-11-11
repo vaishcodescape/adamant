@@ -1,6 +1,5 @@
-// Ported from traycer clients/gui-app/src/hooks/settings/use-effective-terminal-font.ts (MIT)
 import { useSettingsStore } from '@/stores/settings/settings-store'
-import { DEFAULT_MONO_FONT_STACK, buildFontFamilyValue } from '@/lib/default-font-stacks'
+import { DEFAULT_TERMINAL_FONT_STACK, buildFontFamilyValue } from '@/lib/default-font-stacks'
 
 export interface EffectiveTerminalFont {
   readonly fontFamily: string
@@ -13,7 +12,7 @@ export interface EffectiveTerminalFont {
  * which itself falls back to the default mono stack.
  *
  * Every surface that shows command output has to resolve this the same way, and
- * none of them can read it from CSS: `--traycer-font-mono` carries the CODE
+ * none of them can read it from CSS: `--adamant-font-mono` carries the CODE
  * font, so `font-mono` silently ignores a Terminal override. xterm additionally
  * measures glyph cells on a hidden canvas where CSS variables do not resolve at
  * all. So the answer is computed from the store and applied inline, here, once
@@ -26,7 +25,10 @@ export function useEffectiveTerminalFont(): EffectiveTerminalFont {
   const terminalFontSize = useSettingsStore((s) => s.terminalFontSize)
   const codeFontSize = useSettingsStore((s) => s.codeFontSize)
   return {
-    fontFamily: buildFontFamilyValue(terminalFontFamily ?? codeFontFamily, DEFAULT_MONO_FONT_STACK),
+    fontFamily: buildFontFamilyValue(
+      terminalFontFamily ?? codeFontFamily,
+      DEFAULT_TERMINAL_FONT_STACK,
+    ),
     fontSize: terminalFontSize ?? codeFontSize,
   }
 }

@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-keybinding-bridge.tsx (MIT).
-// The layout editor's recorded gesture is a dropped feature; the toggle writes the arrangement
-// the same way the status-bar bridge does.
 import { useEffect, type ReactNode } from 'react'
 import { ACTION_META } from '@/lib/keybindings/actions'
 import { registerDynamicActionHandler } from '@/lib/keybindings/dispatch'

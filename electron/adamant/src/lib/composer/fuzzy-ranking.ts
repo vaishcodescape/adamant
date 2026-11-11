@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/composer/fuzzy-ranking.ts (MIT)
 import Fuse, { type IFuseOptions } from 'fuse.js'
 
 /** One fuzzy match with the score already adjusted by the caller's boost. */

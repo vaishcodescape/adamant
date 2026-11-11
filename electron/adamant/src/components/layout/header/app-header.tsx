@@ -1,15 +1,9 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/app-header.tsx (MIT)
 import { type ReactNode } from 'react'
 import { TabStrip } from '@/components/layout/tabs/tab-strip'
-import { HistoryButton } from '@/components/layout/header/history-button'
 import { HistoryNavButtons } from '@/components/layout/header/history-nav-buttons'
 import { DesktopMenuBar } from '@/components/layout/header/desktop-menu-bar'
 import { APP_HEADER_HEIGHT_CLASS } from '@/components/layout/header/app-header-height'
-import {
-  HeaderBarCluster,
-  HeaderIdentity,
-  HeaderNotificationsBell,
-} from '@/components/layout/header/header-actions'
+import { HeaderBarCluster } from '@/components/layout/header/header-actions'
 import {
   isFramelessDesktop,
   NO_DRAG_STYLE,
@@ -17,6 +11,7 @@ import {
   WINDOW_LEADING_INSET_CLASS,
   WINDOW_TRAILING_INSET_CLASS,
 } from '@/components/layout/header/title-bar-drag'
+import { WindowCornerActions } from '@/components/layout/header/window-corner-actions'
 import { cn } from '@/lib/utils'
 import { useTitleBarDraggingSuppressed } from '@/stores/layout/title-bar-drag-store'
 
@@ -42,11 +37,9 @@ export function AppHeader(props: AppHeaderProps): ReactNode {
 function DesktopAppHeader(props: AppHeaderProps): ReactNode {
   const { variant } = props
   const showTabStrip = variant === 'app'
-  // Host-loading renders above the router and above the
-  // notifications provider: nav links would crash, and the bell would
-  // throw when its hooks can't find the stream context.
+  // Host-loading renders above the router: nav links, History and the bell would crash
+  // without it.
   const navDisabled = variant === 'host-loading'
-  const showBell = variant !== 'host-loading'
   const framelessDesktop = isFramelessDesktop()
   // A header-anchored overlay (e.g. the resource monitor) needs the title bar to
   // stop swallowing clicks so a click there dismisses it. Drop drag while any
@@ -110,11 +103,7 @@ function DesktopAppHeader(props: AppHeaderProps): ReactNode {
         style={framelessDesktop ? NO_DRAG_STYLE : undefined}
       >
         {!navDisabled ? <HeaderBarCluster /> : null}
-        <div className="flex shrink-0 items-center gap-2">
-          {!navDisabled ? <HistoryButton /> : null}
-          {showBell ? <HeaderNotificationsBell /> : null}
-          <HeaderIdentity showAppSettings={!navDisabled} hostsSignOutConfirm={navDisabled} />
-        </div>
+        <WindowCornerActions navDisabled={navDisabled} />
       </div>
     </header>
   )

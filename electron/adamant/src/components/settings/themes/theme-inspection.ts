@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/themes/theme-inspection.ts (MIT)
 import { themeTokens, type ThemeToken } from '@/lib/themes/theme-definition'
 
 interface Inspection {

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/select-all-toggle.tsx (MIT)
 import { type ReactNode } from 'react'
 import { Check, Minus } from 'lucide-react'
 import { Button } from '@/components/ui/button'

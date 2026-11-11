@@ -10,7 +10,7 @@ import { useSettingsDensity } from '@/providers/settings-density-context'
 import { cn } from '@/lib/utils'
 
 /**
- * Settings ▸ Merge mode, in Traycer's grammar: one switch bound to the
+ * Settings ▸ Merge mode: one switch bound to the
  * account's `autoMerge` on the API. The load error and the save error are
  * shown in the row, where the switch they explain is.
  */

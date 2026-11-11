@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/column-edge-context.ts (MIT)
 import { createContext, use } from 'react'
 import { type EdgeSide } from '@/lib/layout/layout-arrangement'
 

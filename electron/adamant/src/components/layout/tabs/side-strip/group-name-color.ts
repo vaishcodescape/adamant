@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/group-name-color.ts (MIT)
 import { useLayoutEffect, type RefObject } from 'react'
 import { formatHex, interpolate, parse, wcagContrast } from 'culori'
 import { useThemeRevision } from '@/providers/use-theme-revision'

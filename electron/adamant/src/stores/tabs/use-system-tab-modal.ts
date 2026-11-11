@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/use-system-tab-modal.ts (MIT). The phone
-// gates and History's scope and search hand-off are gone (dropped: mobile; History is P2a).
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useRouter, useRouterState, type RouterHistory } from '@tanstack/react-router'
 import { getHistoryController } from '@/lib/persistent-history'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/working-shimmer-text.tsx (MIT)
 import { useCallback } from 'react'
 import {
   STATUS_ANIMATION_SMOOTH_CADENCE_MS,

@@ -1,4 +1,4 @@
-import { type RunStatus } from '@adamant/shared'
+import { type RunStatus, type SandboxVerdict } from '@adamant/shared'
 
 /** Human words for each status, used everywhere a status is shown. */
 export const HEAL_STATUS_LABEL: Readonly<Record<RunStatus, string>> = {
@@ -34,7 +34,7 @@ export function healTone(status: RunStatus): HealTone {
   }
 }
 
-/** The role colours Traycer's status vocabulary uses, as text and tint classes. */
+/** The role colours of the status vocabulary, as text and tint classes. */
 export const HEAL_TONE_CLASS: Readonly<Record<HealTone, string>> = {
   working: 'bg-info/15 text-info-foreground',
   attention: 'bg-warning/15 text-warning-foreground',
@@ -53,7 +53,7 @@ export const HEAL_STAGES = [
   'Merge',
 ] as const
 
-/** The working line's verb per stage, in the grammar of Traycer's "Spelunking…". */
+/** The working line's verb per stage, a present participle such as "Diagnosing…". */
 export const HEAL_STAGE_VERBS: ReadonlyArray<string> = [
   'Retrieving',
   'Diagnosing',
@@ -62,3 +62,24 @@ export const HEAL_STAGE_VERBS: ReadonlyArray<string> = [
   'Publishing',
   'Merging',
 ]
+
+/** What the sandbox said about one attempt, in words. */
+export const SANDBOX_VERDICT_LABEL: Readonly<Record<SandboxVerdict, string>> = {
+  pass: 'Passed',
+  fail: 'Failed',
+  timeout: 'Timed out',
+  error: 'Errored',
+}
+
+/** A timeout is the sandbox running out of time, not the patch being proven wrong. */
+export function sandboxVerdictTone(verdict: SandboxVerdict): HealTone {
+  switch (verdict) {
+    case 'pass':
+      return 'success'
+    case 'timeout':
+      return 'attention'
+    case 'fail':
+    case 'error':
+      return 'failure'
+  }
+}

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-section-context.ts (MIT)
 import { createContext } from 'react'
 import { type SettingsSectionId } from '@/lib/settings-sections'
 

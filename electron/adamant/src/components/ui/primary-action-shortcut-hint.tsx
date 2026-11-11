@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/primary-action-shortcut-hint.tsx (MIT)
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { ShortcutHint } from '@/components/ui/shortcut-hint'
 import { modLabel } from '@/lib/keybindings/platform'

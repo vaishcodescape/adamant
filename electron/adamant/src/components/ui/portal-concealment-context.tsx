@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/portal-concealment-context.tsx (MIT)
 import { createContext, useContext } from 'react'
 
 /**

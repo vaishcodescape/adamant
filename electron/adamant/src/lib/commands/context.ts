@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/context.ts (MIT). The epic canvas is a
-// dropped feature; the active tab is the header tab whose route is the current pathname.
 /**
  * `buildCommandContext(router)` snapshots the app state every
  * source cares about. Called when the palette opens.

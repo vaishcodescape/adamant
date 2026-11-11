@@ -1,5 +1,4 @@
-// Ported from traycer clients/gui-app/src/components/settings/themes/theme-gallery.tsx (MIT)
-import { type CSSProperties } from 'react'
+import { type CSSProperties, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useId, useRef, useState } from 'react'
 import {
@@ -65,7 +64,10 @@ const modes = [
 ] as const
 const paletteTokens: ThemeToken[] = ['background', 'foreground', 'primary']
 
-export function ThemeGallery() {
+export function ThemeGallery(props: {
+  /** Rows of the Themes group that are not about a theme, drawn after the two theme rows. */
+  readonly extraRows: ReactNode
+}) {
   useThemeRevision()
   const mode = useSettingsStore((state) => state.theme)
   const setMode = useSettingsStore((state) => state.setTheme)
@@ -133,6 +135,7 @@ export function ThemeGallery() {
         />
         <ThemeSlot appearance="light" active={getResolvedTheme() === 'light'} />
         <ThemeSlot appearance="dark" active={getResolvedTheme() === 'dark'} />
+        {props.extraRows}
       </SettingsGroup>
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-1 pt-1">

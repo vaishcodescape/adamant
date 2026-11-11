@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/control-transition.ts (MIT)
 /**
  * Visual feedback only. `transition-all` also interpolates flex-shrink,
  * padding and the rest of the box, so a control that changes size keeps its

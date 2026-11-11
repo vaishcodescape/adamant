@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/relative-time.ts (MIT)
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { startVisibleInterval } from '@/lib/dom/visible-interval'
 

@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/registry.ts (MIT). The opener source
-// belonged to the in-pane opener (dropped: canvas). Theme is the one pure source left;
-// navigation, heals, actions and help are React sources called from `use-command-items`.
 /**
  * Explicit source registration. Sources split into two kinds:
  *

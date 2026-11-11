@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/tree-chevron.tsx (MIT)
 import { ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/tooltip-wrapper.tsx (MIT)
 import { definedProps } from '@/lib/defined-props'
 import { createContext, use, type ReactNode } from 'react'
 import { Slot } from 'radix-ui'

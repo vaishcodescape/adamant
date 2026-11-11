@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-status-glyph.tsx (MIT)
 import { type ReactNode } from 'react'
 import { type HealActivityStatus } from '@/hooks/heals/use-heal-activity'
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'

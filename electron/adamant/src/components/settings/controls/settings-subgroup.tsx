@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/settings-subgroup.tsx (MIT)
 import { type ReactNode } from 'react'
 import { type SettingsGroupDefinition } from '@/lib/settings-search/settings-definitions'
 import { cn } from '@/lib/utils'

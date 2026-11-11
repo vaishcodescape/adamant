@@ -1,6 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { HomePlaceholder } from '@/components/surfaces/home-placeholder'
+import { HomePage } from '@/components/home/home-page'
+import { WorkspaceChip } from '@/components/worktree/workspace-chip'
 
 export const Route = createFileRoute('/')({
-  component: HomePlaceholder,
+  component: HomeRoute,
 })
+
+function HomeRoute() {
+  return <HomePage workspaceSlot={<WorkspaceChip />} />
+}

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/notifications/needs-you-task-count-store.ts (MIT)
 import { create } from 'zustand'
 
 /**

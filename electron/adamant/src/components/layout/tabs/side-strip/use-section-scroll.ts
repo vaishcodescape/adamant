@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/use-section-scroll.ts (MIT)
 import { useEffect, useState } from 'react'
 
 /** What the Activity view's scroll position says about the rows it hides. */

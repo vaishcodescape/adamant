@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/layout/reading-density.ts (MIT)
 /**
  * How much a usage or resource reading says at the spot it is placed.
  *

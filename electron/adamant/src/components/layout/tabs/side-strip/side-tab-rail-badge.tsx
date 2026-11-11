@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-rail-badge.tsx (MIT)
 import { type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { RAIL_BADGE_TONE, type RailBadgeKind } from './rail-badge-kind'

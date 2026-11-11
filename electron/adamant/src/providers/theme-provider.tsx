@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/theme-provider.tsx (MIT)
 import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@/stores/settings/settings-store'
@@ -35,19 +34,19 @@ function applyCodeFontSize(size: number): void {
 function applyUiFontFamily(family: string | null): void {
   const style = window.document.documentElement.style
   if (family === null) {
-    style.removeProperty('--traycer-font-ui')
+    style.removeProperty('--adamant-font-ui')
     return
   }
-  style.setProperty('--traycer-font-ui', buildFontFamilyValue(family, DEFAULT_UI_FONT_STACK))
+  style.setProperty('--adamant-font-ui', buildFontFamilyValue(family, DEFAULT_UI_FONT_STACK))
 }
 
 function applyCodeFontFamily(family: string | null): void {
   const style = window.document.documentElement.style
   if (family === null) {
-    style.removeProperty('--traycer-font-mono')
+    style.removeProperty('--adamant-font-mono')
     return
   }
-  style.setProperty('--traycer-font-mono', buildFontFamilyValue(family, DEFAULT_MONO_FONT_STACK))
+  style.setProperty('--adamant-font-mono', buildFontFamilyValue(family, DEFAULT_MONO_FONT_STACK))
 }
 
 export function ThemeProvider(props: ThemeProviderProps) {

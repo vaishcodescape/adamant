@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/kbd.tsx (MIT)
 import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
@@ -55,7 +54,7 @@ function Kbd({
         // stepping off it, and `--muted-foreground` has no relationship to
         // `--primary-foreground`. `--muted-foreground` on `--primary` clears
         // 4.5:1 in NO preset, in either mode (best case 4.36 on amoled light,
-        // worst 1.01 on traycer-green light), so on a primary button the caps
+        // worst 1.01 on a preset's light theme), so on a primary button the caps
         // were unreadable everywhere, not just on the dark presets where it
         // looks worst.
         //

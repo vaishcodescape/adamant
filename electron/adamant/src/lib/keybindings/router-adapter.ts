@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/router-adapter.ts (MIT). The epic, bot
-// and nested-focus navigations are gone with those features; what is left routes through
-// Adamant's tab layer and the system-tab modals.
 import { type RouterHistory, type UseNavigateResult } from '@tanstack/react-router'
 import { type KeybindingRouter } from '@/lib/keybindings/dispatch'
 import { goBack as goBackAction, goForward as goForwardAction } from '@/lib/commands/actions'

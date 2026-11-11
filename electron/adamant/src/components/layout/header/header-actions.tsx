@@ -1,23 +1,15 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/header-actions.tsx (MIT). The
-// account menu, sign-in button, rate-limit icon and notification centre belonged to Traycer's
-// host session and its clouds. Adamant shows who is signed in, a settings button and sign-out,
-// and parks the same two readings the status bar does when they are placed up here.
 import { type ReactNode } from 'react'
-import { Bell, Settings } from 'lucide-react'
+import { ResourceMonitorPopover } from '@/components/resources/resource-monitor-popover'
 import { AdamantStatusSegment } from '@/components/status/adamant-status-segment'
+import { StatusBarUsageCluster } from '@/components/usage/status-bar-usage-cluster'
 import { GhostRegionPicture } from '@/components/layout-editor/ghost-region'
 import { LayoutRegionContextMenu } from '@/components/layout-editor/region-quick-verbs'
 import { useLayoutRegion } from '@/components/layout-editor/use-layout-region'
 import { useStripReadingRegions } from '@/components/layout/header/use-strip-reading-regions'
-import { Button } from '@/components/ui/button'
-import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
-import { useSession } from '@/hooks/api/use-auth-status'
-import { signOutOfSession } from '@/lib/commands/actions/sign-out'
 import { useRegionDensity, useRegionShown } from '@/lib/layout-overrides'
 import { resolveReadingDensity } from '@/lib/layout/reading-density'
 import { cn } from '@/lib/utils'
 import { type StripReadingPlacement } from '@/components/layout/tabs/side-strip/side-strip-tokens'
-import { getSystemTabModalApi } from '@/stores/tabs/system-tab-modal-bridge'
 
 /**
  * The readings placed in the tab strip, drawn before History. A strip has no
@@ -57,8 +49,8 @@ export function HeaderBarCluster(): ReactNode {
 }
 
 /**
- * The usage reading, wherever the arrangement parked it. Real provider windows
- * arrive with each CLI's login (P2d); until then the slot says so.
+ * The usage reading, wherever the arrangement parked it: the compact gauge that opens the
+ * usage panel.
  */
 export function HeaderUsageRegion(props: { readonly placement: StripReadingPlacement }): ReactNode {
   const shown = useRegionShown('usageLimits')
@@ -74,7 +66,7 @@ export function HeaderUsageRegion(props: { readonly placement: StripReadingPlace
         className={cn(editing ? 'inline-flex items-center gap-2 empty:hidden' : 'contents')}
       >
         {shown ? (
-          <span className="text-ui-xs text-muted-foreground">No reading yet</span>
+          <StatusBarUsageCluster placement={props.placement} />
         ) : (
           <GhostRegionPicture regionId="usageLimits" />
         )}
@@ -83,7 +75,11 @@ export function HeaderUsageRegion(props: { readonly placement: StripReadingPlace
   )
 }
 
-/** The API readout, in the header or the side strip when the arrangement puts it there. */
+/**
+ * The resource readout and the API reading, in the header or the side strip when the
+ * arrangement puts them there. This mount owns `app.resources.open` while it is drawn: the
+ * status bar draws the monitor only while the reading lives there, so the two never both mount.
+ */
 export function HeaderResourceRegion(props: {
   readonly placement: StripReadingPlacement
 }): ReactNode {
@@ -99,65 +95,15 @@ export function HeaderResourceRegion(props: {
         data-reading-placement={props.placement}
         className={cn(editing ? 'inline-flex items-center gap-2 empty:hidden' : 'contents')}
       >
-        {shown ? <AdamantStatusSegment /> : <GhostRegionPicture regionId="resourceMonitor" />}
+        {shown ? (
+          <>
+            {props.placement === 'side-strip-collapsed' ? null : <AdamantStatusSegment />}
+            <ResourceMonitorPopover placement={props.placement} />
+          </>
+        ) : (
+          <GhostRegionPicture regionId="resourceMonitor" />
+        )}
       </span>
     </LayoutRegionContextMenu>
-  )
-}
-
-/** A bell with nowhere to open yet. The notification centre is a later pass. */
-export function HeaderNotificationsBell(): ReactNode {
-  return (
-    <TooltipWrapper label="Notifications" side="bottom" sideOffset={6} align={undefined}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label="Notifications"
-        className="text-muted-foreground"
-      >
-        <Bell />
-      </Button>
-    </TooltipWrapper>
-  )
-}
-
-export interface HeaderIdentityProps {
-  readonly showAppSettings: boolean
-  /** Kept so the host-loading header can still name the slot. Sign-out needs no dialog. */
-  readonly hostsSignOutConfirm: boolean
-}
-
-export function HeaderIdentity(props: HeaderIdentityProps): ReactNode {
-  const session = useSession()
-  if (session.status !== 'signed-in') return null
-  return (
-    <div className="flex shrink-0 items-center gap-1">
-      {props.showAppSettings ? (
-        <TooltipWrapper label="Settings" side="bottom" sideOffset={6} align={undefined}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Settings"
-            onClick={() => {
-              getSystemTabModalApi()?.openSettings({
-                section: null,
-                resetToGeneral: true,
-                tab: null,
-              })
-            }}
-          >
-            <Settings />
-          </Button>
-        </TooltipWrapper>
-      ) : null}
-      <span className="max-w-32 truncate text-ui-xs text-muted-foreground">
-        {session.user.username}
-      </span>
-      <Button type="button" variant="ghost" size="sm" onClick={() => void signOutOfSession()}>
-        Sign out
-      </Button>
-    </div>
   )
 }

@@ -27,7 +27,14 @@ export default defineConfig({
       fileName: () => 'index.js',
     },
     rollupOptions: {
-      external: ['electron', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
+      external: [
+        'electron',
+        // The PTY library loads a prebuilt native binary from its own package at run time, so
+        // it cannot be bundled: it stays a `require` and ships in node_modules.
+        '@lydell/node-pty',
+        ...builtinModules,
+        ...builtinModules.map((m) => `node:${m}`),
+      ],
     },
   },
 })

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-neighbor-tab-picker.ts (MIT)
 import { useCallback, useMemo } from 'react'
 import { useNavigate, useRouter } from '@tanstack/react-router'
 import { LANDING_ROUTE } from '@/lib/routes'

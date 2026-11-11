@@ -1,8 +1,3 @@
-// Stands in for traycer clients/gui-app/src/stores/notifications/notification-indicator-state.ts
-// (MIT). The indicator state is Traycer's; where it comes from is Adamant's. Traycer folds host and
-// cloud notification feeds per epic and chat; a heal's indicator is a function of its run status
-// and whether the user has looked at it since it finished (`use-heal-activity.ts`).
-
 export interface NotificationIndicatorState {
   readonly unreadFailure: boolean
   readonly unreadNonTerminalFailure?: boolean

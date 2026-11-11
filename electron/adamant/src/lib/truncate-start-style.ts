@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/truncate-start-style.ts (MIT)
 import { type CSSProperties } from 'react'
 
 /**

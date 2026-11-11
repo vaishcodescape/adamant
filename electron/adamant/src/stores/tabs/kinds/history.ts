@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/kinds/history.tsx (MIT). History is All
-// heals; its surface is the `/history` route.
 import { History } from 'lucide-react'
 import { HISTORY_ROUTE } from '@/lib/routes'
 import { type HeaderTab, type SystemTab } from '@/stores/tabs/types'

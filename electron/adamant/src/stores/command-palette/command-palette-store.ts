@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/command-palette/command-palette-store.ts (MIT)
 /**
  * Zustand store for the command palette. `open` + `query` are
  * session-only; `recentIds` + `pinnedIds` persist. Scope is derived

@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/settings/settings-availability.ts (MIT), reduced to
-// the one question Adamant's rows ask. Traycer's context carries the runner host, feature
-// bridge, phone shell and soundtrack offers (dropped: hosts, mobile, soundtrack).
-
 /**
  * What a settings element's existence can depend on. One predicate per gated
  * element decides BOTH whether the panel renders it and whether search offers
@@ -29,7 +25,7 @@ export function isDesktopRowAvailable(context: SettingsAvailabilityContext): boo
   return context.desktop
 }
 
-/** Kept under Traycer's name so the ported General definitions read as written. */
+/** The General panel's prevent-sleep row, shown on desktop only. */
 export function isPreventSleepRowAvailable(context: SettingsAvailabilityContext): boolean {
   return context.desktop
 }

@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/sources/actions.source.ts (MIT). Composer,
-// dictation, the model picker and tab recovery belonged to dropped features. One row per chord
-// action that this build can run.
 /**
  * One flat row per `chord`-kind action in `ACTION_META`. Runs as
  * a React source so rebinding a chord in the settings UI updates
@@ -23,7 +20,10 @@ import {
   ACTION_IDS,
   ACTION_META,
   isActionAvailable,
+  isPaneActionId,
+  PANE_ACTION_SURFACES,
   type ActionId,
+  type PaneActionId,
   type ActionMeta,
 } from '@/lib/keybindings/actions'
 import { type ChordString } from '@/lib/keybindings/chord'
@@ -33,6 +33,8 @@ import {
   type ReactCommandSource,
 } from '@/lib/commands/types'
 import { isHomeTabEnabled } from '@/stores/layout/layout-store'
+import { isHealPath } from '@/stores/tabs/kinds/heal'
+import { isWorkspacePath } from '@/stores/tabs/kinds/workspace'
 import { useKeybindingStore } from '@/stores/settings/keybinding-store'
 
 export const actionsSource: ReactCommandSource = {
@@ -49,11 +51,23 @@ export const actionsSource: ReactCommandSource = {
         const meta = ACTION_META[id]
         if (!isPaletteEligible(meta, homeTabEnabled, stripCollapsible)) continue
         if ((id === 'nav.back' || id === 'nav.forward') && !historyNav) continue
+        if (isPaneActionId(id) && !paneActionShown(id, ctx.pathname)) continue
         items.push(buildActionItem(meta, bindings[id] ?? null))
       }
       return items
-    }, [bindings, historyNav, homeTabEnabled, stripCollapsible])
+    }, [bindings, ctx.pathname, historyNav, homeTabEnabled, stripCollapsible])
   },
+}
+
+/**
+ * A pane action is listed only where it acts: on a heal or a workspace, and of those only on
+ * the one it belongs to (a heal has no terminal, a workspace no sandbox).
+ */
+function paneActionShown(id: PaneActionId, pathname: string): boolean {
+  const surface = isHealPath(pathname) ? 'heal' : isWorkspacePath(pathname) ? 'workspace' : null
+  if (surface === null) return false
+  const where = PANE_ACTION_SURFACES[id]
+  return where === 'any' || where === surface
 }
 
 function isPaletteEligible(
@@ -69,11 +83,15 @@ function isPaletteEligible(
   return true
 }
 
-/** Names a person may still type for an action whose label moved on from Traycer's. */
+/** Other words a person may type for an action, beyond its label. */
 const ACTION_SYNONYMS: Partial<Record<ActionId, ReadonlyArray<string>>> = {
   'epic.new': ['new', 'heal', 'repair', 'task'],
   'app.history.open': ['heals', 'runs', 'tasks'],
   'app.tabs.vertical.collapse': ['sidebar', 'rail'],
+  'pane.sidebar.toggle': ['sidebar', 'rail', 'panel'],
+  'pane.open.changes': ['diff', 'git'],
+  'pane.open.files': ['file tree', 'explorer'],
+  'pane.split.right': ['split', 'side by side'],
 }
 
 function buildActionItem(meta: ActionMeta, shortcut: ChordString | null): CommandItem {

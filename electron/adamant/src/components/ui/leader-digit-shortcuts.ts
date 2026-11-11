@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/leader-digit-shortcuts.ts (MIT)
 import { altSpokenLabel, modSpokenLabel } from '@/lib/keybindings/platform'
 
 /** 0-based index -> displayed shortcut number. */

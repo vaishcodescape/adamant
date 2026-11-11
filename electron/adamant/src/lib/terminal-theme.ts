@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/terminal-theme.ts (MIT)
 import { useMemo } from 'react'
 import { formatRgb, oklch, parse } from 'culori'
 import { useResolvedTheme } from '@/providers/use-resolved-theme'

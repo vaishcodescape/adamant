@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-resize-handle.tsx (MIT)
 import { useRef, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import {

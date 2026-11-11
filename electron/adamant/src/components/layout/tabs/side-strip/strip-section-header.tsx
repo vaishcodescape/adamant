@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-section-header.tsx (MIT)
 import { useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useMotionEnabled } from '@/lib/animation/use-motion-enabled'

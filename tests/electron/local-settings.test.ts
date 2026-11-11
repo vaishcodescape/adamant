@@ -73,7 +73,10 @@ describe('app:set-local-settings arguments', () => {
   it('refuses unknown keys, non-text values and oversized values', () => {
     assert.throws(() => localSettingEntry('__proto__', 'v', KEYS, MAX), /Unknown/)
     assert.throws(() => localSettingEntry(7, 'v', KEYS, MAX), /Unknown/)
-    assert.throws(() => localSettingEntry('adamant:tabs', { a: 1 }, KEYS, MAX), /too large or not text/)
+    assert.throws(
+      () => localSettingEntry('adamant:tabs', { a: 1 }, KEYS, MAX),
+      /too large or not text/,
+    )
     assert.throws(
       () => localSettingEntry('adamant:tabs', 'x'.repeat(MAX + 1), KEYS, MAX),
       /too large or not text/,

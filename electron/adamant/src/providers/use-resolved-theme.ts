@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/use-resolved-theme.ts (MIT)
 import { createContext, use } from 'react'
 import { type ResolvedTheme } from '@/lib/theme-applier'
 import { type ThemePreset } from '@/lib/theme-presets'

@@ -1,14 +1,9 @@
-// Stands in for traycer clients/gui-app/src/stores/notifications/needs-you-items.ts (MIT).
-// Traycer's items are approval and interview prompts read from the host and cloud notification
-// feeds (dropped: notifications centre, hosts). Adamant's are heals that need the person: a
-// pull request waiting for review, or a run that failed and has not been looked at, derived
-// from the heal directory and the read marks.
 import { useMemo } from 'react'
 import { healAttention, useHealReadStore } from '@/hooks/heals/use-heal-activity'
 import { useHealDirectoryStore, type HealEntry } from '@/stores/heals/heal-directory-store'
 
 /**
- * Why a heal needs the person. `reply` is Traycer's interview prompt: no heal raises it, and it
+ * Why a heal needs the person. `reply` is an agent's question: no heal raises it, and it
  * stays so the strip's badge vocabulary (`RailBadgeKind`) maps onto a reason without a cast.
  */
 export type NeedsYouReason = 'approval' | 'reply' | 'failed'
@@ -20,13 +15,13 @@ export interface NeedsYouItem {
   readonly reason: NeedsYouReason
   /** The heal's title, "repo · short sha". */
   readonly taskTitle: string
-  /** Traycer names the agent that asked; a heal's one agent is the pipeline, so there is none. */
+  /** The agent that asked; a heal's one agent is the pipeline, so there is none. */
   readonly agentTitle: string | null
   /** When the heal came to need the person: its last update, in ms. */
   readonly createdAt: number
 }
 
-/** The heal an item belongs to. Traycer's name; an item always names one here. */
+/** The heal an item belongs to; an item always names one. */
 export function needsYouItemEpicId(item: NeedsYouItem): string | null {
   return item.runId
 }

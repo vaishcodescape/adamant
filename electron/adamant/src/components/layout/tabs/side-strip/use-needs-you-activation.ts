@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/use-needs-you-activation.ts
-// (MIT). Traycer activates the prompt's notification, which opens the chat on its pending card;
-// a heal that needs the person is opened as its tab.
 import { useCallback } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { healTabIntent, navigateToTabIntent } from '@/lib/tab-navigation'

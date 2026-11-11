@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/sources/navigation.source.ts (MIT). Tasks and
-// the dev artifact proof belonged to dropped features. Adamant navigates Home, History, each
-// settings section, and the tabs already open in the strip.
 /**
  * Root:
  *   - Home, when the Home tab is on and we are not already there

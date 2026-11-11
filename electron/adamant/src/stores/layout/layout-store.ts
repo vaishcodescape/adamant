@@ -1,7 +1,3 @@
-// Stands in for traycer clients/gui-app/src/stores/layout/layout-store.ts (MIT). Traycer's store
-// holds the layout editor's presets, per-region value bags and snapshots (dropped: layout
-// editor). Adamant keeps the arrangement and the three region switches the chrome reads, with
-// the same `setArrangement` / `setRegionValues` shape so the ported callers stay as written.
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import {

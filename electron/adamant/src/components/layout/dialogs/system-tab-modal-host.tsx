@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/dialogs/system-tab-modal-host.tsx (MIT).
-// The permissions rules-edit lifetime it also held is gone with that settings page (dropped).
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { PromotableModalFrame } from '@/components/layout/dialogs/promotable-modal-frame'

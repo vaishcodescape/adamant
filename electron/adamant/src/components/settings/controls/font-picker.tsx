@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/font-picker.tsx (MIT)
 import { useRef, useState } from 'react'
 import { ChevronsUpDown, RotateCcw } from 'lucide-react'
 import {

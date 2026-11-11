@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-needs-you-chip.tsx (MIT)
 import { type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { useMotionEnabled } from '@/lib/animation/use-motion-enabled'

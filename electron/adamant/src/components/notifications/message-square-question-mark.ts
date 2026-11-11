@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/message-square-question-mark.ts (MIT)
 import { createLucideIcon } from 'lucide-react'
 
 /**

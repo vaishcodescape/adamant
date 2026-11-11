@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/ping-ring.tsx (MIT)
 import { useCallback } from 'react'
 import {
   STATUS_ANIMATION_PULSE_CADENCE_MS,

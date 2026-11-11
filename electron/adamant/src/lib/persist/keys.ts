@@ -1,7 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/persist/keys.ts (MIT). Traycer builds ~60 keys for
-// host-, epic- and account-scoped stores; Adamant persists only the app-wide stores listed here,
-// and main accepts no other key (LOCAL_SETTINGS_KEYS in @adamant/shared).
-
 import { LOCAL_SETTINGS_KEYS, type LocalSettingsKey } from '@adamant/shared'
 
 export const PERSIST_PREFIX = 'adamant'
@@ -18,6 +14,16 @@ export const STORE_KEYS = {
   settingsSection: 'settings-section',
   healReads: 'heal-reads',
   session: 'session',
+  composer: 'composer',
+  resourceMonitor: 'resource-monitor',
+  usage: 'usage',
+  healView: 'heal-view',
+  workspace: 'workspace',
+  workspaceView: 'workspace-view',
+  terminal: 'terminal',
+  browser: 'browser',
+  notifications: 'notifications',
+  providers: 'providers',
 } as const
 
 export type StoreKeyName = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]

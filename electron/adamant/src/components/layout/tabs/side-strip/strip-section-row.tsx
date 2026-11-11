@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-section-row.tsx
-// (MIT). A heal nests no agent rows under it and has no split half, pending fork or generating
-// title, so a row's status is its section's alone.
 import { type ReactNode } from 'react'
 import { type HealActivityStatus } from '@/hooks/heals/use-heal-activity'
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/themes/theme-editor-host.tsx (MIT)
 import { lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { useThemeLibraryStore } from '@/stores/settings/theme-library-store'

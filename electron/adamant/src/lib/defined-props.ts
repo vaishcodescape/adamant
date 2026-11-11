@@ -1,9 +1,7 @@
 /**
- * Adamant's answer to `exactOptionalPropertyTypes` in the ported Traycer components (Traycer
- * compiles without it). Traycer forwards optional props as `prop={value}` with `value` possibly
- * `undefined`; under this flag an optional prop may be absent but not `undefined`. Spreading
- * `{...definedProps({ prop })}` forwards the prop only when it has a value, which is what
- * Traycer's code meant.
+ * Forwarding an optional prop as `prop={value}` with `value` possibly `undefined` fails under
+ * `exactOptionalPropertyTypes`: an optional prop may be absent but not `undefined`. Spreading
+ * `{...definedProps({ prop })}` forwards the prop only when it has a value.
  */
 export function definedProps<T extends Record<string, unknown>>(
   props: T,

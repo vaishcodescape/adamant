@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/collapsible-root.tsx (MIT)
 import { type ComponentProps } from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Collapsible as CollapsiblePrimitive } from 'radix-ui'

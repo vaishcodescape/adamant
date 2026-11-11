@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/settings/settings-search-store.ts (MIT)
 import { create } from 'zustand'
 import { type SettingsSectionId } from '@/lib/settings-sections'
 

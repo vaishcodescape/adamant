@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-arrow-keys.ts (MIT)
 /**
  * Arrow keys through the vertical strip's tabs: Up and Down move focus to the
  * previous or next tab as the list draws them (a split pair's left half, then

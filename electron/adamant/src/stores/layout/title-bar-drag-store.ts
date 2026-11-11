@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/layout/title-bar-drag-store.ts (MIT)
 import { create } from 'zustand'
 import { useEffect } from 'react'
 

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-row-layout.ts (MIT)
 /**
  * The narrow-width half of a settings row's geometry, shared by every row that
  * pairs a label block with a control.

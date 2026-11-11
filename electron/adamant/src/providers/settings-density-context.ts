@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/settings-density-context.ts (MIT)
 import { createContext, use } from 'react'
 
 export type SettingsDensity = 'compact' | 'relaxed'

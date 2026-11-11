@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/command-palette-context.ts (MIT)
 /**
  * Exposes a `KeybindingRouter` inside the palette's component tree
  * so `CommandPalette` can build a `CommandContext` without taking

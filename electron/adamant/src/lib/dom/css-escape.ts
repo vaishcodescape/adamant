@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/dom/css-escape.ts (MIT)
 /**
  * A value made safe to interpolate into a `querySelector` string, as an
  * identifier or inside a quoted attribute value.

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-rail-row.ts (MIT)
 import { cn } from '@/lib/utils'
 
 /**

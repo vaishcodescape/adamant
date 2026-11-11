@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-sections.ts (MIT).
-// Three sections where Traycer has four: a heal that failed needs the person as a pull request
-// waiting for review does, so it is in Needs you, and one that merged unseen stays in Idle with
-// its done glyph. Traycer's To review section, which held both, is gone.
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'
 import {
   groupNeedsYouByEpic,

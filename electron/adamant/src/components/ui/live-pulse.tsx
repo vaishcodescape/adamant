@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/live-pulse.tsx (MIT)
 import { PingRing } from '@/components/ui/ping-ring'
 import { cn } from '@/lib/utils'
 

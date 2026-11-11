@@ -1,6 +1,3 @@
-// Stub for traycer clients/gui-app/src/lib/logger.ts (MIT): the same appLogger surface, written
-// to the console. Traycer's structured log relay to the desktop host is not ported.
-
 export type AppLogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 export type AppLogValue =

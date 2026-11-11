@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-mobile-viewport.ts (MIT)
 import * as React from 'react'
 import { readIsNarrowWindowSnapshot, subscribeToMobileQuery } from '@/hooks/ui/use-narrow-window'
 import { isPhoneLayoutOnly } from '@/lib/mobile-app'

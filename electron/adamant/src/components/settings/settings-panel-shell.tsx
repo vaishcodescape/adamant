@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-panel-shell.tsx (MIT). The
-// phone scope line and the Personal page's host line are gone with mobile and hosts (dropped).
 import { type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { useSettingsDensity } from '@/providers/settings-density-context'

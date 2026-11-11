@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-group-column.tsx (MIT)
 import { useId, type CSSProperties, type ReactNode } from 'react'
 import * as m from 'motion/react-m'
 import {

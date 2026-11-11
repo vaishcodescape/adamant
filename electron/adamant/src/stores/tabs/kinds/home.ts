@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/kinds/home.tsx (MIT). Home is the start
-// page at `/`; its surface is the route, so the module carries no lazy component.
 import { House } from 'lucide-react'
 import { homeTabIntent } from '@/lib/tab-navigation/intents'
 import { LANDING_ROUTE } from '@/lib/routes'

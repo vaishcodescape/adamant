@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/resources/format-resource-usage.ts (MIT)
 /**
  * Consistent formatting for the live resource metrics carried by
  * `resources.subscribe`. Shared by every owner chip and the epic aggregate so a

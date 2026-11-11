@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/command-palette-shell.tsx (MIT)
 /**
  * Modal command palette (⌘K). Presentational shell - dialog, input, grouped
  * list, sub-page stack, dispatch wiring. Items + context come in as props so

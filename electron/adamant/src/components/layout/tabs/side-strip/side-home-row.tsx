@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-home-row.tsx (MIT)
 import { type KeyboardEvent, type ReactNode } from 'react'
 import { House } from 'lucide-react'
 import { useLayoutRegion } from '@/components/layout-editor/use-layout-region'

@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/worktree-branch-prefix-section.tsx
-// (MIT). The per-repository prefix it mentions is not ported, so the sentence names the heal
-// agent's own branch namespace instead.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'

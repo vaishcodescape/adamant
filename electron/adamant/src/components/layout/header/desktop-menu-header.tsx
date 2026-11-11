@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/desktop-menu-header.tsx (MIT)
 import { type ReactNode } from 'react'
 import { APP_HEADER_HEIGHT_CLASS } from '@/components/layout/header/app-header-height'
 import { DesktopMenuBar } from '@/components/layout/header/desktop-menu-bar'

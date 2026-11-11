@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-join.ts (MIT)
 import { use } from 'react'
 import { usePublishSheetJoin } from '../sheet-join-context'
 import { ColumnEdgeContext } from '@/components/layout/column-edge-context'

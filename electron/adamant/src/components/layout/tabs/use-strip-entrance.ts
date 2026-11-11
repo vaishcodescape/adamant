@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-strip-entrance.ts (MIT)
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { peekStripEntrance, settleStripEntrance } from '@/stores/tabs/strip-motion'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/settings-number-input.tsx (MIT)
 import { RotateCcw } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'

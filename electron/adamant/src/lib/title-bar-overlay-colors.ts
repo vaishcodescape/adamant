@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/title-bar-overlay-colors.ts (MIT)
 import { resolveCssColor } from '@/lib/css-color'
 
 /**

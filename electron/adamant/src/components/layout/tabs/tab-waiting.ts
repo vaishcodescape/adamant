@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-waiting.ts (MIT)
 import { type WaitingReason as EpicWaitingReason } from '@/hooks/heals/use-heal-activity'
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'
 

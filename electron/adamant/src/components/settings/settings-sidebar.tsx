@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-sidebar.tsx (MIT). The host
-// picker, environment picker, add-host dialog, Getting started progress ring, sidebar artwork and
-// analytics are gone with hosts, environments, onboarding and telemetry (dropped).
 import { Fragment, useEffect, type ReactNode } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'

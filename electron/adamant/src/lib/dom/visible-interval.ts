@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/dom/visible-interval.ts (MIT)
 import { isDocumentVisible, subscribeDocumentVisibility } from '@/lib/dom/document-visibility'
 
 /**

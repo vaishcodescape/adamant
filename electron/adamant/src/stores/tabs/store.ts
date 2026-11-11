@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/store.ts (MIT). Tracy and sample-workspace
-// migrations are gone (dropped features); storage is main's local settings; heal tabs join their
-// repository's group through setRepositoryGroup.
 import {
   DEFAULT_TAB_CUSTOMIZATION,
   parseTabCustomizations,
@@ -662,8 +659,8 @@ export const useTabsStore = create<TabsStoreState>()(
               name: group.name,
               color: group.color,
               collapsed: existing?.collapsed ?? false,
-              // Traycer draws only account-owned groups (`drawnTabGroup`); a repository
-              // group is derived, never local, so it carries the same stamp.
+              // Only account-owned groups are drawn (`drawnTabGroup`); a repository
+              // group is derived, never local, so it carries the owner stamp.
               organizationOwnerId: REPOSITORY_GROUP_OWNER,
             },
           }

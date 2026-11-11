@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/worktree/random-friendly-name.ts (MIT)
 /**
  * Picks a memorable two-word `<adjective>-<noun>` slug for a default
  * branch name when the Epic / chat title doesn't yield anything

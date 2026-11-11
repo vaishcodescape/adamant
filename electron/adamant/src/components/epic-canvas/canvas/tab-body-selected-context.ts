@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/epic-canvas/canvas/tab-body-selected-context.ts (MIT)
 import { createContext, use } from 'react'
 
 /**

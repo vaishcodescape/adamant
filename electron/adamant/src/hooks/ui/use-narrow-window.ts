@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/ui/use-narrow-window.ts (MIT)
 import * as React from 'react'
 import { isPhoneLayoutOnly } from '@/lib/mobile-app'
 

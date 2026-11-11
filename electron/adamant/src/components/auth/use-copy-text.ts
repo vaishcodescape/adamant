@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-/** How long "Copied" stays up, the value Traycer's sign-in fields use. */
+/** How long "Copied" stays up after a copy. */
 export const COPY_CONFIRMATION_RESET_MS = 1600
 
 /**

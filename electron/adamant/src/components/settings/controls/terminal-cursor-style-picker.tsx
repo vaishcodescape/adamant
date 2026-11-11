@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/terminal-cursor-style-picker.tsx (MIT)
 import { cn } from '@/lib/utils'
 import { type TerminalCursorStyle } from '@/stores/settings/settings-store'
 

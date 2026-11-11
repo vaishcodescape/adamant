@@ -1,7 +1,3 @@
-// Stands in for traycer clients/gui-app/src/stores/tabs/use-header-tabs.ts (MIT): the same hooks
-// and shapes, resolving Adamant's refs. Traycer resolves an epic ref against the canvas store and
-// a draft against the landing store; a heal resolves against the heal directory (the runs query)
-// and a repository against the repository list.
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -13,6 +9,7 @@ import { healHeaderTab } from '@/stores/tabs/kinds/heal'
 import { historyHeaderTab } from '@/stores/tabs/kinds/history'
 import { repositoryHeaderTab } from '@/stores/tabs/kinds/repository'
 import { settingsHeaderTab } from '@/stores/tabs/kinds/settings'
+import { workspaceHeaderTab } from '@/stores/tabs/kinds/workspace'
 import { type SplitSide, type StripItem, type SystemTabs } from '@/stores/tabs/layout'
 import { makeSelectHeaderItem, selectHeaderStripItemIds } from '@/stores/tabs/selectors'
 import { useTabsStore } from '@/stores/tabs/store'
@@ -67,6 +64,9 @@ function resolveRef(ref: TabRef, sources: HeaderTabSources): ReadonlyArray<Heade
       const entry = sources.repositories[ref.id] ?? null
       return [memoized(`repository:${ref.id}`, entry, () => repositoryHeaderTab(ref.id, entry))]
     }
+    case 'workspace':
+      // Built from the key alone, so the key is the whole of what it depends on.
+      return [memoized(`workspace:${ref.id}`, ref.id, () => workspaceHeaderTab(ref.id))]
     case 'history': {
       const source = sources.systemTabs.history
       if (source === null) return []
@@ -155,7 +155,7 @@ export function useHeaderStripItem(itemId: string): HeaderStripItem | null {
   }, [item, sources])
 }
 
-/** Traycer folds the account's tab appearance in here; Adamant's tabs draw as their kind ships. */
+/** Adamant's tabs draw as their kind ships; there is no account tab appearance to fold in. */
 export function useAppearanceHeaderStripItem(itemId: string): HeaderStripItem | null {
   return useHeaderStripItem(itemId)
 }

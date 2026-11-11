@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/status-glyph.tsx (MIT)
 import { type ReactNode } from 'react'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { MessageSquareClock } from '@/components/notifications/message-square-clock'

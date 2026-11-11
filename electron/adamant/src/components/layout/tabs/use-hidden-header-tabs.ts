@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-hidden-header-tabs.ts (MIT)
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { type TaskTabLayout } from '@/lib/layout/layout-arrangement'
 import { HORIZONTAL_STRIP_AXIS } from '@/components/epic-canvas/dnd/strip-axis'

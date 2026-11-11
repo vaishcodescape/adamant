@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/agent-spinner-variant.ts (MIT)
 export type AgentSpinnerVariant =
   | 'typing'
   | 'dots'

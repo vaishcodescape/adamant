@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/theme-mode-toggle.tsx (MIT)
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { type ThemeMode } from '@/stores/settings/settings-store'

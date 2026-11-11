@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-home-item.tsx (MIT)
 import { type ReactNode, type Ref } from 'react'
 import { House } from 'lucide-react'
 import { useLayoutRegion } from '@/components/layout-editor/use-layout-region'

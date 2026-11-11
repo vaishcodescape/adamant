@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/settings/theme-library-store.ts (MIT). Reads and
-// writes go to main's local settings file instead of localStorage; the cross-window listener is gone.
 import { create } from 'zustand'
 import { z } from 'zod'
 import { persistKey, STORE_KEYS } from '@/lib/persist/keys'
@@ -103,7 +101,7 @@ function migrateLibraryBorders(themes: unknown): unknown {
     // Only a theme with a non-null `syntax` was ever imported from VS Code -
     // that is the provenance marker `createThemeFromPreset` hardcodes to
     // `null`. The repair targets imported themes whose borders collapsed
-    // against Traycer's surfaces; Traycer's own presets sit intentionally
+    // against Adamant's surfaces; the built-in presets sit intentionally
     // below the 1.3 floor for those tokens, so they must never be "repaired".
     if (parsed.data.syntax === null) return entry
     const overrides = ensureVisibleThemeBorders(parsed.data.colors)

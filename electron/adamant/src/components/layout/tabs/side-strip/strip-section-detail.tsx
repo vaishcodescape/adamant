@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-section-detail.tsx
-// (MIT). The second line of a Needs you row says what the heal waits on: a pull request to
-// review (amber), or a failure (red, in Traycer's To review "Failed" drawing). The split pair's
-// lines are gone with split panes.
 import { type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'

@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-new-button.tsx (MIT).
-// Traycer's "+" opens a new draft task; a heal starts from the start page, so Adamant's goes Home.
 import { useColumnOverlayPlacement } from '@/components/layout/column-edge-context'
 import { Plus } from 'lucide-react'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'

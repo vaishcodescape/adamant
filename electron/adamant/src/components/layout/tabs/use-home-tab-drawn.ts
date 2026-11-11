@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-home-tab-drawn.ts (MIT)
 import { useRegionGhost } from '@/components/layout-editor/use-layout-region'
 import { useRegionShown } from '@/lib/layout-overrides'
 

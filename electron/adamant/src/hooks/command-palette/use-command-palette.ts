@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/command-palette/use-command-palette.ts (MIT)
 /**
  * React bridge between the `app.palette.open` keybinding action and
  * the palette store. Mirrors the pattern used by the sidebar-toggle

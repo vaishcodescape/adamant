@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/actions/open-system-tab.ts (MIT).
 import { historyTabIntent, settingsTabIntent, type TabNavigationIntent } from '@/lib/tab-navigation'
 import { type SettingsSectionId } from '@/lib/settings-sections'
 import { useTabsStore } from '@/stores/tabs/store'

@@ -5,7 +5,7 @@ import { TAB_COLORS } from '@/stores/tabs/tab-groups'
 /**
  * What the strip, the palette and the keybindings need to know about each heal and repository,
  * synchronously. The source of truth is the TanStack Query cache of `runs:list` and
- * `repos:list`; `HealDirectoryBridge` copies each new answer here, because Traycer's tab layer
+ * `repos:list`; `HealDirectoryBridge` copies each new answer here, because the tab layer
  * resolves tabs outside React (keybinding dispatch, close flows) where a query hook cannot run.
  */
 export interface HealEntry {
@@ -24,7 +24,7 @@ export interface RepositoryEntry {
   readonly owner: string
   readonly name: string
   readonly defaultBranch: string
-  /** The strip group's colour: a stable pick from Traycer's Chrome palette. */
+  /** The strip group's colour: a stable pick from the Chrome-style tab palette. */
   readonly color: string
 }
 
@@ -45,7 +45,7 @@ export function repositoryColor(repositoryId: string): string {
     hash ^= repositoryId.charCodeAt(index)
     hash = Math.imul(hash, 0x01000193)
   }
-  // Gray is Traycer's neutral; a repository always gets a real colour.
+  // Gray is the neutral; a repository always gets a real colour.
   const colors = TAB_COLORS.slice(1)
   const color = colors[(hash >>> 0) % colors.length]
   return color === undefined ? TAB_COLORS[0].value : color.value

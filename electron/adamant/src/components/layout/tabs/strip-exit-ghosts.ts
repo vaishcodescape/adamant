@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/strip-exit-ghosts.ts (MIT)
 import { useReducedMotion } from 'motion/react'
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { subscribeClosingTabs } from '@/stores/tabs/strip-motion'

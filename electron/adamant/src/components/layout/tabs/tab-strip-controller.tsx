@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-strip-controller.tsx (MIT).
-// Dropped with their features: split commands, task pinning, open-in-new-window, duplicate, the
-// fixed Tracy entry and new-epic. Strip drag returns in P3, so the drop fields are always empty.
 import { useCallback, useEffect, type ReactNode } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import {

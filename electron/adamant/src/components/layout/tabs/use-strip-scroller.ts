@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-strip-scroller.ts (MIT).
-// The trailing drop slot is gone with strip drag (returns in P3).
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useEpicDndStore } from '@/components/epic-canvas/dnd/dnd-store'
 import { revealMemberAlongAxis, type StripAxis } from '@/components/epic-canvas/dnd/strip-axis'

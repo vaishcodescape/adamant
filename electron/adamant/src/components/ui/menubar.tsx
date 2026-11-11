@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/menubar.tsx (MIT)
 import { type ComponentProps } from 'react'
 import { Menubar as Primitive } from 'radix-ui'
 import { cn } from '@/lib/utils'

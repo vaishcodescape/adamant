@@ -1,6 +1,3 @@
-// Stub for traycer clients/gui-app/src/components/layout-editor/use-layout-region.ts (MIT). The
-// layout editor (dropped) decorated each region of the chrome while a session was open; with no
-// editor there is never a session, so no region is decorated or drawn as a ghost.
 import { type RegionId } from '@/stores/layout/layout-store'
 
 function noRef(_node: HTMLElement | null): void {}

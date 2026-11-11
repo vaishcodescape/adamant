@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/actions.ts (MIT). The table is pruned to
-// the actions Adamant has: Traycer's canvas, tile, composer, terminal, browser, soundtrack, voice,
-// model picker and zoom actions belong to dropped features (zoom is the app menu's). Ids and
-// default chords are Traycer's where the action survives; `app.sign-out` is Adamant's.
 import { canonicalChord, type ChordString } from '@/lib/keybindings/chord'
 import { isMac } from '@/lib/keybindings/platform'
 import { isMobileApp } from '@/lib/mobile-app'
@@ -37,7 +33,24 @@ export const ACTION_IDS = [
   'app.settings.open',
   'app.settings.section.byDigit',
   'app.palette.open',
+  'app.resources.open',
+  'app.rate-limits.open',
   'app.sign-out',
+  'pane.tab.next',
+  'pane.tab.prev',
+  'pane.tab.close',
+  'pane.split.right',
+  'pane.split.down',
+  'pane.group.focus-other',
+  'pane.sidebar.toggle',
+  'pane.open.terminal',
+  'pane.open.browser',
+  'pane.open.changes',
+  'pane.open.files',
+  'pane.open.sharing',
+  'pane.open.transcript',
+  'pane.open.sandbox',
+  'pane.open.pull-request',
 ] as const
 
 export type ActionId = (typeof ACTION_IDS)[number]
@@ -210,8 +223,8 @@ export const ACTION_META: Readonly<Record<ActionId, ActionMeta>> = {
     secondaryTerminalPolicy: undefined,
     desktopOnly: true,
   },
-  // Traycer binds this to mod+ctrl+s and gives mod+b to its epic sidebar. Adamant has no such
-  // panel, so the strip takes the chord a sidebar toggle is expected on.
+  // Adamant has no other sidebar, so the strip takes mod+b, the chord a sidebar toggle is
+  // expected on.
   'app.tabs.vertical.collapse': {
     id: 'app.tabs.vertical.collapse',
     label: 'Collapse vertical tabs',
@@ -312,6 +325,31 @@ export const ACTION_META: Readonly<Record<ActionId, ActionMeta>> = {
     secondaryTerminalPolicy: 'app',
     desktopOnly: false,
   },
+  'app.resources.open': {
+    id: 'app.resources.open',
+    label: 'Open Resource Monitor',
+    description: "Open the Resource Monitor: the app's processes, CPU and memory.",
+    category: 'app',
+    kind: 'chord',
+    // Chromium's task-manager shortcut on Windows and Linux; kept on macOS so it is one chord.
+    defaultChord: 'shift+escape',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'app.rate-limits.open': {
+    id: 'app.rate-limits.open',
+    label: 'Open usage limits',
+    description: 'Open the usage panel: limits and tokens for the coding agents on this computer.',
+    category: 'app',
+    kind: 'chord',
+    defaultChord: 'mod+shift+u',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
   // Adamant's own. Unbound by default: signing out by accident costs a device-flow round trip.
   'app.sign-out': {
     id: 'app.sign-out',
@@ -325,6 +363,193 @@ export const ACTION_META: Readonly<Record<ActionId, ActionMeta>> = {
     secondaryTerminalPolicy: undefined,
     desktopOnly: false,
   },
+  // The pane actions act inside a heal or a workspace, on its canvas tabs and its sidebar. They
+  // are dispatched by the surface that is open (see `PANE_ACTION_IDS`), so their chords are free
+  // everywhere else: ⌘W still closes the window from Home.
+  'pane.tab.next': {
+    id: 'pane.tab.next',
+    label: 'Next pane tab',
+    description: 'Show the next tab in the focused pane group of a heal or a workspace.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+]',
+    secondaryChord: undefined,
+    terminalPolicy: 'shell',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.tab.prev': {
+    id: 'pane.tab.prev',
+    label: 'Previous pane tab',
+    description: 'Show the previous tab in the focused pane group of a heal or a workspace.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+[',
+    secondaryChord: undefined,
+    terminalPolicy: 'shell',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.tab.close': {
+    id: 'pane.tab.close',
+    label: 'Close pane tab',
+    description:
+      'Close the showing tab in the focused pane group. The transcript of a heal and the agent prompt of a workspace stay open.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+w',
+    secondaryChord: undefined,
+    terminalPolicy: 'shell',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.split.right': {
+    id: 'pane.split.right',
+    label: 'Split pane right',
+    description: 'Move the showing tab into a second group beside the first.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+\\',
+    secondaryChord: undefined,
+    terminalPolicy: 'shell',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.split.down': {
+    id: 'pane.split.down',
+    label: 'Split pane down',
+    description: 'Move the showing tab into a second group below the first.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+shift+\\',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.group.focus-other': {
+    id: 'pane.group.focus-other',
+    label: 'Focus the other pane group',
+    description: 'Move focus between the two pane groups while the canvas is split.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+alt+\\',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  // ⌘B is the vertical tab strip's; the panel sidebar inside a heal or a workspace takes the
+  // shifted chord.
+  'pane.sidebar.toggle': {
+    id: 'pane.sidebar.toggle',
+    label: 'Toggle panel sidebar',
+    description:
+      'Collapse the sidebar beside the panel rail of a heal or a workspace, or bring back the panel it last showed.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+shift+b',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.terminal': {
+    id: 'pane.open.terminal',
+    label: 'New terminal',
+    description: 'Open a terminal in the workspace’s folder, as a pane tab.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+shift+j',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.browser': {
+    id: 'pane.open.browser',
+    label: 'New browser tab',
+    description: 'Open a browser tab in the workspace, as a pane tab.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+alt+b',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.changes': {
+    id: 'pane.open.changes',
+    label: 'Open Changes',
+    description: 'Show the diff: a heal’s patch, or a workspace’s uncommitted changes.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+shift+g',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.files': {
+    id: 'pane.open.files',
+    label: 'Open Files',
+    description: 'Show the workspace’s file tree with its search focused.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+shift+e',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.sharing': {
+    id: 'pane.open.sharing',
+    label: 'Open Sharing',
+    description: 'Show who can see this work, and copy a link or a summary of it.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+alt+s',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.transcript': {
+    id: 'pane.open.transcript',
+    label: 'Open Transcript',
+    description: 'Show a heal’s transcript.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+alt+t',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.sandbox': {
+    id: 'pane.open.sandbox',
+    label: 'Open Sandbox',
+    description: 'Show a heal’s sandbox runs.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+alt+x',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
+  'pane.open.pull-request': {
+    id: 'pane.open.pull-request',
+    label: 'Open Pull request',
+    description: 'Show a heal’s pull request.',
+    category: 'tabs',
+    kind: 'chord',
+    defaultChord: 'mod+alt+p',
+    secondaryChord: undefined,
+    terminalPolicy: 'app',
+    secondaryTerminalPolicy: undefined,
+    desktopOnly: false,
+  },
 }
 
 /**
@@ -333,7 +558,7 @@ export const ACTION_META: Readonly<Record<ActionId, ActionMeta>> = {
  * cannot is bound to nothing, whatever a profile stored for it: it matches no
  * key, reserves no chord, conflicts with no rebind and has no Settings row.
  * The stored chord itself is kept. (Adamant is desktop only, so today every
- * action is available; the gate stays because the callers are Traycer's.)
+ * action is available; the gate stays for the callers that check it.)
  */
 export function isActionAvailable(id: ActionId): boolean {
   return !(ACTION_META[id].desktopOnly && isMobileApp())
@@ -350,4 +575,32 @@ export function effectiveBinding(
 export function getDefaultBindings(): Readonly<Record<ActionId, ChordString | null>> {
   const entries = ACTION_IDS.map((id) => [id, resolveActionDefaultChord(ACTION_META[id])])
   return Object.fromEntries(entries) as Record<ActionId, ChordString | null>
+}
+
+/** The actions a heal or a workspace handles for itself while it is the open surface. */
+export type PaneActionId = Extract<ActionId, `pane.${string}`>
+
+/** Which surface an action exists on: a heal has no terminal, a workspace no sandbox. */
+export type PaneActionSurface = 'any' | 'heal' | 'workspace'
+
+export const PANE_ACTION_SURFACES: Readonly<Record<PaneActionId, PaneActionSurface>> = {
+  'pane.tab.next': 'any',
+  'pane.tab.prev': 'any',
+  'pane.tab.close': 'any',
+  'pane.split.right': 'any',
+  'pane.split.down': 'any',
+  'pane.group.focus-other': 'any',
+  'pane.sidebar.toggle': 'any',
+  'pane.open.terminal': 'workspace',
+  'pane.open.browser': 'workspace',
+  'pane.open.changes': 'any',
+  'pane.open.files': 'workspace',
+  'pane.open.sharing': 'any',
+  'pane.open.transcript': 'heal',
+  'pane.open.sandbox': 'heal',
+  'pane.open.pull-request': 'heal',
+}
+
+export function isPaneActionId(id: ActionId): id is PaneActionId {
+  return Object.hasOwn(PANE_ACTION_SURFACES, id)
 }

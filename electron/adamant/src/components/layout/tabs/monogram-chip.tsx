@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/monogram-chip.tsx (MIT)
 import { type CSSProperties } from 'react'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { cn } from '@/lib/utils'

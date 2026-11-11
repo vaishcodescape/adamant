@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-strip-tab-row.tsx
-// (MIT). Sample-workspace tabs, epic agent groups and split-pair previews are dropped. A row is
-// a heal, a repository, or a system tab.
 import { type ReactNode } from 'react'
 import { LeaderDigitBadge } from '@/components/ui/leader-digit-badge'
 import { leaderDigitFor } from '@/components/ui/leader-digit-shortcuts'

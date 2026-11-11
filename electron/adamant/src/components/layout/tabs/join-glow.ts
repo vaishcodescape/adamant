@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/join-glow.ts (MIT)
 import { create } from 'zustand'
 
 /**

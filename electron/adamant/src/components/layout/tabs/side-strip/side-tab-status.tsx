@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-status.tsx (MIT).
-// A heal's one agent is its pipeline, so the meter draws for one running agent where Traycer keeps
-// it for several: the breathing pip is the row's sign that the pipeline is moving.
 import { type ReactNode } from 'react'
 import { hasUnreadNonTerminalFailure } from '@/components/notifications/notification-indicator-tones'
 import { Badge } from '@/components/ui/badge'

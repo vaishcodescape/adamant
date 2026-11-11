@@ -1,4 +1,3 @@
-// After traycer clients/gui-app/src/components/layout/bridges/prevent-sleep-controller.tsx (MIT).
 import { useEffect, type ReactNode } from 'react'
 import { isActiveHealStatus } from '@/hooks/heals/use-heal-activity'
 import { desktopBridge } from '@/lib/api/data-client'

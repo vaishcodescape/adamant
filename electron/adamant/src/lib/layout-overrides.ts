@@ -1,6 +1,3 @@
-// Stands in for traycer clients/gui-app/src/lib/layout-overrides.ts (MIT): the read hooks the
-// chrome uses, over Adamant's slim layout store. Traycer layers the layout editor's live
-// previews on top of the stored values (dropped: layout editor), so these read the store alone.
 import { useMemo } from 'react'
 import {
   type BarPlacement,

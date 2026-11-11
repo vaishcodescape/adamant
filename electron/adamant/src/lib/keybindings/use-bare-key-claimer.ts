@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/use-bare-key-claimer.ts (MIT)
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { claimBareKey } from '@/lib/keybindings/bare-key-owner'
 

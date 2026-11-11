@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/strip-tab-item-parts.tsx (MIT).
-// The pin reading the menu retried on open is gone with task pinning.
 import { useId, useState, type ReactElement, type ReactNode } from 'react'
 import { useTitleBarDragSuppression } from '@/stores/layout/title-bar-drag-store'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'

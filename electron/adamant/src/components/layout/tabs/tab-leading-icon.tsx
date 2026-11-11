@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-leading-icon.tsx (MIT)
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { NotificationIndicatorIcon } from '@/components/notifications/notification-indicator-icon'
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'

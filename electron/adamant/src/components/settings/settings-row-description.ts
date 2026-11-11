@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-row-description.ts (MIT)
 import { createContext, useContext } from 'react'
 
 /**

@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/sources/help.source.ts (MIT). Reporting an
-// issue through Traycer's desktop dialog is a dropped feature. What remains is the keybindings
-// reference and the public repository, which main's navigation guard opens in the system browser.
 import { type CommandItem, type ReactCommandSource } from '@/lib/commands/types'
 import { isSettingsSectionVisible } from '@/lib/settings-sections'
 

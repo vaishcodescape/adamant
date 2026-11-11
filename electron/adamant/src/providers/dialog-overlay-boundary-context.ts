@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/providers/dialog-overlay-boundary-context.ts (MIT)
 import { createContext, use } from 'react'
 
 /**

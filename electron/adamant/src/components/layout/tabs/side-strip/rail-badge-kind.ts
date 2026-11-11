@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/rail-badge-kind.ts (MIT)
 import { type NotificationIndicatorState } from '@/stores/notifications/notification-indicator-state'
 import { tabWaitingReason } from '../tab-waiting'
 import {

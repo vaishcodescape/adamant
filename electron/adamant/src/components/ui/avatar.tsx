@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/avatar.tsx (MIT)
 import * as React from 'react'
 import { Avatar as AvatarPrimitive } from 'radix-ui'
 

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/merge-refs.ts (MIT)
 type RefLike<T> = ((value: T | null) => void) | { current: T | null } | null | undefined
 
 export function mergeRefs<T>(...refs: ReadonlyArray<RefLike<T>>): (value: T | null) => void {

@@ -1,6 +1,3 @@
-// Stands in for traycer clients/gui-app/src/stores/tabs/registry.ts (MIT). Traycer's registry maps
-// each kind to a module with a surface, route, activation and close policy; Adamant's surfaces
-// are routes, so the per-kind policy here is the part the strip, palette and keybindings call.
 import { type NavigateOptions } from '@tanstack/react-router'
 import { type TabNavigationIntent } from '@/lib/tab-navigation/intents'
 import { HISTORY_ROUTE } from '@/lib/routes'
@@ -8,6 +5,7 @@ import { isHealPath, healIdFromPath } from '@/stores/tabs/kinds/heal'
 import { isHistoryPath } from '@/stores/tabs/kinds/history'
 import { isHomePath } from '@/stores/tabs/kinds/home'
 import { repositoryIdFromPath } from '@/stores/tabs/kinds/repository'
+import { workspaceKeyFromPath } from '@/stores/tabs/kinds/workspace'
 import {
   isSettingsPath,
   normalizeSettingsPath,
@@ -24,6 +22,8 @@ export function tabResolveIntent(tab: HeaderTab): TabNavigationIntent {
       return { kind: 'heal', runId: tab.runId }
     case 'repository':
       return { kind: 'repository', repoId: tab.repositoryId }
+    case 'workspace':
+      return { kind: 'workspace', workspaceKey: tab.workspaceKey }
     case 'home':
       return { kind: 'home' }
     case 'history':
@@ -42,6 +42,8 @@ export function tabRouteOptions(intent: TabNavigationIntent): NavigateOptions {
       return { to: '/heals/$runId', params: { runId: intent.runId } }
     case 'repository':
       return { to: '/repositories/$repoId', params: { repoId: intent.repoId } }
+    case 'workspace':
+      return { to: '/workspaces/$workspaceKey', params: { workspaceKey: intent.workspaceKey } }
     case 'home':
       return { to: '/' }
     case 'history':
@@ -72,6 +74,8 @@ export function tabMatchesPath(tab: HeaderTab, pathname: string): boolean {
       return isHealPath(pathname) && healIdFromPath(pathname) === tab.runId
     case 'repository':
       return repositoryIdFromPath(pathname) === tab.repositoryId
+    case 'workspace':
+      return workspaceKeyFromPath(pathname) === tab.workspaceKey
     case 'home':
       return isHomePath(pathname)
     case 'history':
@@ -87,6 +91,8 @@ export function tabRefForPath(pathname: string): TabRef | null {
   if (runId !== null) return { kind: 'heal', id: runId }
   const repoId = repositoryIdFromPath(pathname)
   if (repoId !== null) return { kind: 'repository', id: repoId }
+  const workspaceKey = workspaceKeyFromPath(pathname)
+  if (workspaceKey !== null) return { kind: 'workspace', id: workspaceKey }
   if (isHistoryPath(pathname)) return { kind: 'history', id: 'history' }
   if (isSettingsPath(pathname)) return { kind: 'settings', id: 'settings' }
   return null

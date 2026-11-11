@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-master-detail-area.ts (MIT)
 import { useEffect, useLayoutEffect } from 'react'
 import { type SettingsSectionId } from '@/lib/settings-sections'
 import { useSettingsSearchStore } from '@/stores/settings/settings-search-store'

@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/use-strip-tab-item.ts (MIT). A
-// heal tab's behaviour: activation, keyboard, long-press menu, leader badge and the merged
-// indicator. Epic rename, task pinning and strip drag are dropped (epic tasks; drag lands in P3),
-// so `rename` never edits and `dragListeners` is always empty.
 import { useCallback, useRef, type KeyboardEvent, type TouchEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { type DraggableSyntheticListeners } from '@dnd-kit/core'

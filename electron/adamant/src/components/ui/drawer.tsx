@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/drawer.tsx (MIT)
 import * as React from 'react'
 import { Drawer as DrawerPrimitive } from 'vaul'
 

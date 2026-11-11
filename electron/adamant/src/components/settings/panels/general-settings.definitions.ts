@@ -1,8 +1,8 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/general-settings.definitions.ts
-// (MIT), pruned to the rows Adamant draws: when you quit, the worktree branch prefix and prevent
-// sleep. Chat and composer, agent roles, feedback, auto-archive, bots and local data rows belong
-// to features that are not ported.
-import { alwaysAvailable, isPreventSleepRowAvailable } from '@/lib/settings/settings-availability'
+import {
+  alwaysAvailable,
+  isDesktopRowAvailable,
+  isPreventSleepRowAvailable,
+} from '@/lib/settings/settings-availability'
 import { defineSettingsSection } from '@/lib/settings-search/settings-definitions'
 
 export const GENERAL = defineSettingsSection('general', {
@@ -12,9 +12,9 @@ export const GENERAL = defineSettingsSection('general', {
     description: 'App behavior and how local agent work is set up.',
     keywords: ['preferences', 'options', 'misc'],
   },
-  // One group for everything about running agents, as in Traycer: each row is
-  // gated on its own, and the branch prefix is drawn in every shell, so the
-  // group never renders empty.
+  // One group for everything about running agents: each row is gated on its
+  // own, and the branch prefix is drawn in every shell, so the group never
+  // renders empty.
   agents: {
     kind: 'group',
     search: { anchor: 'general-agents' },
@@ -57,5 +57,35 @@ export const GENERAL = defineSettingsSection('general', {
       'Keep the computer awake while a heal is running, so this window keeps following it when you step away.',
     availableWhen: isPreventSleepRowAvailable,
     keywords: ['sleep', 'idle', 'keep awake', 'caffeinate', 'power', 'screensaver', 'suspend'],
+  },
+  // The saved stores are main's, so the group and its one row exist only with main behind the
+  // window. Gated together: a danger card with no row in it would be a heading over nothing.
+  dangerZone: {
+    kind: 'group',
+    search: { anchor: 'general-danger-zone' },
+    label: 'Danger zone',
+    description: null,
+    breadcrumb: null,
+    availableWhen: isDesktopRowAvailable,
+    keywords: ['reset', 'destructive'],
+  },
+  localState: {
+    kind: 'row',
+    group: 'dangerZone',
+    search: { anchor: 'general-local-app-state' },
+    label: 'Local app state',
+    description:
+      'Resets this app on this computer: open tabs and layout, settings, themes, keybindings, and which heals were read or announced. You stay signed in, and nothing on the Adamant API or on GitHub changes.',
+    availableWhen: isDesktopRowAvailable,
+    keywords: [
+      'clear',
+      'reset',
+      'wipe',
+      'factory',
+      'defaults',
+      'start over',
+      'cache',
+      'local data',
+    ],
   },
 })

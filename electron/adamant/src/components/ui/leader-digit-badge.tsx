@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/leader-digit-badge.tsx (MIT)
 import * as m from 'motion/react-m'
 import { cn } from '@/lib/utils'
 import { formatModifierChordForDisplay } from '@/lib/keybindings/chord'

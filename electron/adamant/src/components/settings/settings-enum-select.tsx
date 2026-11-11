@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/settings-enum-select.tsx (MIT)
 import { type ReactNode } from 'react'
 import {
   Select,

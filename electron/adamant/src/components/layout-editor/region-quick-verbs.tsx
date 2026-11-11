@@ -1,7 +1,3 @@
-// Stands in for traycer clients/gui-app/src/components/layout-editor/region-quick-verbs.tsx (MIT).
-// Traycer gives every piece of chrome a right-click menu of layout verbs (show, hide, move) plus a
-// door into the layout editor (dropped). Adamant keeps the menu only where the chrome adds items
-// of its own (the Home tab's placement toggle); elsewhere the chrome renders as it is.
 import { useId, useState, type ReactNode } from 'react'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { useTitleBarDragSuppression } from '@/stores/layout/title-bar-drag-store'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/textarea.tsx (MIT)
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 

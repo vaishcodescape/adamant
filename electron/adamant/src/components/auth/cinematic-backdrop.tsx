@@ -1,7 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/auth/cinematic-backdrop.tsx (MIT). The layering
-// is Traycer's (a dimmed full-bleed base, a brighter masked bloom rising from the bottom, a black
-// contrast wash); the light is painted with gradients instead of Traycer's brand photograph, and
-// the mark is Adamant's, so none of Traycer's artwork is reused.
 import { useCallback } from 'react'
 import { AdamantMark } from '@/components/brand/adamant-mark'
 import { cn } from '@/lib/utils'
@@ -10,9 +6,12 @@ import {
   useStatusAnimation,
 } from '@/lib/animation/status-animation-clock'
 
-/** The glow both layers share: a cool core with a warmer edge, like light through a cut stone. */
+/**
+ * The glow both layers share, in the colours of the mark's concept drawing: an ice-white core,
+ * falling through steel blue to a deep blue edge, with two fainter pools either side of it.
+ */
 const BLOOM_LIGHT =
-  'bg-[radial-gradient(60%_55%_at_52%_46%,oklch(0.86_0.09_195/0.95)_0%,oklch(0.62_0.11_205/0.75)_32%,oklch(0.36_0.08_240/0.5)_58%,transparent_78%),radial-gradient(38%_34%_at_30%_62%,oklch(0.7_0.14_165/0.55)_0%,transparent_70%),radial-gradient(30%_26%_at_72%_40%,oklch(0.78_0.1_250/0.5)_0%,transparent_72%)]'
+  'bg-[radial-gradient(60%_55%_at_52%_46%,oklch(0.9_0.05_215/0.95)_0%,oklch(0.66_0.09_225/0.75)_32%,oklch(0.36_0.07_245/0.5)_58%,transparent_78%),radial-gradient(38%_34%_at_30%_62%,oklch(0.72_0.1_205/0.5)_0%,transparent_70%),radial-gradient(30%_26%_at_72%_40%,oklch(0.78_0.08_255/0.5)_0%,transparent_72%)]'
 
 /** One slow breath of the bloom, there and back. */
 const DRIFT_PERIOD_MS = 18_000
@@ -57,9 +56,8 @@ export function PhotoBloom() {
           )}
         />
       </div>
-      {/* The mark's own shape, very large and very faint, so the light has an edge to catch. */}
-      <div className="absolute top-1/2 left-1/2 aspect-square h-[118svh] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[6%] border border-white/[0.05]" />
-      <div className="absolute top-1/2 left-1/2 aspect-square h-[72svh] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[6%] border border-white/[0.035]" />
+      {/* The mark itself, very large and very faint, so the light has an edge to catch. */}
+      <AdamantMark className="absolute top-1/2 left-1/2 h-[96svh] w-auto -translate-x-1/2 -translate-y-[44%] text-white/[0.035]" />
       <div className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(0,0,0,0.8)_0%,rgba(0,0,0,0.86)_36%,rgba(0,0,0,0.66)_55%,rgba(0,0,0,0.18)_82%,rgba(0,0,0,0.38)_100%)]" />
     </div>
   )

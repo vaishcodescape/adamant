@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/hooks/use-horizontal-wheel-scroll.ts (MIT)
 import { useCallback, type WheelEvent } from 'react'
 import { wheelDeltaToPixels } from '@/lib/wheel-delta-to-pixels'
 

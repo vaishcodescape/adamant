@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/settings-navigation.ts (MIT). The layout-landing
-// helpers are gone with the layout editor (dropped).
 import { type SettingsSectionId } from '@/lib/settings-sections'
 import { getSystemTabModalApi } from '@/stores/tabs/system-tab-modal-bridge'
 import { settingsSectionPath } from '@/stores/tabs/kinds/settings'

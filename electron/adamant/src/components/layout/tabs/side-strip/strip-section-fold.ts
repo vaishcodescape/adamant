@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-section-fold.ts (MIT)
 import { useCallback } from 'react'
 import { create } from 'zustand'
 import { type StripSection } from './strip-sections'

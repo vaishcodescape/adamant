@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/notification-indicator-context.ts
-// (MIT). Traycer's scope carries host notification records per epic and chat; Adamant's carries
-// one indicator state per heal, derived from its run status and read mark.
 import { createContext, useContext } from 'react'
 import {
   EMPTY_NOTIFICATION_INDICATOR_STATE,

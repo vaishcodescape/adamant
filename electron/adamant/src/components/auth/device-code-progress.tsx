@@ -1,8 +1,3 @@
-// After traycer clients/gui-app/src/components/layout/header/sign-in/device-code-progress.tsx and
-// copyable-approval-field.tsx (MIT): the hero card a pending device-flow sign-in shows in place of
-// the button. Adamant's API confirms a code the browser page displays, so the code is the card's
-// centre rather than a collapsed fallback, and there is no expiry clock to print (the API keeps
-// a login open for 15 minutes and answers when it lapses).
 import { type ReactNode } from 'react'
 import { Check, Copy, SquareArrowOutUpRight } from 'lucide-react'
 import { useCopyText } from '@/components/auth/use-copy-text'

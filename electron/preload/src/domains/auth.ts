@@ -3,7 +3,7 @@ import { IpcChannel, type AdamantApi, type AuthStatus } from '@adamant/shared'
 
 export const authApi: Pick<
   AdamantApi,
-  'getAuthStatus' | 'startGithubSignIn' | 'cancelSignIn' | 'signOut' | 'onAuthChanged'
+  'getAuthStatus' | 'startGithubSignIn' | 'cancelSignIn' | 'signOut' | 'onAuthChanged' | 'getAvatar'
 > = {
   getAuthStatus: () => ipcRenderer.invoke(IpcChannel.AuthStatus) as Promise<AuthStatus>,
   startGithubSignIn: () => ipcRenderer.invoke(IpcChannel.AuthStartGithub) as Promise<AuthStatus>,
@@ -14,4 +14,5 @@ export const authApi: Pick<
     ipcRenderer.on(IpcChannel.AuthChanged, listener)
     return () => ipcRenderer.removeListener(IpcChannel.AuthChanged, listener)
   },
+  getAvatar: () => ipcRenderer.invoke(IpcChannel.AuthAvatar) as Promise<string | null>,
 }

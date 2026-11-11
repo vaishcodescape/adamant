@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/css-color.ts (MIT)
 import { formatRgb, parse } from 'culori'
 
 const SAFE_BLACK = 'rgb(0, 0, 0)'

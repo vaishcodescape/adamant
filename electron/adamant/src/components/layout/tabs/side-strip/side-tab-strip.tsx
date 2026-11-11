@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/side-tab-strip.tsx (MIT)
 import {
   useCallback,
   useEffect,

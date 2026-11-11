@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/title-bar-overlay-theme.ts (MIT)
 import { useSettingsStore } from '@/stores/settings/settings-store'
 import { appLogger } from '@/lib/logger'
 import { deriveTitleBarOverlayColors } from '@/lib/title-bar-overlay-colors'

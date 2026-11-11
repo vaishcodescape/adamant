@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/system-tab-modal-bridge.ts (MIT)
 import { useSyncExternalStore } from 'react'
 import { type SystemTabModalApi } from '@/stores/tabs/use-system-tab-modal'
 

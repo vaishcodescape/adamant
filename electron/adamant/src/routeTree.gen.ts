@@ -16,6 +16,7 @@ import { Route as HealsRunIdRouteImport } from './routes/heals.$runId'
 import { Route as RepositoriesRepoIdRouteImport } from './routes/repositories.$repoId'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
+import { Route as WorkspacesWorkspaceKeyRouteImport } from './routes/workspaces.$workspaceKey'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -52,6 +53,11 @@ const SettingsSectionRoute = SettingsSectionRouteImport.update({
   path: '/$section',
   getParentRoute: () => SettingsRoute,
 } as any)
+const WorkspacesWorkspaceKeyRoute = WorkspacesWorkspaceKeyRouteImport.update({
+  id: '/workspaces/$workspaceKey',
+  path: '/workspaces/$workspaceKey',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -60,6 +66,7 @@ export interface FileRoutesByFullPath {
   '/heals/$runId': typeof HealsRunIdRoute
   '/repositories/$repoId': typeof RepositoriesRepoIdRoute
   '/settings/$section': typeof SettingsSectionRoute
+  '/workspaces/$workspaceKey': typeof WorkspacesWorkspaceKeyRoute
   '/settings/': typeof SettingsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -68,6 +75,7 @@ export interface FileRoutesByTo {
   '/heals/$runId': typeof HealsRunIdRoute
   '/repositories/$repoId': typeof RepositoriesRepoIdRoute
   '/settings/$section': typeof SettingsSectionRoute
+  '/workspaces/$workspaceKey': typeof WorkspacesWorkspaceKeyRoute
   '/settings': typeof SettingsIndexRoute
 }
 export interface FileRoutesById {
@@ -78,6 +86,7 @@ export interface FileRoutesById {
   '/heals/$runId': typeof HealsRunIdRoute
   '/repositories/$repoId': typeof RepositoriesRepoIdRoute
   '/settings/$section': typeof SettingsSectionRoute
+  '/workspaces/$workspaceKey': typeof WorkspacesWorkspaceKeyRoute
   '/settings/': typeof SettingsIndexRoute
 }
 export interface FileRouteTypes {
@@ -89,6 +98,7 @@ export interface FileRouteTypes {
     | '/heals/$runId'
     | '/repositories/$repoId'
     | '/settings/$section'
+    | '/workspaces/$workspaceKey'
     | '/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/heals/$runId'
     | '/repositories/$repoId'
     | '/settings/$section'
+    | '/workspaces/$workspaceKey'
     | '/settings'
   id:
     | '__root__'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/heals/$runId'
     | '/repositories/$repoId'
     | '/settings/$section'
+    | '/workspaces/$workspaceKey'
     | '/settings/'
   fileRoutesById: FileRoutesById
 }
@@ -115,6 +127,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRouteWithChildren
   HealsRunIdRoute: typeof HealsRunIdRoute
   RepositoriesRepoIdRoute: typeof RepositoriesRepoIdRoute
+  WorkspacesWorkspaceKeyRoute: typeof WorkspacesWorkspaceKeyRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -168,6 +181,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsSectionRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/workspaces/$workspaceKey': {
+      id: '/workspaces/$workspaceKey'
+      path: '/workspaces/$workspaceKey'
+      fullPath: '/workspaces/$workspaceKey'
+      preLoaderRoute: typeof WorkspacesWorkspaceKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -191,6 +211,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRouteWithChildren,
   HealsRunIdRoute: HealsRunIdRoute,
   RepositoriesRepoIdRoute: RepositoriesRepoIdRoute,
+  WorkspacesWorkspaceKeyRoute: WorkspacesWorkspaceKeyRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

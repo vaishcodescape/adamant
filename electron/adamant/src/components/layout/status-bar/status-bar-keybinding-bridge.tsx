@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/status-bar/status-bar-keybinding-bridge.tsx (MIT)
 import { useEffect, type ReactNode } from 'react'
 import { ACTION_META } from '@/lib/keybindings/actions'
 import { registerDynamicActionHandler } from '@/lib/keybindings/dispatch'

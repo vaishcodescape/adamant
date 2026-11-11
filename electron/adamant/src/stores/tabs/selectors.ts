@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/stores/tabs/selectors.ts (MIT)
 import {
   flattenStripItemRefs,
   type SplitSide,

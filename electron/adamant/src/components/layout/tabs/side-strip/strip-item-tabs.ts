@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-item-tabs.ts (MIT).
-// A task is a heal: the ids the strip's rows are read by are run ids.
 import { flattenStripItemRefs, tabRefKey } from '@/stores/tabs/layout'
 import { type TabGroup } from '@/stores/tabs/tab-groups'
 import { type HeaderTab } from '@/stores/tabs/types'

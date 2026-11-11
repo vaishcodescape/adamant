@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/command-palette/pin-toggle.tsx (MIT)
 /**
  * Pin icon shown next to a palette row's title. Hidden via
  * `display: none` when the row is not pinned, not hovered, and not

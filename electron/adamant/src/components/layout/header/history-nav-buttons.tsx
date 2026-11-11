@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/header/history-nav-buttons.tsx (MIT)
 import { useColumnOverlayPlacement } from '@/components/layout/column-edge-context'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { useRouter } from '@tanstack/react-router'

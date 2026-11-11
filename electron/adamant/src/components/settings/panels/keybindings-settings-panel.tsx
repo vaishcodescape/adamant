@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/keybindings-settings-panel.tsx (MIT)
 import { Button } from '@/components/ui/button'
 import { ChordCaptureInput } from '@/components/settings/controls/chord-capture-input'
 import {

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/keybindings/platform.ts (MIT)
 /**
  * Platform helpers for keybinding labels and platform-primary modifier
  * matching. Runtime matching treats `mod` as Command on macOS and

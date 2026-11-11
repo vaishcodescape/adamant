@@ -6,8 +6,7 @@ import { markOpenedTabs } from '@/stores/tabs/strip-motion'
  * Marks the tabs that join the strip, so the strip opens their slots instead
  * of popping them in (`use-strip-entrance.ts`).
  *
- * Traycer's tab command coordinator marks each open gesture as it performs it.
- * Adamant has no coordinator: a tab joins the strip through the store, either
+ * There is no tab command coordinator to mark each open gesture: a tab joins the strip through the store, either
  * because the person opened it or because a heal started or asked for review
  * in the background, and both should arrive with the same weight. So the marks
  * are taken from the store's own change. The listener runs inside `setState`,

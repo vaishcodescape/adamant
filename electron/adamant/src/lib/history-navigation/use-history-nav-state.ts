@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/history-navigation/use-history-nav-state.ts (MIT).
-// Every entry is eligible here (see index.ts), so the state is the controller's own answer.
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { getHistoryController } from '@/lib/persistent-history'

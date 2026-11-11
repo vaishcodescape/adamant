@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/input-group.tsx (MIT)
 export { InputGroup } from '@/components/ui/input-group-root'
 export { InputGroupAddon } from '@/components/ui/input-group-addon'
 export { InputGroupButton } from '@/components/ui/input-group-button'

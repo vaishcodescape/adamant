@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/strip-drop-line.ts (MIT)
 /** Where a strip drop's insertion line is drawn. */
 export type StripDropLine =
   | {

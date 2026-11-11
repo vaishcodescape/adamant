@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/appearance-settings-panel.tsx (MIT)
 import {
   AppearanceFontRows,
   AppearanceMotionRows,
@@ -24,6 +23,7 @@ import { settingsRailRowClassName } from '@/components/settings/settings-rail-ro
 import { useSettingsDensity } from '@/providers/settings-density-context'
 import { SettingsNumberInput } from '@/components/settings/controls/settings-number-input'
 import { NullableFontSizeInput } from '@/components/settings/controls/nullable-font-size-input'
+import { AppIconPicker } from '@/components/settings/controls/app-icon-picker'
 import { FALLBACK_FONTS, FontPicker } from '@/components/settings/controls/font-picker'
 import { ThemeGallery } from '@/components/settings/themes/theme-gallery'
 import { TerminalCursorStylePicker } from '@/components/settings/controls/terminal-cursor-style-picker'
@@ -216,7 +216,7 @@ export function AppearanceSettingsPanel() {
 function AppearanceAreaBody(props: { readonly area: AppearanceAreaId }): ReactNode {
   switch (props.area) {
     case 'themes':
-      return <ThemeGallery />
+      return <ThemeGallery extraRows={<AppIconRow />} />
     case 'interface':
       return <InterfaceArea />
     case 'typography':
@@ -224,6 +224,16 @@ function AppearanceAreaBody(props: { readonly area: AppearanceAreaId }): ReactNo
     case 'terminal':
       return <TerminalArea />
   }
+}
+
+/**
+ * The app icon, in the Themes card under the two theme rows. The picker is a grid of tiles, so
+ * it takes the row's full-width line under the label instead of the control's corner.
+ */
+function AppIconRow(): ReactNode {
+  return (
+    <SettingsRow row={APPEARANCE.definitions.appIcon} control={null} details={<AppIconPicker />} />
+  )
 }
 
 function InterfaceArea(): ReactNode {

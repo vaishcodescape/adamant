@@ -1,5 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/side-strip/strip-needs-you-context.ts
-// (MIT). Keyed by heal (run id) where Traycer keys by task.
 import { createContext, useContext } from 'react'
 import { type NeedsYouItem } from '@/stores/notifications/needs-you-items'
 

@@ -1,4 +1,3 @@
-/* Ported from traycer clients/gui-app/src/styles/theme-surfaces.css (MIT) */
 /* Semantic surface bridge. Palette values are owned by lib/themes/builtin-palettes.ts. */
 [data-epic-sidebar-panel],
 [data-slot='sidebar-inner'],
@@ -55,7 +54,7 @@
   background-color: var(--canvas);
 }
 [data-composer-editor] {
-  font-family: var(--traycer-font-prompt, var(--traycer-font-ui));
+  font-family: var(--adamant-font-prompt, var(--adamant-font-ui));
   font-size: var(--prompt-font-size, inherit);
   font-variant-ligatures: var(--appearance-ligatures, normal);
 }

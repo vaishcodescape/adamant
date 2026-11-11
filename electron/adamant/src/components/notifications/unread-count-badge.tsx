@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/notifications/unread-count-badge.tsx (MIT)
 import { type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { formatUnreadCount } from '@/lib/notifications/unread-count'

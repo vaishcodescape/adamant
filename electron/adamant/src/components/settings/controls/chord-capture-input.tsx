@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/controls/chord-capture-input.tsx (MIT)
 import {
   ChordCaptureCore,
   type ChordCaptureCheck,

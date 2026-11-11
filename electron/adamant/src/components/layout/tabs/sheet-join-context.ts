@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/sheet-join-context.ts (MIT)
 import { createContext, use, useLayoutEffect } from 'react'
 import { type SheetJoinPane } from './side-strip/side-tab-join'
 

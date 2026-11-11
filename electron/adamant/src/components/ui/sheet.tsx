@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/sheet.tsx (MIT)
 import * as React from 'react'
 import { Dialog as SheetPrimitive } from 'radix-ui'
 

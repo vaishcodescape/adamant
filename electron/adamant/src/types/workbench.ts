@@ -11,10 +11,10 @@ export type {
 } from '@adamant/shared'
 
 /**
- * What the workbench shows beside the audit trail. The API's run detail has no
- * such field yet: patch, logs and PR link live in `patch_attempts`,
- * `sandbox_results` and `pr_publications`, which GET /runs/:id does not return.
- * Only demo runs carry it today.
+ * What only demo runs carry. GET /runs/:id now returns the patch, the sandbox
+ * verdicts and the pull request (`latestPatch`, `sandboxResults`,
+ * `prPublication`); it still has no failure log, so `baselineFailure` is the one
+ * field here the heal view reads.
  */
 export interface RunEvidence {
   baselineFailure?: string

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/ui/shortcut-hint.tsx (MIT)
 import { type ReactNode } from 'react'
 
 import { shortcutHintsVisible } from '@/lib/keybindings/shortcut-hints'

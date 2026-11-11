@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/lib/commands/sources/theme.source.ts (MIT). Traycer's
-// page is Light / Dark / System. Adamant adds the preset list on a second page, because the
-// Appearance editor's presets are the same set and the palette should be able to reach them.
 /**
  * Root: "Change theme" (Light / Dark / System) and "Change theme preset".
  * Both sit behind a sub-page so the root list stays short.

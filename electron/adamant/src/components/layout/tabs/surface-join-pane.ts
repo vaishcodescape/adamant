@@ -1,6 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/surface-join-pane.ts (MIT). The
-// rule is Traycer's, read for Adamant's kinds. The start page's terminal panel coverage and the
-// split pair's shared sheet are gone with those features (the panel lands in P2c; no split UI).
 import { type EdgeSide } from '@/lib/layout/layout-arrangement'
 import { type TabRef } from '@/stores/tabs/types'
 import { type HeaderStripItem } from '@/stores/tabs/use-header-tabs'
@@ -35,6 +32,7 @@ export function surfaceJoinPane(tab: TabRef, edge: JoinEdge): SheetJoinPane {
       return edge === 'left' ? 'panel' : 'surface'
     case 'heal':
     case 'repository':
+    case 'workspace':
     case 'home':
     case 'history':
       return 'canvas'

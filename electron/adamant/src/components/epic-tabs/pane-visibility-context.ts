@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/epic-tabs/pane-visibility-context.ts (MIT)
 import { createContext, use, useCallback, useEffect, type EffectCallback } from 'react'
 import { cn } from '@/lib/utils'
 

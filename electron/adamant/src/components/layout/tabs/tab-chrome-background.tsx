@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/layout/tabs/tab-chrome-background.tsx (MIT)
 import { useState, type CSSProperties } from 'react'
 import { usePublishSheetJoin } from './sheet-join-context'
 import { cn } from '@/lib/utils'

@@ -1,4 +1,3 @@
-// Ported from traycer clients/gui-app/src/components/settings/panels/appearance-settings.definitions.ts (MIT)
 import { alwaysAvailable, neverOffered } from '@/lib/settings/settings-availability'
 import { defineSettingsSection } from '@/lib/settings-search/settings-definitions'
 
@@ -68,83 +67,27 @@ export const APPEARANCE = defineSettingsSection('appearance', {
     availableWhen: alwaysAvailable,
     keywords: ['palette', 'preset'],
   },
-  startPage: {
-    kind: 'group',
-    search: { anchor: 'appearance-start-page' },
-    label: 'Start page',
-    description: null,
-    breadcrumb: null,
-    availableWhen: alwaysAvailable,
-    keywords: ['home', 'landing', 'backdrop'],
-  },
-  wallpaper: {
+  // In the Themes card, under the two theme rows: it is the other half of how the app looks,
+  // and a search for it should open the area the theme controls are in.
+  appIcon: {
     kind: 'row',
-    group: 'startPage',
-    search: { anchor: 'appearance-wallpaper' },
-    label: 'Wallpaper',
-    // The chosen image's name is live copy, rendered as the row's status.
-    description: null,
+    group: 'themes',
+    search: { anchor: 'appearance-app-icon' },
+    label: 'App icon',
+    description: 'The icon Adamant shows in the Dock or taskbar while it is running.',
     availableWhen: alwaysAvailable,
-    keywords: ['background image', 'backdrop', 'photo'],
-  },
-  curatedWallpapers: {
-    kind: 'row',
-    group: 'startPage',
-    search: { anchor: 'appearance-start-page-curated' },
-    label: 'Traycer team curated wallpapers',
-    description: 'Downloads when you apply one.',
-    availableWhen: alwaysAvailable,
-    keywords: ['gallery', 'preset', 'built in', 'download', 'art'],
-  },
-  // The effect rows exist only once a wallpaper is chosen, and Tint only for
-  // the effect it adjusts. Strength applies to all three.
-  // With no row of their own to land on, their names are found through the
-  // Start page group rather than the page: a page result opens Appearance on
-  // Themes, where none of these is.
-  wallpaperEffect: {
-    kind: 'row',
-    group: 'startPage',
-    search: { contributesTo: 'startPage' },
-    label: 'Wallpaper effect',
-    description: 'Keep the original photo, turn it into a dot pattern, or add film grain.',
-    availableWhen: alwaysAvailable,
-    keywords: [],
-  },
-  effectStrength: {
-    kind: 'row',
-    group: 'startPage',
-    search: { contributesTo: 'startPage' },
-    label: 'Effect strength',
-    description: 'Adjust how strongly the effect changes the photo.',
-    availableWhen: alwaysAvailable,
-    keywords: [],
-  },
-  tintWallpaper: {
-    kind: 'row',
-    group: 'startPage',
-    search: { contributesTo: 'startPage' },
-    label: 'Tint wallpaper with theme accent color',
-    description: null,
-    availableWhen: alwaysAvailable,
-    keywords: [],
-  },
-  showGreeting: {
-    kind: 'row',
-    group: 'startPage',
-    search: { anchor: 'appearance-show-greeting' },
-    label: 'Show greeting',
-    description: null,
-    availableWhen: alwaysAvailable,
-    keywords: ['welcome', 'hello', 'home'],
-  },
-  showRecentTasks: {
-    kind: 'row',
-    group: 'startPage',
-    search: { anchor: 'appearance-show-recent-tasks' },
-    label: 'Show tasks on the start page',
-    description: null,
-    availableWhen: alwaysAvailable,
-    keywords: ['history', 'current tasks', 'pinned', 'in progress', 'open tabs', 'home'],
+    keywords: [
+      'dock',
+      'taskbar',
+      'logo',
+      'icon',
+      'aurora',
+      'chrome',
+      'neon',
+      'starburst',
+      'mono',
+      'steel',
+    ],
   },
   // App-wide chrome: zoom, the pointer cursor, and how panels move and read.
   // Motion and readability used to be a group of its own beside this one; the
@@ -199,7 +142,7 @@ export const APPEARANCE = defineSettingsSection('appearance', {
     group: 'typography',
     search: { anchor: 'appearance-ui-font' },
     label: 'Interface font',
-    description: 'Font and size used across the Traycer interface.',
+    description: 'Font and size used across the Adamant interface.',
     availableWhen: alwaysAvailable,
     keywords: ['font', 'typeface', 'text size', 'interface'],
   },
@@ -294,121 +237,5 @@ export const APPEARANCE = defineSettingsSection('appearance', {
     description: 'Blink the terminal cursor while the terminal is focused.',
     availableWhen: alwaysAvailable,
     keywords: ['blink', 'flash', 'cursor', 'caret'],
-  },
-  // One surface's own settings, like Terminal. The diff tile's settings
-  // popover edits the same preferences in context.
-  diffViewer: {
-    kind: 'group',
-    search: { anchor: 'appearance-diff-viewer' },
-    label: 'Diff viewer',
-    description: null,
-    breadcrumb: null,
-    availableWhen: alwaysAvailable,
-    keywords: ['diff', 'changes', 'git', 'review', 'patch', 'file edit'],
-  },
-  // A contributor, not an entry: the row is withheld in a narrow window
-  // (`DiffViewerSettingsSection`), so a search hit lands on the always-rendered
-  // group instead of waiting for an element that is not there.
-  diffLayout: {
-    kind: 'row',
-    group: 'diffViewer',
-    search: { contributesTo: 'diffViewer' },
-    label: 'Layout',
-    description:
-      'Old and new side by side, or in one column. File edits in chat always use one column.',
-    availableWhen: alwaysAvailable,
-    keywords: ['split', 'unified', 'side by side', 'inline', 'view'],
-  },
-  diffLineNumbers: {
-    kind: 'row',
-    group: 'diffViewer',
-    search: { anchor: 'appearance-diff-line-numbers' },
-    label: 'Line numbers',
-    description: 'Line numbers, backgrounds and gutter marks also apply to file edits in chat.',
-    availableWhen: alwaysAvailable,
-    keywords: ['line numbers', 'gutter'],
-  },
-  diffBackgrounds: {
-    kind: 'row',
-    group: 'diffViewer',
-    search: { anchor: 'appearance-diff-backgrounds' },
-    label: 'Backgrounds',
-    description: 'Tint added and removed lines.',
-    availableWhen: alwaysAvailable,
-    keywords: ['highlight', 'color', 'tint', 'added', 'removed'],
-  },
-  diffGutterMarks: {
-    kind: 'row',
-    group: 'diffViewer',
-    search: { anchor: 'appearance-diff-gutter-marks' },
-    label: 'Gutter marks',
-    description: 'How each changed line is marked at its edge.',
-    availableWhen: alwaysAvailable,
-    keywords: ['indicator', 'bars', 'plus', 'minus', 'gutter'],
-  },
-  diffWordWrap: {
-    kind: 'row',
-    group: 'diffViewer',
-    search: { anchor: 'appearance-diff-word-wrap' },
-    label: 'Word wrap',
-    description: 'Wrap long lines instead of scrolling sideways.',
-    availableWhen: alwaysAvailable,
-    keywords: ['wrap', 'long lines', 'soft wrap'],
-  },
-  diffIgnoreWhitespace: {
-    kind: 'row',
-    group: 'diffViewer',
-    search: { anchor: 'appearance-diff-ignore-whitespace' },
-    label: 'Ignore whitespace',
-    description: 'Skip changes that only touch spaces and indentation.',
-    availableWhen: alwaysAvailable,
-    keywords: ['whitespace', 'spaces', 'indentation'],
-  },
-  // What sits inside a task: which agent office view a task opens in, and how
-  // its chats, agents, terminals and artifacts are colored. Its OWN area
-  // rather than rows under Interface: Interface is app-wide chrome - zoom, the
-  // pointer cursor, how panels move - and a default that only a task's
-  // comm-graph tile reads would be misfiled there. Agent office and Icon
-  // colors were each a heading over one row.
-  tasks: {
-    kind: 'group',
-    search: { anchor: 'appearance-tasks' },
-    label: 'Tasks',
-    description: null,
-    breadcrumb: null,
-    availableWhen: alwaysAvailable,
-    keywords: [
-      'office',
-      'agents',
-      'comm graph',
-      'epic canvas',
-      'tile',
-      'icons',
-      'artifacts',
-      'files',
-      'color',
-    ],
-  },
-  agentOfficeDefaultView: {
-    kind: 'row',
-    group: 'tasks',
-    search: { anchor: 'appearance-agent-office-default-view' },
-    label: 'Agent office default view',
-    description: 'For tasks you have not chosen a view in.',
-    availableWhen: alwaysAvailable,
-    // The view NAMES are deliberately not listed: they come from the office
-    // view registry, and a second copy here would drift from it the moment a
-    // view is added or renamed. "Auto" is the choice, not a view.
-    keywords: ['office', 'view', 'auto', 'floor', 'layout', 'default'],
-  },
-  artifactIconColors: {
-    kind: 'row',
-    group: 'tasks',
-    search: { anchor: 'appearance-artifact-icon-colors' },
-    label: 'Color icons by type',
-    description:
-      'Give chats, agents, terminals, and artifacts distinct icon colors. Turn off to use neutral icons.',
-    availableWhen: alwaysAvailable,
-    keywords: ['icons', 'color', 'file type', 'monochrome', 'neutral'],
   },
 })

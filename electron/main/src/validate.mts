@@ -4,9 +4,15 @@ import type {
   ApiRunDetail,
   ApiUser,
   AuditEvent,
+  GithubInstallationStatus,
+  LatestPatch,
+  PatchFile,
+  PrPublication,
   Repository,
   RunStatus,
   RunSummary,
+  SandboxResult,
+  SandboxVerdict,
   UserSettings,
 } from '@adamant/shared'
 
@@ -83,9 +89,79 @@ export function runList(body: unknown): RunSummary[] {
   return body.runs.map(runSummary)
 }
 
+const SANDBOX_VERDICTS: readonly SandboxVerdict[] = ['pass', 'fail', 'timeout', 'error']
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+
+function sandboxResult(v: unknown): SandboxResult {
+  if (
+    !isObject(v) ||
+    !isCount(v.attempt) ||
+    !SANDBOX_VERDICTS.includes(v.verdict as SandboxVerdict) ||
+    !isString(v.createdAt)
+  ) {
+    throw new BadResponseError('sandbox result')
+  }
+  return {
+    attempt: v.attempt,
+    verdict: v.verdict as SandboxVerdict,
+    durationMs: isCount(v.durationMs) ? v.durationMs : null,
+    createdAt: v.createdAt,
+  }
+}
+
+/** The renderer offers this link to the browser, so only an https URL gets through. */
+function httpsUrl(v: unknown): string | null {
+  if (!isString(v)) return null
+  try {
+    const parsed = new URL(v)
+    return parsed.protocol === 'https:' ? parsed.href : null
+  } catch {
+    return null
+  }
+}
+
+function prPublication(v: unknown): PrPublication | null {
+  if (v === null || v === undefined) return null
+  const url = isObject(v) ? httpsUrl(v.url) : null
+  if (!isObject(v) || !isCount(v.number) || v.number === 0 || url === null) {
+    throw new BadResponseError('pull request')
+  }
+  return {
+    number: v.number,
+    url,
+    headSha: isString(v.headSha) ? v.headSha : null,
+    body: typeof v.body === 'string' ? v.body : null,
+  }
+}
+
+function patchFile(v: unknown): PatchFile {
+  if (!isObject(v) || !isString(v.path) || !isCount(v.additions) || !isCount(v.deletions)) {
+    throw new BadResponseError('patch file')
+  }
+  return { path: v.path, additions: v.additions, deletions: v.deletions }
+}
+
+function latestPatch(v: unknown): LatestPatch | null {
+  if (v === null || v === undefined) return null
+  if (!isObject(v) || typeof v.diff !== 'string' || !Array.isArray(v.files)) {
+    throw new BadResponseError('patch')
+  }
+  return { diff: v.diff, truncated: v.truncated === true, files: v.files.map(patchFile) }
+}
+
 export function runDetail(body: unknown): ApiRunDetail {
   if (!isObject(body) || !Array.isArray(body.auditEvents)) throw new BadResponseError('run detail')
-  return { run: runSummary(body.run), auditEvents: body.auditEvents.map(auditEvent) }
+  return {
+    run: runSummary(body.run),
+    auditEvents: body.auditEvents.map(auditEvent),
+    // An API from before these fields existed sends none of them: no results, no PR, no patch.
+    sandboxResults: Array.isArray(body.sandboxResults)
+      ? body.sandboxResults.map(sandboxResult)
+      : [],
+    prPublication: prPublication(body.prPublication),
+    latestPatch: latestPatch(body.latestPatch),
+  }
 }
 
 export function createdRun(body: unknown): RunSummary {
@@ -108,6 +184,68 @@ export function repositoryList(body: unknown): Repository[] {
       defaultBranch: isString(r.defaultBranch) ? r.defaultBranch : 'main',
     }
   })
+}
+
+// The three patterns below mirror `GithubOwnerSchema`, `GithubRepoNameSchema` and the install
+// URL pattern in contract/src/index.ts. Main cannot import the contract package (it would pull
+// zod into the bundle), so the shapes are restated here and a test holds the two together.
+const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/
+const GITHUB_REPO_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/
+const GITHUB_INSTALL_URL =
+  /^https:\/\/github\.com\/apps\/([a-z0-9]+(?:-[a-z0-9]+)*)\/installations\/new$/
+const GITHUB_APP_SLUG_MAX_LENGTH = 100
+const BRANCH_MAX_LENGTH = 1024
+
+/**
+ * The owner and name of one GitHub repository, as the renderer typed them. They go into a query
+ * string, so anything that is not a single owner and a single repository name is refused here.
+ */
+export function githubRepositoryRef(
+  owner: unknown,
+  name: unknown,
+): { owner: string; name: string } {
+  if (
+    typeof owner !== 'string' ||
+    typeof name !== 'string' ||
+    !GITHUB_OWNER.test(owner) ||
+    !GITHUB_REPO_NAME.test(name) ||
+    name.toLowerCase().endsWith('.git')
+  ) {
+    throw new Error('Enter a repository as owner/name.')
+  }
+  return { owner, name }
+}
+
+/**
+ * The page GET /github/install names. Main hands this URL to the operating system, so only the
+ * GitHub Apps install shape gets through: https, github.com, one App slug, nothing after it.
+ */
+export function githubInstallUrl(body: unknown): { url: string; appSlug: string } {
+  const url = isObject(body) ? body.url : undefined
+  const match = typeof url === 'string' ? GITHUB_INSTALL_URL.exec(url) : null
+  const appSlug = match?.[1]
+  if (typeof url !== 'string' || appSlug === undefined) {
+    throw new BadResponseError('GitHub App install link')
+  }
+  if (appSlug.length > GITHUB_APP_SLUG_MAX_LENGTH) {
+    throw new BadResponseError('GitHub App install link')
+  }
+  return { url, appSlug }
+}
+
+export function installationStatus(body: unknown): GithubInstallationStatus {
+  if (
+    !isObject(body) ||
+    typeof body.owner !== 'string' ||
+    typeof body.name !== 'string' ||
+    !GITHUB_OWNER.test(body.owner) ||
+    !GITHUB_REPO_NAME.test(body.name) ||
+    !isString(body.defaultBranch) ||
+    body.defaultBranch.length > BRANCH_MAX_LENGTH
+  ) {
+    throw new BadResponseError('installation status')
+  }
+  return { owner: body.owner, name: body.name, defaultBranch: body.defaultBranch }
 }
 
 export function user(body: unknown): ApiUser {
