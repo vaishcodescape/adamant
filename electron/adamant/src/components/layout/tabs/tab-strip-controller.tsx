@@ -19,6 +19,7 @@ import { type TabCustomizations, type TabGroups } from '@/stores/tabs/tab-groups
 import { registerDynamicActionHandler } from '@/lib/keybindings/dispatch'
 import { homeTabIntent, navigateToTabIntent } from '@/lib/tab-navigation'
 import { LANDING_ROUTE } from '@/lib/routes'
+import { useConnectReposStore } from '@/stores/github/connect-repos-store'
 import { useHeaderTabIndicators, type HeaderTabIndicators } from './header-tab-presentation'
 import { useHomeTabDrawn } from './use-home-tab-drawn'
 // For its side effect: the entrance marks for tabs that join the strip.
@@ -84,11 +85,15 @@ export function useTabStripController(): TabStripController {
   const offsets = useHeaderStripOffsets()
   const indicators = useHeaderTabIndicators(allTabs)
 
-  // Home is where a new heal starts ("what should Adamant fix?"), so the
-  // strip's "+" and its Home item go to the same place.
+  // Home is the composer. New heal opens the GitHub list first, then lands there
+  // so the repository they connect is the one the composer heals.
   const onHomeTab = useCallback(() => {
     navigateToTabIntent(navigate, homeTabIntent(), undefined)
   }, [navigate])
+  const onNewTab = useCallback(() => {
+    onHomeTab()
+    useConnectReposStore.getState().setOpen(true)
+  }, [onHomeTab])
 
   // The strip mounts inside every signed-in route, so it's the right
   // home for the universal "close active strip tab" chord. Registers
@@ -129,7 +134,7 @@ export function useTabStripController(): TabStripController {
     onClose: closeTabFlow.requestCloseTab,
     onCloseOtherTabs: closeTabFlow.closeOtherTabs,
     canCloseOtherTabs: headerItemIds.length > 1,
-    onNewTab: onHomeTab,
+    onNewTab,
     onHomeTab,
     onCloseGroup: closeTabFlow.closeGroup,
     dialogs: null,

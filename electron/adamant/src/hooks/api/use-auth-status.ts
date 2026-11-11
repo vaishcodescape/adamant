@@ -39,6 +39,7 @@ export function useAuthStatusSubscription(): void {
 const DEMO_USER: ApiUser = {
   id: 'demo-user',
   username: 'demo-developer',
+  name: 'demo-developer',
   email: null,
   providers: [],
 }

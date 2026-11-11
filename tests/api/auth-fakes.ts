@@ -281,16 +281,21 @@ export function cliBrowser(app: AuthApp) {
     return { begin, state, callback, cookie: cookieValue(callback, 'adamant_cli_confirm') }
   }
 
-  /** Through GitHub, then the page's "This is the code in my terminal" (or Cancel). */
-  const approve = async (beginPath: string, action: 'confirm' | 'cancel' = 'confirm') => {
+  /**
+   * Through GitHub, then the page's Sign in (with `code`) or Cancel.
+   * A confirm without the code Adamant showed does not finish the login.
+   */
+  const approve = async (
+    beginPath: string,
+    action: 'confirm' | 'cancel' = 'confirm',
+    code?: string,
+  ) => {
     const signedIn = await signIn(beginPath)
     const shown = await page(signedIn.cookie)
     const html = await shown.text()
-    const decided = await decide(
-      signedIn.cookie,
-      { token: formToken(html), action },
-      { 'sec-fetch-site': 'same-origin' },
-    )
+    const fields: Record<string, string> = { token: formToken(html), action }
+    if (code !== undefined) fields.code = code
+    const decided = await decide(signedIn.cookie, fields, { 'sec-fetch-site': 'same-origin' })
     return { ...signedIn, shown, html, decided }
   }
 

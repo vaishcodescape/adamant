@@ -35,14 +35,14 @@ export type CliLoginStore = {
   bind(loginId: string, state: string): Promise<boolean>
   /**
    * After GitHub names the user: pending -> authorized, confirmable only with
-   * `confirmSecret`. The code to show, or undefined when no live login waits on `state`.
+   * `confirmSecret`. The code the browser must paste, or undefined when no live login waits on `state`.
    */
   authorize(
     state: string,
     userId: string,
     confirmSecret: string,
   ): Promise<{ userCode: string } | undefined>
-  /** The code of the authorized login `confirmSecret` names, while it waits for a decision. */
+  /** The code the browser must paste, while the authorized login `confirmSecret` names still waits. */
   awaiting(confirmSecret: string): Promise<{ userCode: string } | undefined>
   /** authorized -> confirmed or cancelled. False when nothing was waiting. */
   decide(confirmSecret: string, decision: CliLoginDecision): Promise<boolean>

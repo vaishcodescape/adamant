@@ -78,7 +78,7 @@ export function UserMenuAvatar(props: {
   return (
     <PersonAvatar
       userId={props.user.id}
-      name={props.user.username}
+      name={props.user.name}
       avatarUrl={avatar.data ?? null}
       size={props.size}
     />
@@ -116,7 +116,7 @@ export function UserMenu(props: UserMenuProps): ReactNode {
     <>
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <TooltipWrapper
-          label={open ? null : user.username}
+          label={open ? null : user.name}
           side={placement?.side ?? 'bottom'}
           sideOffset={6}
           align={placement?.align}
@@ -237,7 +237,7 @@ export function UserMenu(props: UserMenuProps): ReactNode {
       <ConfirmDestructiveDialog
         open={confirmingSignOut}
         onOpenChange={setConfirmingSignOut}
-        title={`Sign out ${user.username}?`}
+        title={`Sign out ${user.name}?`}
         description="This window stops showing your heals until you sign in again with GitHub. Heals already running keep going on the server."
         cascadeSummary={null}
         actionLabel="Sign out"

@@ -91,7 +91,7 @@ function AccountRowButton(
       {collapsed ? null : (
         <>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-ui-sm font-medium text-foreground">{user.username}</span>
+            <span className="truncate text-ui-sm font-medium text-foreground">{user.name}</span>
             <span className="truncate text-ui-xs text-muted-foreground">
               {source === 'demo' ? 'Sample data' : apiHost(apiUrl)}
             </span>

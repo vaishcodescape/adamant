@@ -372,6 +372,7 @@ describe('auth on Postgres', { skip: url ? false : 'ADAMANT_TEST_DATABASE_URL is
       assert.deepEqual(await getUserAuthInfo(db(), first.userId), {
         id: first.userId,
         username: `github_renamed-${tag}`,
+        name: `renamed-${tag}`,
         email: null,
         providers: ['github'],
       })
@@ -617,8 +618,9 @@ describe('auth on Postgres', { skip: url ? false : 'ADAMANT_TEST_DATABASE_URL is
       const decided = await cliBrowser(second).decide(signedIn.cookie, {
         token: formToken(html),
         action: 'confirm',
+        code: started.userCode,
       })
-      assert.ok(html.includes(started.userCode))
+      assert.equal(html.includes(started.userCode), false)
       assert.equal(decided.status, 200)
 
       const racing = await Promise.all([first, second, first, second].map(poll))

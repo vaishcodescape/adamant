@@ -6,7 +6,7 @@ import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { GraphRecursionError } from '@langchain/langgraph'
 import { ChatOpenAI } from '@langchain/openai'
 import { createDeepAgent, StateBackend } from 'deepagents'
-import { neonGatewayOptions } from '../neon/gateway.ts'
+import { modelEndpoint } from './codex-subscription.ts'
 import { createMiddleware, toolStrategy } from 'langchain'
 import { traceable } from 'langsmith/traceable'
 import { z } from 'zod'
@@ -79,27 +79,26 @@ export interface DeepRepairOptions {
 const models = new Map<string, Map<string, ChatOpenAI>>()
 export function deepModel(options: DeepRepairOptions): BaseChatModel {
   if (options.chatModel) return options.chatModel
-  const gateway = options.apiKey ? undefined : neonGatewayOptions()
-  const apiKey = options.apiKey ?? gateway?.apiKey ?? process.env.OPENAI_API_KEY
-  if (!apiKey) throw new Error('OPENAI_API_KEY is required in the worker')
-  const model =
-    options.model ??
-    (gateway ? process.env.NEON_AI_MODEL : undefined) ??
-    process.env.OPENAI_MODEL ??
-    'gpt-6'
-  let byModel = models.get(apiKey)
+  const endpoint = modelEndpoint(options.apiKey)
+  const model = options.model ?? process.env.OPENAI_MODEL ?? endpoint.model ?? 'gpt-6'
+  let byModel = models.get(endpoint.apiKey)
   if (!byModel) {
     byModel = new Map()
-    models.set(apiKey, byModel)
+    models.set(endpoint.apiKey, byModel)
   }
-  const cacheIdentity = `${model}:${gateway?.configuration.baseURL ?? 'openai'}`
+  const cacheIdentity = `${model}:${endpoint.baseURL ?? 'openai'}`
   let client = byModel.get(cacheIdentity)
   if (!client) {
+    const configuration = {
+      ...(endpoint.baseURL ? { baseURL: endpoint.baseURL } : {}),
+      ...(endpoint.defaultHeaders ? { defaultHeaders: endpoint.defaultHeaders } : {}),
+    }
     client = new ChatOpenAI({
-      apiKey,
+      apiKey: endpoint.apiKey,
       model,
-      useResponsesApi: !gateway,
-      ...(gateway ? { configuration: gateway.configuration } : {}),
+      useResponsesApi: endpoint.responses !== false,
+      ...(endpoint.stream ? { streaming: true } : {}),
+      ...(endpoint.baseURL || endpoint.defaultHeaders ? { configuration } : {}),
       reasoning: { effort: 'high' },
       promptCacheKey: promptCacheKey(INSTRUCTIONS),
       maxRetries: 2,

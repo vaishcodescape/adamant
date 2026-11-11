@@ -15,7 +15,13 @@ import {
   type UserSettings,
 } from '@adamant/shared'
 import { parseSse, resolveApiUrl } from './api-url.mjs'
-import { AVATAR_MAX_BYTES, avatarDataUrl, githubAvatarUrl, isAvatarHost } from './avatar.mjs'
+import {
+  AVATAR_MAX_BYTES,
+  avatarDataUrl,
+  githubAvatarUrl,
+  githubLogin,
+  isAvatarHost,
+} from './avatar.mjs'
 import { clearToken, loadToken, saveToken } from './session-store'
 import * as parse from './validate.mjs'
 
@@ -225,7 +231,8 @@ export async function getAvatar(): Promise<string | null> {
   if (!user.providers.includes('github')) return null
   const cached = avatars.get(user.id)
   if (cached !== undefined) return cached
-  const url = githubAvatarUrl(user.username, 96)
+  const login = githubLogin(user.username)
+  const url = login === null ? null : githubAvatarUrl(login, 96)
   if (url === null) return null
   let avatar: string | null = null
   try {

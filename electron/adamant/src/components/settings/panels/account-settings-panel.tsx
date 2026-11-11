@@ -8,8 +8,9 @@ import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useAuthSignOutMutation, useSession } from '@/hooks/api/use-auth-status'
-import { useSettingsDensity } from '@/providers/settings-density-context'
+import { showsAccountEmail } from '@/lib/auth/account-identity'
 import { cn } from '@/lib/utils'
+import { useSettingsDensity } from '@/providers/settings-density-context'
 
 const PROVIDER_LABEL: Readonly<Record<string, string>> = {
   github: 'GitHub',
@@ -53,14 +54,20 @@ export function AccountSettingsPanel(): ReactNode {
         >
           <SettingsRow
             row={ACCOUNT.definitions.user}
-            status={user === null ? 'Not signed in.' : (user.email ?? undefined)}
+            status={
+              user === null
+                ? 'Not signed in.'
+                : showsAccountEmail(user)
+                  ? (user.email ?? undefined)
+                  : undefined
+            }
             control={
               user === null ? null : (
                 <span
                   className="font-medium text-foreground select-text"
                   data-testid="settings-account-username"
                 >
-                  {user.username}
+                  {user.name}
                 </span>
               )
             }

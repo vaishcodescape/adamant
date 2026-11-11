@@ -1,7 +1,10 @@
 import { ipcMain } from 'electron'
 import { IpcChannel } from '@adamant/shared'
 import * as api from '../api-client'
+import { listGithubAccountRepos, openGithubAccountRepoInstall } from '../github-account-list.mjs'
 import { githubRepositoryRef } from '../validate.mjs'
+
+const GITHUB_REPO_ID = /^\d{1,20}$/
 
 export function registerGithubIpc(): void {
   ipcMain.handle(IpcChannel.GithubInstallGet, () => api.getGithubInstall())
@@ -11,5 +14,12 @@ export function registerGithubIpc(): void {
   ipcMain.handle(IpcChannel.GithubInstallationStatus, (_event, owner: unknown, name: unknown) => {
     const repository = githubRepositoryRef(owner, name)
     return api.getGithubInstallationStatus(repository.owner, repository.name)
+  })
+  ipcMain.handle(IpcChannel.GithubAccountRepos, () => listGithubAccountRepos())
+  ipcMain.handle(IpcChannel.GithubAccountRepoConnect, (_event, githubRepoId: unknown) => {
+    if (typeof githubRepoId !== 'string' || !GITHUB_REPO_ID.test(githubRepoId)) {
+      throw new Error('Choose a repository from the list.')
+    }
+    return openGithubAccountRepoInstall(githubRepoId)
   })
 }

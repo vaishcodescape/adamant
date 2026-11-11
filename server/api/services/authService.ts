@@ -13,6 +13,24 @@ export type OAuthIdentityInput = {
   providerUserId: string
   email?: string
   username: string
+  /** The provider profile's name, when it has one. Not the login. */
+  name?: string
+}
+
+/**
+ * What the account shows. A provider name wins. Otherwise the stored username is
+ * an internal key (`github_<login>`, `google_<handle>`), and the account shows
+ * the login or handle, the way Traycer shows `name ?? providerHandle`.
+ */
+export function presentedAccountName(username: string, displayName: string | null): string {
+  const named = displayName?.trim() ?? ''
+  if (named.length > 0) return named
+  for (const prefix of ['github_', 'google_'] as const) {
+    if (!username.startsWith(prefix)) continue
+    const handle = username.slice(prefix.length).trim()
+    if (handle.length > 0) return handle
+  }
+  return username
 }
 
 export type AuthenticatedSession = {
@@ -215,6 +233,7 @@ export async function upsertOAuthIdentity(
   input: OAuthIdentityInput,
 ): Promise<{ userId: string }> {
   const normalizedEmail = input.email?.trim().toLowerCase() || undefined
+  const profileName = input.name?.trim() || null
   const username = generateUsername(input.provider, input.username)
   const existingIdentity = await db
     .select({
@@ -238,16 +257,19 @@ export async function upsertOAuthIdentity(
     // A renamed GitHub login is the same account (the id is stable). Only a
     // username this provider generated follows it, so a GitHub sign-in does
     // not rename an account whose name came from Google, and the reverse.
+    // The profile name follows the same rule: GitHub's name stays GitHub's.
+    const ownsUsername = and(
+      eq(users.id, identity.userId),
+      sql`starts_with(${users.username}, ${`${input.provider}_`})`,
+    )
     await db
       .update(users)
       .set({ username, updatedAt: new Date() })
-      .where(
-        and(
-          eq(users.id, identity.userId),
-          sql`starts_with(${users.username}, ${`${input.provider}_`})`,
-          ne(users.username, username),
-        ),
-      )
+      .where(and(ownsUsername, ne(users.username, username)))
+    await db
+      .update(users)
+      .set({ displayName: profileName, updatedAt: new Date() })
+      .where(ownsUsername)
 
     return { userId: identity.userId }
   }
@@ -270,6 +292,7 @@ export async function upsertOAuthIdentity(
       .values({
         username,
         email: normalizedEmail ?? null,
+        displayName: profileName,
       })
       .onConflictDoNothing()
       .returning({ id: users.id })
@@ -408,6 +431,8 @@ export async function getUserAuthInfo(
 ): Promise<{
   id: string
   username: string
+  /** The name drawn on the account: the provider profile name, else the login. */
+  name: string
   email: string | null
   providers: OAuthProvider[]
 } | null> {
@@ -415,6 +440,7 @@ export async function getUserAuthInfo(
     .select({
       id: users.id,
       username: users.username,
+      displayName: users.displayName,
       email: users.email,
     })
     .from(users)
@@ -441,6 +467,7 @@ export async function getUserAuthInfo(
   return {
     id: user.id,
     username: user.username,
+    name: presentedAccountName(user.username, user.displayName),
     email: user.email,
     providers,
   }

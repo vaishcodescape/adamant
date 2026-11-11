@@ -251,9 +251,11 @@ export function installationStatus(body: unknown): GithubInstallationStatus {
 export function user(body: unknown): ApiUser {
   const u = isObject(body) ? body.user : undefined
   if (!isObject(u) || !isString(u.id) || !isString(u.username)) throw new BadResponseError('user')
+  const name = isString(u.name) ? u.name.trim() : ''
   return {
     id: u.id,
     username: u.username,
+    name: name.length > 0 ? name : u.username,
     email: isString(u.email) ? u.email : null,
     providers: Array.isArray(u.providers) ? u.providers.filter(isString) : [],
   }

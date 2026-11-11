@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import OpenAI from 'openai'
 import { type ResponseCreateParamsNonStreaming } from 'openai/resources/responses/responses'
+import { modelEndpoint, type ModelEndpoint } from './codex-subscription.ts'
 import { compileHealGraph } from './graph.ts'
 import {
   type GitProvider,
@@ -83,17 +84,9 @@ export type OpenAiLlmOptions = {
   onCall?: (call: ModelCall) => Promise<void> | void
 }
 
-function readModel(explicit: string | undefined): string {
+function readModel(explicit: string | undefined, fallback: string | undefined): string {
   const fromEnv = process.env.OPENAI_MODEL
-  return explicit || fromEnv || DEFAULT_MODEL
-}
-
-function requireApiKey(explicit: string | undefined): string {
-  const key = explicit ?? process.env.OPENAI_API_KEY
-  if (!key) {
-    throw new Error('OPENAI_API_KEY is required in the worker')
-  }
-  return key
+  return explicit || fromEnv || fallback || DEFAULT_MODEL
 }
 
 /**
@@ -104,20 +97,50 @@ function requireApiKey(explicit: string | undefined): string {
 const clients = new Map<string, OpenAI>()
 
 /** Reused by the legacy one-shot provider and its offline evaluation fixtures. */
-export function openAiClient(apiKey: string): OpenAI {
-  let client = clients.get(apiKey)
+export function openAiClient(endpoint: ModelEndpoint | string): OpenAI {
+  const resolved: ModelEndpoint = typeof endpoint === 'string' ? { apiKey: endpoint } : endpoint
+  const cacheKey = `${resolved.baseURL ?? ''}\n${resolved.apiKey}`
+  let client = clients.get(cacheKey)
   if (!client) {
-    client = new OpenAI({ apiKey })
-    clients.set(apiKey, client)
+    client = new OpenAI({
+      apiKey: resolved.apiKey,
+      ...(resolved.baseURL ? { baseURL: resolved.baseURL } : {}),
+      ...(resolved.defaultHeaders ? { defaultHeaders: resolved.defaultHeaders } : {}),
+    })
+    clients.set(cacheKey, client)
   }
   return client
 }
 
-function responsesClient(apiKey: string): OpenAiResponses {
-  const openai = openAiClient(apiKey)
+function responsesClient(endpoint: ModelEndpoint): OpenAiResponses {
+  const openai = openAiClient(endpoint)
   return {
-    create(body) {
-      return openai.responses.create(body)
+    async create(body) {
+      if (!endpoint.stream) return openai.responses.create(body)
+      // The ChatGPT subscription only accepts a streamed response.
+      const stream = await openai.responses.create({ ...body, stream: true })
+      let outputText = ''
+      let status: string | undefined
+      let incomplete: { reason?: string } | null | undefined
+      let error: { message: string } | null | undefined
+      let usage: OpenAiUsage | null | undefined
+      for await (const event of stream) {
+        if (event.type === 'response.output_text.delta') outputText += event.delta
+        if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+          status = event.response.status
+          incomplete = event.response.incomplete_details
+          error = event.response.error
+          usage = event.response.usage
+          if (!outputText) outputText = event.response.output_text
+        }
+      }
+      return {
+        output_text: outputText,
+        ...(status ? { status } : {}),
+        ...(incomplete ? { incomplete_details: incomplete } : {}),
+        ...(error ? { error } : {}),
+        ...(usage ? { usage } : {}),
+      }
     },
   }
 }
@@ -221,8 +244,17 @@ async function complete(
 }
 
 export function createOpenAiLlm(options?: OpenAiLlmOptions): LlmProvider {
-  const model = readModel(options?.model)
-  const client = options?.client ?? responsesClient(requireApiKey(options?.apiKey))
+  const injected = options?.client
+  let model: string
+  let client: OpenAiResponses
+  if (injected) {
+    model = readModel(options?.model, undefined)
+    client = injected
+  } else {
+    const endpoint = modelEndpoint(options?.apiKey)
+    model = readModel(options?.model, endpoint.model)
+    client = responsesClient(endpoint)
+  }
   const onCall = options?.onCall
   const call = (prompt: Prompt) => complete(client, model, onCall, prompt)
 

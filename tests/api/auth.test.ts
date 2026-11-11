@@ -464,14 +464,18 @@ describe('CLI GitHub login', () => {
     assert.equal((await poll('wrong-secret')).status, 404)
     assert.equal((await poll(startBody.pollSecret)).status, 202)
 
-    const { begin, callback, html, decided } = await cliBrowser(app).approve(startBody.beginPath)
+    const { begin, callback, html, decided } = await cliBrowser(app).approve(
+      startBody.beginPath,
+      'confirm',
+      startBody.userCode,
+    )
     const location = new URL(begin.headers.get('location') ?? '')
     const pages = [html, await callback.text(), await decided.text()].join('\n')
 
     assert.equal(location.origin + location.pathname, 'https://github.com/login/oauth/authorize')
     assert.equal(location.searchParams.get('client_id'), github.clientId)
     assert.equal(location.searchParams.has('client_secret'), false)
-    assert.ok(html.includes(startBody.userCode))
+    assert.equal(html.includes(startBody.userCode), false)
     assert.match(decided.headers.get('content-type') ?? '', /text\/html/)
     assert.equal(decided.headers.get('cache-control'), 'no-store')
     // The terminal's session is not copied into the browser's cookie jar.
@@ -840,7 +844,13 @@ describe('GET /auth/me', () => {
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('cache-control'), 'no-store')
     assert.deepEqual(JSON.parse(body), {
-      user: { id: user.id, username: 'github_octocat', email: null, providers: [] },
+      user: {
+        id: user.id,
+        username: 'github_octocat',
+        name: 'octocat',
+        email: null,
+        providers: [],
+      },
     })
     assert.equal(body.includes(token), false)
   })

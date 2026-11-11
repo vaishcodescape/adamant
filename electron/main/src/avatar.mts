@@ -26,6 +26,16 @@ export function githubAvatarUrl(login: string, size: number): string | null {
   return `https://github.com/${login}.png?size=${size}`
 }
 
+/**
+ * The GitHub login stored on an Adamant account. Sign-in keeps it as `github_<login>`
+ * so it cannot collide with a Google account; that key is not itself a login, and
+ * GitHub would not serve a picture for it.
+ */
+export function githubLogin(username: string): string | null {
+  const login = username.startsWith('github_') ? username.slice('github_'.length) : username
+  return githubAvatarUrl(login, 1) === null ? null : login
+}
+
 /** Whether a response came from GitHub over https, wherever the redirect ended. */
 export function isAvatarHost(url: string): boolean {
   try {

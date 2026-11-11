@@ -201,9 +201,13 @@ Never store secrets in `jsonb`.
 | `github_user_id` | text        | unique, nullable during OAuth migration |
 | `username`       | text        | not null                                |
 | `email`          | text        | nullable, unique case-insensitively     |
+| `display_name`   | text        | nullable; the provider profile's name   |
 | `auto_merge`     | boolean     | not null, default true                  |
 | `created_at`     | timestamptz | not null, default now() **(exec)**      |
 | `updated_at`     | timestamptz | not null, default now() **(exec)**      |
+
+`display_name` is the name on the GitHub or Google profile. The account shows it, and
+shows the login when it is null. A GitHub account does not show `email`.
 
 `auto_merge` is the terminal's approval mode (`PUT /settings`). Before a heal merges its PR the
 worker reads it for the run's creator, else for the user whose GitHub identity owns the

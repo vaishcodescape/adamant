@@ -549,6 +549,7 @@ describe('OAuth identities', () => {
         user: {
           id: fake.rows(users)[0]?.id,
           username: 'github_octocat',
+          name: 'octocat',
           email: null,
           providers: ['github'],
         },
@@ -572,6 +573,26 @@ describe('OAuth identities', () => {
     assert.equal((await signIn(app, 'github')).status, 200)
     assert.equal(fake.rows(users)[0]?.email, 'octo@example.com')
     assert.equal(fake.rows(userIdentities)[0]?.email, 'octo@example.com')
+  })
+
+  it('shows the GitHub profile name on the account, and keeps the address off the displayed name', async () => {
+    const { app } = setUp(
+      githubProvider({
+        [GITHUB_USER_URL]: () =>
+          Response.json({ id: 123, login: 'octocat', name: '  The Octocat  ' }),
+        [GITHUB_EMAILS_URL]: () =>
+          Response.json([{ email: 'Octo@Example.COM', verified: true, primary: true }]),
+      }),
+    )
+
+    const token = cookieValue(await signIn(app, 'github'), 'adamant_session') ?? ''
+    const me = await app.request('/me', { headers: { Authorization: `Bearer ${token}` } })
+    const body = (await me.json()) as { user: { name: string; username: string; email: string } }
+
+    assert.equal(me.status, 200)
+    assert.equal(body.user.name, 'The Octocat')
+    assert.equal(body.user.username, 'github_octocat')
+    assert.equal(body.user.email, 'octo@example.com')
   })
 
   for (const verified of [false, 'true', 'false', undefined]) {
