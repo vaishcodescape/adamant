@@ -11,6 +11,7 @@ const { seedLocalSettings } = await import(`${SRC}/lib/persist/local-settings-st
 seedLocalSettings({}, { setLocalSetting: async () => {} })
 const store = await import(`${SRC}/stores/workspace-view/workspace-view-store.ts`)
 const panes = await import(`${SRC}/stores/workspace-view/workspace-panes.ts`)
+const navigator = await import(`${SRC}/stores/workspace-view/workspace-navigator.ts`)
 const kind = await import(`${SRC}/stores/tabs/kinds/workspace.ts`)
 const tree = await import(`${SRC}/lib/workspace/file-tree-rows.ts`)
 const sweep = await import(`${SRC}/lib/worktree/sweep-selection.ts`)
@@ -51,6 +52,56 @@ describe('workspace shell: the rail', () => {
     assert.equal(store.clampSidebarWidth(9000), store.SIDEBAR_MAX_WIDTH)
     assert.equal(store.clampSidebarWidth(Number.NaN), store.SIDEBAR_DEFAULT_WIDTH)
     assert.equal(store.clampSidebarWidth(300.4), 300)
+  })
+
+  it('keeps Changes and Files lit together, and a click on either collapses them', () => {
+    const hidden: string[] = []
+    assert.equal(navigator.sidebarShowsNavigator('changes', hidden), true)
+    assert.equal(navigator.railSelectsPanel('changes', 'files', hidden), true)
+    assert.equal(navigator.panelAfterRailClick('changes', 'files', hidden), null)
+    assert.equal(navigator.panelAfterRailClick('files', 'agent', hidden), 'agent')
+    // Hiding Files leaves Changes on its own, so the two no longer collapse each other.
+    assert.equal(navigator.sidebarShowsNavigator('changes', ['files']), false)
+    assert.equal(navigator.panelAfterRailClick('changes', 'files', ['files']), 'files')
+  })
+
+  it('folds a section, and opening it from a shortcut unfolds it', () => {
+    const view = store.useWorkspaceViewStore
+    view.getState().toggleNavigatorSection('files')
+    assert.deepEqual(view.getState().navigatorCollapsed, ['files'])
+    view.getState().toggleNavigatorSection('files')
+    assert.deepEqual(view.getState().navigatorCollapsed, [])
+    view.getState().toggleNavigatorSection('changes')
+    view.getState().showPanel('changes')
+    assert.deepEqual(view.getState().navigatorCollapsed, [])
+    assert.equal(view.getState().panel, 'changes')
+  })
+
+  it('keeps the divider inside its range, and a path breaks into crumbs', () => {
+    assert.equal(navigator.clampNavigatorRatio(0), navigator.NAVIGATOR_MIN_RATIO)
+    assert.equal(navigator.clampNavigatorRatio(2), navigator.NAVIGATOR_MAX_RATIO)
+    assert.equal(navigator.clampNavigatorRatio(Number.NaN), navigator.NAVIGATOR_DEFAULT_RATIO)
+    assert.deepEqual(panes.pathCrumbs('src/components/a.ts'), {
+      directories: [
+        { name: 'src', path: 'src' },
+        { name: 'components', path: 'src/components' },
+      ],
+      name: 'a.ts',
+    })
+    assert.equal(panes.parentDirectory('README.md'), null)
+    assert.deepEqual(panes.directoryChain('src/components'), ['src', 'src/components'])
+  })
+
+  it('opens a file’s parent directories and leaves ones already open', () => {
+    const view = store.useWorkspaceViewStore
+    const key = panes.workspaceKeyOf('/Users/a/code/app')
+    view.getState().expandDirectories(key, ['src'])
+    view.getState().expandDirectories(key, panes.directoryChain('src/components/workspace'))
+    assert.deepEqual(view.getState().expandedDirectories[key], [
+      'src',
+      'src/components',
+      'src/components/workspace',
+    ])
   })
 
   it('shares one width between surfaces and toggles the sidebar back to its last panel', () => {

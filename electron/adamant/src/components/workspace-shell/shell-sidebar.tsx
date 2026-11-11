@@ -59,7 +59,7 @@ export function ShellSidebar(props: ShellSidebarProps): ReactNode {
         data-panel={panel}
         data-shell-sidebar=""
         style={{ width }}
-        className="flex h-full min-h-0 max-w-[45%] shrink-0 flex-col overflow-hidden border-r border-border/60 bg-canvas"
+        className="flex h-full min-h-0 max-w-[45%] shrink-0 flex-col overflow-hidden border-t border-canvas-border/70 bg-canvas"
       >
         {props.header ? (
           <div className="@container flex h-9 shrink-0 items-center justify-between gap-2 px-3">
@@ -108,7 +108,7 @@ function isSidebar(element: Element | null): element is HTMLElement {
  * the sidebar each frame and commits once on release. Double-click goes back to the default
  * width; the arrow keys move it a step.
  */
-function SidebarResizeHandle(props: {
+export function SidebarResizeHandle(props: {
   readonly testId: string
   readonly width: number
 }): ReactNode {

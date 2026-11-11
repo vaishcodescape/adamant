@@ -10,6 +10,7 @@ import { HealChangesPane } from '@/components/heals/panes/changes-pane'
 import { HealPullRequestPane } from '@/components/heals/panes/pull-request-pane'
 import { HealSandboxPane } from '@/components/heals/panes/sandbox-pane'
 import { HealTranscriptPane } from '@/components/heals/panes/transcript-pane'
+import { PaneFrame } from '@/components/workspace-shell/pane-frame'
 import { useShellKeybindings } from '@/components/workspace-shell/use-shell-keybindings'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Button } from '@/components/ui/button'
@@ -104,7 +105,13 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
       body = (
         <HealWorkspace
           rail={
-            <HealRail scopeId={scopeId} activePanel={panel} counts={{}} onSelect={togglePanel} />
+            <HealRail
+              scopeId={scopeId}
+              activePanel={panel}
+              counts={{}}
+              onSelect={togglePanel}
+              dividesSidebar={panel !== null}
+            />
           }
           sidebar={
             panel === null ? null : (
@@ -159,7 +166,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
           <div
             role="alert"
             data-testid="heal-refresh-error"
-            className="flex min-h-9 shrink-0 items-center gap-3 border-b border-border/60 bg-destructive/10 px-4 py-1 text-ui-xs text-destructive"
+            className="flex min-h-9 shrink-0 items-center gap-3 border-t border-canvas-border/70 bg-destructive/10 px-4 py-1 text-ui-xs text-destructive"
           >
             <span className="min-w-0 flex-1 truncate">
               Could not refresh this heal: {query.error.message}
@@ -174,6 +181,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
               activePanel={panel}
               counts={counts}
               onSelect={togglePanel}
+              dividesSidebar={panel !== null}
             />
           }
           sidebar={
@@ -244,7 +252,7 @@ function HealWorkspace(props: {
     <div className="flex min-h-0 min-w-0 flex-1">
       {props.rail}
       {props.sidebar}
-      {props.children}
+      <PaneFrame>{props.children}</PaneFrame>
     </div>
   )
 }
@@ -278,7 +286,7 @@ function HealMessage(props: {
     <div
       role={props.alert ? 'alert' : undefined}
       data-testid="heal-message"
-      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
+      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 border-t border-canvas-border/70 px-6 text-center"
     >
       <div className="flex max-w-md flex-col gap-1">
         <p className="text-ui-sm font-medium">{props.title}</p>

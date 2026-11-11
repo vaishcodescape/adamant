@@ -28,10 +28,7 @@ export function HealHeader(props: HealHeaderProps): ReactNode {
   return (
     <header
       data-testid="heal-header"
-      className={cn(
-        'flex h-11 shrink-0 items-center gap-3 border-b border-border/60 pl-4',
-        WINDOW_CORNER_RESERVE_CLASS,
-      )}
+      className={cn('flex h-11 shrink-0 items-center gap-3 pl-4', WINDOW_CORNER_RESERVE_CLASS)}
     >
       <h1 className="min-w-0 truncate text-ui-sm font-medium">{props.title}</h1>
       {props.status !== null ? (

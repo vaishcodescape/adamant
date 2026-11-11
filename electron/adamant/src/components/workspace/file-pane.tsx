@@ -3,9 +3,9 @@ import { Copy, FolderOpen, RefreshCw } from 'lucide-react'
 import { WORKSPACE_FILE_MAX_BYTES } from '@adamant/shared'
 import { useCopyText } from '@/components/auth/use-copy-text'
 import { Button } from '@/components/ui/button'
-import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useWorkspaceFileQuery, useWorkspaceFileReveal } from '@/hooks/api/use-workspace-files'
+import { pathBaseName, pathCrumbs } from '@/stores/workspace-view/workspace-panes'
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${String(bytes)} bytes`
@@ -14,6 +14,54 @@ function formatSize(bytes: number): string {
 }
 
 const LIMIT_LABEL = formatSize(WORKSPACE_FILE_MAX_BYTES)
+
+/** The open file's path as buttons. Each directory shows that folder in the tree. */
+function FileCrumbs(props: {
+  readonly folderPath: string
+  readonly path: string
+  readonly onReveal: (directory: string | null) => void
+}): ReactNode {
+  const crumbs = pathCrumbs(props.path)
+  return (
+    <nav
+      aria-label="File path"
+      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden font-mono text-code-xs"
+    >
+      <Crumb label={pathBaseName(props.folderPath)} onClick={() => props.onReveal(null)} />
+      {crumbs.directories.map((crumb) => (
+        <span key={crumb.path} className="flex min-w-0 items-center gap-0.5">
+          <Slash />
+          <Crumb label={crumb.name} onClick={() => props.onReveal(crumb.path)} />
+        </span>
+      ))}
+      <Slash />
+      <span aria-current="page" className="max-w-[45%] shrink-0 truncate">
+        {crumbs.name}
+      </span>
+    </nav>
+  )
+}
+
+function Slash(): ReactNode {
+  return (
+    <span aria-hidden className="shrink-0 text-muted-foreground/50">
+      /
+    </span>
+  )
+}
+
+function Crumb(props: { readonly label: string; readonly onClick: () => void }): ReactNode {
+  return (
+    <button
+      type="button"
+      data-testid="workspace-file-crumb"
+      onClick={props.onClick}
+      className="min-w-0 shrink truncate rounded-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+    >
+      {props.label}
+    </button>
+  )
+}
 
 function PaneNote(props: { readonly title: string; readonly note: string }): ReactNode {
   return (
@@ -31,6 +79,8 @@ function PaneNote(props: { readonly title: string; readonly note: string }): Rea
 export function WorkspaceFilePane(props: {
   readonly folderPath: string
   readonly path: string
+  /** A crumb was chosen: show that directory in the file tree. Null is the folder root. */
+  readonly onReveal: (directory: string | null) => void
 }): ReactNode {
   const { folderPath, path } = props
   const file = useWorkspaceFileQuery(folderPath, path)
@@ -49,9 +99,7 @@ export function WorkspaceFilePane(props: {
   return (
     <div data-testid="workspace-file-pane" className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3">
-        <StartTruncatedText className="block min-w-0 flex-1 font-mono text-code-xs select-text">
-          {path}
-        </StartTruncatedText>
+        <FileCrumbs folderPath={folderPath} path={path} onReveal={props.onReveal} />
         {content !== undefined && content.state !== 'missing' ? (
           <span className="shrink-0 text-ui-xs text-muted-foreground tabular-nums">
             {formatSize(content.size)}

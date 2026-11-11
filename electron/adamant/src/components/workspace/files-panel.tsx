@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { Copy, File as FileIcon, Folder, FolderOpen, RefreshCw, Search } from 'lucide-react'
 import { type DirectoryListing } from '@adamant/shared'
@@ -63,10 +63,12 @@ export function FilesPanel(props: {
   readonly actions: WorkspaceActions
   /** The search box, so the Open Files shortcut can put the caret in it. */
   readonly searchRef: Ref<HTMLInputElement>
+  /** The file the canvas is showing, so its row is marked and scrolled into view. */
+  readonly activePath: string | null
 }): ReactNode {
   // Taken apart: a prop passed on as a `ref` makes the compiler treat the whole props object as
   // one, and refuse its other fields during render.
-  const { workspaceKey, folderPath, actions, searchRef } = props
+  const { workspaceKey, folderPath, actions, searchRef, activePath } = props
   const [query, setQuery] = useState('')
   const settled = useDebounced(query)
   const searching = query.trim().length > 0
@@ -96,9 +98,19 @@ export function FilesPanel(props: {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {searching ? (
-          <SearchResults folderPath={folderPath} query={settled} actions={actions} />
+          <SearchResults
+            folderPath={folderPath}
+            query={settled}
+            actions={actions}
+            activePath={activePath}
+          />
         ) : (
-          <FileTree workspaceKey={workspaceKey} folderPath={folderPath} actions={actions} />
+          <FileTree
+            workspaceKey={workspaceKey}
+            folderPath={folderPath}
+            actions={actions}
+            activePath={activePath}
+          />
         )}
       </div>
     </div>
@@ -127,6 +139,7 @@ function FileTree(props: {
   readonly workspaceKey: string
   readonly folderPath: string
   readonly actions: WorkspaceActions
+  readonly activePath: string | null
 }): ReactNode {
   const { folderPath, workspaceKey } = props
   const expandedList = useExpandedDirectories(workspaceKey)
@@ -176,6 +189,7 @@ function FileTree(props: {
           row={row}
           folderPath={folderPath}
           actions={props.actions}
+          selected={row.kind === 'entry' && row.entry.path === props.activePath}
           onToggle={(directory) => toggleDirectory(workspaceKey, directory)}
         />
       ))}
@@ -191,9 +205,14 @@ function TreeRowView(props: {
   readonly row: FileTreeRow
   readonly folderPath: string
   readonly actions: WorkspaceActions
+  readonly selected: boolean
   readonly onToggle: (directory: string) => void
 }): ReactNode {
-  const { row } = props
+  const { row, selected } = props
+  const rowRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (selected) rowRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
   const indent = { paddingLeft: `${String(0.5 + row.depth * INDENT_REM)}rem` }
   if (row.kind === 'loading') {
     return (
@@ -215,13 +234,19 @@ function TreeRowView(props: {
   const directory = entry.kind === 'directory'
   const Icon = directory ? (row.expanded ? FolderOpen : Folder) : FileIcon
   return (
-    <li role="treeitem" aria-expanded={directory ? row.expanded : undefined} aria-selected={false}>
+    <li
+      role="treeitem"
+      aria-expanded={directory ? row.expanded : undefined}
+      aria-selected={selected}
+    >
       <EntryMenu folderPath={props.folderPath} path={entry.path} isFile={!directory}>
         <button
+          ref={rowRef}
           type="button"
           data-testid="workspace-file-row"
           data-kind={entry.kind}
-          className={ROW_CLASS}
+          data-active={selected ? 'true' : 'false'}
+          className={cn(ROW_CLASS, selected && 'bg-foreground/10')}
           style={indent}
           onClick={() =>
             directory ? props.onToggle(entry.path) : props.actions.openFile(entry.path)
@@ -244,6 +269,7 @@ function SearchResults(props: {
   readonly folderPath: string
   readonly query: string
   readonly actions: WorkspaceActions
+  readonly activePath: string | null
 }): ReactNode {
   const search = useWorkspaceSearchQuery(props.folderPath, props.query)
   if (search.isError) {
@@ -262,16 +288,11 @@ function SearchResults(props: {
       {search.data.paths.map((path) => (
         <li key={path}>
           <EntryMenu folderPath={props.folderPath} path={path} isFile>
-            <button
-              type="button"
-              className={cn(ROW_CLASS, 'pl-2')}
-              onClick={() => props.actions.openFile(path)}
-            >
-              <FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <StartTruncatedText className="block min-w-0 flex-1 font-mono text-code-xs">
-                {path}
-              </StartTruncatedText>
-            </button>
+            <SearchHit
+              path={path}
+              active={path === props.activePath}
+              onOpen={props.actions.openFile}
+            />
           </EntryMenu>
         </li>
       ))}
@@ -281,6 +302,32 @@ function SearchResults(props: {
         </li>
       ) : null}
     </ul>
+  )
+}
+
+/** One search hit. The open file stays marked, and is scrolled into view. */
+function SearchHit(props: {
+  readonly path: string
+  readonly active: boolean
+  readonly onOpen: (path: string) => void
+}): ReactNode {
+  const ref = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (props.active) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [props.active])
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-active={props.active ? 'true' : 'false'}
+      className={cn(ROW_CLASS, 'pl-2', props.active && 'bg-foreground/10')}
+      onClick={() => props.onOpen(props.path)}
+    >
+      <FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <StartTruncatedText className="block min-w-0 flex-1 font-mono text-code-xs">
+        {props.path}
+      </StartTruncatedText>
+    </button>
   )
 }
 

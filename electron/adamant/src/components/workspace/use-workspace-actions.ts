@@ -5,7 +5,9 @@ import { browserAvailable, useBrowserTabCreate } from '@/hooks/api/use-browser-t
 import { terminalsAvailable, useTerminalCreate } from '@/hooks/api/use-terminals'
 import {
   browserPaneId,
+  directoryChain,
   filePaneId,
+  parentDirectory,
   terminalPaneId,
   type WorkspacePaneId,
   type WorkspacePanelId,
@@ -20,6 +22,8 @@ export interface WorkspaceActions {
   readonly openTerminal: (terminalId: string) => void
   readonly openBrowserTab: (tabId: string) => void
   readonly openFile: (path: string) => void
+  /** Unfolds the file tree to a directory, or to the root when null, and shows Files. */
+  readonly revealInTree: (directory: string | null) => void
   /** Shows the diff: of one file or all, on one side of the index. */
   readonly openChanges: (scope: DiffScope, path: string | null) => void
   readonly showPanel: (panel: WorkspacePanelId) => void
@@ -67,7 +71,15 @@ export function useWorkspaceActions(
       },
       openTerminal: (terminalId) => openPane(terminalPaneId(terminalId)),
       openBrowserTab: (tabId) => openPane(browserPaneId(tabId)),
-      openFile: (path) => openPane(filePaneId(path)),
+      openFile: (path) => {
+        const parent = parentDirectory(path)
+        if (parent !== null) store().expandDirectories(workspaceKey, directoryChain(parent))
+        openPane(filePaneId(path))
+      },
+      revealInTree: (directory) => {
+        if (directory !== null) store().expandDirectories(workspaceKey, directoryChain(directory))
+        store().showPanel('files')
+      },
       openChanges: (scope, path) => {
         store().setChangesView(workspaceKey, { scope, path })
         openPane('changes', path)

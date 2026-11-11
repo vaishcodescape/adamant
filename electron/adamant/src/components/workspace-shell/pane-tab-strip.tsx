@@ -229,7 +229,16 @@ export function PaneTabStrip<Id extends string>(props: PaneTabStripProps<Id>): R
         {/* The empty stretch of the strip: dropping here puts the tab last. */}
         <div aria-hidden className="min-w-0 flex-1" />
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 bg-canvas px-1">{props.actions}</div>
+      {/* Every tab already draws its own right border, so a border here too would
+          stack two hairlines. Only an empty strip has no tab to supply it. */}
+      <div
+        className={cn(
+          'flex shrink-0 items-center gap-0.5 bg-canvas px-1',
+          tabs.length === 0 && 'border-l border-canvas-border/70',
+        )}
+      >
+        {props.actions}
+      </div>
     </div>
   )
 }
