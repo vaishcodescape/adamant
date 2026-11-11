@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { type SandboxOutcome, type SandboxProvider } from '../agent/deps.ts'
 import { CACHE_MOUNT, DockerSandbox } from '../sandbox/index.ts'
 import { type SandboxExecutionOptions, type SandboxResult } from '../sandbox/types.ts'
+import { NO_FAILED_CHECKS, type FailedChecks, type FailedCommand } from './failed-steps.ts'
 import { focusTestCommand } from './focus.ts'
 
 /**
@@ -24,11 +25,15 @@ export interface SandboxRunnerOptions {
   readonly image?: string
   /** The image's own user when it has one; `node` otherwise, as DockerSandbox defaults. */
   readonly user?: string
+  /** Set on every container, install and tests alike. */
+  readonly env?: Readonly<Record<string, string>>
   /**
    * This repository's package cache on the host, mounted into the install
    * container only. Created on first use. Absent: every install is cold.
    */
   readonly cacheDir?: string
+  /** The CI steps that failed. Each must pass too, or a test run proves nothing about them. */
+  readonly failedChecks?: () => Promise<FailedChecks>
   readonly timeoutMs?: number
   readonly installTimeoutMs?: number
   readonly sandbox?: Pick<DockerSandbox, 'run'> &
@@ -146,11 +151,26 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       ...(options.image === undefined ? {} : { image: options.image }),
       ...(options.user === undefined ? {} : { user: options.user }),
       ...extra,
+      ...(options.env || extra.env ? { env: { ...extra.env, ...options.env } } : {}),
     })
   }
 
   const installDir = workdirPath(options.workspacePath, options.workdir)
   let installed: InstallRecord | null = null
+
+  let failedChecks: Promise<FailedChecks> | null = null
+  const loadChecks = () =>
+    (failedChecks ??= options.failedChecks?.() ?? Promise.resolve(NO_FAILED_CHECKS))
+
+  /** The failed steps left to run. The test command is run anyway, so it is not repeated. */
+  function withoutTestCommand(checks: readonly FailedCommand[]): readonly FailedCommand[] {
+    const folder = path.posix.normalize(options.workdir ?? '.')
+    return checks.filter(
+      (check) =>
+        check.script !== options.testCommand.trim() ||
+        path.posix.normalize(check.workdir) !== folder,
+    )
+  }
 
   /**
    * A retry re-ran the full install (often a minute) for a candidate that did
@@ -282,10 +302,42 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       }
     }
 
+    const failed = await loadChecks()
+    const install = commands.slice(0, -1)
+    // A step that cannot be re-run stays unproven, however green the tests are.
+    if (failed.blocked.length > 0) {
+      return {
+        verdict: 'error',
+        commands: install,
+        output: failed.blocked.join('\n'),
+        durationMs: spent,
+      }
+    }
+
+    const checks = withoutTestCommand(failed.commands)
+    const verified = [...install, ...checks.map((check) => check.script), options.testCommand]
+    for (const [index, check] of checks.entries()) {
+      const result = await execute(check.command, {
+        network: 'none',
+        timeoutMs,
+        workdir: check.workdir,
+      })
+      spent += result.durationMs
+      if (verdictFor(result) !== 'pass') {
+        return {
+          verdict: verdictFor(result),
+          commands: [...install, ...checks.slice(0, index + 1).map((ran) => ran.script)],
+          output: combine(result),
+          ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+          durationMs: spent,
+        }
+      }
+    }
+
     const tests = await execute(options.testCommand, { network: 'none', timeoutMs })
     return {
       verdict: verdictFor(tests),
-      commands,
+      commands: verified,
       output: combine(tests),
       ...(tests.exitCode === null ? {} : { exitCode: tests.exitCode }),
       durationMs: spent + tests.durationMs,

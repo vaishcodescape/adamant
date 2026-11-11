@@ -1,5 +1,10 @@
 # Product
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 When CI goes red, Adamant proves a fix in a sandbox, opens a PR, and **merges
 that PR**. It targets TypeScript repositories on GitHub Actions.
 

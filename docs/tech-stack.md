@@ -1,5 +1,10 @@
 # Tech stack
 
+> Desktop direction: [Local repository orchestration](local-orchestrator.md) is the
+> current architecture and implementation plan. The material below documents the
+> retained hosted CI-healing compatibility system and its historical roadmap.
+> Docker deployment files have been removed; the desktop uses a local SQLite host.
+
 What we chose and why. Task list: [tasks.md](tasks.md). Design:
 [backend-architecture.md](backend-architecture.md).
 

@@ -14,6 +14,7 @@ import { browserApi } from './domains/browser'
 import { filesApi } from './domains/files'
 import { githubApi } from './domains/github'
 import { notifyApi } from './domains/notify'
+import { localHostApi } from './domains/local-host'
 
 /**
  * The only bridge between the renderer and Node. Each method is an explicit,
@@ -36,6 +37,7 @@ const api: AdamantApi = {
   ...filesApi,
   ...githubApi,
   ...notifyApi,
+  ...localHostApi,
 }
 
 contextBridge.exposeInMainWorld('adamant', api)

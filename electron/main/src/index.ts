@@ -7,6 +7,7 @@ import { flushLocalSettings } from './local-settings-file'
 import { installLogFile } from './log-file'
 import { createTray, disposeTray } from './tray'
 import { createMainWindow } from './window'
+import { LocalHostClient } from './local-host-client'
 
 /** The main window, made again when it has been closed (macOS keeps the app alive without one). */
 function mainWindow(): BrowserWindow {
@@ -37,7 +38,17 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     installLogFile()
     denyPermissions(session.defaultSession)
-    registerIpcHandlers()
+    const host = new LocalHostClient(app.getPath('userData'))
+    registerIpcHandlers(host)
+    let quitting = false
+    app.on('before-quit', (event) => {
+      flushLocalSettings()
+      disposeTray()
+      if (quitting) return
+      event.preventDefault()
+      quitting = true
+      void host.stop().finally(() => app.quit())
+    })
     createMainWindow()
     createTray(mainWindow)
     applySavedAppIcon()
@@ -48,10 +59,6 @@ if (!app.requestSingleInstanceLock()) {
     })
   })
 
-  app.on('before-quit', flushLocalSettings)
-  app.on('before-quit', disposeTray)
-
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
-  })
+  // Closing a window leaves repository work alive. Explicit Quit stops the host.
+  app.on('window-all-closed', () => {})
 }

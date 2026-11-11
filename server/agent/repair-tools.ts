@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { type GitProvider, type SandboxProvider } from './deps.ts'
 import { normalizePatch } from './patch.ts'
 import { redactText, type RunRecorder } from './recorder.ts'
+import { ToolDeniedError } from './tools.ts'
 
 export type Workbench = Pick<
   GitProvider,
@@ -156,6 +157,11 @@ export function tryPatchTool(
           await bench.applyPatch(diff)
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
+          if (error instanceof ToolDeniedError) {
+            // The diff lined up; the policy said no. Matching its lines again won't help.
+            await recorder.audit('run.agent_tried', { try: attempt, verdict: 'refused' })
+            return redactText(reason)
+          }
           await recorder.audit('run.agent_tried', { try: attempt, verdict: 'did not apply' })
           return `The diff did not apply: ${redactText(reason)}\nRead the files again and match their lines exactly.`
         }

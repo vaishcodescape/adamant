@@ -1,6 +1,8 @@
+import { type LocalHostClient } from '../local-host-client'
 import { registerActivityIpc } from './activity'
 import { registerAppIpc } from './app'
 import { registerAuthIpc } from './auth'
+import { registerLocalHostIpc } from './local-host'
 import { registerProvidersIpc } from './providers'
 import { registerRunsIpc } from './runs'
 import { registerSettingsIpc } from './settings'
@@ -13,7 +15,7 @@ import { registerFilesIpc } from './files'
 import { registerGithubIpc } from './github'
 import { registerNotifyIpc } from './notify'
 
-export function registerIpcHandlers(): void {
+export function registerIpcHandlers(host: Pick<LocalHostClient, 'request'>): void {
   registerAppIpc()
   registerAuthIpc()
   registerRunsIpc()
@@ -28,4 +30,5 @@ export function registerIpcHandlers(): void {
   registerFilesIpc()
   registerGithubIpc()
   registerNotifyIpc()
+  registerLocalHostIpc(host)
 }

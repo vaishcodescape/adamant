@@ -74,8 +74,8 @@ export function readConcurrency(env = process.env): number {
 /**
  * Where run worktrees live. When the worker itself runs in a container, the
  * sandbox is started by the host's Docker daemon, which resolves bind-mount
- * sources on the host, so this path must be mounted at the same path on both
- * sides (see docker-compose.yml).
+ * sources on the host, so this path must be the same path in the worker and
+ * on the Docker host.
  */
 export function readWorkspaceRoot(env = process.env): string {
   return env.ADAMANT_WORKSPACE_ROOT ?? path.join(os.tmpdir(), 'adamant-workspaces')

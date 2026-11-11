@@ -6,6 +6,7 @@ import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { GraphRecursionError } from '@langchain/langgraph'
 import { ChatOpenAI } from '@langchain/openai'
 import { createDeepAgent, StateBackend } from 'deepagents'
+import { neonGatewayOptions } from '../neon/gateway.ts'
 import { createMiddleware, toolStrategy } from 'langchain'
 import { traceable } from 'langsmith/traceable'
 import { z } from 'zod'
@@ -78,26 +79,33 @@ export interface DeepRepairOptions {
 const models = new Map<string, Map<string, ChatOpenAI>>()
 export function deepModel(options: DeepRepairOptions): BaseChatModel {
   if (options.chatModel) return options.chatModel
-  const apiKey = options.apiKey ?? process.env.OPENAI_API_KEY
+  const gateway = options.apiKey ? undefined : neonGatewayOptions()
+  const apiKey = options.apiKey ?? gateway?.apiKey ?? process.env.OPENAI_API_KEY
   if (!apiKey) throw new Error('OPENAI_API_KEY is required in the worker')
-  const model = options.model ?? process.env.OPENAI_MODEL ?? 'gpt-6'
+  const model =
+    options.model ??
+    (gateway ? process.env.NEON_AI_MODEL : undefined) ??
+    process.env.OPENAI_MODEL ??
+    'gpt-6'
   let byModel = models.get(apiKey)
   if (!byModel) {
     byModel = new Map()
     models.set(apiKey, byModel)
   }
-  let client = byModel.get(model)
+  const cacheIdentity = `${model}:${gateway?.configuration.baseURL ?? 'openai'}`
+  let client = byModel.get(cacheIdentity)
   if (!client) {
     client = new ChatOpenAI({
       apiKey,
       model,
-      useResponsesApi: true,
+      useResponsesApi: !gateway,
+      ...(gateway ? { configuration: gateway.configuration } : {}),
       reasoning: { effort: 'high' },
       promptCacheKey: promptCacheKey(INSTRUCTIONS),
       maxRetries: 2,
       timeout: 120_000,
     })
-    byModel.set(model, client)
+    byModel.set(cacheIdentity, client)
   }
   return client
 }

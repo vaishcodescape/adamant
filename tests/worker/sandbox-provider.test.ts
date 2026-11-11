@@ -8,6 +8,11 @@ import {
   evictStaleCaches,
   warmSandboxImage,
 } from '../../server/worker/sandbox-provider.ts'
+import {
+  NO_FAILED_CHECKS,
+  type FailedChecks,
+  type FailedCommand,
+} from '../../server/worker/failed-steps.ts'
 import type { SandboxExecutionOptions, SandboxResult } from '../../server/sandbox/types.ts'
 
 const ok: SandboxResult = {
@@ -34,7 +39,12 @@ function fakeDocker(results: readonly SandboxResult[]) {
 
 const provider = (
   results: readonly SandboxResult[],
-  overrides: { installCommand?: string; workdir?: string; cacheDir?: string } = {},
+  overrides: {
+    installCommand?: string
+    workdir?: string
+    cacheDir?: string
+    env?: Record<string, string>
+  } = {},
 ) => {
   const { seen, sandbox } = fakeDocker(results)
   return {
@@ -49,6 +59,105 @@ const provider = (
     }),
   }
 }
+
+describe('sandbox provider failed CI steps', () => {
+  const lint: FailedCommand = {
+    script: 'npm run lint',
+    command: "bash -e -c 'npm run lint'",
+    workdir: 'web',
+  }
+  const checking = (results: readonly SandboxResult[], checks: Partial<FailedChecks>) => {
+    const { seen, sandbox } = fakeDocker(results)
+    let loads = 0
+    return {
+      seen,
+      loads: () => loads,
+      provider: createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: '/tmp/adamant/run-1',
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+        failedChecks: async () => {
+          loads += 1
+          return { ...NO_FAILED_CHECKS, ...checks }
+        },
+      }),
+    }
+  }
+  const attempt = { attemptNumber: 1, candidateHash: 'hash' }
+  const failing: SandboxResult = { ...ok, success: false, exitCode: 1, stdout: 'lint: no-undef' }
+
+  it('runs the failed step in its own folder, with no network, before the tests', async () => {
+    const { seen, provider: sandbox } = checking([ok, ok, ok], { commands: [lint] })
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'pass')
+    assert.deepEqual(
+      seen.map((call) => [call.command, call.network, call.workdir]),
+      [
+        ['npm ci', 'bridge', undefined],
+        [lint.command, 'none', 'web'],
+        ['npm test', 'none', undefined],
+      ],
+    )
+    assert.deepEqual(outcome.commands, ['npm ci', 'npm run lint', 'npm test'])
+  })
+
+  it('fails a patch whose tests would pass while the failed step still fails', async () => {
+    const { seen, provider: sandbox } = checking([ok, failing, ok], { commands: [lint] })
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'fail')
+    assert.match(outcome.output, /no-undef/)
+    assert.equal(seen.length, 2, 'the suite does not run once the step has failed')
+    assert.deepEqual(outcome.commands, ['npm ci', 'npm run lint'])
+  })
+
+  it('does not run the test command twice when it is the step that failed', async () => {
+    const same = { script: 'npm test', command: "bash -e -c 'npm test'", workdir: '.' }
+    const { seen, provider: sandbox } = checking([ok, ok], { commands: [same] })
+
+    await sandbox.runValidation(attempt)
+
+    assert.deepEqual(
+      seen.map((call) => call.command),
+      ['npm ci', 'npm test'],
+    )
+  })
+
+  it('still runs the same command when the step ran it in another folder', async () => {
+    const elsewhere = { script: 'npm test', command: "bash -e -c 'npm test'", workdir: 'web' }
+    const { seen, provider: sandbox } = checking([ok, ok, ok], { commands: [elsewhere] })
+
+    await sandbox.runValidation(attempt)
+
+    assert.equal(seen.length, 3)
+  })
+
+  it('never passes while a failed step could not be run', async () => {
+    const { seen, provider: sandbox } = checking([ok, ok], {
+      blocked: ['CI step "Deploy" in job "ship" needs CI secrets'],
+    })
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'error')
+    assert.match(outcome.output, /needs CI secrets/)
+    assert.equal(seen.length, 1, 'only the install ran')
+  })
+
+  it('looks the steps up once across candidates', async () => {
+    const { loads, provider: sandbox } = checking([ok], { commands: [lint] })
+
+    await sandbox.runValidation(attempt)
+    await sandbox.runValidation({ ...attempt, attemptNumber: 2 })
+
+    assert.equal(loads(), 1)
+  })
+})
 
 describe('sandbox provider', () => {
   it('installs with a network and runs the tests with none', async () => {
@@ -65,6 +174,17 @@ describe('sandbox provider', () => {
       ],
     )
     assert.deepEqual(outcome.commands, ['npm ci', 'npm test'])
+  })
+
+  it('sets the configured environment on both the install and the tests', async () => {
+    const { seen, provider: sandbox } = provider([ok, ok], { env: { CI: 'true' } })
+
+    await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'hash' })
+
+    assert.deepEqual(
+      seen.map((call) => call.env?.CI),
+      ['true', 'true'],
+    )
   })
 
   it('skips the install step when none is configured', async () => {

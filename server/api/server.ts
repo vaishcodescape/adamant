@@ -1,4 +1,5 @@
 import { Hono, type MiddlewareHandler } from 'hono'
+import { createNeonApp } from '../neon/app.ts'
 
 import { createDb, type Db } from '../db/client.ts'
 import { createApp, resourceNames } from './app.ts'
@@ -85,7 +86,16 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
   const resolvedActivityService =
     options.activityService ??
     createActivityService({
-      ...(database ? { database, changes: listenForActivity(database.$client) } : {}),
+      ...(database
+        ? {
+            database,
+            changes: listenForActivity(database.$client, {
+              ...(!options.database && process.env.DATABASE_URL_UNPOOLED
+                ? { directUrl: process.env.DATABASE_URL_UNPOOLED }
+                : {}),
+            }),
+          }
+        : {}),
     })
   const resolvedRunStore =
     runStore ??
@@ -140,6 +150,22 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
       c.json({ error: 'Settings need the hosted API with Postgres.' }, 503),
     )
     createApp(undefined, app, resolvedActivityService, ['runs'])
+  }
+
+  if (database && process.env.NEON_AUTH_BASE_URL && process.env.NEON_AUTH_JWKS_URL) {
+    const secret = process.env.NEON_REALTIME_SECRET
+    app.route(
+      '/cloud',
+      createNeonApp({
+        pool: database.$client,
+        authBaseUrl: process.env.NEON_AUTH_BASE_URL,
+        jwksUrl: process.env.NEON_AUTH_JWKS_URL,
+        databaseName: decodeURIComponent(
+          new URL(process.env.DATABASE_URL ?? 'postgres://localhost/adamant').pathname.slice(1),
+        ),
+        ...(secret ? { realtimeSecret: secret } : {}),
+      }),
+    )
   }
 
   // One pool per process: the webhook store reuses the server's database.

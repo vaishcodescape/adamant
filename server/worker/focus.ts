@@ -43,7 +43,7 @@ function detectRunner(script: string): Runner | null {
 }
 
 /** POSIX single quoting; the command runs under `sh -c` inside the sandbox. */
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 

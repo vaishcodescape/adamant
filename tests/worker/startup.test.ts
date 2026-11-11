@@ -449,7 +449,10 @@ describe('worker', () => {
   })
 
   it('keeps package caches under the workspace root unless told otherwise', () => {
-    assert.equal(readSandboxCacheRoot('/var/lib/adamant', {}), '/var/lib/adamant/.cache')
+    assert.equal(
+      readSandboxCacheRoot('/var/lib/adamant', {}),
+      path.join('/var/lib/adamant', '.cache'),
+    )
     assert.equal(
       readSandboxCacheRoot('/var/lib/adamant', { ADAMANT_SANDBOX_CACHE_ROOT: '/mnt/cache' }),
       '/mnt/cache',

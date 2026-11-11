@@ -1,5 +1,5 @@
 import { desc, gt } from 'drizzle-orm'
-import { type Notification, type Pool, type PoolClient } from 'pg'
+import { type Notification, Pool, type PoolClient } from 'pg'
 import type { Db } from '../../db/client.ts'
 import { auditEvents, webhookDeliveries } from '../../db/client.ts'
 
@@ -357,9 +357,12 @@ const RELISTEN_DELAY_MS = 5_000
  */
 export function listenForActivity(
   pool: Pool,
-  options: { retryMs?: number } = {},
+  options: { retryMs?: number; directUrl?: string } = {},
 ): ActivityChangeSource {
   const retryMs = options.retryMs ?? RELISTEN_DELAY_MS
+  const listenerPool = options.directUrl
+    ? new Pool({ connectionString: options.directUrl, max: 1, idleTimeoutMillis: 1000 })
+    : pool
   return (onChange) => {
     let stopped = false
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -375,7 +378,7 @@ export function listenForActivity(
       retry = undefined
       let connection: PoolClient
       try {
-        connection = await pool.connect()
+        connection = await listenerPool.connect()
       } catch (error) {
         console.error('activity LISTEN failed; polling until it reconnects', error)
         return reconnectLater()
