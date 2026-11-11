@@ -1,9 +1,17 @@
-import { and, eq, sql } from 'drizzle-orm'
+import {
+  DEFAULT_REPOSITORY_HEAL_SETTINGS,
+  HEAL_WINDOW_MS,
+  RepositoryHealSettingsSchema,
+  healAllowance,
+  type ConflictRepair,
+} from '@adamant/contract'
+import { and, eq, gt, sql } from 'drizzle-orm'
 import {
   auditEvents,
   githubInstallations,
   prPublications,
   repositories,
+  repositoryHealSettings,
   runs,
   webhookDeliveries,
   type Db,
@@ -53,6 +61,7 @@ export interface QueuedRunInput {
   readonly repositoryId: string
   readonly sourceSha: string
   readonly idempotencyKey: string
+  readonly conflictRepair?: ConflictRepair
 }
 
 export interface WebhookStore {
@@ -72,6 +81,42 @@ export interface WebhookStore {
     eventType: string,
     payload: Record<string, unknown>,
   ): Promise<void>
+}
+
+/**
+ * Records that the daily limit refused a heal, once per trigger: the sync asks again every
+ * minute while the commit stays red, and one line saying so is enough.
+ */
+async function recordSkipOnce(
+  tx: Pick<Db, 'select' | 'insert'>,
+  input: QueuedRunInput,
+  limit: number,
+  nextHealAt: Date | null,
+): Promise<void> {
+  const [already] = await tx
+    .select({ id: auditEvents.id })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.eventType, 'heal.skipped'),
+        sql`${auditEvents.payload}->>'repositoryId' = ${input.repositoryId}`,
+        sql`${auditEvents.payload}->>'idempotencyKey' = ${input.idempotencyKey}`,
+      ),
+    )
+    .limit(1)
+  if (already) return
+  await tx.insert(auditEvents).values({
+    runId: null,
+    eventType: 'heal.skipped',
+    payload: {
+      reason: 'daily-limit',
+      repositoryId: input.repositoryId,
+      sourceSha: input.sourceSha,
+      idempotencyKey: input.idempotencyKey,
+      limit,
+      nextHealAt: nextHealAt?.toISOString() ?? null,
+    },
+  })
 }
 
 export function createPostgresWebhookStore(db: Db): WebhookStore {
@@ -166,6 +211,59 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
 
     async createQueuedRun(input) {
       return db.transaction(async (tx) => {
+        // A repository without settings gets them now, as the opt-in default, so there is always a
+        // row to lock: a webhook and the sync racing on one repository then count the same runs.
+        await tx
+          .insert(repositoryHealSettings)
+          .values({ repositoryId: input.repositoryId })
+          .onConflictDoNothing()
+        const [policy] = await tx
+          .select()
+          .from(repositoryHealSettings)
+          .where(eq(repositoryHealSettings.repositoryId, input.repositoryId))
+          .limit(1)
+          .for('update')
+        const settings = RepositoryHealSettingsSchema.parse(
+          policy
+            ? {
+                automatic: policy.automatic,
+                modelSettings: policy.modelSettings,
+                maxHealsPerDay: policy.maxHealsPerDay,
+              }
+            : DEFAULT_REPOSITORY_HEAL_SETTINGS,
+        )
+        if (!settings.automatic) return null
+        // A trigger that already has its run is a duplicate, not a heal the limit refused.
+        const [existing] = await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(
+            and(
+              eq(runs.repositoryId, input.repositoryId),
+              eq(runs.idempotencyKey, input.idempotencyKey),
+            ),
+          )
+          .limit(1)
+        if (existing) return null
+        const now = new Date()
+        const recent = await tx
+          .select({ createdAt: runs.createdAt })
+          .from(runs)
+          .where(
+            and(
+              eq(runs.repositoryId, input.repositoryId),
+              gt(runs.createdAt, new Date(now.getTime() - HEAL_WINDOW_MS)),
+            ),
+          )
+        const allowance = healAllowance(
+          settings,
+          recent.map((row) => row.createdAt),
+          now,
+        )
+        if (!allowance.allowed) {
+          await recordSkipOnce(tx, input, settings.maxHealsPerDay, allowance.nextHealAt)
+          return null
+        }
         const rows = await tx
           .insert(runs)
           .values({
@@ -181,7 +279,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
 
         const runId = rows[0]?.id
         if (!runId) return null
-        await enqueueGraphStep(tx, runId)
+        await enqueueGraphStep(tx, runId, settings.modelSettings, input.conflictRepair)
         return runId
       })
     },

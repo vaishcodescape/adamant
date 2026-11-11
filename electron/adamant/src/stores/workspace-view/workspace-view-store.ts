@@ -48,7 +48,7 @@ import {
 } from '@/stores/workspace-view/workspace-panes'
 
 /** The surfaces drawn on the workspace shell. Each has its own rail, so its own hidden panels. */
-export type ShellSurface = 'heal' | 'workspace'
+export type ShellSurface = 'heal' | 'workspace' | 'repository'
 
 export type WorkspacePaneLayout = PaneLayout<WorkspacePaneId>
 
@@ -250,7 +250,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
   persist(
     (set) => ({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      hiddenPanels: { heal: [], workspace: [] },
+      hiddenPanels: { heal: [], workspace: [], repository: [] },
       panel: DEFAULT_PANEL,
       lastPanel: DEFAULT_PANEL,
       navigatorCollapsed: [],
@@ -429,6 +429,7 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
           hiddenPanels: {
             heal: stringList(field(hidden, 'heal')),
             workspace: stringList(field(hidden, 'workspace')),
+            repository: stringList(field(hidden, 'repository')),
           },
           panel,
           lastPanel: panel ?? DEFAULT_PANEL,

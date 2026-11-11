@@ -1,4 +1,11 @@
+import {
+  HealModelCatalogSchema,
+  RepositoryHealStatusListSchema,
+  RepositoryHealStatusSchema,
+  type RepositoryHealSettings,
+} from '../../../contract/src/heal-settings.ts'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { BrowserWindow, shell } from 'electron'
 import {
   IpcChannel,
@@ -280,6 +287,12 @@ export async function getRun(id: string): Promise<ApiRunDetail> {
   return parse.runDetail((await request(`/runs/${encodeURIComponent(id)}`)).body)
 }
 
+/** Stops a queued or running heal. A heal that already finished is returned as it is. */
+export async function stopRun(id: string): Promise<RunSummary> {
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+  return parse.createdRun(body)
+}
+
 export async function createRun(input: CreateRunRequest): Promise<RunSummary> {
   if (!COMMIT_SHA.test(input.sourceSha)) {
     throw new Error('sourceSha must be a full 40-character commit SHA')
@@ -287,7 +300,7 @@ export async function createRun(input: CreateRunRequest): Promise<RunSummary> {
   const { body } = await request('/runs', {
     method: 'POST',
     headers: { 'Idempotency-Key': `desktop-${randomUUID()}` },
-    body: { repositoryId: input.repositoryId, sourceSha: input.sourceSha },
+    body: input,
   })
   return parse.createdRun(body)
 }
@@ -408,4 +421,35 @@ export function relayActivity(
   void run()
 
   return () => abort.abort()
+}
+
+export async function listHealModels() {
+  return HealModelCatalogSchema.parse((await request('/runs/models')).body)
+}
+
+export async function getRepositoryHealSettings(id: string) {
+  return RepositoryHealStatusSchema.parse(
+    (await request(`/github/repositories/${encodeURIComponent(id)}/heal-settings`)).body,
+  )
+}
+export async function listRepositoryHealSettings() {
+  const body = (await request('/github/repositories/heal-settings')).body
+  return RepositoryHealStatusListSchema.parse(
+    typeof body === 'object' && body !== null && 'repositories' in body ? body.repositories : null,
+  )
+}
+export async function stopAllRepositoryHealing() {
+  const body = (await request('/github/repositories/heal-settings/stop-all', { method: 'POST' }))
+    .body
+  return z.object({ stopped: z.number().int().nonnegative() }).parse(body).stopped
+}
+export async function setRepositoryHealSettings(id: string, settings: RepositoryHealSettings) {
+  return RepositoryHealStatusSchema.parse(
+    (
+      await request(`/github/repositories/${encodeURIComponent(id)}/heal-settings`, {
+        method: 'PUT',
+        body: settings,
+      })
+    ).body,
+  )
 }

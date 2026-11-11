@@ -24,7 +24,11 @@ import { type GitHubClient } from './github.ts'
  */
 export type SyncGitHub = Pick<
   GitHubClient,
-  'listInstallations' | 'listInstallationRepositories' | 'headWorkflowRuns' | 'pullRequestState'
+  | 'listInstallations'
+  | 'listInstallationRepositories'
+  | 'headWorkflowRuns'
+  | 'pullRequestState'
+  | 'conflictingPullRequests'
 >
 
 export interface ReviewRun {
@@ -108,6 +112,31 @@ export async function syncGithub(
             defaultBranch: repo.defaultBranch,
           })
           if (runId) report.queued.push(runId)
+          if (github.conflictingPullRequests) {
+            for (const conflictRepair of await github.conflictingPullRequests({
+              installationId: String(installation.id),
+              owner: repo.owner,
+              name: repo.name,
+            })) {
+              const conflictRun = await store.transaction(async (tx) => {
+                const queued = await tx.createQueuedRun({
+                  runId: newRunId(),
+                  repositoryId: repositoryRowId,
+                  sourceSha: conflictRepair.sourceSha,
+                  idempotencyKey: `conflict:${conflictRepair.prNumber}:${conflictRepair.sourceSha}:${conflictRepair.targetSha}`,
+                  conflictRepair,
+                })
+                if (queued)
+                  await tx.recordAudit(queued, 'run.queued', {
+                    via: 'conflict-sync',
+                    conflictRepair,
+                    repository: `${repo.owner}/${repo.name}`,
+                  })
+                return queued
+              })
+              if (conflictRun) report.queued.push(conflictRun)
+            }
+          }
         } catch (error) {
           report.errors.push(`${repo.owner}/${repo.name}: ${message(error)}`)
         }

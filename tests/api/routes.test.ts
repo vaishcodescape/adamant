@@ -40,9 +40,12 @@ describe('CLI run routes', () => {
         prPublication: null,
         latestPatch: null,
       }),
+      stop: async (_userId: string, runId: string) =>
+        runId === 'run-1' ? { run: { ...run, status: 'aborted' as const }, stopped: true } : null,
     } satisfies RunApiStore
     const route = routeFor(store)
     assert.equal((await route.request('/')).status, 401)
+    assert.equal((await route.request('/run-1/stop', { method: 'POST' })).status, 401)
     const headers = { ADAMANT_SESSION: session }
     assert.equal((await route.request('/', { headers })).status, 200)
     assert.equal(
@@ -56,6 +59,13 @@ describe('CLI run routes', () => {
       202,
     )
     assert.equal((await route.request('/run-1', { headers })).status, 200)
+    const stopped = await route.request('/run-1/stop', { method: 'POST', headers })
+    assert.equal(stopped.status, 200)
+    assert.deepEqual(
+      ((await stopped.json()) as { stopped: boolean; run: { status: string } }).run.status,
+      'aborted',
+    )
+    assert.equal((await route.request('/run-2/stop', { method: 'POST', headers })).status, 404)
   })
 
   it('rejects a source that is not a full commit SHA before it reaches git', async () => {
@@ -67,6 +77,7 @@ describe('CLI run routes', () => {
       },
       list: async () => [],
       detail: async () => null,
+      stop: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
 
@@ -94,6 +105,7 @@ describe('CLI run routes', () => {
       },
       list: async () => [],
       detail: async () => null,
+      stop: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
     const headers = {
@@ -128,6 +140,7 @@ describe('CLI run routes', () => {
       },
       list: async () => [],
       detail: async () => null,
+      stop: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
     const valid = { repositoryId: 'repo-1', sourceSha: 'a'.repeat(40) }
@@ -163,6 +176,7 @@ describe('CLI run routes', () => {
       },
       list: async () => [],
       detail: async () => null,
+      stop: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
 
@@ -188,6 +202,7 @@ describe('CLI run routes', () => {
       },
       list: async () => [run],
       detail: async () => null,
+      stop: async () => null,
     } satisfies RunApiStore
     const sessions: Record<string, string> = {
       alice: '00000000-0000-0000-0000-00000000000a',

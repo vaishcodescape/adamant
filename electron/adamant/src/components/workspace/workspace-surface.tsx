@@ -30,6 +30,7 @@ import {
   describeWorkspacePane,
   type PaneNameSources,
 } from '@/components/workspace/workspace-panels'
+import { WorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { WorkspaceNavigator } from '@/components/workspace/workspace-navigator'
 import { WorkspaceSharingPanel } from '@/components/workspace/workspace-sharing'
 import { PaneCanvas } from '@/components/workspace-shell/pane-canvas'
@@ -51,14 +52,16 @@ import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useBrowserTabOpened, useBrowserTabs } from '@/hooks/api/use-browser-tabs'
 import { useTerminals } from '@/hooks/api/use-terminals'
 import { useWorkspaceFolderQuery, useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
-import { useRevealPath } from '@/hooks/api/use-workspaces'
+import { useRevealPath, useWorkspacesQuery } from '@/hooks/api/use-workspaces'
 import { desktopBridge } from '@/lib/api/data-client'
 import { navigateToTabIntent, prepareTabIntent, workspaceTabIntent } from '@/lib/tab-navigation'
 import { cn } from '@/lib/utils'
 import { useKeybindingStore } from '@/stores/settings/keybinding-store'
+import { useTabsStore } from '@/stores/tabs/store'
 import { type PaneGroupId } from '@/stores/workspace-view/pane-layout'
 import { isNavigatorPanel, navigatorMembers } from '@/stores/workspace-view/workspace-navigator'
 import {
+  EMPTY_WORKSPACE_KEY,
   WORKSPACE_PANEL_IDS,
   browserPaneId,
   terminalPaneId,
@@ -75,6 +78,7 @@ import {
   useWorkspaceViewStore,
   workspaceLayoutOf,
 } from '@/stores/workspace-view/workspace-view-store'
+import { useWorkspaceSelectionStore } from '@/stores/workspaces/workspace-selection-store'
 
 const NO_TERMINALS: ReadonlyArray<TerminalInfo> = []
 const NO_TABS: ReadonlyArray<BrowserTab> = []
@@ -99,14 +103,16 @@ function WorkspaceSurfaceBody(props: { readonly workspaceKey: string }): ReactNo
   const folder = folderQuery.data ?? null
   const openFolder = (added: string): void =>
     navigateToTabIntent(navigate, workspaceTabIntent(workspaceKeyOf(added)), undefined)
+  // Until a saved folder opens in its place, the folderless tab reads as opening, not empty.
+  const savedFolder = useSavedFolderToOpen(path === null)
 
   let note: { title: string; note: string } | null = null
-  if (path === null || desktopBridge() === null) {
+  if (savedFolder === 'none' && (path === null || desktopBridge() === null)) {
     note = {
       title: 'No folder yet',
       note: 'Add a repository folder to work in it here: its changes, its files, terminals and an agent prompt bound to it.',
     }
-  } else if (folderQuery.isError) {
+  } else if (savedFolder === 'none' && folderQuery.isError) {
     note = { title: 'This folder is not available', note: folderQuery.error.message }
   }
 
@@ -129,6 +135,39 @@ function WorkspaceSurfaceBody(props: { readonly workspaceKey: string }): ReactNo
       />
     </div>
   )
+}
+
+/**
+ * For the folderless Workspace tab: the saved folder it opens instead, so a folder added once
+ * is never asked for again. The workspace chip's choice comes first, then the first saved
+ * folder. Opens it in place, dropping this tab, and says 'loading' until the list is read and
+ * 'none' when nothing is saved.
+ */
+function useSavedFolderToOpen(folderless: boolean): 'loading' | 'none' | 'opening' {
+  const navigate = useNavigate()
+  const workspaces = useWorkspacesQuery()
+  const chosenWorktree = useWorkspaceSelectionStore((state) =>
+    state.mode === 'existing-worktree' ? state.worktreePath : null,
+  )
+  const selectedFolder = useWorkspaceSelectionStore((state) => state.workspacePath)
+  const saved = workspaces.data ?? null
+  let target: string | null = null
+  if (folderless && saved !== null && saved.length > 0) {
+    // A chosen worktree is not in the folder list; main checks it when its tab opens.
+    target =
+      chosenWorktree ??
+      saved.find((workspace) => workspace.path === selectedFolder)?.path ??
+      saved[0]?.path ??
+      null
+  }
+  useEffect(() => {
+    if (target === null) return
+    navigateToTabIntent(navigate, workspaceTabIntent(workspaceKeyOf(target)), { replace: true })
+    useTabsStore.getState().dropRef({ kind: 'workspace', id: EMPTY_WORKSPACE_KEY })
+  }, [navigate, target])
+  if (!folderless || desktopBridge() === null) return 'none'
+  if (target !== null) return 'opening'
+  return saved === null && !workspaces.isError ? 'loading' : 'none'
 }
 
 function WorkspaceHeader(props: {
@@ -269,7 +308,7 @@ function WorkspaceBody(props: {
     const target = workspacePaneTarget(pane)
     switch (workspacePaneKind(pane)) {
       case 'agent':
-        return <WorkspaceAgentPane workspaceKey={workspaceKey} folder={folder} />
+        return <WorkspaceAgentPane folder={folder} />
       case 'changes':
         return (
           <WorkspaceChangesPane
@@ -334,17 +373,26 @@ function WorkspaceBody(props: {
         />
       )}
       <PaneFrame>
-        <PaneCanvas
-          scopeId={scopeId}
-          testId="workspace"
-          layout={layout}
-          policy={WORKSPACE_PANE_POLICY}
-          describe={(pane) => describeWorkspacePane(pane, sources)}
-          renderPane={renderPane}
-          controller={controller}
-          opener={opener}
-          splitBlockedReason="Open a terminal, a file or Changes to split it off"
-        />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1">
+            <PaneCanvas
+              scopeId={scopeId}
+              testId="workspace"
+              layout={layout}
+              policy={WORKSPACE_PANE_POLICY}
+              describe={(pane) => describeWorkspacePane(pane, sources)}
+              renderPane={renderPane}
+              controller={controller}
+              opener={opener}
+              splitBlockedReason="Open a terminal, a file or Changes to split it off"
+            />
+          </div>
+          <WorkspaceAgentComposer
+            workspaceKey={workspaceKey}
+            folderPath={folderPath}
+            onOpenChange={actions.openChanges}
+          />
+        </div>
       </PaneFrame>
     </div>
   )

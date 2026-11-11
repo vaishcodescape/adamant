@@ -7,14 +7,16 @@ import {
   type ProviderAvailability,
   type ProviderAvailabilityMap,
 } from '@/components/home/pickers/provider-availability'
+import { ProviderAccountSwitch } from '@/components/providers/provider-account-switch'
 import { ProviderIcon } from '@/components/providers/provider-icon'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { PopoverContent } from '@/components/ui/popover'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
+import { useProviderModels } from '@/hooks/api/use-provider-profiles'
 import {
   EFFORT_LABEL,
   effectiveEffort,
-  MODEL_CATALOG,
+  findModel,
   type EffortLevel,
   type ModelOption,
 } from '@/lib/providers/model-catalog'
@@ -39,10 +41,10 @@ interface HarnessModelPickerPanelProps {
 }
 
 /**
- * The picker's own box. One height for every provider, so switching between Claude Code's four
- * models and Codex's one does not resize the popover under the pointer.
+ * The picker's own box. One height for every provider, so switching between a short list and
+ * Cursor's long one does not resize the popover under the pointer.
  */
-const PICKER_BODY_HEIGHT = 'h-[min(var(--radix-popover-content-available-height),18rem)]'
+const PICKER_BODY_HEIGHT = 'h-[min(var(--radix-popover-content-available-height),22rem)]'
 
 /** Arrow keys walk a vertical run of sibling controls, as a tablist and a listbox both do. */
 function moveFocus(event: KeyboardEvent<HTMLElement>, selector: string): void {
@@ -62,7 +64,8 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
   // Set by the rail's Settings gear for the close it causes: that close must not pull focus
   // back to the prompt, which sits behind the Settings surface the gear just opened.
   const openingSettingsRef = useRef(false)
-  const catalog = MODEL_CATALOG[browsedProvider]
+  const list = useProviderModels(browsedProvider)
+  const browsedModel = findModel(list.models, browsedModelId)
   const browsedAvailability = availability[browsedProvider]
   const missing = browsedAvailability === 'missing'
   const label = PROVIDER_META[browsedProvider].label
@@ -112,7 +115,20 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
           }}
         />
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-          <ProviderStatusLine provider={browsedProvider} availability={browsedAvailability} />
+          <ProviderStatusLine
+            provider={browsedProvider}
+            availability={browsedAvailability}
+            loading={list.loading}
+          />
+          {list.error !== null && !missing ? (
+            <p
+              role="status"
+              data-testid="model-picker-list-error"
+              className="shrink-0 border-b px-3 py-1.5 text-ui-xs text-muted-foreground"
+            >
+              {list.error}
+            </p>
+          ) : null}
           <div className="min-h-0 flex-1 overflow-hidden">
             <div
               role="listbox"
@@ -120,7 +136,7 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
               className="flex h-full flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
               onKeyDown={(event) => moveFocus(event, '[role="option"]')}
             >
-              {catalog.models.map((model) => (
+              {list.models.map((model) => (
                 <HarnessModelPickerItem
                   key={model.id}
                   model={model}
@@ -132,8 +148,9 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
             </div>
           </div>
           <EffortFooter
-            levels={catalog.efforts}
-            value={effectiveEffort(browsedProvider, effort)}
+            levels={browsedModel.efforts}
+            labels={EFFORT_LABEL}
+            value={effectiveEffort(browsedModel, effort)}
             disabled={missing}
             onChange={props.onEffortChange}
           />
@@ -143,12 +160,25 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
   )
 }
 
-function ProviderRail(props: {
+/** How the rail names a provider and says why it cannot be picked. */
+export interface ProviderRailDescription {
+  readonly label: string
+  readonly unavailable: string
+}
+
+function describeCli(provider: ProviderId): ProviderRailDescription {
+  const meta = PROVIDER_META[provider]
+  return { label: meta.label, unavailable: `Not installed · ${meta.binary}` }
+}
+
+export function ProviderRail(props: {
   readonly providers: ReadonlyArray<ProviderId>
   readonly activeProvider: ProviderId
   readonly availability: ProviderAvailabilityMap
   readonly onBrowse: (provider: ProviderId) => void
   readonly onOpenProviderSettings: () => void
+  /** Defaults to the coding-agent CLIs, whose only blocker is not being installed. */
+  readonly describe?: (provider: ProviderId) => ProviderRailDescription
 }): ReactNode {
   return (
     // The settings gear is a sibling of the tablist, not a child - only tab
@@ -165,6 +195,7 @@ function ProviderRail(props: {
           <ProviderRailButton
             key={id}
             provider={id}
+            description={(props.describe ?? describeCli)(id)}
             active={id === props.activeProvider}
             availability={props.availability[id]}
             onBrowse={props.onBrowse}
@@ -187,23 +218,23 @@ function ProviderRail(props: {
 
 function ProviderRailButton(props: {
   readonly provider: ProviderId
+  readonly description: ProviderRailDescription
   readonly active: boolean
   readonly availability: ProviderAvailability
   readonly onBrowse: (provider: ProviderId) => void
 }): ReactNode {
-  const { provider, active, availability } = props
-  const meta = PROVIDER_META[provider]
+  const { provider, description, active, availability } = props
   const missing = availability === 'missing'
   return (
     <TooltipWrapper
       label={
         missing ? (
           <span className="flex flex-col">
-            <span>{meta.label}</span>
-            <span className="opacity-70">Not installed · {meta.binary}</span>
+            <span>{description.label}</span>
+            <span className="opacity-70">{description.unavailable}</span>
           </span>
         ) : (
-          meta.label
+          description.label
         )
       }
       side="right"
@@ -214,7 +245,9 @@ function ProviderRailButton(props: {
         type="button"
         role="tab"
         aria-selected={active}
-        aria-label={missing ? `${meta.label}, not installed` : meta.label}
+        aria-label={
+          missing ? `${description.label}, ${description.unavailable}` : description.label
+        }
         data-active={active}
         data-missing={missing ? true : undefined}
         className={cn(
@@ -234,15 +267,23 @@ function ProviderRailButton(props: {
   )
 }
 
-/** Which provider the list is showing, and whether its CLI was found on this computer. */
+/**
+ * Which provider the list is showing, the account it runs as, and whether its CLI was found on
+ * this computer.
+ */
 function ProviderStatusLine(props: {
   readonly provider: ProviderId
   readonly availability: ProviderAvailability
+  readonly loading: boolean
 }): ReactNode {
   const meta = PROVIDER_META[props.provider]
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-ui-xs">
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-ui-xs">
       <span className="truncate font-medium text-foreground">{meta.label}</span>
+      {props.availability === 'missing' ? null : (
+        <ProviderAccountSwitch providerId={props.provider} disabled={false} />
+      )}
+      {props.loading && props.availability !== 'checking' ? <MutedAgentSpinner /> : null}
       {props.availability === 'missing' ? (
         <span
           data-testid="model-picker-not-installed"
@@ -263,11 +304,12 @@ function ProviderStatusLine(props: {
  * The effort levels as a segmented control. A provider with no effort setting has no footer at
  * all, and the list takes the room.
  */
-function EffortFooter(props: {
-  readonly levels: ReadonlyArray<EffortLevel>
-  readonly value: EffortLevel | null
+export function EffortFooter<Level extends string>(props: {
+  readonly levels: ReadonlyArray<Level>
+  readonly labels: Readonly<Record<Level, string>>
+  readonly value: Level | null
   readonly disabled: boolean
-  readonly onChange: (effort: EffortLevel) => void
+  readonly onChange: (effort: Level) => void
 }): ReactNode {
   if (props.levels.length === 0) return null
   return (
@@ -294,7 +336,7 @@ function EffortFooter(props: {
               )}
               onClick={() => props.onChange(level)}
             >
-              {EFFORT_LABEL[level]}
+              {props.labels[level]}
             </button>
           )
         })}

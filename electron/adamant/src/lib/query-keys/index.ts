@@ -12,6 +12,9 @@ export const queryKeys = {
   logTail: () => ['app', 'log-tail'] as const,
   detectedProviders: () => ['providers', 'detected'] as const,
   providerUsage: () => ['providers', 'usage'] as const,
+  providerProfiles: () => ['providers', 'profiles'] as const,
+  providerModels: (providerId: string, profileId: string | null) =>
+    ['providers', 'models', providerId, profileId ?? 'terminal'] as const,
   avatar: (userId: string) => ['auth', 'avatar', userId] as const,
   workspaces: () => ['workspaces', 'list'] as const,
   worktrees: () => ['workspaces', 'worktrees'] as const,

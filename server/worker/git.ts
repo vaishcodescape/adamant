@@ -1,3 +1,4 @@
+import { type ConflictRepair } from '@adamant/contract'
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
@@ -34,6 +35,10 @@ const ALLOWED_SUBCOMMANDS = new Set([
   'add',
   'apply',
   'commit',
+  // Trusted conflict preparation; none accept commands or refs chosen by the model.
+  'merge-tree',
+  'write-tree',
+  'commit-tree',
   'push',
   'reset',
   'clean',
@@ -211,6 +216,7 @@ export class GitWorkspace {
   private readonly exec: ExecGit
   private askpassPath: string | null = null
   private baseSha: string | null = null
+  private conflictRepair: ConflictRepair | undefined
 
   constructor(options: GitWorkspaceOptions) {
     this.options = options
@@ -258,6 +264,58 @@ export class GitWorkspace {
     this.baseSha = sha
   }
 
+  /** Bounded ancestry is needed to compute a real three-way merge, rather than guess from two files. */
+  async fetchConflictHistory(repair: ConflictRepair): Promise<void> {
+    assertCommitSha(repair.sourceSha)
+    assertCommitSha(repair.targetSha)
+    await this.run(
+      [
+        'fetch',
+        '--depth',
+        '200',
+        '--no-tags',
+        '--quiet',
+        'origin',
+        repair.sourceSha,
+        repair.targetSha,
+      ],
+      { authenticated: true },
+    )
+  }
+
+  /** Private synthetic snapshot, discarded before publication. Published ancestry contains only the clean resolution. */
+  async prepareConflictSnapshot(repair: ConflictRepair): Promise<void> {
+    const merged = await this.run(
+      ['merge-tree', '--write-tree', repair.sourceSha, repair.targetSha],
+      { allowedExitCodes: [1] },
+    )
+    if (merged.code === 0)
+      throw new Error('The PR no longer has merge conflicts. Refresh repository activity.')
+    const tree = merged.stdout.split('\n')[0]?.trim() ?? ''
+    assertCommitSha(tree)
+    const kinds = [...merged.stdout.matchAll(/CONFLICT \(([^)]+)\):/g)].map((match) => match[1])
+    if (kinds.length === 0 || kinds.some((kind) => kind !== 'content' && kind !== 'add/add'))
+      throw new Error(
+        'This conflict needs manual review: only text content conflicts are repaired automatically.',
+      )
+    const snapshot = (
+      await this.run(['commit-tree', tree, '-m', 'Private conflict investigation snapshot'])
+    ).stdout.trim()
+    assertCommitSha(snapshot)
+    await this.checkout(snapshot)
+    this.conflictRepair = repair
+  }
+
+  async assertConflictResolved(): Promise<void> {
+    if (!this.conflictRepair) return
+    const markers = await this.run(
+      ['grep', '--cached', '-n', '-e', '^<<<<<<< ', '-e', '^>>>>>>> ', '--'],
+      { allowedExitCodes: [1] },
+    )
+    if (markers.code === 0)
+      throw new Error('Conflict markers remain. Resolve all text conflicts before validation.')
+  }
+
   /**
    * Reset to the base commit, then apply. Resetting first is what keeps a
    * second candidate independent of the first.
@@ -276,6 +334,27 @@ export class GitWorkspace {
    * does not ignore (coverage, reports, build output) into the merged PR.
    */
   async commitCandidate(message: string): Promise<void> {
+    if (this.conflictRepair) {
+      await this.assertConflictResolved()
+      const tree = (await this.run(['write-tree'])).stdout.trim()
+      assertCommitSha(tree)
+      const repair = this.conflictRepair
+      const commit = (
+        await this.run([
+          'commit-tree',
+          tree,
+          '-p',
+          repair.sourceSha,
+          '-p',
+          repair.targetSha,
+          '-m',
+          message,
+        ])
+      ).stdout.trim()
+      assertCommitSha(commit)
+      await this.run(['checkout', '--quiet', '--detach', commit])
+      return
+    }
     await this.run(['commit', '--quiet', '--message', message])
   }
 
@@ -387,7 +466,7 @@ export class GitWorkspace {
 
   private async run(
     args: readonly string[],
-    options?: { authenticated?: boolean; input?: string },
+    options?: { authenticated?: boolean; input?: string; allowedExitCodes?: readonly number[] },
   ): Promise<ExecResult> {
     assertAllowed(args)
 
@@ -417,7 +496,7 @@ export class GitWorkspace {
       ...(options?.input === undefined ? {} : { input: options.input }),
     })
 
-    if (result.code !== 0) {
+    if (result.code !== 0 && !options?.allowedExitCodes?.includes(result.code)) {
       // The token is only ever in env, never in argv, so neither can leak here.
       throw new GitCommandError(
         `git ${args[0]} failed (${result.code}): ${result.stderr.trim() || result.stdout.trim()}`,

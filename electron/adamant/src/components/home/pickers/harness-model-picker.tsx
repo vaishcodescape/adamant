@@ -10,11 +10,11 @@ import { providerAvailability } from '@/components/home/pickers/provider-availab
 import { NarrowOnlyTooltip } from '@/components/home/toolbar/narrow-only-tooltip'
 import { Popover, PopoverTrigger } from '@/components/ui/popover'
 import { useDetectedProvidersQuery } from '@/hooks/api/use-app'
+import { useProviderModels } from '@/hooks/api/use-provider-profiles'
 import {
   EFFORT_LABEL,
   effectiveEffort,
   findModel,
-  MODEL_CATALOG,
   modelChipLabel,
 } from '@/lib/providers/model-catalog'
 import { activeProviderId, enabledProviderIds } from '@/lib/providers/provider-enablement'
@@ -44,9 +44,10 @@ export function HarnessModelPicker(props: { readonly disabled: boolean }): React
   const [browsedTab, setBrowsed] = useState<ProviderId>(provider)
   const browsed = providers.includes(browsedTab) ? browsedTab : provider
 
-  const model = findModel(provider, models[provider])
-  const activeEffort = effectiveEffort(provider, effort)
-  const efforts = MODEL_CATALOG[provider].efforts
+  const list = useProviderModels(provider)
+  const model = findModel(list.models, models[provider])
+  const activeEffort = effectiveEffort(model, effort)
+  const efforts = model.efforts
   const effortStep: EffortStep | null =
     activeEffort === null
       ? null

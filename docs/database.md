@@ -469,6 +469,28 @@ Index: `audit_events_run_id_at_idx` on `(run_id, at)`.
 
 Do not put tokens in `detail`. `GET /runs/:id` and `GET /activity` read this.
 
+A `heal.skipped` event has a null run: the daily limit stopped an automatic heal before a run
+existed. Its payload holds `reason: 'daily-limit'`, `repositoryId`, `sourceSha`,
+`idempotencyKey`, `limit` and `nextHealAt`. It is written once per repository and idempotency
+key, so a failure the sync sees every minute does not add a row each time.
+
+### `repository_heal_settings`
+
+One row per repository; a repository without a row reads as the defaults.
+
+| Column              | Type        | Constraints                                 |
+| ------------------- | ----------- | ------------------------------------------- |
+| `repository_id`     | uuid        | PK, FK → `repositories.id` cascade          |
+| `automatic`         | boolean     | not null, default `false`                   |
+| `model_settings`    | jsonb       | not null, default `{}`                      |
+| `max_heals_per_day` | integer     | not null, default 3, check between 1 and 20 |
+| `updated_at`        | timestamptz | not null, default now()                     |
+
+New repositories start with healing off. Migration `0014` gave every repository that existed
+before it a row with `automatic = true`, so upgrading did not switch healing off anywhere.
+`max_heals_per_day` counts every run of the repository started in the last rolling 24 hours,
+conflict repairs included.
+
 ---
 
 ## Tables we do not own

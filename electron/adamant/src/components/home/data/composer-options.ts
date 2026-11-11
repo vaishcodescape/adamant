@@ -1,4 +1,16 @@
-import { Eye, FilePen, GitMerge, GitPullRequest, ShieldOff, type LucideIcon } from 'lucide-react'
+import {
+  Bot,
+  Bug,
+  Eye,
+  FilePen,
+  GitMerge,
+  GitPullRequest,
+  ListChecks,
+  ShieldOff,
+  Split,
+  type LucideIcon,
+} from 'lucide-react'
+import { type AgentMode } from '@adamant/shared'
 import { type SettingsSectionId } from '@/lib/settings-sections'
 import { type AccessMode } from '@/stores/composer/composer-store'
 import { getSystemTabModalApi } from '@/stores/tabs/system-tab-modal-bridge'
@@ -37,6 +49,52 @@ export const ACCESS_OPTIONS: ReadonlyArray<AccessOption> = [
 
 export function findAccessOption(id: AccessMode): AccessOption {
   return ACCESS_OPTIONS.find((option) => option.id === id) ?? SUPERVISED_ACCESS
+}
+
+export interface AgentModeOption {
+  readonly id: AgentMode
+  readonly label: string
+  readonly description: string
+  readonly icon: LucideIcon
+  /** The prompt's placeholder in this mode, so the box says what to write. */
+  readonly placeholder: string
+}
+
+const AGENT_MODE: AgentModeOption = {
+  id: 'agent',
+  label: 'Agent',
+  description: 'Makes the change directly.',
+  icon: Bot,
+  placeholder: 'Describe a task for your coding agent',
+}
+
+export const AGENT_MODE_OPTIONS: ReadonlyArray<AgentModeOption> = [
+  AGENT_MODE,
+  {
+    id: 'plan',
+    label: 'Plan',
+    description: 'Read-only. Investigates and returns a plan for you to approve first.',
+    icon: ListChecks,
+    placeholder: 'Describe what to plan',
+  },
+  {
+    id: 'debug',
+    label: 'Debug',
+    description: 'Reproduces the bug, logs to find the cause, fixes it and cleans up.',
+    icon: Bug,
+    placeholder: 'Describe the bug and how to reproduce it',
+  },
+  {
+    id: 'multi-task',
+    label: 'Multi-task',
+    description: 'Proposes a split into parallel tasks, one worktree each, for you to confirm.',
+    icon: Split,
+    placeholder: 'Describe the work to split into parallel tasks',
+  },
+]
+
+export function findAgentModeOption(id: AgentMode): AgentModeOption {
+  return AGENT_MODE_OPTIONS.find((option) => option.id === id) ?? AGENT_MODE
 }
 
 /** The account's `autoMerge` setting, as the two choices the pill names. */

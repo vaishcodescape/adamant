@@ -19,6 +19,11 @@ const configFor = (dir) =>
 let electronProcess = null
 let shuttingDown = false
 let restartTimer = null
+// One relaunch at a time. Overlapping rebuilds would spawn a second Electron,
+// which quits immediately on the single-instance lock, and that quit ends the
+// whole dev session.
+let restarting = false
+let restartQueued = false
 
 const server = await createServer({ configFile: configFor('adamant') })
 await server.listen()
@@ -101,15 +106,28 @@ function startElectron() {
 }
 
 async function restartElectron() {
-  const previous = electronProcess
-  electronProcess = null
-
-  if (previous && previous.exitCode === null) {
-    previous.kill()
-    await once(previous, 'exit')
+  if (restarting) {
+    restartQueued = true
+    return
   }
+  restarting = true
+  try {
+    do {
+      restartQueued = false
+      const previous = electronProcess
+      electronProcess = null
 
-  if (!shuttingDown) startElectron()
+      if (previous && previous.exitCode === null) {
+        previous.kill()
+        await once(previous, 'exit')
+      }
+
+      if (shuttingDown) return
+      startElectron()
+    } while (restartQueued)
+  } finally {
+    restarting = false
+  }
 }
 
 /** @param {number} code */

@@ -6,6 +6,7 @@ import { CONNECTION } from '@/components/settings/panels/connection-settings.def
 import { GENERAL } from '@/components/settings/panels/general-settings.definitions'
 import { KEYBINDINGS } from '@/components/settings/panels/keybindings-settings.definitions'
 import { LAYOUT } from '@/components/settings/panels/layout-settings.definitions'
+import { HEALING } from '@/components/settings/panels/healing-settings.definitions'
 import { MERGE_MODE } from '@/components/settings/panels/merge-mode-settings.definitions'
 import { NOTIFICATIONS } from '@/components/settings/panels/notifications-settings.definitions'
 import { PROVIDERS } from '@/components/settings/panels/providers-settings.definitions'
@@ -35,6 +36,7 @@ export const SETTINGS_SEARCH_COLLECTIONS: ReadonlyArray<AnySettingsSectionCollec
   CONNECTION,
   REPOSITORIES,
   MERGE_MODE,
+  HEALING,
   PROVIDERS,
   SHELL,
   WORKTREES,

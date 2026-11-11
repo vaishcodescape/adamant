@@ -8,6 +8,7 @@ import { installLogFile } from './log-file'
 import { createTray, disposeTray } from './tray'
 import { createMainWindow } from './window'
 import { LocalHostClient } from './local-host-client'
+import { stopProviderSignIns } from './provider-profiles'
 
 /** The main window, made again when it has been closed (macOS keeps the app alive without one). */
 function mainWindow(): BrowserWindow {
@@ -44,6 +45,7 @@ if (!app.requestSingleInstanceLock()) {
     app.on('before-quit', (event) => {
       flushLocalSettings()
       disposeTray()
+      stopProviderSignIns()
       if (quitting) return
       event.preventDefault()
       quitting = true

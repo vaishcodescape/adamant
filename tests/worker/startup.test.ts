@@ -173,6 +173,35 @@ describe('worker', () => {
     assert.deepEqual(lines, [])
   })
 
+  it('publishes nothing for a heal stopped from the app', async () => {
+    const { client } = recordingClient()
+    const published: string[] = []
+    const watchedGit = {
+      ...git,
+      push: async () => {
+        published.push('push')
+        return 'ab12'.repeat(10)
+      },
+      openPr: async () => {
+        published.push('openPr')
+        return { number: 1, url: 'https://github.com/acme/demo/pull/1' }
+      },
+      mergePr: async () => {
+        published.push('mergePr')
+      },
+    }
+    await graphStep(
+      { runId: 'run-1' },
+      { logger: { info: () => {} } },
+      deps({
+        isStopped: async () => true,
+        createTools: () => ({ git: watchedGit, sandbox, recorder: createMemoryRecorder() }),
+        repairOptions: { chatModel: client, model: 'gpt-6' },
+      }),
+    )
+    assert.deepEqual(published, [])
+  })
+
   it('does not start a second graph when the run is no longer queued', async () => {
     const { calls, client } = recordingClient()
     await graphStep(

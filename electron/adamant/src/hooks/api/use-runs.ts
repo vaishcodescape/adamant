@@ -1,3 +1,4 @@
+import { type CreateRunRequest } from '@adamant/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDataClient } from '@/hooks/api/use-data-client'
 import { mutationKeys, queryKeys } from '@/lib/query-keys'
@@ -35,12 +36,25 @@ export function useRepositoriesQuery() {
   })
 }
 
+/** Stops a queued or running heal from the app. */
+export function useRunStopMutation() {
+  const client = useDataClient()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => {
+      if (client === null) throw new Error('Sign in to stop a heal.')
+      return client.stopRun(runId)
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['runs'] }),
+  })
+}
+
 export function useRunCreateMutation() {
   const client = useDataClient()
   const queryClient = useQueryClient()
   return useMutation({
     mutationKey: mutationKeys.createRun(),
-    mutationFn: (params: { repositoryId: string; sourceSha: string }) => {
+    mutationFn: (params: CreateRunRequest) => {
       if (client === null) throw new Error('Sign in to start a repair.')
       return client.createRun(params)
     },

@@ -1,4 +1,36 @@
 /**
+ * The model and effort chosen when a heal starts. The schema lives in
+ * `@adamant/contract`; these are repeated here because this package is imported
+ * both by the renderer, which cannot import a `.ts` path, and by the tests,
+ * which require one.
+ */
+export type HealEffort = 'low' | 'medium' | 'high' | 'xhigh'
+
+/** The model APIs heals run on. Cursor has none, so it is never one. */
+export type HealProvider = 'codex' | 'claude'
+
+export interface HealModelSettings {
+  /** Absent on settings saved before providers existed; those are Codex. */
+  provider?: HealProvider
+  model?: string
+  effort?: HealEffort
+}
+
+export interface HealModelOption {
+  id: string
+  label: string
+  efforts: HealEffort[]
+}
+
+/** One provider's heal models, and why the worker cannot use it when it cannot. */
+export interface HealProviderCatalog {
+  provider: HealProvider
+  available: boolean
+  reason?: string
+  models: HealModelOption[]
+}
+
+/**
  * The contract between the Electron main process and the renderer.
  *
  * Both sides import from here, so a channel rename or a payload change is a
@@ -16,6 +48,17 @@ export const IpcChannel = {
   RunsList: 'runs:list',
   RunsGet: 'runs:get',
   RunsCreate: 'runs:create',
+  RunsStop: 'runs:stop',
+  HealModels: 'runs:models',
+  RepositoryActivity: 'repos:activity',
+  RepositoryCommitGet: 'repos:commit-get',
+  RepositoryPullRequestGet: 'repos:pull-request-get',
+  RepositoryPullRequestMerge: 'repos:pull-request-merge',
+  RepositoryFolderOpen: 'repos:folder-open',
+  RepositoryHealSettingsGet: 'repos:heal-settings-get',
+  RepositoryHealSettingsSet: 'repos:heal-settings-set',
+  RepositoryHealSettingsList: 'repos:heal-settings-list',
+  RepositoryHealStopAll: 'repos:heal-stop-all',
   ReposList: 'repos:list',
   SettingsGet: 'settings:get',
   SettingsSetAutoMerge: 'settings:set-auto-merge',
@@ -32,6 +75,17 @@ export const IpcChannel = {
   RevealLogFile: 'app:reveal-log-file',
   ProvidersDetect: 'providers:detect',
   ProvidersUsage: 'providers:get-usage',
+  ProvidersModels: 'providers:list-models',
+  ProviderProfilesList: 'providers:list-profiles',
+  ProviderProfilesChanged: 'providers:profiles-changed',
+  ProviderProfileAdd: 'providers:add-profile',
+  ProviderProfileSignIn: 'providers:sign-in-profile',
+  ProviderProfileSubmitCode: 'providers:submit-sign-in-code',
+  ProviderProfileCancelSignIn: 'providers:cancel-sign-in',
+  ProviderProfileSetApiKey: 'providers:set-api-key',
+  ProviderProfileUpdate: 'providers:update-profile',
+  ProviderProfileRemove: 'providers:remove-profile',
+  ProviderProfileSelect: 'providers:select-profile',
   AuthAvatar: 'auth:get-avatar',
   WorkspacesList: 'workspaces:list',
   WorkspacesAdd: 'workspaces:add',
@@ -90,6 +144,9 @@ export const IpcChannel = {
   ListLocalWorkflows: 'workflows:list-local',
   GetLocalWorkflow: 'workflows:get-local',
   CancelLocalWorkflow: 'workflows:cancel-local',
+  PerformanceScanGet: 'performance:get-scan',
+  PerformanceScanStart: 'performance:start-scan',
+  PerformanceScanCancel: 'performance:cancel-scan',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -131,6 +188,9 @@ export interface RunSummary {
   version: number
   createdAt: string
   updatedAt: string
+  /** The heal's pull request, once it opened one. */
+  prNumber?: number
+  prUrl?: string
 }
 
 /** Mirrors `AuditEventSchema`. */
@@ -230,6 +290,7 @@ export interface ActivityMessage {
 export interface CreateRunRequest {
   repositoryId: string
   sourceSha: string
+  modelSettings?: HealModelSettings
 }
 
 /**
@@ -280,6 +341,7 @@ export const LOCAL_SETTINGS_KEYS = [
   'adamant:browser',
   'adamant:notifications',
   'adamant:providers',
+  'adamant:performance',
 ] as const
 
 export type LocalSettingsKey = (typeof LOCAL_SETTINGS_KEYS)[number]
@@ -351,14 +413,89 @@ export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const
 export type ProviderId = (typeof PROVIDER_IDS)[number]
 
 /**
- * A coding-agent CLI on this machine. Detection only looks for the binary; signing in, models
- * and usage limits belong to the Providers settings (a later ticket).
+ * A coding-agent CLI on this machine. Detection only looks for the binary; signing in and the
+ * model lists belong to the provider accounts below.
  */
 export interface DetectedProvider {
   id: ProviderId
   installed: boolean
   /** Where the binary was found, or null. */
   path: string | null
+}
+
+/** Every effort level a CLI takes, lowest first. A model lists the ones it accepts. */
+export const PROVIDER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ProviderEffort = (typeof PROVIDER_EFFORTS)[number]
+
+/** One model a CLI offers the signed-in account, read from the CLI itself. */
+export interface ProviderModel {
+  /** What `--model` takes. Empty for "whatever the CLI is configured with". */
+  id: string
+  label: string
+  description: string
+  /** Empty when the model has no effort setting. */
+  efforts: ProviderEffort[]
+}
+
+export interface ProviderModelList {
+  providerId: ProviderId
+  /** The account the list was read for; null is the Terminal account. */
+  profileId: string | null
+  models: ProviderModel[]
+  /** Why the CLI's list could not be read. The models are then the built-in fallback. */
+  error: string | null
+}
+
+/** Who an account is signed in as, as the CLI reports it. */
+export interface ProviderAccountIdentity {
+  email: string | null
+  plan: string | null
+  organization: string | null
+}
+
+/**
+ * A sign-in in progress. Claude Code opens the browser itself and can take a pasted code; Codex
+ * prints a device code to enter on its page.
+ */
+export type ProviderSignIn =
+  | { state: 'idle' }
+  | {
+      state: 'waiting'
+      url: string | null
+      code: string | null
+      acceptsCode: boolean
+      startedAt: number
+    }
+  | { state: 'failed'; message: string }
+
+/**
+ * An account a provider's CLI runs as. The Terminal account (id null) is whatever the CLI is
+ * signed in to on its own; a managed account has its own config folder, or for Cursor its own API
+ * key, which stays in main and never crosses to the renderer.
+ */
+export interface ProviderProfile {
+  id: string | null
+  providerId: ProviderId
+  label: string
+  kind: 'ambient' | 'managed'
+  auth: 'oauth' | 'api-key'
+  enabled: boolean
+  /** Null when it could not be checked. */
+  signedIn: boolean | null
+  identity: ProviderAccountIdentity | null
+  accentColor: string
+  signIn: ProviderSignIn
+}
+
+export interface ProviderProfilesSnapshot {
+  profiles: ProviderProfile[]
+  /** The account each provider runs as; null is the Terminal account. */
+  selected: Record<ProviderId, string | null>
+}
+
+export interface ProviderProfilePatch {
+  label?: string
+  enabled?: boolean
 }
 
 /** One rolling limit window a CLI reported, e.g. Codex's 5-hour and weekly windows. */
@@ -847,6 +984,40 @@ export interface AdamantApi {
   listRuns(): Promise<RunSummary[]>
   getRun(id: string): Promise<ApiRunDetail>
   createRun(request: CreateRunRequest): Promise<RunSummary>
+  /** Stops a queued or running heal; it publishes nothing more. */
+  stopRun(id: string): Promise<RunSummary>
+  listHealModels(): Promise<HealProviderCatalog[]>
+  getRepositoryActivity(repositoryId: string): Promise<RepositoryActivity>
+  /** One commit of a connected repository with its diff, read through the user's `gh`. */
+  getRepositoryCommit(repositoryId: string, sha: string): Promise<CommitDetail>
+  /** One pull request with its description, commits, checks and diff. */
+  getPullRequest(repositoryId: string, number: number): Promise<PullRequestDetail>
+  /**
+   * Merges a pull request as the user, through their `gh`. Refuses unless the head is still
+   * `headSha`, so what merges is what was reviewed. Adamant's own fix branches are refused: they
+   * merge through their heal review, after a passing sandbox result.
+   */
+  mergePullRequest(
+    repositoryId: string,
+    number: number,
+    method: MergeMethod,
+    headSha: string,
+  ): Promise<void>
+  /**
+   * The repository's folder on this computer: a saved one, else a clone found in the usual
+   * code folders, else a fresh clone into a folder the user picks. Null when the picker is
+   * cancelled.
+   */
+  openRepositoryFolder(repositoryId: string): Promise<RepositoryFolder | null>
+  getRepositoryHealSettings(repositoryId: string): Promise<RepositoryHealStatus>
+  setRepositoryHealSettings(
+    repositoryId: string,
+    settings: RepositoryHealSettings,
+  ): Promise<RepositoryHealStatus>
+  /** Every connected repository's healing switch, daily limit and use of it. */
+  listRepositoryHealSettings(): Promise<RepositoryHealStatus[]>
+  /** Switches healing off on every repository this user manages; resolves how many. */
+  stopAllRepositoryHealing(): Promise<number>
   listRepositories(): Promise<Repository[]>
 
   getSettings(): Promise<UserSettings>
@@ -869,6 +1040,28 @@ export interface AdamantApi {
   detectProviders(): Promise<DetectedProvider[]>
   /** Usage each coding-agent CLI recorded locally. Reads state files only, never credentials. */
   getProviderUsage(): Promise<ProviderUsage[]>
+  /** The models a provider's CLI offers the given account (null for the Terminal account). */
+  listProviderModels(providerId: ProviderId, profileId: string | null): Promise<ProviderModelList>
+  listProviderProfiles(): Promise<ProviderProfilesSnapshot>
+  /** Called whenever an account or a sign-in changes; returns an unsubscribe function. */
+  onProviderProfilesChanged(callback: (snapshot: ProviderProfilesSnapshot) => void): () => void
+  /** Adds a managed account and, for Claude Code and Codex, starts signing it in. */
+  addProviderProfile(providerId: ProviderId, label: string): Promise<ProviderProfilesSnapshot>
+  signInProviderProfile(profileId: string): Promise<ProviderProfilesSnapshot>
+  /** The code Claude Code's sign-in page shows, for a browser that could not hand it back. */
+  submitProviderSignInCode(profileId: string, code: string): Promise<ProviderProfilesSnapshot>
+  cancelProviderSignIn(profileId: string): Promise<ProviderProfilesSnapshot>
+  /** A Cursor account's API key. Checked with the CLI, then kept encrypted in main. */
+  setProviderApiKey(profileId: string, apiKey: string): Promise<ProviderProfilesSnapshot>
+  updateProviderProfile(
+    profileId: string,
+    patch: ProviderProfilePatch,
+  ): Promise<ProviderProfilesSnapshot>
+  removeProviderProfile(profileId: string): Promise<ProviderProfilesSnapshot>
+  selectProviderProfile(
+    providerId: ProviderId,
+    profileId: string | null,
+  ): Promise<ProviderProfilesSnapshot>
 
   /** The signed-in account's avatar as a `data:` URL, or null when there is none. */
   getAvatar(): Promise<string | null>
@@ -980,6 +1173,12 @@ export interface AdamantApi {
   listLocalWorkflows(repositoryId: string): Promise<LocalWorkflow[]>
   getLocalWorkflow(runId: string, after?: number): Promise<LocalWorkflowSnapshot>
   cancelLocalWorkflow(runId: string): Promise<void>
+
+  /** The latest performance scan of a registered folder, and the folder's HEAD now. */
+  getPerformanceScan(folderPath: string): Promise<PerformanceScan>
+  /** Starts a read-only scan of the folder's HEAD; a scan already running is returned instead. */
+  startPerformanceScan(folderPath: string): Promise<PerformanceScan>
+  cancelPerformanceScan(folderPath: string): Promise<PerformanceScan>
 }
 
 declare global {
@@ -1031,4 +1230,150 @@ export interface LocalWorkflowSnapshot {
     at: number
     payload: Record<string, unknown>
   }[]
+}
+
+/** Mirrors `AgentMode` in `@adamant/contract`: how the composer asks the agent to work. */
+export const AGENT_MODES = ['agent', 'plan', 'debug', 'multi-task'] as const
+export type AgentMode = (typeof AGENT_MODES)[number]
+
+export function isAgentMode(value: unknown): value is AgentMode {
+  return AGENT_MODES.some((mode) => mode === value)
+}
+
+/** Mirrors `PerfFindingSchema` in `@adamant/contract`. */
+export type PerfImpact = 'critical' | 'high' | 'medium' | 'low'
+
+export interface PerformanceFinding {
+  title: string
+  impact: PerfImpact
+  category: string
+  /** Relative to the repository root. */
+  file: string
+  line: number | null
+  evidence: string
+  fix: string
+  effort: 'small' | 'medium' | 'large'
+}
+
+/**
+ * A read-only scan of a folder's committed code for performance problems, ranked worst first.
+ * `baseSha` is the commit it read; `headSha` is the folder's HEAD now, so a scan of an older
+ * commit can be told apart.
+ */
+export interface PerformanceScan {
+  state: 'none' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  runId: string | null
+  baseSha: string | null
+  headSha: string | null
+  startedAt: number | null
+  finishedAt: number | null
+  agents: { name: string; status: LocalTask['status'] }[]
+  findings: PerformanceFinding[]
+  error: string | null
+}
+
+/** Mirrors `RepositoryHealSettingsSchema` in `@adamant/contract`. */
+export interface RepositoryHealSettings {
+  automatic: boolean
+  modelSettings: HealModelSettings
+  /** At most this many heals in any rolling 24 hours, 1 to `MAX_HEALS_PER_DAY_LIMIT`. */
+  maxHealsPerDay: number
+}
+
+export const MAX_HEALS_PER_DAY_LIMIT = 20
+
+/** Mirrors `RepositoryHealStatusSchema` in `@adamant/contract`. */
+export interface RepositoryHealStatus extends RepositoryHealSettings {
+  repositoryId: string
+  healsLast24h: number
+  /** ISO time the next heal may start, while the daily limit is reached; null otherwise. */
+  nextHealAt: string | null
+  /** Whether this user may change it: the installation's owner or installer. */
+  canManage: boolean
+}
+/** A bounded snapshot read using the GitHub CLI, separate from Adamant's heal history. */
+/** A unified diff as git prints it, cut at a line boundary when it was too long to read. */
+export interface CommitDetail {
+  sha: string
+  message: string
+  author: string
+  date: string
+  url: string
+  parents: string[]
+  diff: string
+  truncated: boolean
+}
+
+export const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const
+export type MergeMethod = (typeof MERGE_METHODS)[number]
+
+export function isMergeMethod(value: unknown): value is MergeMethod {
+  return typeof value === 'string' && (MERGE_METHODS as readonly string[]).includes(value)
+}
+
+export type PullRequestCheckState = 'success' | 'failure' | 'pending' | 'neutral'
+
+export interface PullRequestDetail {
+  number: number
+  title: string
+  body: string
+  author: string
+  url: string
+  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  draft: boolean
+  headBranch: string
+  baseBranch: string
+  headSha: string
+  mergeable: 'CONFLICTING' | 'MERGEABLE' | 'UNKNOWN'
+  /** GitHub's merge state: CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, HAS_HOOKS or UNKNOWN. */
+  mergeState: string
+  reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null
+  additions: number
+  deletions: number
+  changedFiles: number
+  createdAt: string
+  /** Oldest first, as GitHub lists them on the pull request. */
+  commits: { sha: string; subject: string; body: string; author: string; date: string }[]
+  checks: { name: string; state: PullRequestCheckState }[]
+  /** The methods the repository allows, in GitHub's order of preference. */
+  mergeMethods: MergeMethod[]
+  /** Whether the user may merge here: write access, and not one of Adamant's own branches. */
+  canMerge: boolean
+  /** Why merging is not offered, when it is not. */
+  mergeBlockedReason: string | null
+  diff: string
+  truncated: boolean
+}
+
+export interface RepositoryFolder {
+  workspace: Workspace
+  /** Already saved, found on disk and saved now, or cloned now. */
+  source: 'saved' | 'found' | 'cloned'
+}
+
+export interface RepositoryActivity {
+  checks: {
+    id: string
+    name: string
+    sha: string
+    branch: string | null
+    status: string
+    conclusion: string | null
+    url: string
+    updatedAt: string
+  }[]
+  commits: { sha: string; message: string; author: string; date: string; url: string }[]
+  pullRequests: {
+    number: number
+    title: string
+    headBranch: string
+    baseBranch: string
+    headSha: string
+    mergeable: 'CONFLICTING' | 'MERGEABLE' | 'UNKNOWN'
+    url: string
+    updatedAt: string
+    draft: boolean
+  }[]
+  errors: string[]
+  checkedAt: string
 }

@@ -24,6 +24,7 @@ export const STORE_KEYS = {
   browser: 'browser',
   notifications: 'notifications',
   providers: 'providers',
+  performance: 'performance',
 } as const
 
 export type StoreKeyName = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]

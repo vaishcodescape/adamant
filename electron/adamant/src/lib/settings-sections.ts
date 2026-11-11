@@ -9,6 +9,7 @@ import {
   FolderGit2,
   GitBranch,
   GitMerge,
+  HeartPulse,
   Keyboard,
   Palette,
   PanelBottom,
@@ -28,6 +29,7 @@ export type SettingsSectionId =
   | 'connection'
   | 'repositories'
   | 'merge-mode'
+  | 'healing'
   | 'providers'
   | 'shell'
   | 'worktrees'
@@ -73,6 +75,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
   // App's installation, which the API knows about whichever computer asks.
   { id: 'repositories', label: 'Repositories', icon: FolderGit2, group: 'account' },
   { id: 'merge-mode', label: 'Merge mode', icon: GitMerge, group: 'account' },
+  { id: 'healing', label: 'Healing', icon: HeartPulse, group: 'account' },
   { id: 'providers', label: 'Providers', icon: Boxes, group: 'personal' },
   // The id stays `shell`: the label names what the page holds now.
   { id: 'shell', label: 'Shell and environment', icon: TerminalSquare, group: 'personal' },

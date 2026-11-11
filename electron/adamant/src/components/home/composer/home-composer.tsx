@@ -1,35 +1,30 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { AutomaticHealing } from '@/components/home/automatic-healing'
 import { ComposerEditor } from '@/components/home/composer/composer-editor'
 import { ComposerFocusContext } from '@/components/home/composer/composer-focus-context'
 import { ComposerModeSwitcher } from '@/components/home/composer/composer-mode-switcher'
 import { ComposerSendButton } from '@/components/home/composer/composer-send-button'
 import { ComposerShell } from '@/components/home/composer/composer-shell'
+import { ComposerStrip } from '@/components/home/composer/composer-strip'
 import { ComposerWorkspaceRow } from '@/components/home/composer/composer-workspace-row'
-import {
-  useRepairComposer,
-  type RepairComposer,
-} from '@/components/home/composer/use-repair-composer'
-import { openSettingsSection } from '@/components/home/data/composer-options'
+import { findAgentModeOption } from '@/components/home/data/composer-options'
+import { AgentModePicker } from '@/components/home/pickers/agent-mode-picker'
 import { HarnessModelPicker } from '@/components/home/pickers/harness-model-picker'
-import { MergeModePicker } from '@/components/home/pickers/merge-mode-picker'
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
-import { RepositoryPicker } from '@/components/home/pickers/repository-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
-import { Button } from '@/components/ui/button'
+import { useComposerDraftStore, useComposerStore } from '@/stores/composer/composer-store'
 import {
-  useComposerDraftStore,
-  useComposerStore,
-  type ComposerMode,
-} from '@/stores/composer/composer-store'
+  HOME_CHAT_KEY,
+  MAX_QUEUED_MESSAGES,
+  useMessageQueueStore,
+} from '@/stores/composer/message-queue-store'
+import { useWorkspaceSelectionStore } from '@/stores/workspaces/workspace-selection-store'
 
-const PLACEHOLDER: Readonly<Record<ComposerMode, string>> = {
-  repair: 'Paste the commit SHA of the red build, or a GitHub commit link',
-  agent: 'Describe a task for your coding agent',
-}
-
-// The runner that executes an Agent prompt is a later ticket. Until it lands the prompt can be
-// written and its settings chosen, and Send says so instead of pretending to send.
-const AGENT_UNAVAILABLE = 'Local agent runs are not available yet. Use Repair to start a heal.'
+// The runner that executes an Agent prompt is a later ticket. Until it lands a sent prompt waits
+// in Home's queue, and anything that needs a turn says so.
+const AGENT_UNAVAILABLE = 'Local agent runs are not available yet.'
+const EMPTY_PROMPT = 'Write a prompt first.'
+const QUEUE_FULL = `The queue holds ${MAX_QUEUED_MESSAGES} messages. Delete one first.`
 
 /** How long the reason stays up after a blocked send was tried. */
 const REASON_REVEAL_MS = 2600
@@ -49,9 +44,15 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
   const setMode = useComposerStore((state) => state.setMode)
   const access = useComposerStore((state) => state.access)
   const setAccess = useComposerStore((state) => state.setAccess)
+  const agentMode = useComposerStore((state) => state.agentMode)
+  const setAgentMode = useComposerStore((state) => state.setAgentMode)
   const agentDraft = useComposerDraftStore((state) => state.drafts.agent)
   const setDraft = useComposerDraftStore((state) => state.setDraft)
-  const repair = useRepairComposer()
+  const queueFull = useMessageQueueStore(
+    (state) => (state.queues[HOME_CHAT_KEY]?.length ?? 0) >= MAX_QUEUED_MESSAGES,
+  )
+  const enqueue = useMessageQueueStore((state) => state.enqueue)
+  const agentFolder = useAgentFolder()
 
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const focusEditor = useCallback((): boolean => {
@@ -82,20 +83,15 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
     },
     [],
   )
-
-  const blockedReason = mode === 'agent' ? AGENT_UNAVAILABLE : repair.blockedReason
+  const blockedReason =
+    agentDraft.trim().length === 0 ? EMPTY_PROMPT : queueFull ? QUEUE_FULL : null
   const submit = (): void => {
-    if (blockedReason !== null) {
+    if (blockedReason !== null || !enqueue(HOME_CHAT_KEY, agentDraft, agentMode)) {
       revealReason()
       return
     }
-    // Only Repair gets here: Agent always carries a reason.
-    repair.start()
-  }
-  const onTextChange = (text: string): void => {
     hideReason()
-    if (mode === 'repair') repair.setDraft(text)
-    else setDraft('agent', text)
+    setDraft('agent', '')
   }
 
   return (
@@ -104,67 +100,65 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
         <div className="flex justify-start">
           <ComposerModeSwitcher
             mode={mode}
-            disabled={repair.starting}
+            disabled={false}
             onSwitch={() => {
               hideReason()
               setMode(mode === 'repair' ? 'agent' : 'repair')
-              // The placeholder under the caret has just changed; keep the caret there.
-              focusEditor()
             }}
           />
         </div>
-        <ComposerShell
-          editor={
-            <ComposerEditor
-              ref={editorRef}
-              value={mode === 'repair' ? repair.draft : agentDraft}
-              placeholder={PLACEHOLDER[mode]}
-              readOnly={mode === 'repair' && repair.starting}
-              spellCheck={mode === 'agent'}
-              onChange={onTextChange}
-              onSubmit={submit}
-            />
-          }
-          toolbar={
-            <ComposerToolbar
-              chips={
-                mode === 'repair' ? (
-                  <>
-                    <RepositoryPicker
-                      repositories={repair.repositories}
-                      status={repair.repositoriesStatus}
-                      errorMessage={repair.repositoriesError}
-                      selected={repair.selected}
-                      disabled={repair.starting}
-                      onSelect={repair.selectRepository}
-                      onRetry={repair.retryRepositories}
-                      onOpenRepositorySettings={() => openSettingsSection('repositories')}
-                    />
-                    <MergeModePicker disabled={repair.starting} />
-                  </>
-                ) : (
-                  <>
-                    <HarnessModelPicker disabled={false} />
-                    <PermissionsPicker value={access} disabled={false} onChange={setAccess} />
-                  </>
-                )
+        {/* Heals start on their own from failed CI/CD runs, so Healing has no prompt to send:
+            it is where each repository's automatic healing is watched and switched. */}
+        {mode === 'repair' ? (
+          <AutomaticHealing />
+        ) : (
+          <>
+            <ComposerShell
+              strip={
+                <ComposerStrip
+                  chatKey={HOME_CHAT_KEY}
+                  folderPath={agentFolder}
+                  onOpenChange={null}
+                  unavailableReason={AGENT_UNAVAILABLE}
+                />
               }
-              send={
-                <ComposerSendButton
-                  blockedReason={blockedReason}
-                  pending={mode === 'repair' && repair.starting}
-                  reasonRevealed={reasonRevealed}
-                  onReasonDismiss={hideReason}
+              editor={
+                <ComposerEditor
+                  ref={editorRef}
+                  value={agentDraft}
+                  placeholder={findAgentModeOption(agentMode).placeholder}
+                  readOnly={false}
+                  spellCheck
+                  onChange={(text) => {
+                    hideReason()
+                    setDraft('agent', text)
+                  }}
                   onSubmit={submit}
                 />
               }
+              toolbar={
+                <ComposerToolbar
+                  chips={
+                    <>
+                      <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
+                      <HarnessModelPicker disabled={false} />
+                      <PermissionsPicker value={access} disabled={false} onChange={setAccess} />
+                    </>
+                  }
+                  send={
+                    <ComposerSendButton
+                      blockedReason={blockedReason}
+                      pending={false}
+                      reasonRevealed={reasonRevealed}
+                      onReasonDismiss={hideReason}
+                      onSubmit={submit}
+                    />
+                  }
+                />
+              }
             />
-          }
-        />
-        {mode === 'repair' ? (
-          <RepairNotices repair={repair} />
-        ) : (
-          <ComposerWorkspaceRow workspaceSlot={props.workspaceSlot} />
+            <ComposerWorkspaceRow workspaceSlot={props.workspaceSlot} />
+          </>
         )}
       </div>
     </ComposerFocusContext>
@@ -204,52 +198,14 @@ function useEditorFocusOnActivation(
   }, [active, editorRef])
 }
 
-/** What Repair says under the card: a failed start, and why a start may not be what was meant. */
-function RepairNotices(props: { readonly repair: RepairComposer }): ReactNode {
-  const { repair } = props
-  const noRepositories = repair.repositoriesStatus === 'ready' && repair.repositories.length === 0
-  const loadFailed = repair.repositoriesStatus === 'error'
-  if (
-    repair.startError === null &&
-    !noRepositories &&
-    !loadFailed &&
-    repair.unconnectedLink === null
-  ) {
+/**
+ * The checkout the workspace chip points the agent at. A worktree still to be made has no
+ * changes of its own yet, so it has no folder to read.
+ */
+function useAgentFolder(): string | null {
+  return useWorkspaceSelectionStore((state) => {
+    if (state.mode === 'existing-worktree') return state.worktreePath
+    if (state.mode === 'local') return state.workspacePath
     return null
-  }
-  return (
-    <div className="flex flex-col gap-1.5 px-1 text-ui-xs">
-      {repair.startError === null ? null : (
-        <p role="alert" data-testid="composer-error" className="text-pretty text-destructive">
-          {repair.startError}
-        </p>
-      )}
-      {loadFailed ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p role="alert" className="text-pretty text-destructive">
-            {repair.repositoriesError ?? 'Could not load your repositories.'}
-          </p>
-          <Button variant="outline" size="xs" onClick={repair.retryRepositories}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
-      {noRepositories ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-          <span>No repositories are connected yet</span>
-          <Button variant="outline" size="xs" onClick={() => openSettingsSection('repositories')}>
-            Open repository settings
-          </Button>
-        </div>
-      ) : null}
-      {repair.unconnectedLink === null ? null : (
-        <p className="text-pretty text-muted-foreground">
-          {repair.unconnectedLink.owner}/{repair.unconnectedLink.name} is not connected.
-          {repair.selected === null
-            ? null
-            : ` This heal would start on ${repair.selected.owner}/${repair.selected.name}.`}
-        </p>
-      )}
-    </div>
-  )
+  })
 }

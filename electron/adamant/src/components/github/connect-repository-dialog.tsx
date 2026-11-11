@@ -1,3 +1,5 @@
+import { useNavigate } from '@tanstack/react-router'
+import { navigateToTabIntent, repositoryTabIntent } from '@/lib/tab-navigation'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
@@ -45,7 +47,10 @@ export function ConnectRepositoryDialog(): ReactNode {
       >
         <DialogHeader>
           <DialogTitle>Which repository?</DialogTitle>
-          <DialogDescription>Adamant heals it once the GitHub App is on it.</DialogDescription>
+          <DialogDescription>
+            Open its workspace to see activity, failures and changes. Automatic healing starts off;
+            switch it on in the workspace or in Settings ▸ Healing.
+          </DialogDescription>
         </DialogHeader>
         {open ? <ConnectRepositoryList /> : null}
       </DialogContent>
@@ -58,6 +63,12 @@ function closeDialog(): void {
 }
 
 function ConnectRepositoryList(): ReactNode {
+  const navigate = useNavigate()
+  const openRepository = (repositoryId: string): void => {
+    useComposerStore.getState().setRepositoryId(repositoryId)
+    closeDialog()
+    navigateToTabIntent(navigate, repositoryTabIntent(repositoryId), undefined)
+  }
   const source = useDataSource()
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
@@ -97,7 +108,10 @@ function ConnectRepositoryList(): ReactNode {
         const match = findConnected(refreshed, waitingRepo)
         if (match !== undefined) {
           useComposerStore.getState().setRepositoryId(match.id)
-          if (!cancelled) closeDialog()
+          if (!cancelled) {
+            closeDialog()
+            navigateToTabIntent(navigate, repositoryTabIntent(match.id), undefined)
+          }
           return
         }
       }
@@ -109,7 +123,7 @@ function ConnectRepositoryList(): ReactNode {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [pollEpoch, queryClient, source, waitingRepo])
+  }, [navigate, pollEpoch, queryClient, source, waitingRepo])
 
   if (source === 'demo') {
     return (
@@ -138,8 +152,7 @@ function ConnectRepositoryList(): ReactNode {
 
   const choose = (repo: GithubAccountRepo): void => {
     if (repo.repositoryId !== null) {
-      useComposerStore.getState().setRepositoryId(repo.repositoryId)
-      closeDialog()
+      openRepository(repo.repositoryId)
       return
     }
     const bridge = desktopBridge()
@@ -473,7 +486,7 @@ function rankRepos(repos: readonly GithubAccountRepo[], query: string): GithubAc
 }
 
 function actionLabel(repo: GithubAccountRepo): string {
-  if (repo.repositoryId !== null) return 'Use'
+  if (repo.repositoryId !== null) return 'Open workspace'
   return repo.admin ? 'Connect' : 'Request'
 }
 

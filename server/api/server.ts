@@ -1,3 +1,5 @@
+import { createRepositoryHealSettingsRoute } from './routes/repositoryHealSettings.ts'
+import { createRepositoryHealSettingsStore } from './services/repositoryHealSettings.ts'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { createNeonApp } from '../neon/app.ts'
 
@@ -120,6 +122,10 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
   app.use('/settings', authMiddleware)
   app.use('/settings/*', authMiddleware)
   if (database) {
+    app.route(
+      '/github',
+      createRepositoryHealSettingsRoute(createRepositoryHealSettingsStore(database)),
+    )
     app.route(
       '/github',
       createGithubInstallRoute(

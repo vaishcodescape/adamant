@@ -6,6 +6,8 @@ import {
 } from '@/components/home/composer/composer-narrow'
 
 interface ComposerShellProps {
+  /** Slot over the editor, on the same card: changed files and queued prompts. */
+  readonly strip: ReactNode
   /** Slot for the editor surface. */
   readonly editor: ReactNode
   /** Slot for the bottom toolbar (chips and Send). */
@@ -23,6 +25,7 @@ export function ComposerShell(props: ComposerShellProps): ReactNode {
           data-composer-shell=""
           className="group/composer-shell relative rounded-lg bg-foreground/3 ring-1 ring-border ring-inset focus-within:ring-ring/30"
         >
+          {props.strip}
           <div
             data-composer-editor-frame=""
             className="px-4 pt-4"

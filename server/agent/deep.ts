@@ -1,3 +1,5 @@
+import { type HealEffort, type HealProvider } from '@adamant/contract'
+import { ChatAnthropic } from '@langchain/anthropic'
 import { type BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base'
 import { AIMessage, ToolMessage } from '@langchain/core/messages'
@@ -7,6 +9,7 @@ import { GraphRecursionError } from '@langchain/langgraph'
 import { ChatOpenAI } from '@langchain/openai'
 import { createDeepAgent, StateBackend } from 'deepagents'
 import { modelEndpoint } from './codex-subscription.ts'
+import { DEFAULT_CLAUDE_HEAL_MODEL } from './heal-models.ts'
 import { createMiddleware, toolStrategy } from 'langchain'
 import { traceable } from 'langsmith/traceable'
 import { z } from 'zod'
@@ -69,16 +72,54 @@ Finish with repair_result containing diagnosis, plan, and patch.`
 
 export interface DeepRepairOptions {
   apiKey?: string
+  /** Absent means Codex: settings saved before providers existed had only OpenAI models. */
+  provider?: HealProvider
   model?: string
+  effort?: HealEffort
   /** Inject a model for offline integration tests. */
   chatModel?: BaseChatModel
   maxModelCalls?: number
   tries?: number
 }
 
+/** The model id a run asks for, for the audit trail as much as for the client. */
+export function deepModelId(options: DeepRepairOptions): string {
+  if (options.provider === 'claude') return options.model ?? DEFAULT_CLAUDE_HEAL_MODEL
+  return options.model ?? process.env.OPENAI_MODEL ?? 'gpt-6'
+}
+
+const claudeModels = new Map<string, ChatAnthropic>()
+function claudeModel(options: DeepRepairOptions): BaseChatModel {
+  // The Claude Code login is not an API credential, so heals fail closed without a key.
+  const apiKey = process.env.ANTHROPIC_API_KEY?.trim()
+  if (!apiKey) throw new Error('Claude heals need ANTHROPIC_API_KEY in the host environment')
+  const model = deepModelId(options)
+  if (!model.startsWith('claude-')) throw new Error(`${model} is not a Claude model`)
+  const effort = options.effort ?? 'high'
+  const cacheIdentity = `${apiKey}:${model}:${effort}`
+  let client = claudeModels.get(cacheIdentity)
+  if (!client) {
+    client = new ChatAnthropic({
+      apiKey,
+      model,
+      // Thinking is always on for these models; effort is the one depth control.
+      thinking: { type: 'adaptive' },
+      outputConfig: { effort },
+      maxTokens: 64_000,
+      // Streamed so a long repair turn is not cut off by the HTTP timeout.
+      streaming: true,
+      maxRetries: 2,
+      clientOptions: { timeout: 300_000 },
+    })
+    claudeModels.set(cacheIdentity, client)
+  }
+  return client
+}
+
 const models = new Map<string, Map<string, ChatOpenAI>>()
 export function deepModel(options: DeepRepairOptions): BaseChatModel {
   if (options.chatModel) return options.chatModel
+  if (options.provider === 'claude') return claudeModel(options)
   const endpoint = modelEndpoint(options.apiKey)
   const model = options.model ?? process.env.OPENAI_MODEL ?? endpoint.model ?? 'gpt-6'
   let byModel = models.get(endpoint.apiKey)
@@ -86,7 +127,8 @@ export function deepModel(options: DeepRepairOptions): BaseChatModel {
     byModel = new Map()
     models.set(endpoint.apiKey, byModel)
   }
-  const cacheIdentity = `${model}:${endpoint.baseURL ?? 'openai'}`
+  const effort = options.effort ?? 'high'
+  const cacheIdentity = `${model}:${effort}:${endpoint.baseURL ?? 'openai'}`
   let client = byModel.get(cacheIdentity)
   if (!client) {
     const configuration = {
@@ -98,8 +140,10 @@ export function deepModel(options: DeepRepairOptions): BaseChatModel {
       model,
       useResponsesApi: endpoint.responses !== false,
       ...(endpoint.stream ? { streaming: true } : {}),
+      // The subscription endpoint requires non-persistent responses and top-level instructions.
+      ...(endpoint.stream ? { modelKwargs: { store: false, instructions: INSTRUCTIONS } } : {}),
       ...(endpoint.baseURL || endpoint.defaultHeaders ? { configuration } : {}),
-      reasoning: { effort: 'high' },
+      reasoning: { effort },
       promptCacheKey: promptCacheKey(INSTRUCTIONS),
       maxRetries: 2,
       timeout: 120_000,
@@ -166,6 +210,9 @@ export function createDeepRepair(
               tools: request.tools.filter(
                 (tool) => typeof tool.name === 'string' && allowed.has(tool.name),
               ),
+              // The structured response forces a tool call by default, which current Claude
+              // models reject; the instructions already require finishing with repair_result.
+              ...(options.provider === 'claude' ? { toolChoice: 'auto' as const } : {}),
             })
             return response
           },
@@ -322,8 +369,8 @@ export function createDeepRepair(
       } finally {
         await recorder.audit('agent.run', {
           step: 'repair',
-          provider: 'deepagents',
-          model: options.model ?? process.env.OPENAI_MODEL ?? 'gpt-6',
+          provider: options.provider ?? 'codex',
+          model: deepModelId(options),
           durationMs: Date.now() - startedAt,
           requests: Math.min(calls, maxCalls),
           usage,

@@ -3,6 +3,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -14,6 +15,7 @@ import { basename, dirname, join } from 'node:path'
 import { app, dialog, shell, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import {
   type CreateWorktreeRequest,
+  type RepositoryFolder,
   type Workspace,
   type WorkspaceWorktrees,
   type Worktree,
@@ -335,16 +337,157 @@ export async function addWorkspace(window: BrowserWindow | null): Promise<Worksp
   if (main.bare) throw new Error('That repository is bare, so it has no checkout to work in.')
   if (!isDirectory(main.path)) throw new Error('The main checkout of that repository is missing.')
 
+  return registerWorkspace(main.path)
+}
+
+function registerWorkspace(path: string): Promise<Workspace> {
   let saved = loadRegistry()
-  if (!saved.includes(main.path)) {
+  if (!saved.includes(path)) {
     // Folders that have since been deleted do not count against the cap.
     if (saved.length >= MAX_WORKSPACES) saved = saved.filter(isDirectory)
     if (saved.length >= MAX_WORKSPACES) {
       throw new Error(`You can add at most ${MAX_WORKSPACES} folders. Remove one first.`)
     }
-    saveRegistry([...saved, main.path])
+    saveRegistry([...saved, path])
   }
-  return describeWorkspace(main.path)
+  return describeWorkspace(path)
+}
+
+// Where people keep their clones. Each is looked at for `<name>` and `<any>/<name>`, so
+// ~/Developer/adamant and ~/code/work/adamant are both found without walking the disk.
+const CODE_FOLDERS = [
+  'Developer',
+  'Projects',
+  'projects',
+  'code',
+  'Code',
+  'src',
+  'dev',
+  'repos',
+  'GitHub',
+  'Documents/GitHub',
+  'workspace',
+  'Desktop',
+  'Documents',
+  '',
+]
+const MAX_CHILDREN_PER_FOLDER = 200
+const CLONE_TIMEOUT_MS = 10 * 60_000
+
+function sameSlug(workspace: Workspace, slug: string): boolean {
+  return workspace.remote?.toLowerCase() === slug.toLowerCase()
+}
+
+function childDirectories(folder: string): string[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .slice(0, MAX_CHILDREN_PER_FOLDER)
+      .map((entry) => join(folder, entry.name))
+  } catch {
+    return []
+  }
+}
+
+/** A checkout of `owner/name` already on this computer, matched by its origin remote. */
+async function findClone(owner: string, name: string): Promise<string | null> {
+  const home = homedir()
+  const slug = `${owner}/${name}`
+  const seen = new Set<string>()
+  for (const relative of CODE_FOLDERS) {
+    const folder = join(home, relative)
+    if (!isDirectory(folder)) continue
+    const candidates = [folder, ...childDirectories(folder)]
+      .map((parent) => join(parent, name))
+      .filter((candidate) => !seen.has(candidate) && isDirectory(join(candidate, '.git')))
+    for (const candidate of candidates) {
+      seen.add(candidate)
+      if (sameSlug(await describeWorkspace(candidate), slug)) return candidate
+    }
+  }
+  return null
+}
+
+async function pickCloneParent(window: BrowserWindow | null, slug: string): Promise<string | null> {
+  if (pickerOpen) return null
+  pickerOpen = true
+  try {
+    const home = homedir()
+    const preferred = ['Developer', 'Projects', 'code']
+      .map((folder) => join(home, folder))
+      .find(isDirectory)
+    const options: OpenDialogOptions = {
+      title: `Choose where to clone ${slug}`,
+      buttonLabel: 'Clone here',
+      defaultPath: preferred ?? home,
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const picked = await (window === null
+      ? dialog.showOpenDialog(options)
+      : dialog.showOpenDialog(window, options))
+    return picked.canceled ? null : (picked.filePaths[0] ?? null)
+  } finally {
+    pickerOpen = false
+  }
+}
+
+function cloneWithGh(slug: string, target: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    try {
+      // gh uses the account it is signed in with, so private repositories clone too. The
+      // target comes after the slug and is a path main built, never renderer text.
+      execFile(
+        'gh',
+        ['repo', 'clone', slug, target],
+        { timeout: CLONE_TIMEOUT_MS, maxBuffer: MAX_BUFFER_BYTES, windowsHide: true },
+        (error) => {
+          if (error === null) resolve()
+          else if (error.killed === true)
+            reject(new Error('Cloning took too long and was stopped.'))
+          else reject(new Error('Could not clone. Check gh auth login and repository access.'))
+        },
+      )
+    } catch {
+      reject(new Error('Could not clone. Check that the GitHub CLI is installed.'))
+    }
+  })
+}
+
+const cloning = new Map<string, Promise<RepositoryFolder | null>>()
+
+/**
+ * The folder for a connected repository: saved, found or cloned. `owner` and `name` come from
+ * the API's list of connected repositories, checked by the caller, not from the renderer.
+ */
+export function openRepositoryFolder(
+  window: BrowserWindow | null,
+  owner: string,
+  name: string,
+): Promise<RepositoryFolder | null> {
+  const slug = `${owner}/${name}`
+  const running = cloning.get(slug.toLowerCase())
+  if (running !== undefined) return running
+  const task = (async (): Promise<RepositoryFolder | null> => {
+    const saved = (await listWorkspaces()).find((workspace) => sameSlug(workspace, slug))
+    if (saved !== undefined) return { workspace: saved, source: 'saved' }
+    const found = await findClone(owner, name)
+    if (found !== null) return { workspace: await registerWorkspace(found), source: 'found' }
+
+    const parent = await pickCloneParent(window, slug)
+    if (parent === null) return null
+    const target = join(parent, name)
+    if (pathExists(target)) {
+      if (isDirectory(join(target, '.git')) && sameSlug(await describeWorkspace(target), slug)) {
+        return { workspace: await registerWorkspace(target), source: 'found' }
+      }
+      throw new Error(`${target} already exists and is not a clone of ${slug}.`)
+    }
+    await cloneWithGh(slug, target)
+    return { workspace: await registerWorkspace(target), source: 'cloned' }
+  })()
+  cloning.set(slug.toLowerCase(), task)
+  void task.finally(() => cloning.delete(slug.toLowerCase())).catch(() => undefined)
+  return task
 }
 
 export function removeWorkspace(path: string): void {
