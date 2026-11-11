@@ -1,0 +1,6 @@
+/* xterm draws its own scrollbar slider, so the app's rounded scrollbar thumbs never reach it.
+   Its width and colours are set through the terminal's options and theme; the radius has
+   nowhere to go but here. */
+.xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: var(--radius-sm);
+}

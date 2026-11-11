@@ -1,31 +1,43 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import {
-  IpcChannel,
-  type AdamantApi,
-  type AppInfo,
-  type LocalRepository,
-  type LocalWorkflow,
-  type LocalWorkflowSnapshot,
-} from '@adamant/shared'
+import { contextBridge } from 'electron'
+import { type AdamantApi } from '@adamant/shared'
+import { activityApi } from './domains/activity'
+import { appApi } from './domains/app'
+import { authApi } from './domains/auth'
+import { providersApi } from './domains/providers'
+import { runsApi } from './domains/runs'
+import { settingsApi } from './domains/settings'
+import { trayApi } from './domains/tray'
+import { windowApi } from './domains/window'
+import { workspacesApi } from './domains/workspaces'
+import { terminalApi } from './domains/terminal'
+import { browserApi } from './domains/browser'
+import { filesApi } from './domains/files'
+import { githubApi } from './domains/github'
+import { notifyApi } from './domains/notify'
+import { localHostApi } from './domains/local-host'
 
 /**
  * The only bridge between the renderer and Node. Each method is an explicit,
- * typed call — `ipcRenderer` itself is deliberately never handed across.
+ * typed call — `ipcRenderer` itself is deliberately never handed across, and
+ * listeners receive the payload, never the IPC event. One file per domain;
+ * `AdamantApi` makes a missing method a type error here.
  */
 const api: AdamantApi = {
-  chooseRepository: () =>
-    ipcRenderer.invoke(IpcChannel.ChooseRepository) as Promise<LocalRepository | null>,
-  listLocalRepositories: () =>
-    ipcRenderer.invoke(IpcChannel.ListLocalRepositories) as Promise<LocalRepository[]>,
-  startLocalWorkflow: (input) =>
-    ipcRenderer.invoke(IpcChannel.StartLocalWorkflow, input) as Promise<LocalWorkflow>,
-  listLocalWorkflows: (repositoryId) =>
-    ipcRenderer.invoke(IpcChannel.ListLocalWorkflows, repositoryId) as Promise<LocalWorkflow[]>,
-  getLocalWorkflow: (runId, after) =>
-    ipcRenderer.invoke(IpcChannel.GetLocalWorkflow, runId, after) as Promise<LocalWorkflowSnapshot>,
-  cancelLocalWorkflow: (runId) =>
-    ipcRenderer.invoke(IpcChannel.CancelLocalWorkflow, runId) as Promise<void>,
-  getAppInfo: () => ipcRenderer.invoke(IpcChannel.GetAppInfo) as Promise<AppInfo>,
+  ...appApi,
+  ...authApi,
+  ...runsApi,
+  ...settingsApi,
+  ...activityApi,
+  ...windowApi,
+  ...providersApi,
+  ...workspacesApi,
+  ...trayApi,
+  ...terminalApi,
+  ...browserApi,
+  ...filesApi,
+  ...githubApi,
+  ...notifyApi,
+  ...localHostApi,
 }
 
 contextBridge.exposeInMainWorld('adamant', api)

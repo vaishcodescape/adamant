@@ -1,5 +1,8 @@
+import { summarizePatch } from '../shared/diff.ts'
 import { type FailureContext } from './triage.ts'
 import { redactText } from './recorder.ts'
+
+export { summarizePatch, type FileChange } from '../shared/diff.ts'
 
 /**
  * Task 4.7: the pull request states the cause, the evidence, the fix, what the
@@ -18,12 +21,6 @@ export interface PrContent {
   readonly baseSha?: string
   /** The candidate that passed, for the list of changed files. */
   readonly patch?: string
-}
-
-export interface FileChange {
-  readonly path: string
-  readonly added: number
-  readonly removed: number
 }
 
 export const MADE_WITH = 'Made with Adamant'
@@ -46,37 +43,6 @@ export function buildPrTitle(failure: FailureContext): string {
 
 export function buildCommitMessage(failure: FailureContext, runId: string): string {
   return [buildPrTitle(failure), '', `Adamant run ${runId}.`, '', MADE_WITH].join('\n')
-}
-
-/** Files a unified diff touches, with its added and removed line counts. */
-export function summarizePatch(patch: string): FileChange[] {
-  const files: { path: string; added: number; removed: number }[] = []
-  let current: { path: string; added: number; removed: number } | null = null
-  let inHunk = false
-  for (const line of patch.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      // `diff --git a/x b/y`: y is the name after the change, which a rename moves to.
-      const path = line.match(/ b\/(.+)$/)?.[1] ?? line.slice('diff --git '.length)
-      current = { path, added: 0, removed: 0 }
-      files.push(current)
-      inHunk = false
-    } else if (line.startsWith('+++ ') && !inHunk) {
-      const path = line.slice(4).replace(/^b\//, '')
-      if (!current) {
-        current = { path, added: 0, removed: 0 }
-        files.push(current)
-      } else if (path !== '/dev/null') {
-        current.path = path
-      }
-    } else if (line.startsWith('@@')) {
-      inHunk = true
-    } else if (current && inHunk && line.startsWith('+')) {
-      current.added += 1
-    } else if (current && inHunk && line.startsWith('-')) {
-      current.removed += 1
-    }
-  }
-  return files
 }
 
 function shortSha(sha: string): string {

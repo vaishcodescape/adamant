@@ -26,13 +26,22 @@ describe('Neon auth and gateway configuration', () => {
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Could not bind local JWKS test server')
+    if (!address || typeof address === 'string')
+      throw new Error('Could not bind local JWKS test server')
     authBaseUrl = `http://127.0.0.1:${address.port}/`
     jwksUrl = new URL('/.well-known/jwks.json', authBaseUrl).href
-    closeServer = () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    closeServer = () =>
+      new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
     verifier = createNeonTokenVerifier(authBaseUrl, jwksUrl)
     const now = Math.floor(Date.now() / 1000)
-    const sign = (issuer: string, exp: number) => new SignJWT({}).setProtectedHeader({ alg: 'EdDSA', kid: 'local-test-key' }).setIssuer(issuer).setSubject('neon-user-1').setIssuedAt(now).setExpirationTime(exp).sign(privateKey)
+    const sign = (issuer: string, exp: number) =>
+      new SignJWT({})
+        .setProtectedHeader({ alg: 'EdDSA', kid: 'local-test-key' })
+        .setIssuer(issuer)
+        .setSubject('neon-user-1')
+        .setIssuedAt(now)
+        .setExpirationTime(exp)
+        .sign(privateKey)
     validToken = await sign(new URL(authBaseUrl).origin, now + 300)
     expiredToken = await sign(new URL(authBaseUrl).origin, now - 30)
     wrongIssuerToken = await sign('https://wrong-issuer.invalid', now + 300)
@@ -49,11 +58,28 @@ describe('Neon auth and gateway configuration', () => {
 
   it('enables the gateway only with complete HTTPS settings', () => {
     assert.equal(neonGatewayOptions({}), undefined)
-    assert.throws(() => neonGatewayOptions({ NEON_AI_GATEWAY_BASE_URL: 'https://gateway.example' }), /both required/)
+    assert.throws(
+      () => neonGatewayOptions({ NEON_AI_GATEWAY_BASE_URL: 'https://gateway.example' }),
+      /both required/,
+    )
     assert.throws(() => neonGatewayOptions({ NEON_AI_GATEWAY_TOKEN: 'secret' }), /both required/)
-    assert.throws(() => neonGatewayOptions({ NEON_AI_GATEWAY_BASE_URL: 'http://gateway.example', NEON_AI_GATEWAY_TOKEN: 'secret' }), /HTTPS/)
-    assert.deepEqual(neonGatewayOptions({ NEON_AI_GATEWAY_BASE_URL: 'https://gateway.example/', NEON_AI_GATEWAY_TOKEN: 'secret' }), {
-      apiKey: 'secret', configuration: { baseURL: 'https://gateway.example/v1' },
-    })
+    assert.throws(
+      () =>
+        neonGatewayOptions({
+          NEON_AI_GATEWAY_BASE_URL: 'http://gateway.example',
+          NEON_AI_GATEWAY_TOKEN: 'secret',
+        }),
+      /HTTPS/,
+    )
+    assert.deepEqual(
+      neonGatewayOptions({
+        NEON_AI_GATEWAY_BASE_URL: 'https://gateway.example/',
+        NEON_AI_GATEWAY_TOKEN: 'secret',
+      }),
+      {
+        apiKey: 'secret',
+        configuration: { baseURL: 'https://gateway.example/v1' },
+      },
+    )
   })
 })

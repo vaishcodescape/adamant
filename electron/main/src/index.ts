@@ -1,8 +1,19 @@
 import { app, BrowserWindow, session, shell } from 'electron'
+import { applySavedAppIcon } from './app-icon'
+import { governBrowserTab } from './browser/tabs'
 import { denyPermissions, guardNavigation } from './harden.mjs'
 import { registerIpcHandlers } from './ipc'
+import { flushLocalSettings } from './local-settings-file'
+import { installLogFile } from './log-file'
+import { createTray, disposeTray } from './tray'
 import { createMainWindow } from './window'
 import { LocalHostClient } from './local-host-client'
+
+/** The main window, made again when it has been closed (macOS keeps the app alive without one). */
+function mainWindow(): BrowserWindow {
+  const [window] = BrowserWindow.getAllWindows()
+  return window ?? createMainWindow()
+}
 
 // A second launch should focus the running window instead of starting a rival
 // instance that fights over the same workspace state.
@@ -17,21 +28,30 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.on('web-contents-created', (_event, contents) => {
+    // A browser tab's page loads the open web, so it takes the tab policy (browser/tabs.ts)
+    // in place of this guard. Only contents the tab manager itself made, in the session only
+    // tabs live in, are told apart; the app's own window, and anything else, keeps the guard.
+    if (governBrowserTab(contents)) return
     guardNavigation(contents, (href) => shell.openExternal(href))
   })
 
   app.whenReady().then(() => {
+    installLogFile()
     denyPermissions(session.defaultSession)
     const host = new LocalHostClient(app.getPath('userData'))
     registerIpcHandlers(host)
     let quitting = false
     app.on('before-quit', (event) => {
+      flushLocalSettings()
+      disposeTray()
       if (quitting) return
       event.preventDefault()
       quitting = true
       void host.stop().finally(() => app.quit())
     })
     createMainWindow()
+    createTray(mainWindow)
+    applySavedAppIcon()
 
     // macOS keeps the process alive after the last window closes.
     app.on('activate', () => {

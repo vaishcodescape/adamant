@@ -8,5 +8,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["agent", "api", "db", "sandbox", "worker", "orchestrator"]
+  "include": ["agent", "api", "db", "sandbox", "shared", "worker", "orchestrator"]
 }

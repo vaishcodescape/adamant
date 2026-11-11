@@ -13,7 +13,7 @@
     "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/dev.mjs",
     "build": "pnpm --filter @adamant/shared typecheck && pnpm -r --parallel build",
     "typecheck": "pnpm -r --parallel typecheck && tsc --noEmit -p tests/tsconfig.json",
-    "test": "node --experimental-strip-types --test tests/api/*.test.ts tests/agent/*.test.ts tests/sandbox/*.test.ts tests/db/*.test.ts tests/worker/*.test.ts tests/electron/*.test.ts tests/contract.test.ts",
+    "test": "node --experimental-strip-types --test tests/api/*.test.ts tests/agent/*.test.ts tests/sandbox/*.test.ts tests/db/*.test.ts tests/worker/*.test.ts tests/electron/*.test.ts tests/electron/renderer/*.test.ts tests/contract.test.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -40,6 +40,7 @@
     "vite": "^8.3.5"
   },
   "dependencies": {
+    "@lydell/node-pty": "1.1.0",
     "@neon/config": "^1.14.0",
     "@neon/env": "^2.1.3"
   }

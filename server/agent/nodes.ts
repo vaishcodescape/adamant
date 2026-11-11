@@ -325,25 +325,26 @@ export const createNodes = (deps: AgentDependencies) => {
         await git.commit(buildCommitMessage(state.failure, state.runId))
         const headSha = await git.push(branch)
 
+        const body = buildPrBody({
+          runId: state.runId,
+          failure: state.failure,
+          diagnostics: state.diagnostics ?? '',
+          plan: state.plan ?? '',
+          commands: state.sandboxResult.commands,
+          attemptNumber: state.attemptNumber,
+          repository: {
+            owner: state.repository.owner,
+            name: state.repository.name,
+            branch: state.repository.defaultBranch,
+          },
+          baseSha: state.baseSha,
+          ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
+        })
         const pr = await git.openPr(
           branch,
           state.repository.defaultBranch,
           buildPrTitle(state.failure),
-          buildPrBody({
-            runId: state.runId,
-            failure: state.failure,
-            diagnostics: state.diagnostics ?? '',
-            plan: state.plan ?? '',
-            commands: state.sandboxResult.commands,
-            attemptNumber: state.attemptNumber,
-            repository: {
-              owner: state.repository.owner,
-              name: state.repository.name,
-              branch: state.repository.defaultBranch,
-            },
-            baseSha: state.baseSha,
-            ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
-          }),
+          body,
         )
 
         await deps.recorder.prPublication({
@@ -352,6 +353,7 @@ export const createNodes = (deps: AgentDependencies) => {
           baseSha: state.baseSha,
           candidateHash: state.candidateHash,
           headSha,
+          body,
         })
         const durationMs = Math.max(0, Math.round(performance.now() - startTime))
         await deps.recorder.audit('run.pr_opened', {

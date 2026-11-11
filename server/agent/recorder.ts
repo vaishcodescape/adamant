@@ -1,3 +1,7 @@
+import { REDACTED, redactText } from '../shared/redact.ts'
+
+export { redactText }
+
 /**
  * Everything the graph persists goes through this port, scoped to one run at
  * construction time so no caller can write a row against another run. The
@@ -42,6 +46,8 @@ export interface PrPublicationRecord {
   readonly candidateHash: string
   /** The commit pushed after the sandbox passed; the only head a merge accepts. */
   readonly headSha: string
+  /** The body sent to GitHub, as buildPrBody wrote it; the run inspector reads it back. */
+  readonly body?: string
 }
 
 export interface RunRecorder {
@@ -59,29 +65,6 @@ export interface RunRecorder {
 }
 
 const SECRET_KEY_PARTS = ['token', 'secret', 'key', 'auth', 'password', 'credential', 'cookie']
-const SECRET_VALUE_SHAPES: readonly RegExp[] = [
-  /\bgh[pousr]_[A-Za-z0-9]{16,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  // Project and Anthropic keys (`sk-proj-…`, `sk-ant-…`) carry `_`; without it
-  // the match stopped at the first one and printed the rest of the key.
-  /\bsk-[A-Za-z0-9_-]{16,}/g,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\bBearer\s+[A-Za-z0-9._-]{12,}/gi,
-]
-
-const REDACTED = '[redacted]'
-
-/**
- * Masks secret-shaped values anywhere in free text (logs, model output, PR
- * bodies). A secret spanning lines keeps its line count, so a `file:line`
- * read off the redacted text still points at the right line.
- */
-export function redactText(value: string): string {
-  return SECRET_VALUE_SHAPES.reduce(
-    (text, shape) => text.replace(shape, (match) => REDACTED + match.replace(/[^\n]/g, '')),
-    value,
-  )
-}
 
 function redactString(value: string): string {
   return redactText(value)

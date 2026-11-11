@@ -127,8 +127,8 @@ created.
 | ----------------------------------- | --------------------- | --------------------------------------------------- |
 | GitHub webhook                      | `X-Hub-Signature-256` | Insert `webhook_deliveries`; maybe create a run     |
 | `POST /runs`                        | Session, rate-limited | Start a run (10 at once, then 2 a minute, per user) |
-| `GET /runs`                         | Session               | CLI list                                            |
-| `GET /runs/:id`                     | Session               | CLI detail                                          |
+| `GET /runs`                         | Session               | Runs, with PR, latest verdict and attempts          |
+| `GET /runs/:id`                     | Session               | Run, audit, sandbox verdicts, PR, redacted diff     |
 | `GET /activity`                     | Session               | CLI watch (deliveries + audit, newest first)        |
 | `GET /github/install`               | Session               | Public install URL from `GITHUB_APP_SLUG`           |
 | `GET /github/installations/status`  | Session               | Exact `repositories` owner and name, or 404         |
@@ -137,6 +137,14 @@ created.
 | `GET /auth/github/cli/begin`        | None, rate-limited    | The terminal's browser link to GitHub               |
 | `GET/POST /auth/github/cli/confirm` | Confirmation cookie   | Show the code; confirm or cancel                    |
 | `POST /auth/github/cli/token`       | Poll secret           | 202 until confirmed, then the token once            |
+
+A session sees the runs it started and the runs the App started. On `GET /runs` the PR number
+and URL, the newest `sandbox_results` verdict and the `patch_attempts` count are absent until
+those rows exist; the page reads each table once for all its runs. `GET /runs/:id` adds every
+`sandbox_results` row (oldest first), the `pr_publications` row with its body redacted and cut at
+20 000 characters (null on rows from before the body was stored), and the newest passing
+`patch_attempts` diff, redacted, cut at 200 000 characters with `truncated: true`, and counted
+per file over the whole diff.
 
 A session is a random token sent as `Authorization: Bearer` (or the
 `adamant_session` cookie for a browser); Postgres keeps its SHA-256 only. A

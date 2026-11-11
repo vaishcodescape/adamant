@@ -31,6 +31,7 @@ server/             @adamant/server   one package.json and one tsconfig.json
   worker/           graphile-worker
   agent/            LangGraph; must not import Hono
   sandbox/          Docker runner
+  shared/           redaction and diff counting, for the API and the agent
 tui/                adamant terminal (Rust, ratatui)
 docs/               design docs
 ```

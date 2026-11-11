@@ -69,6 +69,7 @@ server/             @adamant/server — one package.json and one tsconfig.json
   worker/           graphile-worker
   agent/            LangGraph + tools; no HTTP
   sandbox/          Docker runner
+  shared/           redaction and diff counting, for the API and the agent
 tui/                adamant terminal (Rust, ratatui)
 ```
 

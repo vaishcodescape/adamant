@@ -29,6 +29,11 @@ export const prPublications = pgTable(
      * rows written before it was recorded; those runs are not merged by Adamant.
      */
     headSha: text('head_sha'),
+    /**
+     * The body as opened, for the run inspector. Null on rows written before it
+     * was recorded; the API redacts it again when it reads it.
+     */
+    body: text('body'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

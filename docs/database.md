@@ -396,6 +396,27 @@ A run may have many rows (one per attempt). Open and merge only when the
 
 Do not put sandbox stdout in this table. Artifacts are files (or object storage later).
 
+### `pr_publications`
+
+One row per run, written when the worker opens the run's PR.
+
+| Column             | Type        | Constraints                                          |
+| ------------------ | ----------- | ---------------------------------------------------- |
+| `id`               | uuid        | PK                                                   |
+| `run_id`           | uuid        | not null, unique, FK → `runs.id` on delete cascade   |
+| `repository_id`    | uuid        | not null, FK → `repositories.id` restrict            |
+| `github_pr_number` | integer     | not null, unique with `repository_id`                |
+| `pr_url`           | text        | not null                                             |
+| `base_sha`         | text        | not null                                             |
+| `candidate_hash`   | text        | not null                                             |
+| `head_sha`         | text        | nullable; the commit pushed after the sandbox passed |
+| `body`             | text        | nullable; the PR body as opened                      |
+| `created_at`       | timestamptz | not null, default now()                              |
+
+`head_sha` and `body` are null on rows written before they were recorded. A run whose
+`head_sha` is null is not merged by Adamant. `GET /runs/:id` redacts `body` again and cuts it at
+20 000 characters.
+
 ### `hitl_decisions`
 
 | Column          | Type            | Constraints                        |
