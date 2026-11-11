@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
 import { useSettingsRowDescriptionId } from '@/components/settings/settings-row-description'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 
 export interface SettingsCheckboxListItem<Value> {
@@ -82,10 +83,11 @@ export function SettingsCheckboxList<Value>(props: SettingsCheckboxListProps<Val
       className="flex max-w-full flex-col gap-1.5"
     >
       {props.items.map((item) => (
-        <label
+        <Label
           key={item.key}
+          variant="option"
           className={cn(
-            'flex items-center gap-2 text-ui-sm',
+            'leading-normal',
             item.disabled
               ? 'cursor-default text-muted-foreground'
               : 'cursor-pointer text-foreground',
@@ -109,7 +111,7 @@ export function SettingsCheckboxList<Value>(props: SettingsCheckboxListProps<Val
               {item.trailing}
             </span>
           )}
-        </label>
+        </Label>
       ))}
     </div>
   )

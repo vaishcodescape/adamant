@@ -24,6 +24,7 @@ import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { RadioGroup, RadioGroupRow } from '@/components/ui/radio-group'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { NewWorktreeForm } from '@/components/worktree/new-worktree-form'
@@ -300,9 +301,11 @@ function WorkspaceRows(props: {
   const selectWorkspace = useWorkspaceSelectionStore((state) => state.selectWorkspace)
   const removeWorkspace = useWorkspaceRemoveMutation()
   return (
-    <div
-      role="radiogroup"
+    // A real radio group: Tab lands on the chosen folder and the arrow keys move between them.
+    <RadioGroup
       aria-label="Folder"
+      value={props.selectedPath ?? ''}
+      onValueChange={selectWorkspace}
       className="flex w-full min-w-0 flex-col gap-0.5"
       data-testid="workspace-folder-rows"
     >
@@ -316,12 +319,9 @@ function WorkspaceRows(props: {
             data-testid="folder-row"
             data-path={workspace.path}
           >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={selected}
+            <RadioGroupRow
+              value={workspace.path}
               className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-              onClick={() => selectWorkspace(workspace.path)}
             >
               <span className="flex size-4 shrink-0 items-center justify-center">
                 {selected ? <Check className="size-4 text-primary" aria-hidden /> : null}
@@ -343,7 +343,7 @@ function WorkspaceRows(props: {
                 <GitBranch className="size-3 shrink-0" aria-hidden />
                 <span className="truncate">{workspace.branch ?? 'detached'}</span>
               </span>
-            </button>
+            </RadioGroupRow>
             <TooltipWrapper
               label="Remove from list"
               side="top"
@@ -372,7 +372,7 @@ function WorkspaceRows(props: {
           </div>
         )
       })}
-    </div>
+    </RadioGroup>
   )
 }
 
@@ -489,13 +489,14 @@ function ExistingWorktreeList(props: {
           </InputGroup>
         </div>
       ) : null}
-      <div
-        role="radiogroup"
+      <RadioGroup
         aria-label="Existing worktree"
+        value={worktreePath ?? ''}
+        onValueChange={selectWorktree}
         // Pinned, not capped, once it can be filtered: a list that shrinks as you type makes
         // the popover jump.
         className={cn(
-          'overflow-y-auto overscroll-contain',
+          'flex flex-col gap-0 overflow-y-auto overscroll-contain',
           showSearch ? 'h-[min(50vh,15rem)]' : 'max-h-[min(50vh,15rem)]',
         )}
       >
@@ -505,17 +506,14 @@ function ExistingWorktreeList(props: {
           filtered.map((worktree) => {
             const selected = worktree.path === worktreePath
             return (
-              <button
+              <RadioGroupRow
                 key={worktree.path}
-                type="button"
-                role="radio"
-                aria-checked={selected}
+                value={worktree.path}
                 // A worktree whose folder is gone cannot be worked in.
                 disabled={worktree.prunable}
                 className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-ui-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                 data-testid="existing-worktree-row"
                 data-path={worktree.path}
-                onClick={() => selectWorktree(worktree.path)}
               >
                 {worktree.locked ? (
                   <Lock className="size-4 shrink-0" aria-hidden />
@@ -530,11 +528,11 @@ function ExistingWorktreeList(props: {
                 </span>
                 <ExistingWorktreeFact worktree={worktree} />
                 {selected ? <Check className="size-4 shrink-0 text-primary" aria-hidden /> : null}
-              </button>
+              </RadioGroupRow>
             )
           })
         )}
-      </div>
+      </RadioGroup>
     </div>
   )
 }

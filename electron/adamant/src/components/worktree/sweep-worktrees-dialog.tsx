@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { CircleCheck, CircleSlash, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { type SweepEntry } from '@adamant/shared'
@@ -13,6 +13,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { SelectAllToggle } from '@/components/ui/select-all-toggle'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import {
   useWorktreeSweepMutation,
@@ -67,6 +69,7 @@ function SweepBody(props: { readonly onDone: () => void }): ReactNode {
   const [outcome, setOutcome] = useState<SweepOutcome | null>(null)
   const chosen = new Set([...initialSweepSelection(entries)].filter((path) => !unticked.has(path)))
   const targets = sweepTargets(entries, chosen)
+  const allChosen = removable.length > 0 && targets.length === removable.length
 
   const toggle = (path: string, on: boolean): void => {
     const next = new Set(unticked)
@@ -74,6 +77,33 @@ function SweepBody(props: { readonly onDone: () => void }): ReactNode {
     else next.add(path)
     setUnticked(next)
   }
+
+  // One press either ticks every removable row or clears them all, so the user can start from
+  // nothing and pick the one or two they want gone.
+  const toggleAll = (): void => {
+    setUnticked(allChosen ? new Set(removable.map((entry) => entry.worktree.path)) : new Set())
+  }
+  const canToggleAll = removable.length > 0 && !remove.isPending
+
+  // `A` is the shortcut the toggle advertises. A modifier, or focus in a text field, leaves the
+  // key to whatever owns it there.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key.toLowerCase() !== 'a' || !canToggleAll) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select') !== null)
+      ) {
+        return
+      }
+      event.preventDefault()
+      toggleAll()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
 
   const confirm = (): void => {
     remove.mutate(targets, {
@@ -127,7 +157,28 @@ function SweepBody(props: { readonly onDone: () => void }): ReactNode {
           </p>
         ) : (
           <div className="flex flex-col gap-4">
-            <SweepSection title="Safe to remove" count={removable.length}>
+            <SweepSection
+              title="Safe to remove"
+              count={removable.length}
+              action={
+                removable.length === 0 ? null : (
+                  <SelectAllToggle
+                    accessibleLabel={
+                      allChosen
+                        ? 'Untick every removable worktree'
+                        : 'Tick every removable worktree'
+                    }
+                    selectableCount={removable.length}
+                    selectedCount={targets.length}
+                    disabled={!canToggleAll}
+                    testId="sweep-select-all"
+                    onToggle={toggleAll}
+                    actionLabel={allChosen ? 'Deselect all' : 'Select all'}
+                    shortcut="A"
+                  />
+                )
+              }
+            >
               {removable.length === 0 ? (
                 <p className="px-1 text-ui-xs text-muted-foreground">
                   Nothing is safe to remove right now.
@@ -145,7 +196,7 @@ function SweepBody(props: { readonly onDone: () => void }): ReactNode {
               )}
             </SweepSection>
             {kept.length === 0 ? null : (
-              <SweepSection title="Kept" count={kept.length}>
+              <SweepSection title="Kept" count={kept.length} action={null}>
                 {kept.map((entry) => (
                   <SweepRow
                     key={entry.worktree.path}
@@ -199,14 +250,19 @@ function SweepBody(props: { readonly onDone: () => void }): ReactNode {
 function SweepSection(props: {
   readonly title: string
   readonly count: number
+  /** A bulk control for the section, shown at the end of its heading. */
+  readonly action: ReactNode
   readonly children: ReactNode
 }): ReactNode {
   return (
     <section className="flex flex-col gap-1">
-      <h3 className="flex items-baseline gap-2 px-1 text-ui-xs font-medium text-muted-foreground">
-        {props.title}
-        <span className="font-normal tabular-nums">{props.count}</span>
-      </h3>
+      <div className="flex min-h-7 items-center justify-between gap-2">
+        <h3 className="flex items-baseline gap-2 px-1 text-ui-xs font-medium text-muted-foreground">
+          {props.title}
+          <span className="font-normal tabular-nums">{props.count}</span>
+        </h3>
+        {props.action}
+      </div>
       <div className="flex flex-col gap-0.5">{props.children}</div>
     </section>
   )
@@ -241,7 +297,12 @@ function SweepRow(props: {
           />
         )}
       </span>
-      <label htmlFor={checked === null ? undefined : id} className="flex min-w-0 flex-1 flex-col">
+      {/* `option` weight: the box carries the emphasis, the text is evidence to read. */}
+      <Label
+        htmlFor={checked === null ? undefined : id}
+        variant="option"
+        className="flex min-w-0 flex-1 flex-col items-stretch gap-0 leading-normal"
+      >
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate font-mono text-ui-sm">
             {worktreeBranchLabel(entry.worktree)}
@@ -257,7 +318,7 @@ function SweepRow(props: {
         <StartTruncatedText className="block text-ui-xs text-muted-foreground/80">
           {entry.worktree.path}
         </StartTruncatedText>
-      </label>
+      </Label>
     </div>
   )
 }
