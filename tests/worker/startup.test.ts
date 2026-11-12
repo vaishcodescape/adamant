@@ -99,7 +99,8 @@ describe('worker', () => {
     assert.equal(finished, 'succeeded')
     assert.deepEqual(seen, ['running'])
     assert.equal(calls.length, 1)
-    assert.ok(checkpointer.storage['run-1'])
+    // Checkpoints hold source excerpts and nothing resumes from them, so they go with the attempt.
+    assert.equal(checkpointer.storage['run-1'], undefined)
   })
 
   it('does not call the model when the run is missing', async () => {

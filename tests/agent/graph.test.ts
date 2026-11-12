@@ -139,6 +139,27 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(logCalls, 1)
     assert.strictEqual(finalState.failure?.location, 'src/app.ts:10')
   })
+
+  it('ends before any model call when no job failed at the commit', async () => {
+    const deps = createMockDeps()
+    deps.git.getFailureLogs = async () => '  \n'
+    let sandboxRuns = 0
+    deps.sandbox.runValidation = async () => {
+      sandboxRuns++
+      return { verdict: 'pass', commands: [], output: '' }
+    }
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-5',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.status, 'failed')
+    assert.match(String(finalState.error), /nothing to fix/)
+    assert.strictEqual(sandboxRuns, 0)
+    assert.strictEqual(deps.recorder.publications.length, 0)
+  })
 })
 
 describe('SecureGitClient Tool Boundary', () => {
@@ -501,6 +522,38 @@ describe('Approval mode at the merge', () => {
       prUrl: 'https://github.com/test/repo/pull/7',
     })
     assert.ok(!d.recorder.audits.some((audit) => audit.eventType === 'run.merged'))
+  })
+
+  it('hands the PR to a person when the branch moved after the sandbox passed', async () => {
+    const { deps: d, merged } = deps(async () => true)
+    d.git.baseBranchHead = async () => 'newer-commit'
+    const finalState = await compileHealGraph(d).invoke({
+      runId: 'run-b',
+      repository,
+      baseSha: 'abc',
+    })
+    assert.strictEqual(finalState.status, 'awaiting_hitl')
+    assert.deepStrictEqual(merged, [])
+    const review = d.recorder.audits.find((audit) => audit.eventType === 'run.awaiting_review')
+    assert.deepStrictEqual(review?.payload, {
+      prNumber: 7,
+      prUrl: 'https://github.com/test/repo/pull/7',
+      reason: 'base_moved',
+    })
+  })
+
+  it('still merges when the branch is where the sandbox left it, or cannot be read', async () => {
+    for (const head of [async () => 'abc', async () => null]) {
+      const { deps: d, merged } = deps(async () => true)
+      d.git.baseBranchHead = head
+      const finalState = await compileHealGraph(d).invoke({
+        runId: 'run-c',
+        repository,
+        baseSha: 'abc',
+      })
+      assert.strictEqual(finalState.status, 'completed')
+      assert.deepStrictEqual(merged, [7])
+    }
   })
 
   it('merges when no mode is wired in, as before', async () => {

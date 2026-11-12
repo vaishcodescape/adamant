@@ -57,12 +57,16 @@ export const PROVIDER_LABEL: Readonly<Record<HealProvider, string>> = {
   cursor: 'Cursor',
 }
 
+// Free text is a last resort for CLIs, whose output also carries tool results and test logs. It
+// names phrases a provider says, never a bare status number or a word like "quota" or
+// "authenticat", which a failing test's output can contain. Structured status and code fields
+// are checked first by the caller.
 const LIMIT_TEXT =
-  /usage limit|rate limit|rate_limit|too many requests|quota|limit reached|limit has been reached|hit your limit|out of (?:credits|usage)|429\b/i
+  /usage limit|rate limit|rate_limit|too many requests|limit reached|limit has been reached|hit your limit|out of (?:credits|usage)|exceeded your current quota|quota (?:exceeded|exhausted)|insufficient_quota/i
 const QUOTA_TEXT =
   /insufficient_quota|exceeded your current quota|credit balance is too low|billing/i
 const AUTH_TEXT =
-  /not logged in|please (?:run .*)?log ?in|login required|sign in again|authenticat|unauthori[sz]ed|invalid api key|invalid x-api-key|api key (?:is )?(?:missing|invalid)|\b401\b|\b403\b/i
+  /not logged in|please (?:run .*)?log ?in|login required|sign in again|authentication[ _](?:error|required)|\bunauthori[sz]ed\b|invalid api key|invalid x-api-key|api key (?:is )?(?:missing|invalid)/i
 
 function field(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null

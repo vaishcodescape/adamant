@@ -1,5 +1,5 @@
 import { type ConflictRepair } from '@adamant/contract'
-import { and, eq, ne, or, sql } from 'drizzle-orm'
+import { and, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
   auditEvents,
@@ -55,6 +55,41 @@ export type RunStore = {
 
 // Enough to say what broke; the worker log has the stack.
 const MAX_REASON_LENGTH = 500
+
+/** The longest a heal can plausibly be `running`: its tools time out in minutes, not hours. */
+export const ABANDONED_RUN_AGE_MS = 8 * 60 * 60_000
+
+const ABANDONED_REASON = 'The worker stopped before this heal finished. Start it again to retry.'
+
+/**
+ * Fails runs left `running` by a worker that died: a crash on the queue's last attempt never
+ * reaches the catch that would mark the run, and the queue does not pick that job up again.
+ * Returns how many it ended.
+ */
+export async function failAbandonedRuns(
+  db: Db,
+  maxAgeMs = ABANDONED_RUN_AGE_MS,
+  now = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - maxAgeMs)
+  return db.transaction(async (tx) => {
+    const ended = await tx
+      .update(runs)
+      .set({ status: 'failed', updatedAt: now, version: sql`${runs.version} + 1` })
+      .where(and(eq(runs.status, 'running'), lt(runs.updatedAt, cutoff)))
+      .returning({ id: runs.id })
+    if (ended.length > 0) {
+      await tx.insert(auditEvents).values(
+        ended.map((run) => ({
+          runId: run.id,
+          eventType: 'run.failed',
+          payload: { reason: ABANDONED_REASON },
+        })),
+      )
+    }
+    return ended.length
+  })
+}
 
 export function createRunStore(db: Db): RunStore {
   return {
@@ -222,7 +257,15 @@ async function setStatus(
       updatedAt: new Date(),
       version: sql`${runs.version} + 1`,
     })
-    .where(and(eq(runs.id, runId), ne(runs.status, 'aborted')))
+    // A stopped run stays stopped. A merged one (the webhook may win the race) is not
+    // turned into a failure by the worker's late result, only re-confirmed as succeeded.
+    .where(
+      and(
+        eq(runs.id, runId),
+        ne(runs.status, 'aborted'),
+        status === 'succeeded' ? undefined : ne(runs.status, 'succeeded'),
+      ),
+    )
     .returning({ id: runs.id })
   return rows.length === 1
 }

@@ -202,6 +202,13 @@ export interface GitHubClient {
   listInstallations(): Promise<AppInstallation[]>
   /** The repositories one installation can reach, across all pages. */
   listInstallationRepositories(installationId: string): Promise<InstallationRepository[]>
+  /** The newest commit on `branch`, or null when it does not exist. */
+  branchHead(input: {
+    installationId: string
+    owner: string
+    name: string
+    branch: string
+  }): Promise<string | null>
   /**
    * The newest commit on `branch` and the workflow runs at that commit. Null when the
    * branch does not exist, as in an empty repository.
@@ -286,6 +293,25 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
   async function json<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
     const response = await call(token, method, path, body)
     return (await response.json()) as T
+  }
+
+  /** The newest commit on a branch, or null when the branch does not exist. */
+  async function branchHeadSha(
+    token: string,
+    repo: string,
+    branch: string,
+  ): Promise<string | null> {
+    try {
+      const head = await json<{ commit?: { sha?: string } }>(
+        token,
+        'GET',
+        `/repos/${repo}/branches/${encodeURIComponent(branch)}`,
+      )
+      return head.commit?.sha ?? null
+    } catch (error) {
+      if (error instanceof GitHubApiError && error.status === 404) return null
+      throw error
+    }
   }
 
   /** Calls made as the App itself, signed with a fresh JWT. */
@@ -599,22 +625,17 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       }))
     },
 
+    async branchHead({ installationId, owner, name, branch }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      return branchHeadSha(token, repo, branch)
+    },
+
     async headWorkflowRuns({ installationId, owner, name, branch }) {
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
-      let headSha: string
-      try {
-        const head = await json<{ commit?: { sha?: string } }>(
-          token,
-          'GET',
-          `/repos/${repo}/branches/${encodeURIComponent(branch)}`,
-        )
-        if (!head.commit?.sha) return null
-        headSha = head.commit.sha
-      } catch (error) {
-        if (error instanceof GitHubApiError && error.status === 404) return null
-        throw error
-      }
+      const headSha = await branchHeadSha(token, repo, branch)
+      if (headSha === null) return null
 
       type Raw = {
         name?: string

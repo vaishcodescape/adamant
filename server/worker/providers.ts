@@ -173,6 +173,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         name: run.name,
         installationId: run.installationId,
         baseSha: run.baseSha,
+        defaultBranch: run.defaultBranch,
         ...(run.conflictRepair ? { conflictRepair: run.conflictRepair } : {}),
       },
       workspace,

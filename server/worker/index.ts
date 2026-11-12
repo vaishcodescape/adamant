@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import { run } from 'graphile-worker'
+import { LEFTOVER_MAX_AGE_MS, removeStaleDirs } from './leftovers.ts'
 import { evictStaleCaches, warmSandboxImage } from './sandbox-provider.ts'
 import {
   compileDeepHealGraph,
@@ -15,7 +16,7 @@ import {
 } from '../agent/deep.ts'
 import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
 import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
-import { publicRunReason } from '../agent/public-errors.ts'
+import { publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -24,7 +25,13 @@ import { deleteExpiredOAuthStates } from '../api/services/authService.ts'
 import { installationProblems, webhookProblems } from './doctor.ts'
 import { createGitHubClient, privateKeyProblem, readGitHubAppConfig } from './github.ts'
 import { createRunProviders } from './providers.ts'
-import { createRunStore, createWorkerDb, type FinishedStatus, type HealRun } from './runs.ts'
+import {
+  createRunStore,
+  createWorkerDb,
+  failAbandonedRuns,
+  type FinishedStatus,
+  type HealRun,
+} from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 
 /**
@@ -173,12 +180,7 @@ export function initialState(run: HealRun): Partial<AgentState> {
   }
 }
 
-/** Thrown at the next publishing step of a run that was stopped from the app. */
-export class RunStoppedError extends Error {
-  constructor() {
-    super('The heal was stopped')
-  }
-}
+export { RunStoppedError }
 
 /**
  * Checks the run is still wanted before each step that leaves the machine: a push, a PR, a
@@ -299,6 +301,9 @@ export async function graphStep(
     // The worktree holds a checkout of someone's repository. It goes away
     // whether the run merged, gave up, or threw.
     await tools?.dispose?.().catch(() => {})
+    // The checkpoints hold source excerpts and candidate patches. Nothing resumes from them: a
+    // retry starts the graph from its initial state, so they are dropped with the attempt.
+    await deps.checkpointer?.deleteThread(runId).catch(() => {})
   }
 }
 
@@ -419,6 +424,19 @@ async function main() {
       })
       .catch(() => {})
   }
+  // Checkouts and scratch folders a crashed worker left behind. Not awaited, like the caches.
+  for (const [root, options] of [
+    [workspaceRoot, { skip: ['.cache'] }],
+    [os.tmpdir(), { prefix: 'adamant-cli-' }],
+    [os.tmpdir(), { prefix: 'adamant-askpass-' }],
+  ] as const) {
+    removeStaleDirs(root, { maxAgeMs: LEFTOVER_MAX_AGE_MS, ...options })
+      .then((removed) => {
+        if (removed.length > 0)
+          console.log(`@adamant/worker removed ${removed.length} abandoned folder(s)`)
+      })
+      .catch(() => {})
+  }
   // Fail at boot, not on the first heal, when the worktree root is unusable.
   await fs.mkdir(workspaceRoot, { recursive: true })
   await fs.access(workspaceRoot, fsConstants.W_OK)
@@ -471,6 +489,7 @@ async function main() {
     concurrency,
     crontab: [
       '0 * * * * cleanup_oauth_states',
+      '*/15 * * * * reap_abandoned_runs',
       // Catches what webhooks missed: unbound installs and red builds.
       '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
     ].join('\n'),
@@ -481,6 +500,10 @@ async function main() {
       cleanup_oauth_states: async (_payload, helpers) => {
         const deleted = await drainExpiredOAuthStates(() => deleteExpiredOAuthStates(db))
         helpers.logger.info('expired OAuth states deleted', { deleted })
+      },
+      reap_abandoned_runs: async (_payload, helpers) => {
+        const ended = await failAbandonedRuns(db)
+        if (ended > 0) helpers.logger.info('abandoned runs failed', { ended })
       },
       sync_github: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })

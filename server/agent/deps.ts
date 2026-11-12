@@ -21,6 +21,11 @@ export interface GitProvider {
   openPr(branch: string, base: string, title: string, body: string): Promise<PullRequestRef>
   /** Merges only while the PR's head is still `headSha`, the commit the sandbox passed. */
   mergePr(prNumber: number, headSha: string): Promise<void>
+  /**
+   * The newest commit on the default branch now, or null when it cannot be told. Absent where a
+   * run does not target the default branch.
+   */
+  baseBranchHead?(): Promise<string | null>
   /** Logs of the failed jobs only, never the whole workflow run. */
   getFailureLogs(): Promise<string>
   /**
