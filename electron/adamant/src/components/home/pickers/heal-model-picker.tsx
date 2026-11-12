@@ -1,15 +1,15 @@
 // The heal's Model chip: the same provider rail, model list and effort footer as the Agent
-// prompt's picker, filled from the heal worker's catalogue instead of the CLIs'. Heals call model
-// APIs from the worker, so a provider is offered when the worker has a credential for it, not
-// when its CLI is installed, and Cursor, which has no model API, is listed but never selectable.
+// prompt's picker, filled from the heal worker's catalogue instead of the CLIs'. The worker runs a
+// provider on a model API key when it has one, else on the provider's CLI and its login, so a
+// provider is offered when the worker can reach it either way, and says which one it would use.
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  HEAL_PROVIDERS,
   type HealEffort,
-  type HealModelSettings,
+  type HealModelChoice,
   type HealProvider,
   type HealProviderCatalog,
-  type ProviderId,
 } from '@adamant/shared'
 import { openSettingsSection } from '@/components/home/data/composer-options'
 import { HarnessModelPickerItem } from '@/components/home/pickers/harness-model-picker-item'
@@ -42,32 +42,35 @@ const HEAL_EFFORT_LABEL: Readonly<Record<HealEffort, string>> = {
   xhigh: 'Extra high',
 }
 
-const RAIL: readonly ProviderId[] = ['claude', 'codex', 'cursor']
+const RAIL: readonly HealProvider[] = ['claude', 'codex', 'cursor']
 
-/** Heals use the provider's model API, so these name the API rather than the CLI. */
-const HEAL_PROVIDER_LABEL: Readonly<Record<ProviderId, string>> = {
+export const HEAL_PROVIDER_LABEL: Readonly<Record<HealProvider, string>> = {
   claude: 'Claude',
   codex: 'Codex',
   cursor: 'Cursor',
 }
 
-const CURSOR_NOTE = 'Cursor has no model API that heals can call.'
-
-/** What a heal asks for when no model was picked: the worker default, or Claude's first model. */
-const CODEX_DEFAULT: ModelOption = {
-  id: '',
-  label: 'Codex default',
-  description: 'The model the heal worker is configured with',
-  efforts: ['low', 'medium', 'high', 'xhigh'],
-}
-
 const PICKER_BODY_HEIGHT = 'h-[min(var(--radix-popover-content-available-height),18rem)]'
 
-function isHealProvider(provider: ProviderId): provider is HealProvider {
-  return provider === 'claude' || provider === 'codex'
+/** The provider a heal with none chosen runs on: the worker's first runnable one, in its order. */
+export function defaultHealProvider(catalog: readonly HealProviderCatalog[]): HealProvider {
+  return (
+    HEAL_PROVIDERS.find((id) => catalog.some((item) => item.provider === id && item.available)) ??
+    HEAL_PROVIDERS[0]
+  )
 }
 
-function useHealCatalog() {
+/** "until 3:40 PM" for a limit that resets today, with the date when it is later than that. */
+export function limitLabel(iso: string, now = new Date()): string {
+  const at = new Date(iso)
+  const sameDay = at.toDateString() === now.toDateString()
+  const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return sameDay
+    ? `until ${time}`
+    : `until ${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+}
+
+export function useHealCatalog() {
   const signedIn = useSignedIn()
   return useQuery({
     queryKey: ['heal-models'],
@@ -81,35 +84,45 @@ function useHealCatalog() {
   })
 }
 
-/** A Claude heal with no model picked runs on the worker's Claude default, Opus 5.5. */
-const CLAUDE_DEFAULT: ModelOption = {
-  id: '',
-  label: 'Claude default',
-  description: 'Opus 5.5 unless another model is picked',
-  efforts: ['low', 'medium', 'high', 'xhigh'],
+/** What a heal with no model picked runs: the provider's own default, on its credential. */
+function defaultModel(
+  provider: HealProvider,
+  catalog: HealProviderCatalog | undefined,
+): ModelOption {
+  return {
+    id: '',
+    label: `${HEAL_PROVIDER_LABEL[provider]} default`,
+    description: catalog?.via ? `Runs on the ${catalog.via}` : 'The model it is configured with',
+    efforts: provider === 'cursor' ? [] : ['low', 'medium', 'high', 'xhigh'],
+  }
 }
 
-function modelsFor(provider: ProviderId, catalog: HealProviderCatalog | undefined): ModelOption[] {
+function modelsFor(
+  provider: HealProvider,
+  catalog: HealProviderCatalog | undefined,
+): ModelOption[] {
   const listed = (catalog?.models ?? []).map((model) => ({
     id: model.id,
     label: model.label,
     description: model.id,
     efforts: model.efforts,
   }))
-  if (provider === 'codex') return [CODEX_DEFAULT, ...listed]
-  return provider === 'claude' ? [CLAUDE_DEFAULT, ...listed] : listed
+  return [defaultModel(provider, catalog), ...listed]
 }
 
 /** The Model chip and popover for a heal, controlled by the caller. */
 export function HealModelPicker(props: {
   readonly disabled: boolean
-  readonly value: HealModelSettings
-  readonly onChange: (next: HealModelSettings) => void
+  /** A heal's choice; an absent provider is the worker's first runnable one. */
+  readonly value: Partial<HealModelChoice>
+  readonly onChange: (next: HealModelChoice) => void
+  readonly testId?: string
+  readonly label?: string
 }): ReactNode {
   const catalog = useHealCatalog()
   const entries = catalog.data ?? []
-  const entry = (provider: ProviderId) => entries.find((item) => item.provider === provider)
-  const provider: HealProvider = props.value.provider ?? 'codex'
+  const entry = (provider: HealProvider) => entries.find((item) => item.provider === provider)
+  const provider: HealProvider = props.value.provider ?? defaultHealProvider(entries)
   const effort = props.value.effort ?? 'high'
 
   const fetching = catalog.isPending && catalog.fetchStatus === 'fetching'
@@ -121,11 +134,11 @@ export function HealModelPicker(props: {
   const availability: ProviderAvailabilityMap = {
     claude: reach('claude'),
     codex: reach('codex'),
-    cursor: 'missing',
+    cursor: reach('cursor'),
   }
 
   const [open, setOpen] = useState(false)
-  const [browsedTab, setBrowsed] = useState<ProviderId>(provider)
+  const [browsedTab, setBrowsed] = useState<HealProvider>(provider)
   const browsed = RAIL.includes(browsedTab) ? browsedTab : provider
 
   const models = modelsFor(provider, entry(provider))
@@ -138,36 +151,38 @@ export function HealModelPicker(props: {
           description: props.value.model,
           efforts: [],
         }
-      : (models[0] ?? (provider === 'claude' ? CLAUDE_DEFAULT : CODEX_DEFAULT)))
-  const efforts = chosenEfforts(entry(provider), chosen.id)
+      : (models[0] ?? defaultModel(provider, entry(provider))))
+  const efforts = chosenEfforts(provider, entry(provider), chosen.id)
   const effortStep: EffortStep = {
     label: HEAL_EFFORT_LABEL[effort],
     index: Math.max(0, efforts.indexOf(effort)),
     count: efforts.length,
   }
   const unavailable = availability[provider] === 'missing'
+  const limitedUntil = entry(provider)?.limitedUntil
   const summary = [
     HEAL_PROVIDER_LABEL[provider],
     chosen.label,
-    `effort ${effortStep.label}`,
+    efforts.length > 0 ? `effort ${effortStep.label}` : null,
     unavailable ? 'not available to the heal worker' : null,
+    limitedUntil ? `at its usage limit ${limitLabel(limitedUntil)}` : null,
   ]
     .filter((part): part is string => part !== null)
     .join(', ')
 
-  const describe = (id: ProviderId): ProviderRailDescription => ({
+  const describe = (id: HealProvider): ProviderRailDescription => ({
     label: HEAL_PROVIDER_LABEL[id],
-    unavailable: id === 'cursor' ? CURSOR_NOTE : (entry(id)?.reason ?? 'Not available'),
+    unavailable: entry(id)?.reason ?? 'Not available',
   })
 
   // Moving to another model keeps the effort when that model takes it, else the nearest default.
   const select = (next: HealProvider, modelId: string): void => {
-    const allowed = chosenEfforts(entry(next), modelId)
+    const allowed = chosenEfforts(next, entry(next), modelId)
     const fallback = allowed.includes('high') ? 'high' : (allowed[0] ?? 'high')
     props.onChange({
       provider: next,
       ...(modelId ? { model: modelId } : {}),
-      effort: allowed.includes(effort) ? effort : fallback,
+      ...(allowed.length === 0 ? {} : { effort: allowed.includes(effort) ? effort : fallback }),
     })
   }
 
@@ -188,7 +203,7 @@ export function HealModelPicker(props: {
             effort={effortStep}
             unavailable={unavailable}
             disabled={props.disabled}
-            data-testid="heal-model"
+            data-testid={props.testId ?? 'heal-model'}
           />
         </PopoverTrigger>
       </NarrowOnlyTooltip>
@@ -198,7 +213,7 @@ export function HealModelPicker(props: {
         sideOffset={8}
         collisionPadding={12}
         role="dialog"
-        aria-label="Select healing model"
+        aria-label={props.label ?? 'Select healing model'}
         layout="bare"
         className={cn(PICKER_BODY_HEIGHT, 'w-[min(86vw,24rem)] overflow-hidden')}
         onOpenAutoFocus={(event) => {
@@ -222,8 +237,7 @@ export function HealModelPicker(props: {
               setBrowsed(next)
               // Like the Agent picker, a provider that can run becomes the choice when opened,
               // on its default model.
-              if (isHealProvider(next) && next !== provider && availability[next] !== 'missing')
-                select(next, '')
+              if (next !== provider && availability[next] !== 'missing') select(next, '')
             }}
             onOpenProviderSettings={() => {
               setOpen(false)
@@ -234,7 +248,7 @@ export function HealModelPicker(props: {
             browsed={browsed}
             selectedProvider={provider}
             selectedModel={chosen.id}
-            entry={isHealProvider(browsed) ? entry(browsed) : undefined}
+            entry={entry(browsed)}
             missing={availability[browsed] === 'missing'}
             checking={availability[browsed] === 'checking'}
             note={describe(browsed).unavailable}
@@ -244,7 +258,13 @@ export function HealModelPicker(props: {
               select(next, model)
               setOpen(false)
             }}
-            onEffortChange={(next) => props.onChange({ ...props.value, provider, effort: next })}
+            onEffortChange={(next) =>
+              props.onChange({
+                provider,
+                ...(props.value.model ? { model: props.value.model } : {}),
+                effort: next,
+              })
+            }
           />
         </div>
       </PopoverContent>
@@ -252,13 +272,19 @@ export function HealModelPicker(props: {
   )
 }
 
-function chosenEfforts(catalog: HealProviderCatalog | undefined, modelId: string): HealEffort[] {
+/** Cursor puts effort in the model's id, so it has no effort setting of its own. */
+function chosenEfforts(
+  provider: HealProvider,
+  catalog: HealProviderCatalog | undefined,
+  modelId: string,
+): HealEffort[] {
+  if (provider === 'cursor') return []
   const model = catalog?.models.find((item) => item.id === modelId)
   return model && model.efforts.length > 0 ? model.efforts : [...HEAL_EFFORTS]
 }
 
 function BrowsedProvider(props: {
-  readonly browsed: ProviderId
+  readonly browsed: HealProvider
   readonly selectedProvider: HealProvider
   readonly selectedModel: string
   readonly entry: HealProviderCatalog | undefined
@@ -272,11 +298,11 @@ function BrowsedProvider(props: {
 }): ReactNode {
   const { browsed } = props
   const models = modelsFor(browsed, props.entry)
-  const runnable = isHealProvider(browsed)
-  const efforts =
-    runnable && browsed === props.selectedProvider
-      ? chosenEfforts(props.entry, props.selectedModel)
-      : HEAL_EFFORTS
+  const selected = browsed === props.selectedProvider
+  const efforts = selected
+    ? chosenEfforts(browsed, props.entry, props.selectedModel)
+    : chosenEfforts(browsed, props.entry, '')
+  const limitedUntil = props.entry?.limitedUntil
   return (
     <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-ui-xs">
@@ -291,6 +317,14 @@ function BrowsedProvider(props: {
         >
           {props.catalogError ? 'The heal model list could not be loaded.' : props.note}
         </p>
+      ) : props.entry?.via || limitedUntil ? (
+        <p
+          data-testid="heal-model-via"
+          className="shrink-0 border-b px-3 py-2 text-ui-xs text-muted-foreground"
+        >
+          {props.entry?.via ? `Runs on the ${props.entry.via}.` : null}
+          {limitedUntil ? ` At its usage limit ${limitLabel(limitedUntil)}.` : null}
+        </p>
       ) : null}
       <div className="min-h-0 flex-1 overflow-hidden">
         <div
@@ -298,24 +332,22 @@ function BrowsedProvider(props: {
           aria-label={`${HEAL_PROVIDER_LABEL[browsed]} healing models`}
           className="flex h-full flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
         >
-          {runnable
-            ? models.map((model) => (
-                <HarnessModelPickerItem
-                  key={model.id || 'default'}
-                  model={model}
-                  selected={browsed === props.selectedProvider && model.id === props.selectedModel}
-                  disabled={props.missing}
-                  onSelect={(next) => props.onSelect(browsed, next.id)}
-                />
-              ))
-            : null}
+          {models.map((model) => (
+            <HarnessModelPickerItem
+              key={model.id || 'default'}
+              model={model}
+              selected={selected && model.id === props.selectedModel}
+              disabled={props.missing}
+              onSelect={(next) => props.onSelect(browsed, next.id)}
+            />
+          ))}
         </div>
       </div>
       <EffortFooter
         levels={efforts}
         labels={HEAL_EFFORT_LABEL}
-        value={runnable && browsed === props.selectedProvider ? props.effort : null}
-        disabled={props.missing || !runnable || browsed !== props.selectedProvider}
+        value={selected && efforts.length > 0 ? props.effort : null}
+        disabled={props.missing || !selected || efforts.length === 0}
         onChange={props.onEffortChange}
       />
     </div>

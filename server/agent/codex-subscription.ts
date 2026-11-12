@@ -4,10 +4,9 @@ import { join } from 'node:path'
 import { neonGatewayOptions } from '../neon/gateway.ts'
 
 /**
- * Traycer runs Codex as the CLI's own ChatGPT login (the terminal account)
- * and does not keep an API key for it. The heal client speaks the Responses
- * API, so it borrows that same login for the request and leaves the file
- * where the CLI stored it.
+ * Codex runs on the CLI's own ChatGPT login (the terminal account), with no
+ * API key kept for it. The heal client speaks the Responses API, so it borrows
+ * that same login for the request and leaves the file where the CLI stored it.
  */
 const CODEX_RESPONSES_BASE = 'https://chatgpt.com/backend-api/codex'
 const MAX_AUTH_BYTES = 65_536

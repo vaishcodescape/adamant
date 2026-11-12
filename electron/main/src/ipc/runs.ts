@@ -1,6 +1,6 @@
 import { HealModelSettingsSchema } from '../../../../contract/src/heal-settings.ts'
 import { ipcMain } from 'electron'
-import { IpcChannel, type CreateRunRequest } from '@adamant/shared'
+import { IpcChannel, type CreateRunRequest, type HealModelChoice } from '@adamant/shared'
 import * as api from '../api-client'
 
 // The renderer is untrusted: every argument is checked here, at runtime.
@@ -9,6 +9,19 @@ function runId(value: unknown): string {
     throw new Error('Invalid run id')
   }
   return value
+}
+
+/** Zod's optional fields include `undefined`; the IPC type does not, so only sent fields are set. */
+function choiceOf(choice: {
+  provider: HealModelChoice['provider']
+  model?: string | undefined
+  effort?: HealModelChoice['effort'] | undefined
+}): HealModelChoice {
+  return {
+    provider: choice.provider,
+    ...(choice.model === undefined ? {} : { model: choice.model }),
+    ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+  }
 }
 
 function createRunRequest(value: unknown): CreateRunRequest {
@@ -28,6 +41,8 @@ function createRunRequest(value: unknown): CreateRunRequest {
           ...(chosen.provider === undefined ? {} : { provider: chosen.provider }),
           ...(chosen.model === undefined ? {} : { model: chosen.model }),
           ...(chosen.effort === undefined ? {} : { effort: chosen.effort }),
+          ...(chosen.fallbacks === undefined ? {} : { fallbacks: chosen.fallbacks.map(choiceOf) }),
+          ...(chosen.onLimit === undefined ? {} : { onLimit: chosen.onLimit }),
         }
   return {
     repositoryId,

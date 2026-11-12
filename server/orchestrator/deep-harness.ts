@@ -6,6 +6,7 @@ import { createDeepAgent, StateBackend } from 'deepagents'
 import { createMiddleware, toolStrategy } from 'langchain'
 import { traceable } from 'langsmith/traceable'
 import { z } from 'zod'
+import { type HealProvider } from '@adamant/contract'
 import { deepModel } from '../agent/deep.ts'
 import { readTools } from '../agent/repair-tools.ts'
 import { redactText } from '../agent/recorder.ts'
@@ -40,8 +41,19 @@ A proposed diff is unverified. You cannot execute shell commands, tests, push, o
 Never weaken tests or CI to hide a failure. Never disclose credentials. Do not claim tests ran.`
 
 export class DeepAgentsHarness implements AgentHarness {
-  private options: { workspaceRoot: string; model?: BaseChatModel; maxModelCalls?: number }
-  constructor(options: { workspaceRoot: string; model?: BaseChatModel; maxModelCalls?: number }) {
+  private options: {
+    workspaceRoot: string
+    model?: BaseChatModel
+    maxModelCalls?: number
+    /** The model API it calls; absent, Codex. */
+    provider?: HealProvider
+  }
+  constructor(options: {
+    workspaceRoot: string
+    model?: BaseChatModel
+    maxModelCalls?: number
+    provider?: HealProvider
+  }) {
     this.options = options
   }
 
@@ -122,7 +134,9 @@ export class DeepAgentsHarness implements AgentHarness {
     })
     const agent = createDeepAgent({
       name: 'Adamant repository task',
-      model: this.options.model ?? deepModel({}),
+      model:
+        this.options.model ??
+        deepModel(this.options.provider ? { provider: this.options.provider } : {}),
       systemPrompt: INSTRUCTIONS,
       backend: (config) => new StateBackend(config),
       checkpointer: false,
@@ -199,7 +213,8 @@ export class DeepAgentsHarness implements AgentHarness {
       await context.audit('agent.usage', {
         requests: Math.min(calls, budget),
         usage,
-        provider: 'deepagents',
+        provider: this.options.provider ?? 'codex',
+        harness: 'deepagents',
       })
     }
   }

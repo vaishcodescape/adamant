@@ -1,5 +1,6 @@
 import { HealModelSettingsSchema } from '@adamant/contract'
 import { readHealCatalog } from '../../agent/heal-models.ts'
+import { type ProviderLimitStore } from '../../agent/providers/limits.ts'
 import { Hono } from 'hono'
 import { type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -37,7 +38,7 @@ function readString(value: unknown): string | undefined {
 export function createRunsRoute(
   store: RunApiStore = createDefaultRunApiStore(),
   requireSession: MiddlewareHandler = createAuthMiddleware(),
-  options: { limitRunStarts?: MiddlewareHandler } = {},
+  options: { limitRunStarts?: MiddlewareHandler; limits?: ProviderLimitStore } = {},
 ) {
   const route = new Hono<{ Variables: AuthVariables }>()
   route.use('*', requireSession)
@@ -52,7 +53,9 @@ export function createRunsRoute(
       message: 'Too many runs started. Try again in a minute.',
     })
 
-  route.get('/models', async (c) => c.json(await readHealCatalog()))
+  route.get('/models', async (c) =>
+    c.json(await readHealCatalog(process.env, options.limits ? { limits: options.limits } : {})),
+  )
 
   route.post('/', limitRunStarts, bodyLimit({ maxSize: MAX_RUN_REQUEST_BYTES }), async (c) => {
     const key = c.req.header('idempotency-key')

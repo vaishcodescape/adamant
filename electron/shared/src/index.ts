@@ -6,14 +6,30 @@
  */
 export type HealEffort = 'low' | 'medium' | 'high' | 'xhigh'
 
-/** The model APIs heals run on. Cursor has none, so it is never one. */
-export type HealProvider = 'codex' | 'claude'
+/** Mirrors `HEAL_PROVIDERS`: the coding agents a heal can run on, by API key or by CLI login. */
+export const HEAL_PROVIDERS = ['codex', 'claude', 'cursor'] as const
+export type HealProvider = (typeof HEAL_PROVIDERS)[number]
 
+/** Mirrors `HealModelChoiceSchema`. An absent model is the provider's own default. */
+export interface HealModelChoice {
+  provider: HealProvider
+  model?: string
+  effort?: HealEffort
+}
+
+/** Mirrors `HealLimitPolicySchema`: move to the next fallback at a limit, or wait it out. */
+export type HealLimitPolicy = 'fallback' | 'wait'
+
+export const MAX_HEAL_FALLBACKS = 3
+
+/** Mirrors `HealModelSettingsSchema`. An absent provider is the first one the worker can run. */
 export interface HealModelSettings {
-  /** Absent on settings saved before providers existed; those are Codex. */
   provider?: HealProvider
   model?: string
   effort?: HealEffort
+  /** Tried in order when the chosen provider is limited or cannot run. */
+  fallbacks?: HealModelChoice[]
+  onLimit?: HealLimitPolicy
 }
 
 export interface HealModelOption {
@@ -22,11 +38,17 @@ export interface HealModelOption {
   efforts: HealEffort[]
 }
 
-/** One provider's heal models, and why the worker cannot use it when it cannot. */
+/** Mirrors `HealProviderCatalogSchema`. */
 export interface HealProviderCatalog {
   provider: HealProvider
   available: boolean
+  /** `api`: a model API key in the worker's agent loop. `cli`: the provider's CLI on its login. */
+  transport?: 'api' | 'cli'
+  /** The credential it runs on, e.g. "Claude Code login". */
+  via?: string
   reason?: string
+  /** ISO time a usage limit the worker hit on it resets, while it holds. */
+  limitedUntil?: string
   models: HealModelOption[]
 }
 

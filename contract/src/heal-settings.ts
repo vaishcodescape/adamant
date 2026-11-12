@@ -9,26 +9,80 @@ export const HealModelIdSchema = z
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
 
 /**
- * The model APIs the heal worker can call. Heals run in the worker's own agent loop, not
- * through a coding-agent CLI, so Cursor (which has no model API) is never one of them.
+ * The coding agents a heal can run on. Each runs through whichever credential the worker's machine
+ * has for it: a model API key in the worker's own agent loop, or else the agent's CLI and the
+ * login it is signed in with. Cursor has only the CLI.
  */
-export const HealProviderSchema = z.enum(['codex', 'claude'])
+export const HEAL_PROVIDERS = ['codex', 'claude', 'cursor'] as const
+export const HealProviderSchema = z.enum(HEAL_PROVIDERS)
 export type HealProvider = z.infer<typeof HealProviderSchema>
 
+/** One provider, model and effort. An absent model is the provider's own default. */
+export const HealModelChoiceSchema = z
+  .object({
+    provider: HealProviderSchema,
+    model: HealModelIdSchema.optional(),
+    effort: HealEffortSchema.optional(),
+  })
+  .strict()
+export type HealModelChoice = z.infer<typeof HealModelChoiceSchema>
+
 /**
- * Persisted with the queued job, so retries use the choice made when the heal started. A
- * setting saved before providers existed has none and means Codex, the only heal model API then.
+ * What a heal does when its provider reports a usage or rate limit. `fallback` moves on to the
+ * next choice in `fallbacks` that is not limited itself, and waits only once every choice is;
+ * `wait` keeps to the provider it started on and resumes there when the limit resets. Either way
+ * the heal is queued again for the reset rather than failed, and the attempt is not spent.
+ */
+export const HealLimitPolicySchema = z.enum(['fallback', 'wait'])
+export type HealLimitPolicy = z.infer<typeof HealLimitPolicySchema>
+
+export const MAX_HEAL_FALLBACKS = 3
+
+/**
+ * Persisted with the queued job, so retries use the choice made when the heal started. An absent
+ * provider is the first provider the worker can run. Settings saved before fallbacks existed have
+ * none, which `fallback` treats as waiting for the reset.
  */
 export const HealModelSettingsSchema = z
   .object({
     provider: HealProviderSchema.optional(),
     model: HealModelIdSchema.optional(),
     effort: HealEffortSchema.optional(),
+    fallbacks: z.array(HealModelChoiceSchema).max(MAX_HEAL_FALLBACKS).optional(),
+    onLimit: HealLimitPolicySchema.optional(),
   })
   .strict()
 
 export type HealModelSettings = z.infer<typeof HealModelSettingsSchema>
 export type HealEffort = z.infer<typeof HealEffortSchema>
+
+/**
+ * The choices a heal may run on, in the order it tries them: the chosen provider, then each
+ * fallback that names a different provider and model. `available` picks the provider when none
+ * was chosen; with nothing available the first known provider stands, so the run says why it
+ * cannot start instead of silently doing nothing.
+ */
+export function healChoices(
+  settings: HealModelSettings,
+  available: (provider: HealProvider) => boolean = () => true,
+): HealModelChoice[] {
+  const provider =
+    settings.provider ?? HEAL_PROVIDERS.find((candidate) => available(candidate)) ?? 'codex'
+  const primary: HealModelChoice = {
+    provider,
+    ...(settings.model === undefined ? {} : { model: settings.model }),
+    ...(settings.effort === undefined ? {} : { effort: settings.effort }),
+  }
+  const seen = new Set<string>()
+  const choices: HealModelChoice[] = []
+  for (const choice of [primary, ...(settings.fallbacks ?? [])]) {
+    const key = `${choice.provider}:${choice.model ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    choices.push(choice)
+  }
+  return choices
+}
 
 export const HealModelOptionSchema = z.object({
   id: HealModelIdSchema,
@@ -37,11 +91,25 @@ export const HealModelOptionSchema = z.object({
 })
 export type HealModelOption = z.infer<typeof HealModelOptionSchema>
 
-/** One provider's models, and why the worker cannot use it when it cannot. */
+/**
+ * How the worker reaches a provider: `api` is a model API key in its own agent loop, `cli` is the
+ * provider's CLI running headless on the login it is signed in with.
+ */
+export const HealTransportSchema = z.enum(['api', 'cli'])
+export type HealTransport = z.infer<typeof HealTransportSchema>
+
+/**
+ * One provider's models, how the worker would run it, and why it cannot when it cannot. `limited`
+ * is the reset time of a usage limit the worker last hit on it, while that limit holds.
+ */
 export const HealProviderCatalogSchema = z.object({
   provider: HealProviderSchema,
   available: z.boolean(),
+  transport: HealTransportSchema.optional(),
+  /** One line, safe to show: the credential it runs on, e.g. "Claude Code login". */
+  via: z.string().max(120).optional(),
   reason: z.string().max(300).optional(),
+  limitedUntil: z.iso.datetime().optional(),
   models: z.array(HealModelOptionSchema).max(100),
 })
 export type HealProviderCatalog = z.infer<typeof HealProviderCatalogSchema>

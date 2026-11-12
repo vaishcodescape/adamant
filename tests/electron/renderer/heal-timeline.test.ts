@@ -354,6 +354,31 @@ describe('heal timeline: words', () => {
     assert.equal(say('run.gave_up', { attempts: 1 }), 'Gave up after 1 attempt')
   })
 
+  it('says which provider hit a limit, what the heal switched to and when it resumes', () => {
+    const say = (type: string, payload: Record<string, unknown>) =>
+      describeHealEvent(ev(type, payload, 0))
+    assert.equal(
+      say('run.provider_switched', { from: 'claude', to: 'cursor', model: 'gpt-5' }),
+      'Switched to Cursor (gpt-5)',
+    )
+    assert.equal(
+      say('run.provider_limited', { provider: 'codex', quota: true }),
+      'Codex has no quota left on this account',
+    )
+    assert.match(
+      say('run.provider_limited', { provider: 'claude', limitedUntil: new Date().toISOString() }),
+      /^Claude hit its usage limit, until \d/,
+    )
+    assert.match(
+      say('run.limited', { provider: 'claude', resumeAt: new Date().toISOString() }),
+      /^Waiting for the usage limit to reset; resumes \d/,
+    )
+    assert.equal(
+      say('run.provider_unavailable', { provider: 'cursor', reason: 'Install the Cursor CLI.' }),
+      'Cursor could not run: Install the Cursor CLI.',
+    )
+  })
+
   it('formats durations the way the transcript prints them', () => {
     assert.equal(formatHealDuration(400), '<1s')
     assert.equal(formatHealDuration(41_200), '41s')

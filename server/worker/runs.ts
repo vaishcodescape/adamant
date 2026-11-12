@@ -35,6 +35,14 @@ export type RunStore = {
   /** An attempt that threw and will be retried by the queue. The status does not change. */
   recordAttemptFailure: (runId: string, attempt: number, reason: string) => Promise<void>
   /**
+   * Every provider the heal may use is at a limit: back to `queued` until `resumeAt`, when the
+   * queue runs it again. False when the run was stopped meanwhile and must not be queued.
+   */
+  deferRun: (
+    runId: string,
+    deferral: { provider: string; resumeAt: Date; reason: string },
+  ) => Promise<boolean>
+  /**
    * Whether this run may merge its own PR. The terminal's approval mode decides: the
    * mode of whoever started the run with /trigger, else of the Adamant user signed in
    * with the GitHub account that owns the repository. With neither (an organization's
@@ -114,6 +122,27 @@ export function createRunStore(db: Db): RunStore {
           // Error text can quote a token; it is redacted like any audit payload.
           payload: reason ? { reason: redactText(reason).slice(0, MAX_REASON_LENGTH) } : {},
         })
+      })
+    },
+
+    deferRun(runId, deferral) {
+      return db.transaction(async (tx) => {
+        const rows = await tx
+          .update(runs)
+          .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+          .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
+          .returning({ id: runs.id })
+        if (rows.length !== 1) return false
+        await tx.insert(auditEvents).values({
+          runId,
+          eventType: 'run.limited',
+          payload: {
+            provider: deferral.provider,
+            resumeAt: deferral.resumeAt.toISOString(),
+            reason: redactText(deferral.reason).slice(0, MAX_REASON_LENGTH),
+          },
+        })
+        return true
       })
     },
 

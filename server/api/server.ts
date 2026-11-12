@@ -14,6 +14,7 @@ import {
   createGithubInstallUnavailableRoute,
 } from './routes/githubInstall.ts'
 import { createRunsRoute } from './routes/runs.ts'
+import { createPostgresLimitStore } from './services/providerLimits.ts'
 import { createSettingsRoute } from './routes/settings.ts'
 import {
   createActivityService,
@@ -112,7 +113,14 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
 
   // The loop above already authenticated /runs; a second pass would repeat
   // the session lookup on every request.
-  app.route('/runs', createRunsRoute(resolvedRunStore, alreadyAuthenticated))
+  app.route(
+    '/runs',
+    createRunsRoute(
+      resolvedRunStore,
+      alreadyAuthenticated,
+      database ? { limits: createPostgresLimitStore(database) } : {},
+    ),
+  )
 
   // Outer middleware authenticates. The route's own middleware is a no-op so
   // the session lookup does not run twice. Without Postgres, 404 would mean

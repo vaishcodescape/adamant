@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { type RepositoryHealSettings } from '@adamant/shared'
 import { HealModelPicker } from '@/components/home/pickers/heal-model-picker'
+import { HealFallbacks } from '@/components/repositories/heal-fallbacks'
 import { HealLimitStepper, healLimitSummary } from '@/components/repositories/heal-limit'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -8,6 +9,7 @@ import {
   healSettingsOf,
   useRepositoryPolicy,
   useRepositoryPolicyMutation,
+  withPrimaryChoice,
 } from '@/hooks/api/use-repository-policy'
 import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { bridgeMessage } from '@/lib/api/data-client'
@@ -23,17 +25,7 @@ export function HealingPolicy(props: { readonly repositoryId: string }): ReactNo
   const summary = status === undefined ? null : healLimitSummary(status)
   const save = (): void => {
     if (value === null) return
-    mutation.mutate(
-      {
-        ...value,
-        modelSettings: {
-          provider: value.modelSettings.provider ?? 'codex',
-          ...(value.modelSettings.model ? { model: value.modelSettings.model } : {}),
-          effort: value.modelSettings.effort ?? 'high',
-        },
-      },
-      { onSuccess: () => setDraft(null) },
-    )
+    mutation.mutate(value, { onSuccess: () => setDraft(null) })
   }
   return (
     <section className="flex flex-col gap-3" data-testid="repository-healing-policy">
@@ -58,9 +50,19 @@ export function HealingPolicy(props: { readonly repositoryId: string }): ReactNo
         <HealModelPicker
           disabled={!editable}
           value={value?.modelSettings ?? {}}
-          onChange={(modelSettings) => value && setDraft({ ...value, modelSettings })}
+          onChange={(choice) =>
+            value &&
+            setDraft({ ...value, modelSettings: withPrimaryChoice(value.modelSettings, choice) })
+          }
         />
       </div>
+      {value === null ? null : (
+        <HealFallbacks
+          disabled={!editable}
+          value={value.modelSettings}
+          onChange={(modelSettings) => setDraft({ ...value, modelSettings })}
+        />
+      )}
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col">
           <span className="text-ui-xs font-medium">Daily limit</span>
