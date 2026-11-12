@@ -12,6 +12,7 @@ import { ChevronDown, ChevronUp, Grip, MousePointer2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { Label } from '@/components/ui/label'
 import { readSafeAreaInsets } from '@/lib/safe-area-insets'
 import {
   deriveThemeColors,
@@ -428,8 +429,9 @@ export function ThemeEditorPanel({ draft }: { draft: ThemeDefinition }) {
                 Changes preview immediately. Save theme keeps and selects your changes; Cancel
                 restores your previous theme.
               </p>
-              <label
+              <Label
                 htmlFor={`${fieldId}-name`}
+                variant="option"
                 className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-3 text-sm"
               >
                 Theme name
@@ -441,7 +443,7 @@ export function ThemeEditorPanel({ draft }: { draft: ThemeDefinition }) {
                   value={draft.name}
                   onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                 />
-              </label>
+              </Label>
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-3 text-sm">
                 <span>Appearance</span>
                 <div role="group" aria-label="Theme appearance" className="grid grid-cols-2 gap-2">
@@ -533,9 +535,10 @@ export function ThemeEditorPanel({ draft }: { draft: ThemeDefinition }) {
               {visibleTokens.length === 0 && (
                 <p className="text-sm text-[#bec6b5]">No colors match your search.</p>
               )}
-              <label
+              <Label
                 htmlFor={`${fieldId}-artwork`}
-                className="flex items-center justify-between gap-3 text-sm"
+                variant="option"
+                className="justify-between gap-3 text-sm"
               >
                 Show sidebar artwork for this theme
                 <Switch
@@ -543,7 +546,7 @@ export function ThemeEditorPanel({ draft }: { draft: ThemeDefinition }) {
                   checked={draft.sidebarArtwork ?? false}
                   onCheckedChange={(sidebarArtwork) => setDraft({ ...draft, sidebarArtwork })}
                 />
-              </label>
+              </Label>
               <ThemeContrastStatus draft={draft} />
               {error ? (
                 <p role="alert" className="text-sm text-destructive">

@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react'
 import { SETTINGS_ROW_STACK } from '@/components/settings/settings-row-layout'
 import { SettingsRowDescriptionContext } from '@/components/settings/settings-row-description'
+import { Label } from '@/components/ui/label'
 import { type SettingsRowDefinition } from '@/lib/settings-search/settings-definitions'
 import { cn } from '@/lib/utils'
 import { useSettingsDensity } from '@/providers/settings-density-context'
@@ -71,15 +72,20 @@ export function SettingsRow(props: SettingsRowProps) {
       )}
     >
       <div className={cn('min-w-[50%] flex-1 space-y-1', SETTINGS_ROW_STACK.label)}>
-        <div className="font-medium text-foreground">
-          {row.label}
-          {badged ? (
-            <>
-              {' · '}
-              {labelStatus}
-            </>
-          ) : null}
-        </div>
+        {/* The row's caption, styled by `Label` like every other field label. A `div` underneath
+            (`asChild`) because the control is not always one `<label>` can point at. `leading-snug`
+            keeps a label that wraps onto two lines readable. */}
+        <Label asChild className="leading-snug text-foreground">
+          <div>
+            {row.label}
+            {badged ? (
+              <>
+                {' · '}
+                {labelStatus}
+              </>
+            ) : null}
+          </div>
+        </Label>
         {described && showsStatus ? (
           // A `div`, not a `p`: a status is arbitrary content.
           <div id={descriptionId} className={descriptionClassName}>

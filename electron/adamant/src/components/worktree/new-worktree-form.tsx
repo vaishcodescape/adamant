@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
+import { Label } from '@/components/ui/label'
 import { useWorktreeCreateMutation } from '@/hooks/api/use-workspaces'
 import { cn } from '@/lib/utils'
 import { managedWorktreeDir } from '@/lib/worktree/managed-worktree-dir'
@@ -91,9 +92,9 @@ export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
       }}
     >
       <div className="flex flex-col gap-1">
-        <label htmlFor={inputId} className="pl-1 text-ui-xs font-medium text-muted-foreground">
+        <Label htmlFor={inputId} variant="muted" size="xs" className="pl-1">
           New branch name
-        </label>
+        </Label>
         <div className="flex min-w-0 items-center gap-1.5">
           <Input
             id={inputId}

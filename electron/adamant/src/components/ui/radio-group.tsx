@@ -43,4 +43,15 @@ function RadioGroupItem({
   )
 }
 
-export { RadioGroup, RadioGroupItem }
+/**
+ * A radio that IS the row: a list entry (a folder, a worktree) the whole of
+ * which is the choice. It keeps Radix's roving focus and arrow keys, and
+ * draws nothing of its own - the caller lays out the row and shows the chosen
+ * state, reading `data-state=checked` or its own value. Anything else
+ * clickable on the row (a remove button) goes beside it, never inside.
+ */
+function RadioGroupRow(props: React.ComponentProps<typeof RadioGroupPrimitive.Item>) {
+  return <RadioGroupPrimitive.Item data-slot="radio-group-row" {...props} />
+}
+
+export { RadioGroup, RadioGroupItem, RadioGroupRow }

@@ -792,8 +792,7 @@
    *
    * `position: fixed` escapes all of this, its containing block being the
    * viewport and not the padding box, so portalled overlays inset themselves -
-   * see `--spacing-safe-center-y` and the `data-side` variants in
-   * `components/ui/sheet.tsx`.
+   * see `--spacing-safe-center-y` in `components/ui/dialog.tsx`.
    */
   #root {
     min-height: 100vh;

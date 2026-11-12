@@ -24,6 +24,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
+import { Label } from '@/components/ui/label'
 import { useDetectedProvidersQuery } from '@/hooks/api/use-app'
 import { useProviderUsageQuery } from '@/hooks/api/use-provider-usage'
 import { useIsMobileViewport } from '@/hooks/ui/use-mobile-viewport'
@@ -289,9 +290,10 @@ function ProviderEnablementControl(props: { readonly providerId: ProviderId }): 
       data-settings-anchor={PROVIDERS.definitions.enabled.anchor ?? undefined}
       className="flex shrink-0 items-center gap-2 rounded-md text-ui-sm"
     >
-      <label htmlFor={id} className="text-muted-foreground">
+      {/* Body weight: the switch beside it is the emphasis, this only names its state. */}
+      <Label htmlFor={id} variant="muted" className="font-normal">
         {enabled ? 'Enabled' : 'Disabled'}
-      </label>
+      </Label>
       <TooltipWrapper label={blockedReason} side="top" sideOffset={undefined} align={undefined}>
         {/* The switch stays focusable while it refuses, so the reason can be reached. */}
         <span className="inline-flex">
