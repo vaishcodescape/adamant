@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { ipcMain } from 'electron'
 import { handle } from './handle'
 import {
   IpcChannel,
@@ -18,6 +19,12 @@ import {
   searchWorkspaceFiles,
 } from '../workspace-files'
 import { writeWorkspaceFile } from '../workspace-file-writes'
+import {
+  createWorkspaceDirectory,
+  moveWorkspacePath,
+  trashWorkspacePath,
+} from '../workspace-file-ops'
+import { unwatchWorkspaceFolder, watchWorkspaceFolder } from '../workspace-watcher'
 import { isRevision } from '../workspace-file-write-rules.mjs'
 
 const MAX_PATH_LENGTH = 4096
@@ -113,6 +120,30 @@ export function registerFilesIpc(): void {
   )
   handle(IpcChannel.WorkspaceFileWrite, (_event, request: unknown) =>
     writeWorkspaceFile(writeRequest(request)),
+  )
+  handle(IpcChannel.WorkspaceWatch, (event, folder: unknown) =>
+    watchWorkspaceFolder(event.sender, folderArgument(folder)),
+  )
+  // A send, not an invoke: a window going away should not wait on the answer.
+  ipcMain.on(IpcChannel.WorkspaceUnwatch, (event, folder: unknown) => {
+    try {
+      void unwatchWorkspaceFolder(event.sender, folderArgument(folder))
+    } catch {
+      // A malformed folder was never watched.
+    }
+  })
+  handle(IpcChannel.WorkspaceDirectoryCreate, (_event, folder: unknown, path: unknown) =>
+    createWorkspaceDirectory(folderArgument(folder), relativeArgument(path, false)),
+  )
+  handle(IpcChannel.WorkspacePathMove, (_event, folder: unknown, from: unknown, to: unknown) =>
+    moveWorkspacePath(
+      folderArgument(folder),
+      relativeArgument(from, false),
+      relativeArgument(to, false),
+    ),
+  )
+  handle(IpcChannel.WorkspacePathTrash, (_event, folder: unknown, path: unknown) =>
+    trashWorkspacePath(folderArgument(folder), relativeArgument(path, false)),
   )
   handle(IpcChannel.WorkspaceFileReveal, (_event, folder: unknown, path: unknown) =>
     revealWorkspaceFile(folderArgument(folder), relativeArgument(path, false)),

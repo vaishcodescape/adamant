@@ -1,4 +1,4 @@
-import { ipcRenderer } from 'electron'
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
@@ -7,6 +7,8 @@ import {
   type WorkspaceDiff,
   type WorkspaceFileContent,
   type WorkspaceFileWriteResult,
+  type WorkspaceFilesChange,
+  type WorkspaceWatchResult,
   type WorkspaceFolder,
   type WorkspaceStatus,
   type WorktreeSweep,
@@ -21,6 +23,12 @@ export const filesApi: Pick<
   | 'searchWorkspaceFiles'
   | 'readWorkspaceFile'
   | 'writeWorkspaceFile'
+  | 'watchWorkspaceFolder'
+  | 'unwatchWorkspaceFolder'
+  | 'onWorkspaceFilesChanged'
+  | 'createWorkspaceDirectory'
+  | 'moveWorkspacePath'
+  | 'trashWorkspacePath'
   | 'revealWorkspaceFile'
   | 'getWorktreeSweep'
 > = {
@@ -51,6 +59,20 @@ export const filesApi: Pick<
       text: request.text,
       expectedRevision: request.expectedRevision,
     }) as Promise<WorkspaceFileWriteResult>,
+  watchWorkspaceFolder: (folder) =>
+    ipcRenderer.invoke(IpcChannel.WorkspaceWatch, folder) as Promise<WorkspaceWatchResult>,
+  unwatchWorkspaceFolder: (folder) => ipcRenderer.send(IpcChannel.WorkspaceUnwatch, folder),
+  onWorkspaceFilesChanged: (callback) => {
+    const listener = (_event: IpcRendererEvent, change: WorkspaceFilesChange) => callback(change)
+    ipcRenderer.on(IpcChannel.WorkspaceFilesChanged, listener)
+    return () => ipcRenderer.removeListener(IpcChannel.WorkspaceFilesChanged, listener)
+  },
+  createWorkspaceDirectory: (folder, path) =>
+    ipcRenderer.invoke(IpcChannel.WorkspaceDirectoryCreate, folder, path) as Promise<void>,
+  moveWorkspacePath: (folder, from, to) =>
+    ipcRenderer.invoke(IpcChannel.WorkspacePathMove, folder, from, to) as Promise<void>,
+  trashWorkspacePath: (folder, path) =>
+    ipcRenderer.invoke(IpcChannel.WorkspacePathTrash, folder, path) as Promise<void>,
   revealWorkspaceFile: (folder, path) =>
     ipcRenderer.invoke(IpcChannel.WorkspaceFileReveal, folder, path) as Promise<void>,
   getWorktreeSweep: () => ipcRenderer.invoke(IpcChannel.WorktreeSweepGet) as Promise<WorktreeSweep>,

@@ -1,10 +1,11 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs'
-import { open, readFile, stat } from 'node:fs/promises'
+import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { shell } from 'electron'
 import {
   WORKSPACE_FILE_MAX_BYTES,
   type ChangedFile,
+  type DirectoryEntry,
   type DirectoryListing,
   type FileSearchResult,
   type SweepEntry,
@@ -41,6 +42,7 @@ import {
   sweepVerdict,
   untrackedFileDiff,
   withLineCounts,
+  withUnlistedDirectories,
   type Containment,
   type LineCounts,
 } from './workspace-file-rules.mjs'
@@ -359,11 +361,81 @@ export async function listWorkspaceDirectory(
   const relative = segments.join('/')
   const listed = await listFiles(root, relative)
   const children = directoryChildren(listed.paths, relative, DIRECTORY_LIMIT)
-  return { entries: children.entries, truncated: children.truncated || listed.truncated }
+  // Git's index still names a file that was deleted or moved and not yet committed; the tree
+  // shows what is on disk, and the deletion shows under Changes.
+  const present = children.entries.filter(
+    (entry) =>
+      lstatSync(join(root, ...entry.path.split('/')), { throwIfNoEntry: false }) !== undefined,
+  )
+  const entries = children.truncated
+    ? present
+    : withUnlistedDirectories(
+        present,
+        await unlistedDirectories(root, relative, children.entries),
+        relative,
+      )
+  return { entries, truncated: children.truncated || listed.truncated }
+}
+
+/**
+ * Subdirectories on disk that git listed no file under and does not ignore: empty ones, made in
+ * the explorer or by a tool. Links are left out, so a listed name never leads out of the folder.
+ */
+async function unlistedDirectories(
+  root: string,
+  relative: string,
+  listed: readonly DirectoryEntry[],
+): Promise<string[]> {
+  const known = new Set(listed.map((entry) => entry.name))
+  let names: string[]
+  try {
+    const dirents = await readdir(relative === '' ? root : join(root, ...relative.split('/')), {
+      withFileTypes: true,
+    })
+    names = dirents
+      .filter((dirent) => dirent.isDirectory() && !known.has(dirent.name) && dirent.name !== '.git')
+      .map((dirent) => dirent.name)
+      .slice(0, DIRECTORY_LIMIT)
+  } catch {
+    return []
+  }
+  if (names.length === 0) return []
+  const paths = names.map((name) => (relative === '' ? name : `${relative}/${name}`))
+  const ignored = await ignoredPaths(root, paths)
+  if (ignored === null) return []
+  return names.filter((_name, index) => !ignored.has(paths[index] ?? ''))
+}
+
+/**
+ * Which of the paths git ignores, or null when git could not say. Tracked files are never
+ * reported, as `check-ignore` leaves the index's files out.
+ */
+export async function ignoredPaths(
+  root: string,
+  paths: readonly string[],
+): Promise<Set<string> | null> {
+  if (paths.length === 0) return new Set()
+  // Paths go in on stdin, NUL-separated, so no name is quoted or read as an option. Each is
+  // written as `./path`: check-ignore takes no `--literal-pathspecs`, and a leading `./` keeps a
+  // name that starts with `:` from being read as pathspec magic. Git answers in the same form.
+  const result = await readGitOutput(
+    root,
+    ['-c', 'core.fsmonitor=false', 'check-ignore', '--stdin', '-z'],
+    SMALL_OUTPUT_BYTES,
+    paths.map((path) => `./${path}\0`).join(''),
+  )
+  // 0: some are ignored; 1: none is.
+  if (!result.ok || (result.exitCode !== 0 && result.exitCode !== 1)) return null
+  return new Set(splitNul(result.stdout).map((path) => path.replace(/^\.\//, '')))
 }
 
 // Search runs on every pause in typing, and the list it filters is the whole folder's.
 let searchListing: { root: string; listing: FileListing; expires: number } | null = null
+
+/** Drops the search's cached listing of a folder that changed on disk. */
+export function forgetFolderListing(root: string): void {
+  if (searchListing?.root === root) searchListing = null
+}
 
 export async function searchWorkspaceFiles(path: string, query: string): Promise<FileSearchResult> {
   const { root } = await resolveFolder(path)

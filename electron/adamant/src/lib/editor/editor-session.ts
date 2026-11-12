@@ -323,6 +323,50 @@ export function bufferLineBreak(key: BufferKey): string {
 }
 
 /** Forgets a buffer and its unsaved edits. */
+/**
+ * Files the buffers of a renamed or moved file, or of everything under a moved directory, under
+ * their new paths, keeping their text, history and unsaved edits. Returns the paths that moved.
+ */
+export function moveBuffers(folder: string, from: string, to: string): Array<[string, string]> {
+  const moved: Array<[string, string]> = []
+  for (const [key, session] of [...sessions]) {
+    if (session.folder !== folder) continue
+    if (session.path !== from && !session.path.startsWith(`${from}/`)) continue
+    const previous = session.path
+    const path = previous === from ? to : `${to}${previous.slice(from.length)}`
+    const next = bufferKey(folder, path)
+    const meta = useEditorBuffers.getState().buffers[key]
+    sessions.delete(key)
+    session.key = next
+    session.path = path
+    sessions.set(next, session)
+    useEditorBuffers.getState().drop(key)
+    if (meta !== undefined) useEditorBuffers.getState().put(next, meta)
+    void loadLanguage(next, session)
+    moved.push([previous, path])
+  }
+  return moved
+}
+
+/** The paths at or under `path` whose buffers hold unsaved edits. */
+export function dirtyPathsUnder(folder: string, path: string): string[] {
+  const dirty: string[] = []
+  for (const session of sessions.values()) {
+    if (session.folder !== folder) continue
+    if (session.path !== path && !session.path.startsWith(`${path}/`)) continue
+    if (useEditorBuffers.getState().buffers[session.key]?.dirty === true) dirty.push(session.path)
+  }
+  return dirty
+}
+
+/** Forgets every buffer at or under `path`: what a delete leaves nothing to show for. */
+export function discardBuffersUnder(folder: string, path: string): void {
+  for (const session of [...sessions.values()]) {
+    if (session.folder !== folder) continue
+    if (session.path === path || session.path.startsWith(`${path}/`)) discardBuffer(session.key)
+  }
+}
+
 export function discardBuffer(key: BufferKey): void {
   const session = sessions.get(key)
   session?.view?.destroy()

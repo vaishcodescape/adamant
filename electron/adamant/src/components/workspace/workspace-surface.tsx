@@ -56,6 +56,7 @@ import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useBrowserTabOpened, useBrowserTabs } from '@/hooks/api/use-browser-tabs'
 import { useTerminals } from '@/hooks/api/use-terminals'
 import { useWorkspaceFolderQuery, useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
+import { useWorkspaceWatch } from '@/hooks/api/use-workspace-watch'
 import { useRevealPath, useWorkspacesQuery } from '@/hooks/api/use-workspaces'
 import { desktopBridge } from '@/lib/api/data-client'
 import { discardBuffer, setEditorAskHandler } from '@/lib/editor/editor-session'
@@ -276,6 +277,7 @@ function WorkspaceBody(props: {
     folderPath === null ? NO_PATHS : dirtyPathsKey(dirtyPathsIn(state.buffers, folderPath)),
   )
   useEditorAskHandler(workspaceKey)
+  useWorkspaceWatch(folderPath)
   const terminals = useTerminals()
   const browserTabs = useBrowserTabs()
   const status = useWorkspaceStatusQuery(folderPath)

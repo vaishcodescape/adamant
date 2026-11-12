@@ -10,6 +10,7 @@ import {
   type WorkspaceStatus,
   type WorktreeSweep,
 } from '@adamant/shared'
+import { isWorkspaceFolderWatched } from '@/hooks/api/use-workspace-watch'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { queryKeys } from '@/lib/query-keys'
 import { filesMutationKeys, filesQueryKeys } from '@/lib/query-keys/files'
@@ -99,14 +100,15 @@ export function useWorkspaceSearchQuery(path: string | null, query: string) {
   })
 }
 
-// How often an open editor checks its file for a change made outside it (an agent, a formatter,
-// another editor), while the window is on screen. Returning to the window checks at once.
-const OPEN_FILE_CHECK_MS = 4000
+// How often an open editor checks its file for an outside change when main could not watch its
+// folder. A watched folder is checked only when main reports a change (see use-workspace-watch).
+const UNWATCHED_CHECK_MS = 4000
 
 /**
  * One file of the folder. `watch` keeps an open editor in step with the disk: the file is read
- * again on an interval while the window is visible and when it regains focus, and the editor
- * session decides what a new revision means for unsaved edits.
+ * again when main reports it changed, when the window regains focus, and, only for a folder
+ * main could not watch, on an interval while the window is visible. The editor session decides
+ * what a new revision means for unsaved edits.
  */
 export function useWorkspaceFileQuery(path: string | null, file: string, watch = false) {
   return useQuery<WorkspaceFileContent>({
@@ -121,7 +123,11 @@ export function useWorkspaceFileQuery(path: string | null, file: string, watch =
     ...(watch
       ? {
           refetchInterval: () =>
-            document.visibilityState === 'visible' ? OPEN_FILE_CHECK_MS : false,
+            path !== null &&
+            !isWorkspaceFolderWatched(path) &&
+            document.visibilityState === 'visible'
+              ? UNWATCHED_CHECK_MS
+              : false,
           refetchIntervalInBackground: false,
           refetchOnWindowFocus: 'always' as const,
         }

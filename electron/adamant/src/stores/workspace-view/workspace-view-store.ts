@@ -10,6 +10,7 @@ import {
   closePane,
   closePanesToRight,
   closeSecondaryPaneGroup,
+  retargetPanes,
   cyclePane,
   defaultPaneLayout,
   focusOtherPaneGroup,
@@ -40,9 +41,11 @@ import {
   type NavigatorPanelId,
 } from '@/stores/workspace-view/workspace-navigator'
 import {
+  filePaneId,
   isSavedWorkspacePaneId,
   isWorkspacePanelId,
   workspacePaneKind,
+  workspacePaneTarget,
   type WorkspacePaneId,
   type WorkspacePanelId,
 } from '@/stores/workspace-view/workspace-panes'
@@ -202,6 +205,8 @@ interface WorkspaceViewState extends PaneLayoutMemory<WorkspacePaneId> {
   /** Opens each directory that is not already open. Parents first, so a file can be seen. */
   readonly expandDirectories: (workspaceKey: string, directories: ReadonlyArray<string>) => void
   readonly setAgentDraft: (workspaceKey: string, text: string) => void
+  /** A file or directory was renamed or moved: its tabs and open folders follow it. */
+  readonly retargetPaths: (workspaceKey: string, from: string, to: string) => void
 }
 
 let revealNonce = 0
@@ -396,6 +401,35 @@ export const useWorkspaceViewStore = create<WorkspaceViewState>()(
         }),
       setAgentDraft: (workspaceKey, text) =>
         set((state) => ({ agentDrafts: withEntry(state.agentDrafts, workspaceKey, text) })),
+      retargetPaths: (workspaceKey, from, to) =>
+        set((state) => {
+          const moved = (path: string): string | null =>
+            path === from
+              ? to
+              : path.startsWith(`${from}/`)
+                ? `${to}${path.slice(from.length)}`
+                : null
+          const arranged = arrange(state, workspaceKey, (layout) =>
+            retargetPanes(layout, (pane) => {
+              if (workspacePaneKind(pane) !== 'file') return pane
+              const next = moved(workspacePaneTarget(pane))
+              return next === null ? pane : filePaneId(next)
+            }),
+          )
+          const open = Object.hasOwn(state.expandedDirectories, workspaceKey)
+            ? (state.expandedDirectories[workspaceKey] ?? [])
+            : []
+          const expanded = open.map((directory) => moved(directory) ?? directory)
+          const directoriesMoved = expanded.some((directory, index) => directory !== open[index])
+          return {
+            ...arranged,
+            ...(directoriesMoved
+              ? {
+                  expandedDirectories: withEntry(state.expandedDirectories, workspaceKey, expanded),
+                }
+              : {}),
+          }
+        }),
     }),
     {
       ...basePersistOptions(persistKey(STORE_KEYS.workspaceView)),

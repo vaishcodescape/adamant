@@ -124,12 +124,14 @@ export type GitOutput =
  * A read for the file and diff layer (workspace-files.ts), through the same slots and the same
  * environment. It differs from `readGit` in two ways: the exit code is part of the answer
  * (`merge-base --is-ancestor` answers no with 1), and output past `maxBytes` is cut and marked
- * rather than treated as a failure, so a huge diff still shows its beginning.
+ * rather than treated as a failure, so a huge diff still shows its beginning. `input`, when
+ * given, is written to git's stdin, for the commands that read a list from there.
  */
 export function readGitOutput(
   cwd: string,
   args: readonly string[],
   maxBytes: number,
+  input?: string,
 ): Promise<GitOutput> {
   return withGitSlot(
     () =>
@@ -142,7 +144,7 @@ export function readGitOutput(
           env: gitEnvironment(process.env),
         }
         try {
-          execFile('git', [...args], options, (error, stdout, stderr) => {
+          const child = execFile('git', [...args], options, (error, stdout, stderr) => {
             if (error === null) {
               resolve({ ok: true, stdout, exitCode: 0, truncated: false })
               return
@@ -164,6 +166,7 @@ export function readGitOutput(
                   : 'failed'
             resolve({ ok: false, kind, stderr })
           })
+          if (input !== undefined) child.stdin?.end(input)
         } catch {
           resolve({ ok: false, kind: 'failed', stderr: '' })
         }

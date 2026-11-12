@@ -44,9 +44,13 @@ function applyCodeFontFamily(family: string | null): void {
   const style = window.document.documentElement.style
   if (family === null) {
     style.removeProperty('--adamant-font-mono')
+    style.removeProperty('--adamant-font-editor')
     return
   }
-  style.setProperty('--adamant-font-mono', buildFontFamilyValue(family, DEFAULT_MONO_FONT_STACK))
+  const value = buildFontFamilyValue(family, DEFAULT_MONO_FONT_STACK)
+  style.setProperty('--adamant-font-mono', value)
+  // A chosen code font is the editor's too; without one the editor keeps VS Code's face.
+  style.setProperty('--adamant-font-editor', value)
 }
 
 export function ThemeProvider(props: ThemeProviderProps) {

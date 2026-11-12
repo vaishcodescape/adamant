@@ -1,8 +1,34 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from 'react'
+import { toast } from 'sonner'
 import { useQueries } from '@tanstack/react-query'
-import { Copy, File as FileIcon, Folder, FolderOpen, RefreshCw, Search } from 'lucide-react'
+import {
+  Copy,
+  File as FileIcon,
+  FilePlus,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  PencilLine,
+  RefreshCw,
+  Search,
+  Trash2,
+} from 'lucide-react'
 import { type DirectoryListing } from '@adamant/shared'
 import { useCopyText } from '@/components/auth/use-copy-text'
+import {
+  ExplorerDialogs,
+  explorerOperations,
+  type ExplorerOperations,
+} from '@/components/workspace/explorer-dialogs'
 import { type WorkspaceActions } from '@/components/workspace/use-workspace-actions'
 import { PANEL_NOTE_CLASS } from '@/components/workspace/workspace-empty'
 import { Button } from '@/components/ui/button'
@@ -10,6 +36,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
@@ -24,8 +51,11 @@ import {
 } from '@/hooks/api/use-workspace-files'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { filesQueryKeys } from '@/lib/query-keys/files'
+import { isMac } from '@/lib/keybindings/platform'
 import { cn } from '@/lib/utils'
 import { fileTreeRows, type DirectoryState, type FileTreeRow } from '@/lib/workspace/file-tree-rows'
+import { useExplorerStore } from '@/stores/workspace-view/explorer-store'
+import { parentDirectory, pathBaseName } from '@/stores/workspace-view/workspace-panes'
 import {
   useExpandedDirectories,
   useWorkspaceViewStore,
@@ -72,8 +102,13 @@ export function FilesPanel(props: {
   const [query, setQuery] = useState('')
   const settled = useDebounced(query)
   const searching = query.trim().length > 0
+  const operations = useMemo(
+    () => explorerOperations(workspaceKey, folderPath, actions),
+    [workspaceKey, folderPath, actions],
+  )
   return (
     <div data-testid="workspace-files-panel" className="flex min-h-0 flex-1 flex-col">
+      <ExplorerDialogs operations={operations} />
       <div className="shrink-0 px-2 pb-1.5">
         <InputGroup className="h-8!" variant="search">
           <InputGroupInput
@@ -109,6 +144,7 @@ export function FilesPanel(props: {
             workspaceKey={workspaceKey}
             folderPath={folderPath}
             actions={actions}
+            operations={operations}
             activePath={activePath}
           />
         )}
@@ -117,30 +153,81 @@ export function FilesPanel(props: {
   )
 }
 
-/** The Files header's refresh, which reads every open folder again. */
+/** The Files header: new file and folder at the top of the folder, and a refresh. */
 export function FilesPanelActions(props: { readonly folderPath: string }): ReactNode {
   const refresh = useWorkspaceFilesRefresh()
+  const ask = useExplorerStore((state) => state.ask)
   return (
-    <TooltipWrapper label="Refresh files" side="bottom" sideOffset={4} align="end">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Refresh files"
-        onClick={() => refresh(props.folderPath)}
-      >
-        <RefreshCw className="size-4" />
-      </Button>
-    </TooltipWrapper>
+    <>
+      <TooltipWrapper label="New file" side="bottom" sideOffset={4} align="end">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="New file"
+          data-testid="workspace-files-new-file"
+          onClick={() => ask({ kind: 'new-file', folder: props.folderPath, directory: '' })}
+        >
+          <FilePlus className="size-4" />
+        </Button>
+      </TooltipWrapper>
+      <TooltipWrapper label="New folder" side="bottom" sideOffset={4} align="end">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="New folder"
+          onClick={() => ask({ kind: 'new-folder', folder: props.folderPath, directory: '' })}
+        >
+          <FolderPlus className="size-4" />
+        </Button>
+      </TooltipWrapper>
+      <TooltipWrapper label="Refresh files" side="bottom" sideOffset={4} align="end">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Refresh files"
+          onClick={() => refresh(props.folderPath)}
+        >
+          <RefreshCw className="size-4" />
+        </Button>
+      </TooltipWrapper>
+    </>
   )
+}
+
+// What a dragged tree row carries: its path, under a type no other drag uses.
+const DRAG_TYPE = 'application/x-adamant-path'
+
+/** Moves a dragged entry into `directory` ('' is the top), keeping its name. */
+function dropInto(operations: ExplorerOperations, event: DragEvent, directory: string): void {
+  const from = event.dataTransfer.getData(DRAG_TYPE)
+  if (from === '') return
+  event.preventDefault()
+  event.stopPropagation()
+  if ((parentDirectory(from) ?? '') === directory) return
+  const to = directory === '' ? pathBaseName(from) : `${directory}/${pathBaseName(from)}`
+  operations.move(from, to).catch((err: unknown) => {
+    toast.error(err instanceof Error ? err.message : 'Could not move that.')
+  })
+}
+
+function acceptsDrop(event: DragEvent): boolean {
+  if (!event.dataTransfer.types.includes(DRAG_TYPE)) return false
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  return true
 }
 
 function FileTree(props: {
   readonly workspaceKey: string
   readonly folderPath: string
   readonly actions: WorkspaceActions
+  readonly operations: ExplorerOperations
   readonly activePath: string | null
 }): ReactNode {
+  const [rootTarget, setRootTarget] = useState(false)
   const { folderPath, workspaceKey } = props
   const expandedList = useExpandedDirectories(workspaceKey)
   const toggleDirectory = useWorkspaceViewStore((state) => state.toggleDirectory)
@@ -182,13 +269,30 @@ function FileTree(props: {
   }
   const rows = fileTreeRows(read, expanded)
   return (
-    <ul role="tree" aria-label="Files" className="flex flex-col">
+    <ul
+      role="tree"
+      aria-label="Files"
+      className={cn(
+        'flex min-h-full flex-col rounded-md pb-6',
+        rootTarget && 'bg-foreground/5 ring-1 ring-ring/40 ring-inset',
+      )}
+      // A row dropped on the tree's empty space or a file goes to the top of the folder.
+      onDragOver={(event) => setRootTarget(acceptsDrop(event))}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRootTarget(false)
+      }}
+      onDrop={(event) => {
+        setRootTarget(false)
+        dropInto(props.operations, event, '')
+      }}
+    >
       {rows.map((row) => (
         <TreeRowView
           key={rowKey(row)}
           row={row}
           folderPath={folderPath}
           actions={props.actions}
+          operations={props.operations}
           selected={row.kind === 'entry' && row.entry.path === props.activePath}
           onToggle={(directory) => toggleDirectory(workspaceKey, directory)}
         />
@@ -205,11 +309,14 @@ function TreeRowView(props: {
   readonly row: FileTreeRow
   readonly folderPath: string
   readonly actions: WorkspaceActions
+  readonly operations: ExplorerOperations
   readonly selected: boolean
   readonly onToggle: (directory: string) => void
 }): ReactNode {
   const { row, selected } = props
   const rowRef = useRef<HTMLButtonElement>(null)
+  const [dropTarget, setDropTarget] = useState(false)
+  const ask = useExplorerStore((state) => state.ask)
   useEffect(() => {
     if (selected) rowRef.current?.scrollIntoView({ block: 'nearest' })
   }, [selected])
@@ -243,14 +350,51 @@ function TreeRowView(props: {
         <button
           ref={rowRef}
           type="button"
+          draggable
           data-testid="workspace-file-row"
           data-kind={entry.kind}
+          data-path={entry.path}
           data-active={selected ? 'true' : 'false'}
-          className={cn(ROW_CLASS, selected && 'bg-foreground/10')}
+          className={cn(
+            ROW_CLASS,
+            selected && 'bg-foreground/10',
+            dropTarget && 'bg-foreground/10 ring-1 ring-ring/50 ring-inset',
+          )}
           style={indent}
           onClick={() =>
             directory ? props.onToggle(entry.path) : props.actions.openFile(entry.path)
           }
+          onKeyDown={(event: KeyboardEvent) => {
+            const request = { folder: props.folderPath, path: entry.path, isDirectory: directory }
+            if (event.key === 'F2' || (isMac() && event.key === 'Enter' && event.altKey)) {
+              event.preventDefault()
+              ask({ kind: 'rename', ...request })
+            } else if (
+              event.key === 'Delete' ||
+              (event.key === 'Backspace' && (event.metaKey || event.ctrlKey))
+            ) {
+              event.preventDefault()
+              ask({ kind: 'delete', ...request })
+            }
+          }}
+          onDragStart={(event) => {
+            event.dataTransfer.setData(DRAG_TYPE, entry.path)
+            event.dataTransfer.effectAllowed = 'move'
+          }}
+          {...(directory
+            ? {
+                onDragOver: (event: DragEvent) => {
+                  if (!acceptsDrop(event)) return
+                  event.stopPropagation()
+                  setDropTarget(true)
+                },
+                onDragLeave: () => setDropTarget(false),
+                onDrop: (event: DragEvent) => {
+                  setDropTarget(false)
+                  dropInto(props.operations, event, entry.path)
+                },
+              }
+            : {})}
         >
           {directory ? (
             <TreeChevron expanded={row.expanded} onToggle={undefined} />
@@ -331,7 +475,10 @@ function SearchHit(props: {
   )
 }
 
-/** Right-click on a file or folder: copy its path, and show a file in the file manager. */
+/**
+ * Right-click on a file or folder: make a file or folder beside or inside it, rename or move
+ * it, put it in the Trash, copy its path, and show a file in the file manager.
+ */
 function EntryMenu(props: {
   readonly folderPath: string
   readonly path: string
@@ -340,20 +487,46 @@ function EntryMenu(props: {
 }): ReactNode {
   const { copy } = useCopyText()
   const reveal = useWorkspaceFileReveal()
+  const ask = useExplorerStore((state) => state.ask)
+  const { folderPath, path, isFile } = props
+  // New entries go inside a folder, or beside a file.
+  const directory = isFile ? (parentDirectory(path) ?? '') : path
+  const entry = { folder: folderPath, path, isDirectory: !isFile }
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{props.children}</ContextMenuTrigger>
-      <ContextMenuContent className="min-w-48">
-        <ContextMenuItem onSelect={() => copy(absolutePath(props.folderPath, props.path))}>
+      <ContextMenuContent className="min-w-52" data-testid="workspace-file-menu">
+        <ContextMenuItem onSelect={() => ask({ kind: 'new-file', folder: folderPath, directory })}>
+          <FilePlus aria-hidden />
+          New file…
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() => ask({ kind: 'new-folder', folder: folderPath, directory })}
+        >
+          <FolderPlus aria-hidden />
+          New folder…
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => ask({ kind: 'rename', ...entry })}>
+          <PencilLine aria-hidden />
+          Rename or move…
+          <span className="ml-auto text-ui-xs text-muted-foreground">F2</span>
+        </ContextMenuItem>
+        <ContextMenuItem variant="destructive" onSelect={() => ask({ kind: 'delete', ...entry })}>
+          <Trash2 aria-hidden />
+          Move to Trash…
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => copy(absolutePath(folderPath, path))}>
           <Copy aria-hidden />
           Copy path
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => copy(props.path)}>
+        <ContextMenuItem onSelect={() => copy(path)}>
           <Copy aria-hidden />
           Copy relative path
         </ContextMenuItem>
-        {props.isFile ? (
-          <ContextMenuItem onSelect={() => reveal(props.folderPath, props.path)}>
+        {isFile ? (
+          <ContextMenuItem onSelect={() => reveal(folderPath, path)}>
             <FolderOpen aria-hidden />
             Reveal in file manager
           </ContextMenuItem>

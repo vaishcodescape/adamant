@@ -156,6 +156,12 @@ export const IpcChannel = {
   WorkspaceFilesSearch: 'files:search-files',
   WorkspaceFileRead: 'files:read-file',
   WorkspaceFileWrite: 'files:write-file',
+  WorkspaceWatch: 'files:watch',
+  WorkspaceUnwatch: 'files:unwatch',
+  WorkspaceFilesChanged: 'files:changed',
+  WorkspaceDirectoryCreate: 'files:create-directory',
+  WorkspacePathMove: 'files:move-path',
+  WorkspacePathTrash: 'files:trash-path',
   WorkspaceFileReveal: 'files:reveal-file',
   WorktreeSweepGet: 'files:get-worktree-sweep',
   GithubInstallGet: 'github:get-install',
@@ -974,6 +980,25 @@ export type WorkspaceFileWriteResult =
   | { status: 'saved'; revision: string; size: number }
   | { status: 'conflict'; currentRevision: string | null }
 
+/**
+ * What changed on disk in a watched folder since the last batch. `paths` are relative, with `/`
+ * between names, and may name files or directories, created, changed or removed alike: the
+ * renderer reads each again rather than trusting what kind of change it was. `git` is set when
+ * the repository's own state moved (index, HEAD, refs). `overflow` means too much changed to
+ * list, or the watcher could not say what: read the whole folder again.
+ */
+export interface WorkspaceFilesChange {
+  folder: string
+  paths: string[]
+  git: boolean
+  overflow: boolean
+}
+
+/** Whether main is watching the folder; false means it could not, and the renderer polls. */
+export interface WorkspaceWatchResult {
+  watching: boolean
+}
+
 /** One linked worktree in a sweep, with whether it is safe to remove and the evidence. */
 export interface SweepEntry {
   worktree: Worktree
@@ -1230,6 +1255,19 @@ export interface AdamantApi {
    * Writes through a temporary file and a rename, so a reader never sees half a file.
    */
   writeWorkspaceFile(request: WorkspaceFileWrite): Promise<WorkspaceFileWriteResult>
+  /** Starts telling this window about changes on disk in a folder. Counted: one call, one unwatch. */
+  watchWorkspaceFolder(folder: string): Promise<WorkspaceWatchResult>
+  unwatchWorkspaceFolder(folder: string): void
+  onWorkspaceFilesChanged(callback: (change: WorkspaceFilesChange) => void): () => void
+  /** Makes a directory in the folder, with any missing parents. Refuses one that exists. */
+  createWorkspaceDirectory(folder: string, path: string): Promise<void>
+  /**
+   * Renames or moves a file or directory inside the folder. Refuses a target that exists, a
+   * path git ignores, and moving a directory into itself.
+   */
+  moveWorkspacePath(folder: string, from: string, to: string): Promise<void>
+  /** Moves a file or directory to the system Trash, where it can be restored. */
+  trashWorkspacePath(folder: string, path: string): Promise<void>
   /** Shows a file git lists in the folder in the file manager. */
   revealWorkspaceFile(folder: string, path: string): Promise<void>
   /** Which worktrees a sweep may remove, and why the others are kept. Removes nothing. */
