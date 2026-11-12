@@ -13,6 +13,7 @@ import {
   createGithubInstallRoute,
   createGithubInstallUnavailableRoute,
 } from './routes/githubInstall.ts'
+import { installErrorHandlers } from './errors.ts'
 import { createRunsRoute } from './routes/runs.ts'
 import { createPostgresLimitStore } from './services/providerLimits.ts'
 import { createSettingsRoute } from './routes/settings.ts'
@@ -80,6 +81,7 @@ const SYNC_REQUEST_INTERVAL_MS = 10_000
 
 export function createServerApp(runStore?: RunApiStore, options: ServerOptions = {}) {
   const app = new Hono()
+  installErrorHandlers(app)
   const database =
     options.database ?? (process.env.DATABASE_URL ? createDb(process.env.DATABASE_URL) : undefined)
   const authMiddleware = createAuthMiddleware({

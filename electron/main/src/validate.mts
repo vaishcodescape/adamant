@@ -23,7 +23,9 @@ import type {
  */
 export class BadResponseError extends Error {
   constructor(what: string) {
-    super(`The API sent an unexpected ${what}. Is ADAMANT_API_URL pointing at the Adamant API?`)
+    // The person sees `bad_response`'s words; what was malformed is for the log.
+    super("Adamant's server sent a reply this version can't read. Update Adamant and try again.")
+    console.error(`[api] unexpected ${what} in a reply; is ADAMANT_API_URL the Adamant API?`)
   }
 }
 
@@ -304,6 +306,12 @@ export function cliLoginStart(body: unknown): CliLoginStart {
 export function apiErrorMessage(body: unknown): string | null {
   if (!isObject(body) || !isString(body.error)) return null
   return body.error.slice(0, 300)
+}
+
+/** The short reference the API logs a failure under, to quote when reporting it. */
+export function apiErrorReference(body: unknown): string | null {
+  if (!isObject(body) || typeof body.reference !== 'string') return null
+  return /^[0-9a-f]{8}$/.test(body.reference) ? body.reference : null
 }
 
 export function isPending(body: unknown): boolean {

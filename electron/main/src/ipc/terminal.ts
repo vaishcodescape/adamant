@@ -8,6 +8,7 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
+import { handle } from './handle'
 import { IpcChannel } from '@adamant/shared'
 import {
   matchAllowedCwd,
@@ -188,27 +189,27 @@ export function registerTerminalIpc(): void {
   app.on('will-quit', disposeAllTerminals)
 
   // Read-only, and what it returns is where main found each program, not something to run.
-  ipcMain.handle(IpcChannel.ShellsList, () => detectInstalledShells())
+  handle(IpcChannel.ShellsList, () => detectInstalledShells())
 
-  ipcMain.handle(IpcChannel.TerminalsList, (event) => listTerminals(requireOwner(event)))
-  ipcMain.handle(IpcChannel.TerminalCreate, async (event, request: unknown) => {
+  handle(IpcChannel.TerminalsList, (event) => listTerminals(requireOwner(event)))
+  handle(IpcChannel.TerminalCreate, async (event, request: unknown) => {
     const ownerId = requireOwner(event)
     return createTerminal(ownerId, await terminalLaunch(request))
   })
-  ipcMain.handle(IpcChannel.TerminalKill, (event, terminalId: unknown) => {
+  handle(IpcChannel.TerminalKill, (event, terminalId: unknown) => {
     killTerminal(requireOwner(event), terminalIdArgument(terminalId))
   })
-  ipcMain.handle(IpcChannel.TerminalRestart, (event, terminalId: unknown) =>
+  handle(IpcChannel.TerminalRestart, (event, terminalId: unknown) =>
     restartTerminal(requireOwner(event), terminalIdArgument(terminalId)),
   )
-  ipcMain.handle(IpcChannel.TerminalRename, (event, terminalId: unknown, title: unknown) =>
+  handle(IpcChannel.TerminalRename, (event, terminalId: unknown, title: unknown) =>
     renameTerminal(
       requireOwner(event),
       terminalIdArgument(terminalId),
       terminalTitleArgument(title),
     ),
   )
-  ipcMain.handle(IpcChannel.TerminalAttach, (event, terminalId: unknown) =>
+  handle(IpcChannel.TerminalAttach, (event, terminalId: unknown) =>
     attachTerminal(requireOwner(event), terminalIdArgument(terminalId)),
   )
 

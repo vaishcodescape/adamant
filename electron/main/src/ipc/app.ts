@@ -1,6 +1,7 @@
 import { accessSync, constants } from 'node:fs'
 import { cpus, freemem, homedir, totalmem } from 'node:os'
-import { app, ipcMain, powerSaveBlocker, shell } from 'electron'
+import { app, powerSaveBlocker, shell } from 'electron'
+import { handle } from './handle'
 import {
   IpcChannel,
   LOCAL_SETTINGS_KEYS,
@@ -30,7 +31,7 @@ function isExecutable(path: string): boolean {
 }
 
 export function registerAppIpc(): void {
-  ipcMain.handle(IpcChannel.GetAppInfo, (): AppInfo => {
+  handle(IpcChannel.GetAppInfo, (): AppInfo => {
     return {
       name: app.getName(),
       version: app.getVersion(),
@@ -46,16 +47,16 @@ export function registerAppIpc(): void {
     }
   })
 
-  ipcMain.handle(IpcChannel.GetLocalSettings, () => getLocalSettingsSnapshot())
+  handle(IpcChannel.GetLocalSettings, () => getLocalSettingsSnapshot())
   // The renderer is untrusted: only known keys, only text, and a size cap per value.
-  ipcMain.handle(IpcChannel.SetLocalSettings, (_event, key: unknown, value: unknown) => {
+  handle(IpcChannel.SetLocalSettings, (_event, key: unknown, value: unknown) => {
     const entry = localSettingEntry(key, value, LOCAL_SETTINGS_KEYS, LOCAL_SETTING_MAX_LENGTH)
     setLocalSettingValue(entry.key, entry.value)
   })
 
-  ipcMain.handle(IpcChannel.CheckApiHealth, () => api.checkHealth())
+  handle(IpcChannel.CheckApiHealth, () => api.checkHealth())
 
-  ipcMain.handle(IpcChannel.GetResourceUsage, (): ResourceUsage =>
+  handle(IpcChannel.GetResourceUsage, (): ResourceUsage =>
     summarizeResourceUsage(app.getAppMetrics(), {
       cpuCount: cpus().length,
       totalMemoryBytes: totalmem(),
@@ -63,7 +64,7 @@ export function registerAppIpc(): void {
     }),
   )
 
-  ipcMain.handle(IpcChannel.SetPreventSleep, (_event, enabled: unknown) => {
+  handle(IpcChannel.SetPreventSleep, (_event, enabled: unknown) => {
     if (typeof enabled !== 'boolean') throw new Error('preventSleep must be true or false')
     if (enabled && sleepBlocker === null) {
       sleepBlocker = powerSaveBlocker.start('prevent-app-suspension')
@@ -73,17 +74,17 @@ export function registerAppIpc(): void {
     }
   })
 
-  ipcMain.handle(IpcChannel.AppIconGet, () => savedAppIcon())
+  handle(IpcChannel.AppIconGet, () => savedAppIcon())
   // The renderer is untrusted: only an id from the fixed list reaches the file system.
-  ipcMain.handle(IpcChannel.AppIconSet, (_event, id: unknown) => setAppIcon(requireAppIconId(id)))
+  handle(IpcChannel.AppIconSet, (_event, id: unknown) => setAppIcon(requireAppIconId(id)))
 
-  ipcMain.handle(IpcChannel.GetLogTail, () => readLogTail())
-  ipcMain.handle(IpcChannel.RevealLogFile, () => {
+  handle(IpcChannel.GetLogTail, () => readLogTail())
+  handle(IpcChannel.RevealLogFile, () => {
     shell.showItemInFolder(logFilePath())
   })
 
   // Looks for the binaries only; nothing is spawned and no credential is read.
-  ipcMain.handle(IpcChannel.ProvidersDetect, () =>
+  handle(IpcChannel.ProvidersDetect, () =>
     detectProviders(
       PROVIDER_IDS,
       providerSearchDirs(process.env, homedir(), process.platform),

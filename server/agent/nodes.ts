@@ -5,6 +5,7 @@ import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from 
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
+import { publicRunReason, publicToolText } from './public-errors.ts'
 import { redactText } from './recorder.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
@@ -208,7 +209,8 @@ export const createNodes = (deps: AgentDependencies) => {
           candidateHash: hash,
           patchDiff: patch,
           outcome: 'generation_error',
-          failureReason,
+          // The model reads git's own words below; the timeline gets them without worker paths.
+          failureReason: publicToolText(failureReason),
         })
 
         return {
@@ -367,7 +369,8 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { prNumber: pr.number, prUrl: pr.url, status: 'publishing' }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        console.error('[heal] opening the pull request failed:', error)
+        const message = publicRunReason(error)
         await deps.recorder.audit('run.publish_failed', { error: message })
         return { error: message, status: 'failed' }
       }
@@ -398,7 +401,8 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { status: 'completed' }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        console.error('[heal] merging the pull request failed:', error)
+        const message = publicRunReason(error)
         await deps.recorder.audit('run.merge_failed', { prNumber: state.prNumber, error: message })
 
         return { error: message, status: 'failed' }

@@ -15,6 +15,7 @@ import {
 } from '../agent/deep.ts'
 import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
 import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
+import { publicRunReason } from '../agent/public-errors.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -284,7 +285,8 @@ export async function graphStep(
       (await deferHeal(runId, payload, error, helpers, deps))
     )
       return
-    const reason = error instanceof Error ? error.message : 'graph_step failed'
+    // The timeline shows this; the queue logs the error itself when it is rethrown below.
+    const reason = publicRunReason(error)
     if (isLastAttempt(helpers)) {
       await deps.markFinished(runId, 'failed', reason)
     } else {

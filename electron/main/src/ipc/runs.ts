@@ -1,5 +1,5 @@
 import { HealModelSettingsSchema } from '../../../../contract/src/heal-settings.ts'
-import { ipcMain } from 'electron'
+import { handle } from './handle'
 import { IpcChannel, type CreateRunRequest, type HealModelChoice } from '@adamant/shared'
 import * as api from '../api-client'
 
@@ -52,12 +52,12 @@ function createRunRequest(value: unknown): CreateRunRequest {
 }
 
 export function registerRunsIpc(): void {
-  ipcMain.handle(IpcChannel.RunsList, () => api.listRuns())
-  ipcMain.handle(IpcChannel.RunsGet, (_event, id: unknown) => api.getRun(runId(id)))
-  ipcMain.handle(IpcChannel.RunsCreate, (_event, request: unknown) =>
+  handle(IpcChannel.RunsList, () => api.listRuns())
+  handle(IpcChannel.RunsGet, (_event, id: unknown) => api.getRun(runId(id)))
+  handle(IpcChannel.RunsCreate, (_event, request: unknown) =>
     api.createRun(createRunRequest(request)),
   )
-  ipcMain.handle(IpcChannel.RunsStop, (_event, id: unknown) => api.stopRun(runId(id)))
-  ipcMain.handle(IpcChannel.HealModels, () => api.listHealModels())
-  ipcMain.handle(IpcChannel.ReposList, () => api.listRepositories())
+  handle(IpcChannel.RunsStop, (_event, id: unknown) => api.stopRun(runId(id)))
+  handle(IpcChannel.HealModels, () => api.listHealModels())
+  handle(IpcChannel.ReposList, () => api.listRepositories())
 }

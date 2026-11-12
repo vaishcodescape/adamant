@@ -85,7 +85,7 @@ export function useAuthStartGithubMutation() {
     mutationFn: async (): Promise<AuthStatus> => {
       const bridge = desktopBridge()
       if (!bridge) {
-        throw new Error('GitHub sign-in runs in the desktop app. Start it with pnpm dev.')
+        throw new Error('Sign in from the Adamant desktop app.')
       }
       return bridge.startGithubSignIn()
     },

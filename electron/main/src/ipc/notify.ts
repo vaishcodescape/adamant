@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain, Notification, shell, type WebContents } from 'electron'
+import { handle } from './handle'
 import { IpcChannel, type NotificationActivation } from '@adamant/shared'
 import { admitNotification, notificationSettingsUrl, parseDesktopNotification } from '../notify.mjs'
 import { createMainWindow } from '../window'
@@ -57,7 +58,7 @@ function rendererReady(contents: WebContents): void {
 export function registerNotifyIpc(): void {
   // The renderer is untrusted: `parseDesktopNotification` keeps only capped plain text, and a
   // click can do nothing but bring the window forward and name a run id back to the renderer.
-  ipcMain.handle(IpcChannel.NotifyShow, (_event, value: unknown): boolean => {
+  handle(IpcChannel.NotifyShow, (_event, value: unknown): boolean => {
     const request = parseDesktopNotification(value)
     if (!Notification.isSupported()) return false
     const admission = admitNotification(shownAt, Date.now())
@@ -78,7 +79,7 @@ export function registerNotifyIpc(): void {
   ipcMain.on(IpcChannel.NotifyReady, (event) => rendererReady(event.sender))
 
   // Takes nothing from the renderer: the address is chosen in main, per platform.
-  ipcMain.handle(IpcChannel.NotifyOpenSystemSettings, async (): Promise<boolean> => {
+  handle(IpcChannel.NotifyOpenSystemSettings, async (): Promise<boolean> => {
     const url = notificationSettingsUrl(process.platform)
     if (url === null) return false
     await shell.openExternal(url)

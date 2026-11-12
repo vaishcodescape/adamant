@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto'
+import { publicMessage } from '@adamant/contract'
 import { Pool, Client, type PoolClient } from 'pg'
 import { z } from 'zod'
 import { redact, redactText } from '../agent/recorder.ts'
@@ -337,7 +338,8 @@ export class PostgresStore {
         `UPDATE orchestrator.tasks t SET status=$1,error=$2,available_at=$3 FROM orchestrator.workflows w,orchestrator.repositories r WHERE t.id=$4 AND t.status='running' AND t.attempt=$5 AND t.run_id=w.id AND w.repository_id=r.id AND r.host_id=$6 RETURNING t.id`,
         [
           retry ? 'queued' : 'failed',
-          redactText(error instanceof Error ? error.message : String(error)).slice(0, 2000),
+          // Shown on the task; the endpoints an SDK names in its errors are not.
+          redactText(publicMessage(error, 'The agent task failed.')).slice(0, 2000),
           retryAt ?? now + 1000 * 2 ** task.attempt,
           task.id,
           task.attempt,

@@ -3,6 +3,7 @@
 // it has no bridge to main, no Node, and none of the app's cookies or storage. The renderer
 // names a tab by the id issued here and never touches the page.
 import { randomUUID } from 'node:crypto'
+import { PublicError } from '../../../../contract/src/errors.ts'
 import {
   app,
   type BrowserWindow,
@@ -363,7 +364,7 @@ function requireTab(window: BrowserWindow, tabId: string): Tab {
 function requireAddress(address: string): string {
   const href = browserAddress(address)
   if (href === null) {
-    throw new Error('Enter a web address, such as github.com or localhost:3000.')
+    throw new PublicError('invalid', 'Enter a web address, such as github.com or localhost:3000.')
   }
   return href
 }
