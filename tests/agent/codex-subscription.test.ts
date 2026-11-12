@@ -82,4 +82,23 @@ describe('Codex CLI login', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('uses OPENAI_API_KEY when the Codex login is expired or not ChatGPT', () => {
+    const expired = homeWith({
+      auth_mode: 'chatgpt',
+      tokens: { access_token: jwt(1), account_id: 'acct-1' },
+    })
+    const apiKeyLogin = homeWith({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-cli' })
+    try {
+      for (const dir of [expired, apiKeyLogin]) {
+        const endpoint = modelEndpoint(undefined, { CODEX_HOME: dir, OPENAI_API_KEY: 'sk-env' })
+        assert.equal(endpoint.apiKey, 'sk-env')
+      }
+      // With nothing else configured, the login's own reason is what the person sees.
+      assert.throws(() => modelEndpoint(undefined, { CODEX_HOME: expired }), /expired/)
+    } finally {
+      rmSync(expired, { recursive: true, force: true })
+      rmSync(apiKeyLogin, { recursive: true, force: true })
+    }
+  })
 })

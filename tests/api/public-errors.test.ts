@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Hono } from 'hono'
 import { codeForStatus, PublicError, publicMessage, scrubEndpoints } from '@adamant/contract'
-import { publicRunReason } from '../../server/agent/public-errors.ts'
+import { finalRunReason, publicRunReason } from '../../server/agent/public-errors.ts'
 import { installErrorHandlers } from '../../server/api/errors.ts'
 import { GitHubApiError } from '../../server/worker/github.ts'
 
@@ -70,6 +70,17 @@ describe('public errors: what a heal’s timeline says', () => {
     assert.equal(reason, 'GitHub rejected a request this heal made.')
     assert.match(publicRunReason(new GitHubApiError(403, 'x')), /GitHub refused access/)
     assert.match(publicRunReason(new GitHubApiError(502, 'x')), /GitHub had a problem/)
+  })
+
+  it('does not promise a retry for a run that ends where it failed', () => {
+    assert.equal(
+      finalRunReason(new GitHubApiError(502, 'x')),
+      'GitHub had a problem answering. Start the heal again to retry.',
+    )
+    assert.equal(
+      finalRunReason(new GitHubApiError(403, 'x')),
+      publicRunReason(new GitHubApiError(403, 'x')),
+    )
   })
 
   it('describes database and network failures without their addresses', () => {

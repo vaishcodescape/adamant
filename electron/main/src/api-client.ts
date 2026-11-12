@@ -116,11 +116,12 @@ async function request(
 
   const headers: Record<string, string> = { Accept: 'application/json', ...init.headers }
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
+  let sentToken: string | null = null
   if (options.auth) {
-    const token = await loadToken()
-    if (!token)
+    sentToken = (await loadToken()) ?? null
+    if (!sentToken)
       throw new ApiError('unauthorized', 401, 'Sign in to load your heals and repositories.')
-    headers.Authorization = `Bearer ${token}`
+    headers.Authorization = `Bearer ${sentToken}`
   }
 
   let response: Response
@@ -140,7 +141,8 @@ async function request(
 
   const body: unknown = await response.json().catch(() => null)
 
-  if (response.status === 401 && options.auth) {
+  // A late 401 for an old token must not sign out a session saved after the request left.
+  if (response.status === 401 && options.auth && (await loadToken()) === sentToken) {
     await clearToken()
     broadcast({ state: 'signed-out', apiUrl, error: 'Your session ended. Sign in again.' })
   }
@@ -188,11 +190,20 @@ async function pollForToken(login: parse.CliLoginStart, signal: AbortSignal): Pr
   const deadline = Date.now() + SIGN_IN_TIMEOUT_MS
   while (Date.now() < deadline) {
     await sleep(POLL_INTERVAL_MS, signal)
-    const { status: code, body } = await request(
-      '/auth/github/cli/token',
-      { method: 'POST', body: { loginId: login.loginId, pollSecret: login.pollSecret } },
-      { auth: false },
-    )
+    let reply: { status: number; body: unknown }
+    try {
+      reply = await request(
+        '/auth/github/cli/token',
+        { method: 'POST', body: { loginId: login.loginId, pollSecret: login.pollSecret } },
+        { auth: false },
+      )
+    } catch (error) {
+      // A blip (offline, timeout, 429, 5xx) while the person approves must not end the sign-in.
+      const code = error instanceof ApiError ? error.status : null
+      if (code !== null && (code === 0 || code === 429 || code >= 500)) continue
+      throw error
+    }
+    const { status: code, body } = reply
     if (code === 202 || parse.isPending(body)) continue
     const token = parse.sessionToken(body)
     if (token) return token
@@ -219,7 +230,13 @@ export async function startGithubSignIn(): Promise<AuthStatus> {
   const abort = new AbortController()
   pendingLogin = { id, abort }
   broadcast({ state: 'pending', apiUrl, userCode: login.userCode, verificationUrl })
-  await shell.openExternal(verificationUrl)
+  try {
+    await shell.openExternal(verificationUrl)
+  } catch (error) {
+    pendingLogin = null
+    broadcast({ state: 'signed-out', apiUrl, error: 'Could not open your browser to sign in.' })
+    throw error
+  }
 
   void pollForToken(login, abort.signal)
     .then(async (token) => {

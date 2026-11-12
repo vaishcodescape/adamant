@@ -357,6 +357,21 @@ export class DockerSandbox {
         if (timedOut) return
         clearTimeout(timer)
         cleanupEnv()
+        // `docker run` exits 125 when the daemon itself failed; the command never ran, so the
+        // candidate is not at fault and must not spend a repair attempt.
+        if (code === 125) {
+          resolve({
+            success: false,
+            exitCode: code,
+            stdout,
+            stderr: stderr + '\n[sandbox infra failure] docker could not start the container',
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INFRA_FAILURE',
+            error: 'docker could not start the container',
+          })
+          return
+        }
         resolve({
           success: code === 0,
           exitCode: code,

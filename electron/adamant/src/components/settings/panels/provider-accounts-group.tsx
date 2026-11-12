@@ -77,7 +77,7 @@ function AccountRow(props: {
   const signIn = useProviderProfileAction((bridge, id: string) => bridge.signInProviderProfile(id))
   const remove = useProviderProfileAction((bridge, id: string) => bridge.removeProviderProfile(id))
   const [confirming, setConfirming] = useState(false)
-  const usable = !managed || (account.enabled && account.signedIn === true)
+  const usable = !managed || (account.enabled && account.signedIn !== false)
   const identity = [account.identity?.email, account.identity?.plan, account.identity?.organization]
     .filter((part): part is string => typeof part === 'string' && part.length > 0)
     .join(' · ')

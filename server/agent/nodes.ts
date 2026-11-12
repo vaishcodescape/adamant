@@ -5,7 +5,7 @@ import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from 
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
-import { publicRunReason, publicToolText } from './public-errors.ts'
+import { finalRunReason, publicToolText, RunStoppedError } from './public-errors.ts'
 import { redactText } from './recorder.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
@@ -44,6 +44,16 @@ export const createNodes = (deps: AgentDependencies) => {
         git.fetch(state.repository).then(() => git.checkout(state.baseSha)),
         git.getFailureLogs(),
       ])
+
+      // No failed job at this commit (a re-run went green, or the checks that failed are not
+      // Actions runs). The sandbox could not reproduce anything, so any patch would pass
+      // untested: end the run before a model is asked to invent a fix.
+      if (logs.trim() === '') {
+        const error =
+          'No failed check was found at this commit, so there is nothing to fix. It may have passed on a re-run.'
+        await deps.recorder.audit('run.no_failure', { stage: 'retrieve', baseSha: state.baseSha })
+        return { status: 'failed', error }
+      }
 
       // Parsed here, once. Retries reuse it instead of re-downloading the log.
       const failure = parseFailure(logs)
@@ -369,8 +379,10 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { prNumber: pr.number, prUrl: pr.url, status: 'publishing' }
       } catch (error) {
+        // A stop is not a publishing failure; the worker ends the run as stopped.
+        if (error instanceof RunStoppedError) throw error
         console.error('[heal] opening the pull request failed:', error)
-        const message = publicRunReason(error)
+        const message = finalRunReason(error)
         await deps.recorder.audit('run.publish_failed', { error: message })
         return { error: message, status: 'failed' }
       }
@@ -391,6 +403,18 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'awaiting_hitl' }
       }
 
+      // The sandbox passed this patch on `baseSha`. If the branch has moved since, merging by
+      // itself would land a combination nothing tested, so a person decides instead.
+      const head = await deps.git.baseBranchHead?.().catch(() => null)
+      if (head && head !== state.baseSha) {
+        await deps.recorder.audit('run.awaiting_review', {
+          prNumber: state.prNumber,
+          prUrl: state.prUrl,
+          reason: 'base_moved',
+        })
+        return { status: 'awaiting_hitl' }
+      }
+
       try {
         // The expected number comes from the persisted publication, not from
         // graph state, so passing state to both sides cannot make the gateway's
@@ -401,8 +425,9 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { status: 'completed' }
       } catch (error) {
+        if (error instanceof RunStoppedError) throw error
         console.error('[heal] merging the pull request failed:', error)
-        const message = publicRunReason(error)
+        const message = finalRunReason(error)
         await deps.recorder.audit('run.merge_failed', { prNumber: state.prNumber, error: message })
 
         return { error: message, status: 'failed' }

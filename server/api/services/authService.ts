@@ -52,6 +52,10 @@ export class OAuthAccountConflictError extends Error {
 // `last_used_at` is for spotting stale sessions, not an access log. Writing it
 // on every request turned each authenticated read into a row update.
 const LAST_USED_RESOLUTION_MS = 5 * 60 * 1000
+/** A session lasts this long from its last use, so a signed-in person is not dropped mid-use. */
+const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000
+/** Whatever its use, no session outlives this: a leaked token cannot be kept alive forever. */
+const SESSION_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000
 
 function hashSessionToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
@@ -126,16 +130,34 @@ export async function consumeOAuthState(
 }
 
 /**
- * One batch of expired sign-in state: OAuth states and terminal logins. Both ride
+ * One batch of expired sign-in state: OAuth states, terminal logins and long-ended sessions. All ride
  * the worker's hourly `cleanup_oauth_states` task, which repeats this while it
  * returns a full batch; the sum is a full batch whenever either table had one.
  */
 export async function deleteExpiredOAuthStates(db: Db): Promise<number> {
-  const [states, logins] = await Promise.all([
+  const [states, logins, ended] = await Promise.all([
     deleteExpiredOAuthStateRows(db),
     deleteExpiredCliLogins(db),
+    deleteEndedSessions(db),
   ])
-  return states + logins
+  return states + logins + ended
+}
+
+/** Sessions that expired or were revoked more than a week ago, which nothing can use or show. */
+async function deleteEndedSessions(db: Db): Promise<number> {
+  const result = await db.execute(sql`
+    with ended as (
+      select id
+      from sessions
+      where expires_at < now() - interval '7 days'
+         or revoked_at < now() - interval '7 days'
+      limit 1000
+    )
+    delete from sessions
+    using ended
+    where sessions.id = ended.id
+  `)
+  return result.rowCount ?? 0
 }
 
 async function deleteExpiredOAuthStateRows(db: Db): Promise<number> {
@@ -335,7 +357,7 @@ export async function createSession(
   const token = generateSessionToken()
   const tokenHash = hashSessionToken(token)
 
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+  const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS)
 
   const createdSession = await db
     .insert(sessions)
@@ -373,6 +395,7 @@ export async function authenticateSession(
       userId: sessions.userId,
       revokedAt: sessions.revokedAt,
       expiresAt: sessions.expiresAt,
+      createdAt: sessions.createdAt,
       lastUsedAt: sessions.lastUsedAt,
     })
     .from(sessions)
@@ -396,10 +419,21 @@ export async function authenticateSession(
 
   const lastUsed = session.lastUsedAt ? new Date(session.lastUsedAt).getTime() : 0
   if (Date.now() - lastUsed >= LAST_USED_RESOLUTION_MS) {
+    const now = Date.now()
+    const createdAt = new Date(session.createdAt).getTime()
+    // Slides with use, up to the cap; never shortened, so a session already past the cap is
+    // left to run out rather than cut short.
+    const slid = Math.min(now + SESSION_LIFETIME_MS, createdAt + SESSION_MAX_AGE_MS)
+    const expiresAt = new Date(
+      Number.isFinite(slid)
+        ? Math.max(slid, new Date(session.expiresAt).getTime())
+        : session.expiresAt,
+    )
     await db
       .update(sessions)
       .set({
-        lastUsedAt: new Date(),
+        lastUsedAt: new Date(now),
+        expiresAt,
       })
       .where(eq(sessions.id, session.sessionId))
   }
