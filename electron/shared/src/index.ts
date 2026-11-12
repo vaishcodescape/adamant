@@ -6,9 +6,11 @@
  */
 export type HealEffort = 'low' | 'medium' | 'high' | 'xhigh'
 
-/** Mirrors `HEAL_PROVIDERS`: the coding agents a heal can run on, by API key or by CLI login. */
-export const HEAL_PROVIDERS = ['codex', 'claude', 'cursor'] as const
-export type HealProvider = (typeof HEAL_PROVIDERS)[number]
+import type { ProviderId } from '../../../contract/src/providers.ts'
+
+/** The coding agents a heal can run on, by API key or by CLI login, in the order it tries them. */
+export { HEAL_PROVIDERS, PROVIDER_SHORT_LABELS } from '../../../contract/src/providers.ts'
+export type HealProvider = ProviderId
 
 /** Mirrors `HealModelChoiceSchema`. An absent model is the provider's own default. */
 export interface HealModelChoice {
@@ -71,6 +73,7 @@ export const IpcChannel = {
   RunsGet: 'runs:get',
   RunsCreate: 'runs:create',
   RunsStop: 'runs:stop',
+  RunsResume: 'runs:resume',
   HealModels: 'runs:models',
   RepositoryActivity: 'repos:activity',
   RepositoryCommitGet: 'repos:commit-get',
@@ -175,6 +178,9 @@ export const IpcChannel = {
   AgentPromptGet: 'agent:get-prompt',
   AgentPromptStart: 'agent:start-prompt',
   AgentPromptCancel: 'agent:cancel-prompt',
+  AgentTasksStart: 'agent:start-tasks',
+  AgentTasksGet: 'agent:get-tasks',
+  AgentTasksCancel: 'agent:cancel-tasks',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -442,8 +448,7 @@ export interface LogTail {
   lines: string[]
 }
 
-export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const
-export type ProviderId = (typeof PROVIDER_IDS)[number]
+export { PROVIDER_IDS, type ProviderId } from '../../../contract/src/providers.ts'
 
 /**
  * A coding-agent CLI on this machine. Detection only looks for the binary; signing in and the
@@ -1019,6 +1024,8 @@ export interface AdamantApi {
   createRun(request: CreateRunRequest): Promise<RunSummary>
   /** Stops a queued or running heal; it publishes nothing more. */
   stopRun(id: string): Promise<RunSummary>
+  /** Puts a stopped or failed heal back in the queue as the same run, to carry on from where it was. */
+  resumeRun(id: string): Promise<RunSummary>
   listHealModels(): Promise<HealProviderCatalog[]>
   getRepositoryActivity(repositoryId: string): Promise<RepositoryActivity>
   /** One commit of a connected repository with its diff, read through the user's `gh`. */
@@ -1223,6 +1230,10 @@ export interface AdamantApi {
   /** Starts one prompt on the chosen provider; a turn already running in the folder is returned. */
   startAgentPrompt(request: AgentPromptRequest): Promise<AgentPromptTurn>
   cancelAgentPrompt(folderPath: string): Promise<AgentPromptTurn>
+  /** Runs the plan a multi-task answer proposed, one task per worktree. */
+  startAgentTasks(request: AgentTasksRequest): Promise<AgentTaskRun>
+  getAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
+  cancelAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
 }
 
 declare global {
@@ -1292,6 +1303,22 @@ export function isAgentAccessMode(value: unknown): value is AgentAccessMode {
   return AGENT_ACCESS_MODES.some((mode) => mode === value)
 }
 
+/** What the app knows about the repository when a prompt is sent; the agent's snapshot lacks it. */
+export interface AgentPromptContext {
+  branch: string | null
+  /** Paths changed in the user's checkout but not committed. */
+  uncommitted: string[]
+  failingChecks: { name: string; branch: string | null; sha: string; url: string }[]
+  /** Pull requests with merge conflicts, as "#12 title". */
+  conflicts: string[]
+}
+
+/** An earlier turn of the conversation, sent with a follow-up so it has something to refer to. */
+export interface AgentPromptHistoryTurn {
+  prompt: string
+  reply: string
+}
+
 /** One Agent composer turn, run as a local-host workflow on a coding-agent CLI. */
 export interface AgentPromptRequest {
   folderPath: string
@@ -1299,6 +1326,48 @@ export interface AgentPromptRequest {
   messageId: string
   text: string
   mode: AgentMode
+  provider: ProviderId
+  access: AgentAccessMode
+  context?: AgentPromptContext
+  history?: AgentPromptHistoryTurn[]
+}
+
+/** One thing the agent did during a turn, as the host recorded it. */
+export interface AgentStep {
+  /** The host's event sequence, so a step keeps its place between polls. */
+  id: number
+  /** Plain words for what the agent did, e.g. "Read a file". */
+  label: string
+  outcome: 'ok' | 'error'
+}
+
+/** One task of a split the agent proposed. It runs only once the person confirms the plan. */
+export interface AgentPlanTask {
+  name: string
+  prompt: string
+  dependsOn: string[]
+}
+
+/** One task of a confirmed plan, as the host runs it. */
+export interface AgentTaskStatus {
+  name: string
+  status: 'waiting' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  summary: string | null
+  patch: string | null
+  error: string | null
+}
+
+/** The tasks a confirmed plan started, side by side in their own worktrees. */
+export interface AgentTaskRun {
+  state: 'none' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  runId: string | null
+  tasks: AgentTaskStatus[]
+}
+
+/** Confirms the plan the agent proposed for one message. The tasks are the ones main kept. */
+export interface AgentTasksRequest {
+  folderPath: string
+  messageId: string
   provider: ProviderId
   access: AgentAccessMode
 }
@@ -1310,6 +1379,10 @@ export interface AgentPromptTurn {
   summary: string | null
   patch: string | null
   error: string | null
+  /** What the agent has done so far, oldest first. Empty where the harness reports nothing live. */
+  steps: AgentStep[]
+  /** The split a multi-task answer proposed, if it holds a valid one. */
+  plan: AgentPlanTask[] | null
 }
 
 /** Mirrors `PerfFindingSchema` in `@adamant/contract`. */

@@ -25,6 +25,7 @@ import {
   Play,
   RotateCcw,
   Send,
+  Square,
   Trash2,
 } from 'lucide-react'
 import { type ChangedFile, type DiffScope } from '@adamant/shared'
@@ -37,6 +38,7 @@ import {
 import { findAgentModeOption } from '@/components/home/data/composer-options'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { Textarea } from '@/components/ui/textarea'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
@@ -46,8 +48,15 @@ import { cn } from '@/lib/utils'
 import {
   queueOf,
   useMessageQueueStore,
+  type PauseReason,
   type QueuedMessage,
 } from '@/stores/composer/message-queue-store'
+
+const PAUSED_LABEL: Readonly<Record<PauseReason, string>> = {
+  manual: 'Paused',
+  error: 'Paused after an error',
+  stopped: 'Paused after a stop',
+}
 
 const STAT_CLASS = 'shrink-0 text-ui-xs font-medium tabular-nums'
 const ROW_CLASS = 'flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left'
@@ -59,10 +68,16 @@ interface ComposerStripProps {
   readonly folderPath: string | null
   /** Opens one changed file's diff; null where the chat has no pane to open it in. */
   readonly onOpenChange: ((scope: DiffScope, path: string) => void) | null
-  /** The queued message currently running, if any. */
+  /** The message the agent is working on, if any: it has been sent, so the queue leaves it out. */
   readonly runningId: string | null
   /** Sends one queued prompt now, moving it to the front if it was waiting. */
   readonly onSendNow: (id: string) => void
+  /** What the agent is doing while it works, or null when it is idle. */
+  readonly workingLabel: string | null
+  /** Stops the turn that is running and holds the queue. */
+  readonly onStop: () => void
+  /** Carries on with a held queue: a failed or stopped prompt goes again, then the rest. */
+  readonly onResume: () => void
 }
 
 interface ChangedEntry {
@@ -76,7 +91,11 @@ interface ChangedEntry {
  */
 export function ComposerStrip(props: ComposerStripProps): ReactNode {
   const status = useWorkspaceStatusQuery(props.folderPath)
-  const queue = useMessageQueueStore((state) => queueOf(state.queues, props.chatKey))
+  const sent = useMessageQueueStore((state) => queueOf(state.queues, props.chatKey))
+  const queue = useMemo(
+    () => sent.filter((message) => message.id !== props.runningId),
+    [sent, props.runningId],
+  )
   const changes = useMemo((): ReadonlyArray<ChangedEntry> => {
     if (status.data === undefined) return []
     return [
@@ -85,13 +104,35 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
       ...status.data.untracked.map((file) => ({ file, scope: 'unstaged' as const })),
     ]
   }, [status.data])
-  if (changes.length === 0 && queue.length === 0) return null
+  if (changes.length === 0 && queue.length === 0 && props.workingLabel === null) return null
   return (
     <div
       data-composer-strip=""
       data-testid="composer-strip"
       className="flex flex-col divide-y divide-border overflow-hidden rounded-t-lg border-b border-border"
     >
+      {props.workingLabel !== null ? (
+        <div
+          role="status"
+          data-testid="composer-strip-working"
+          className={cn(ROW_CLASS, 'justify-between py-1.5')}
+        >
+          <span className="flex min-w-0 items-center gap-2 text-ui-sm">
+            <MutedAgentSpinner />
+            <span className="truncate">{props.workingLabel}…</span>
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="composer-strip-stop"
+            onClick={props.onStop}
+          >
+            <Square data-icon="inline-start" />
+            Stop
+          </Button>
+        </div>
+      ) : null}
       {changes.length > 0 ? (
         <ChangedFilesSection changes={changes} onOpenChange={props.onOpenChange} />
       ) : null}
@@ -99,8 +140,8 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
         <MessageQueueSection
           chatKey={props.chatKey}
           queue={queue}
-          runningId={props.runningId}
           onSendNow={props.onSendNow}
+          onResume={props.onResume}
         />
       ) : null}
     </div>
@@ -207,11 +248,12 @@ function ChangedFilesSection(props: {
 function MessageQueueSection(props: {
   readonly chatKey: string
   readonly queue: ReadonlyArray<QueuedMessage>
-  readonly runningId: string | null
   readonly onSendNow: (id: string) => void
+  readonly onResume: () => void
 }): ReactNode {
   const { chatKey, queue } = props
   const paused = useMessageQueueStore((state) => state.paused[chatKey] ?? false)
+  const reason = useMessageQueueStore((state) => state.pauseReasons[chatKey] ?? null)
   const setPaused = useMessageQueueStore((state) => state.setPaused)
   const move = useMessageQueueStore((state) => state.move)
   const [open, setOpen] = useState(true)
@@ -257,7 +299,7 @@ function MessageQueueSection(props: {
           size="xs"
           aria-pressed={paused}
           data-testid="composer-strip-queue-pause"
-          onClick={() => setPaused(chatKey, !paused)}
+          onClick={() => (paused ? props.onResume() : setPaused(chatKey, true, 'manual'))}
         >
           {paused ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}
           {paused ? 'Resume' : 'Pause'}
@@ -282,7 +324,7 @@ function MessageQueueSection(props: {
                   message={message}
                   position={index + 1}
                   paused={paused}
-                  running={props.runningId === message.id}
+                  pausedWhy={reason}
                   onSendNow={props.onSendNow}
                 />
               ))}
@@ -299,7 +341,7 @@ function QueuedMessageRow(props: {
   readonly message: QueuedMessage
   readonly position: number
   readonly paused: boolean
-  readonly running: boolean
+  readonly pausedWhy: PauseReason | null
   readonly onSendNow: (id: string) => void
 }): ReactNode {
   const { chatKey, message } = props
@@ -364,7 +406,7 @@ function QueuedMessageRow(props: {
       <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-foreground/3 py-0.5 pr-0.5 pl-1 ring-1 ring-border ring-inset">
         <QueuedModeBadge message={message} />
         <span className="pr-1 text-ui-xs whitespace-nowrap text-muted-foreground">
-          {props.running ? 'Sending' : props.paused ? 'Paused' : 'Queued for next turn'}
+          {props.paused ? PAUSED_LABEL[props.pausedWhy ?? 'manual'] : 'Queued for next turn'}
         </span>
         {editing === null ? (
           <IconAction label="Edit message" onClick={() => setEditing(message.text)}>
@@ -379,12 +421,7 @@ function QueuedMessageRow(props: {
           <Trash2 className="size-3.5" />
         </IconAction>
         {editing === null ? (
-          <IconAction
-            label={props.running ? 'Already sending' : 'Send now'}
-            onClick={() => {
-              if (!props.running) props.onSendNow(message.id)
-            }}
-          >
+          <IconAction label="Send now" onClick={() => props.onSendNow(message.id)}>
             <Send className="size-3.5" />
           </IconAction>
         ) : null}

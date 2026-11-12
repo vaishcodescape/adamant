@@ -1,19 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import { type HealProvider } from '@adamant/contract'
+import { findCli, type CliRunner } from '../agent/providers/cli.ts'
+import { redacted, runProviderCli } from '../agent/providers/cli-run.ts'
 import {
-  cliEnvironment,
-  cliInvocation,
-  CURSOR_PERMISSIONS,
-  CURSOR_PERMISSIONS_FILE,
-  findCli,
-  readCliReply,
-  runCli,
-  type CliRunner,
-} from '../agent/providers/cli.ts'
-import {
-  classifyProviderError,
   PROVIDER_LABEL,
   ProviderUnavailableError,
   type ProviderLimitStore,
@@ -92,50 +80,26 @@ export class CliAgentHarness implements AgentHarness {
     // The workspace is a no-checkout snapshot, and a retry may find an earlier attempt's edits.
     await localGit(workspace, ['reset', '--quiet', '--hard', sha], context.signal)
     await localGit(workspace, ['clean', '-fdqx'], context.signal)
-    if (provider === 'cursor') {
-      const file = join(workspace, CURSOR_PERMISSIONS_FILE)
-      await mkdir(dirname(file), { recursive: true })
-      await writeFile(file, CURSOR_PERMISSIONS)
-    }
-    const scratch = await mkdtemp(join(tmpdir(), 'adamant-task-'))
-    const lastMessageFile = join(scratch, 'last-message.txt')
     const startedAt = Date.now()
     try {
-      const invocation = cliInvocation(provider, {
-        prompt: taskPrompt(context),
-        model: this.options.model,
-        lastMessageFile,
-      })
-      const outcome = await (this.options.runner ?? runCli)({
-        binary,
-        args: invocation.args,
-        cwd: workspace,
-        env: cliEnvironment(provider, env),
-        stdin: invocation.stdin,
-        signal: context.signal,
-        timeoutMs: 30 * 60_000,
-      })
-      const reply = readCliReply(
+      const result = await runProviderCli({
         provider,
-        outcome,
-        await readFile(lastMessageFile, 'utf8').catch(() => null),
-      )
-      if (reply.error !== null) {
-        throw (
-          classifyProviderError(provider, new Error(reply.error)) ??
-          new Error(redactText(reply.error).slice(0, 2000))
-        )
-      }
-      if (provider === 'cursor') await rm(join(workspace, CURSOR_PERMISSIONS_FILE), { force: true })
-      await localGit(workspace, ['add', '-A'], context.signal)
-      const patch = await localGit(
-        workspace,
-        ['diff', '--cached', '--no-color', '--no-ext-diff', sha],
-        context.signal,
-      )
+        binary,
+        cwd: workspace,
+        prompt: taskPrompt(context),
+        base: sha,
+        model: this.options.model,
+        env,
+        timeoutMs: 30 * 60_000,
+        signal: context.signal,
+        runner: this.options.runner,
+        git: (args) => localGit(workspace, args, context.signal),
+        unrecognised: (message) => new Error(redacted(message, 2000)),
+      })
       return TaskOutput.parse({
-        summary: redactText(reply.text).slice(0, 16_000) || `${PROVIDER_LABEL[provider]} finished.`,
-        patch: patch.slice(0, 200_000),
+        summary:
+          redactText(result.text).slice(0, 16_000) || `${PROVIDER_LABEL[provider]} finished.`,
+        patch: result.patch.slice(0, 200_000),
       })
     } finally {
       await context.audit('agent.run', {
@@ -144,7 +108,6 @@ export class CliAgentHarness implements AgentHarness {
         model: this.options.model ?? 'default',
         durationMs: Date.now() - startedAt,
       })
-      await rm(scratch, { recursive: true, force: true })
     }
   }
 }

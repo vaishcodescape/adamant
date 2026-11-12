@@ -16,6 +16,8 @@ export interface DataClient {
   createRun(params: CreateRunRequest): Promise<RunSummary>
   /** Stops a queued or running heal; one that already finished comes back unchanged. */
   stopRun(id: string): Promise<RunSummary>
+  /** Puts a stopped or failed heal back to carry on from where it was. */
+  resumeRun(id: string): Promise<RunSummary>
   listRepositories(): Promise<Repository[]>
   getSettings(): Promise<UserSettings>
   setAutoMerge(autoMerge: boolean): Promise<UserSettings>
@@ -47,6 +49,7 @@ export function createLiveClient(bridge: AdamantApi): DataClient {
     getRun: (id) => unwrap(bridge.getRun(id)),
     createRun: (params) => unwrap(bridge.createRun(params)),
     stopRun: (id) => unwrap(bridge.stopRun(id)),
+    resumeRun: (id) => unwrap(bridge.resumeRun(id)),
     listRepositories: () => unwrap(bridge.listRepositories()),
     getSettings: () => unwrap(bridge.getSettings()),
     setAutoMerge: (value) => unwrap(bridge.setAutoMerge(value)),

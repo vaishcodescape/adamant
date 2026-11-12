@@ -11,6 +11,7 @@ import { HarnessModelPicker } from '@/components/home/pickers/harness-model-pick
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
 import { useAgentChat } from '@/hooks/use-agent-chat'
+import { useAgentContextPublisher, type RepositoryFacts } from '@/hooks/use-agent-context-publisher'
 import { useComposerStore } from '@/stores/composer/composer-store'
 import { useWorkspaceViewStore } from '@/stores/workspace-view/workspace-view-store'
 
@@ -30,8 +31,15 @@ export function WorkspaceAgentComposer(props: {
   /** The workspace's folder, or null before one is added. */
   readonly folderPath: string | null
   readonly onOpenChange: (scope: DiffScope, path: string) => void
+  /** Shows the Agent tab, where the reply appears, once a prompt is sent. */
+  readonly onSent: () => void
+  /** The branch the checkout is on, if the view knows it. */
+  readonly branch?: string | null
+  /** Red checks and conflicted pull requests, where the view knows them. */
+  readonly facts?: RepositoryFacts
 }): ReactNode {
   const { workspaceKey } = props
+  useAgentContextPublisher(workspaceKey, props.folderPath, props.branch ?? null, props.facts)
   const draft = useWorkspaceViewStore((state) =>
     Object.hasOwn(state.agentDrafts, workspaceKey) ? (state.agentDrafts[workspaceKey] ?? '') : '',
   )
@@ -57,6 +65,7 @@ export function WorkspaceAgentComposer(props: {
       return
     }
     setReasonRevealed(false)
+    props.onSent()
   }
 
   return (
@@ -75,6 +84,9 @@ export function WorkspaceAgentComposer(props: {
                 onOpenChange={props.onOpenChange}
                 runningId={chat.runningId}
                 onSendNow={chat.sendNow}
+                onStop={chat.stop}
+                onResume={chat.resume}
+                workingLabel={chat.workingLabel}
               />
             }
             editor={
@@ -108,6 +120,7 @@ export function WorkspaceAgentComposer(props: {
                   <ComposerSendButton
                     blockedReason={blockedReason}
                     pending={chat.pending}
+                    onStop={chat.pending && draft.trim() === '' ? chat.stop : null}
                     reasonRevealed={reasonRevealed}
                     onReasonDismiss={() => setReasonRevealed(false)}
                     onSubmit={submit}

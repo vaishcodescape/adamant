@@ -3,6 +3,7 @@ import {
   IpcChannel,
   type AdamantApi,
   type AgentPromptTurn,
+  type AgentTaskRun,
   type LocalRepository,
   type LocalWorkflow,
   type LocalWorkflowSnapshot,
@@ -23,6 +24,9 @@ export const localHostApi: Pick<
   | 'getAgentPrompt'
   | 'startAgentPrompt'
   | 'cancelAgentPrompt'
+  | 'startAgentTasks'
+  | 'getAgentTasks'
+  | 'cancelAgentTasks'
 > = {
   chooseRepository: () =>
     ipcRenderer.invoke(IpcChannel.ChooseRepository) as Promise<LocalRepository | null>,
@@ -52,4 +56,15 @@ export const localHostApi: Pick<
     ipcRenderer.invoke(IpcChannel.AgentPromptStart, request) as Promise<AgentPromptTurn>,
   cancelAgentPrompt: (folderPath) =>
     ipcRenderer.invoke(IpcChannel.AgentPromptCancel, folderPath) as Promise<AgentPromptTurn>,
+  startAgentTasks: (request) =>
+    ipcRenderer.invoke(IpcChannel.AgentTasksStart, {
+      folderPath: request.folderPath,
+      messageId: request.messageId,
+      provider: request.provider,
+      access: request.access,
+    }) as Promise<AgentTaskRun>,
+  getAgentTasks: (folderPath, messageId) =>
+    ipcRenderer.invoke(IpcChannel.AgentTasksGet, folderPath, messageId) as Promise<AgentTaskRun>,
+  cancelAgentTasks: (folderPath, messageId) =>
+    ipcRenderer.invoke(IpcChannel.AgentTasksCancel, folderPath, messageId) as Promise<AgentTaskRun>,
 }

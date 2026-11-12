@@ -39,6 +39,7 @@ describe('session authentication', () => {
       },
       detail: async () => null,
       stop: async () => null,
+      resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(
       store,
@@ -79,6 +80,7 @@ describe('session authentication', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(
       store,
@@ -106,6 +108,7 @@ describe('session authentication', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(store, createAuthMiddleware())
 
@@ -123,6 +126,7 @@ describe('session authentication', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(
       store,

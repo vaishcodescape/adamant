@@ -1,24 +1,16 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { type HealEffort, type HealProvider } from '@adamant/contract'
 import { LlmTruncatedError, type RepairProvider } from '../deps.ts'
 import { redactText, type RunRecorder } from '../recorder.ts'
 import { describeSources } from '../sources.ts'
 import { describeFailure } from '../triage.ts'
-import {
-  cliEnvironment,
-  cliInvocation,
-  CURSOR_PERMISSIONS,
-  CURSOR_PERMISSIONS_FILE,
-  findCli,
-  readCliReply,
-  runCli,
-  type CliRunner,
-} from './cli.ts'
-import { classifyProviderError, PROVIDER_LABEL, ProviderUnavailableError } from './limits.ts'
+import { findCli, type CliRunner } from './cli.ts'
+import { redacted, runProviderCli } from './cli-run.ts'
+import { PROVIDER_LABEL, ProviderUnavailableError } from './limits.ts'
 
 const execute = promisify(execFile)
 
@@ -117,54 +109,34 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
       }
       const scratch = await mkdtemp(join(tmpdir(), 'adamant-cli-'))
       const worktree = join(scratch, 'checkout')
-      const lastMessageFile = join(scratch, 'last-message.txt')
       const startedAt = Date.now()
       let outcome: 'ok' | 'error' = 'error'
       try {
         await git(options.workspacePath, ['worktree', 'add', '--detach', worktree, 'HEAD'])
-        if (provider === 'cursor') {
-          const file = join(worktree, CURSOR_PERMISSIONS_FILE)
-          await mkdir(dirname(file), { recursive: true })
-          await writeFile(file, CURSOR_PERMISSIONS)
-        }
-        const invocation = cliInvocation(provider, {
+        const result = await runProviderCli({
+          provider,
+          binary,
+          cwd: worktree,
           prompt: cliRepairPrompt(input),
+          base: 'HEAD',
           model: options.model,
           effort: options.effort,
-          lastMessageFile,
-        })
-        const result = await (options.runner ?? runCli)({
-          binary,
-          args: invocation.args,
-          cwd: worktree,
-          env: cliEnvironment(provider, env),
-          stdin: invocation.stdin,
+          env,
           timeoutMs: options.timeoutMs ?? 20 * 60_000,
+          runner: options.runner,
+          git: (args) => git(worktree, args),
+          unrecognised: (message) =>
+            new LlmTruncatedError(`${label} stopped with an error: ${redacted(message, 500)}`),
         })
-        const lastMessage = await readFile(lastMessageFile, 'utf8').catch(() => null)
-        const reply = readCliReply(provider, result, lastMessage)
-        if (reply.error !== null) {
-          const known = classifyProviderError(provider, new Error(reply.error))
-          if (known) throw known
-          throw new LlmTruncatedError(
-            `${label} stopped with an error: ${redactText(reply.error).slice(0, 500)}`,
-          )
-        }
-        if (provider === 'cursor')
-          await rm(join(worktree, CURSOR_PERMISSIONS_FILE), { force: true })
-        await git(worktree, ['add', '-A'])
-        const patch = await git(worktree, [
-          'diff',
-          '--cached',
-          '--no-color',
-          '--no-ext-diff',
-          'HEAD',
-        ])
-        if (!patch.trim())
+        if (!result.patch.trim())
           throw new LlmTruncatedError(`${label} finished without changing any file`)
         outcome = 'ok'
-        const { diagnosis, plan } = splitReply(redactText(reply.text).slice(0, 16_000))
-        return { diagnosis: diagnosis || `${label} repaired the failure.`, plan, patch }
+        const { diagnosis, plan } = splitReply(redactText(result.text).slice(0, 16_000))
+        return {
+          diagnosis: diagnosis || `${label} repaired the failure.`,
+          plan,
+          patch: result.patch,
+        }
       } finally {
         await recorder.audit('agent.run', {
           step: 'repair',

@@ -211,7 +211,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
 
     async createQueuedRun(input) {
       return db.transaction(async (tx) => {
-        // A repository without settings gets them now, as the opt-in default, so there is always a
+        // A repository without settings gets them now, with healing on, so there is always a
         // row to lock: a webhook and the sync racing on one repository then count the same runs.
         await tx
           .insert(repositoryHealSettings)

@@ -12,6 +12,7 @@ import { AgentModePicker } from '@/components/home/pickers/agent-mode-picker'
 import { HarnessModelPicker } from '@/components/home/pickers/harness-model-picker'
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
+import { AgentTranscript } from '@/components/chat/agent-transcript'
 import { useAgentChat } from '@/hooks/use-agent-chat'
 import { useComposerDraftStore, useComposerStore } from '@/stores/composer/composer-store'
 import { HOME_CHAT_KEY } from '@/stores/composer/message-queue-store'
@@ -99,6 +100,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
           <AutomaticHealing />
         ) : (
           <>
+            <AgentTranscript chatKey={HOME_CHAT_KEY} />
             <ComposerShell
               strip={
                 <ComposerStrip
@@ -107,6 +109,9 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   onOpenChange={null}
                   runningId={chat.runningId}
                   onSendNow={chat.sendNow}
+                  onStop={chat.stop}
+                  onResume={chat.resume}
+                  workingLabel={chat.workingLabel}
                 />
               }
               editor={
@@ -136,6 +141,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                     <ComposerSendButton
                       blockedReason={blockedReason}
                       pending={chat.pending}
+                      onStop={chat.pending && agentDraft.trim() === '' ? chat.stop : null}
                       reasonRevealed={reasonRevealed}
                       onReasonDismiss={hideReason}
                       onSubmit={submit}

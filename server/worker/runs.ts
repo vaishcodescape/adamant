@@ -1,10 +1,11 @@
 import { type ConflictRepair } from '@adamant/contract'
-import { and, eq, lt, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
   auditEvents,
   createDb,
   githubInstallations,
+  patchAttempts,
   repositories,
   runs,
   userIdentities,
@@ -23,6 +24,8 @@ export type HealRun = {
   defaultBranch: string
   installationId: string
   conflictRepair?: ConflictRepair
+  /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
+  previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
 }
 
 export type FinishedStatus = 'succeeded' | 'failed' | 'awaiting_hitl'
@@ -40,7 +43,7 @@ export type RunStore = {
    */
   deferRun: (
     runId: string,
-    deferral: { provider: string; resumeAt: Date; reason: string },
+    deferral: { provider: string | null; resumeAt: Date; reason: string },
   ) => Promise<boolean>
   /**
    * Whether this run may merge its own PR. The terminal's approval mode decides: the
@@ -113,7 +116,20 @@ export function createRunStore(db: Db): RunStore {
       const row = rows[0]
       if (!row) return null
 
+      const [last] = await db
+        .select({
+          attemptNumber: patchAttempts.attemptNumber,
+          patch: patchAttempts.patchDiff,
+          outcome: patchAttempts.outcome,
+          reason: patchAttempts.failureReason,
+        })
+        .from(patchAttempts)
+        .where(eq(patchAttempts.runId, runId))
+        .orderBy(desc(patchAttempts.attemptNumber))
+        .limit(1)
+
       return {
+        ...(last ? { previous: last } : {}),
         runId: row.runId,
         baseSha: row.baseSha,
         repositoryId: row.repositoryId,
@@ -170,9 +186,10 @@ export function createRunStore(db: Db): RunStore {
         if (rows.length !== 1) return false
         await tx.insert(auditEvents).values({
           runId,
-          eventType: 'run.limited',
+          // No provider means the sandbox could not run, not that a model hit a limit.
+          eventType: deferral.provider === null ? 'run.sandbox_unavailable' : 'run.limited',
           payload: {
-            provider: deferral.provider,
+            ...(deferral.provider === null ? {} : { provider: deferral.provider }),
             resumeAt: deferral.resumeAt.toISOString(),
             reason: redactText(deferral.reason).slice(0, MAX_REASON_LENGTH),
           },

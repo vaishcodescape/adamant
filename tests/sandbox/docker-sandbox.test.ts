@@ -238,6 +238,25 @@ describe('DockerSandbox', () => {
     assert.strictEqual(result.reason, 'INFRA_FAILURE')
   })
 
+  it('reports an unreachable docker daemon as an infra failure, not a failed candidate', async () => {
+    const mockSpawn: SpawnFunction = () => {
+      const proc = createMockProcess()
+      process.nextTick(() => {
+        proc.stderr.emit(
+          'data',
+          'failed to connect to the docker API at unix:///x/docker.sock; check if the daemon is running',
+        )
+        proc.emit('close', 1)
+      })
+      return proc as unknown as ChildProcess
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    const result = await sandbox.run({ workspacePath: process.cwd(), command: 'test' })
+
+    assert.strictEqual(result.success, false)
+    assert.strictEqual(result.reason, 'INFRA_FAILURE')
+  })
+
   it('reports a non-zero exit as a completed test failure', async () => {
     const mockSpawn: SpawnFunction = () => closeSoon(createMockProcess(), 2)
     const sandbox = new DockerSandbox({ spawnFn: mockSpawn })

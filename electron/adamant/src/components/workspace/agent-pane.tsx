@@ -4,7 +4,8 @@ import { type AgentPromptTurn, type WorkspaceFolder } from '@adamant/shared'
 import { focusWorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { Button } from '@/components/ui/button'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
-import { useAgentRunStore } from '@/stores/composer/agent-run-store'
+import { AgentTranscript } from '@/components/chat/agent-transcript'
+import { sentOf, useAgentRunStore } from '@/stores/composer/agent-run-store'
 
 /** The Agent tab. The command itself lives in the box under every pane of this workspace. */
 export function WorkspaceAgentPane(props: {
@@ -13,6 +14,7 @@ export function WorkspaceAgentPane(props: {
 }): ReactNode {
   const { folder } = props
   const turn = useAgentRunStore((state) => state.turns[props.workspaceKey])
+  const sent = useAgentRunStore((state) => sentOf(state.sent, props.workspaceKey))
   return (
     <div
       data-testid="workspace-agent-pane"
@@ -33,7 +35,8 @@ export function WorkspaceAgentPane(props: {
           look at a file, a terminal, or the diff. Sends run on the coding provider you picked, in
           an isolated snapshot of this folder&apos;s HEAD.
         </p>
-        <TurnStatus turn={turn} />
+        <AgentTranscript chatKey={props.workspaceKey} />
+        {sent.length === 0 ? <TurnStatus turn={turn} /> : null}
         <Button
           type="button"
           variant="outline"

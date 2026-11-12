@@ -1,11 +1,7 @@
-import type { DetectedProvider, ProviderId } from '@adamant/shared'
+import { PROVIDER_BINARIES } from '../../../contract/src/providers.ts'
 
-/** The binary each provider's CLI installs. */
-export const PROVIDER_BINARIES: Readonly<Record<ProviderId, string>> = {
-  claude: 'claude',
-  codex: 'codex',
-  cursor: 'cursor-agent',
-}
+export { PROVIDER_BINARIES }
+import type { DetectedProvider, ProviderId } from '@adamant/shared'
 
 /**
  * Directories to look in: PATH, then the places these CLIs install to that a Finder-launched

@@ -2,14 +2,7 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { type HealEffort, type HealProvider } from '@adamant/contract'
-
-/** The binary each provider's CLI installs. Mirrors `PROVIDER_BINARIES` in electron/main. */
-export const CLI_BINARIES: Readonly<Record<HealProvider, string>> = {
-  codex: 'codex',
-  claude: 'claude',
-  cursor: 'cursor-agent',
-}
+import { PROVIDER_BINARIES, type HealEffort, type HealProvider } from '@adamant/contract'
 
 /**
  * PATH, then the places these CLIs install to that a service's PATH often leaves out. Mirrors
@@ -44,7 +37,7 @@ export function findCli(
   const configured = env[`ADAMANT_${provider.toUpperCase()}_CLI`]?.trim()
   if (configured) return exists(configured) ? configured : null
   const platform = process.platform
-  const base = CLI_BINARIES[provider]
+  const base = PROVIDER_BINARIES[provider]
   const names = platform === 'win32' ? [`${base}.cmd`, `${base}.exe`, base] : [base]
   for (const dir of cliSearchDirs(env, env.HOME ?? homedir(), platform)) {
     for (const name of names) {
@@ -74,13 +67,6 @@ const SHARED_ENV = [
   'USERPROFILE',
 ] as const
 
-/** Where each CLI keeps its login, which it needs and nothing else does. */
-const PROVIDER_ENV: Readonly<Record<HealProvider, readonly string[]>> = {
-  codex: ['CODEX_HOME'],
-  claude: ['CLAUDE_CONFIG_DIR'],
-  cursor: ['CURSOR_API_KEY', 'CURSOR_CONFIG_DIR'],
-}
-
 /**
  * The environment a CLI runs with: enough to find its own login, and nothing of the worker's.
  * The worker holds the database URL, the GitHub App key and model API keys, and a CLI working on
@@ -91,7 +77,7 @@ export function cliEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const result: Record<string, string> = {}
-  for (const name of [...SHARED_ENV, ...PROVIDER_ENV[provider]]) {
+  for (const name of [...SHARED_ENV, ...CLI_ADAPTERS[provider].loginEnv]) {
     const value = env[name]
     if (value !== undefined && value !== '') result[name] = value
   }
@@ -121,24 +107,40 @@ export interface CliInvocation {
 }
 
 /**
- * The headless command for one repair turn, checked against each CLI's own `--help`. None of
- * them may run a shell outside a sandbox: Claude Code gets file tools only, Cursor has no shell
- * permission and a sandbox, and Codex runs in its own workspace-write sandbox. Codex writes its
- * final message to `lastMessageFile`; the other two print a JSON result. Cursor puts effort in
- * the model's id, so it takes none.
+ * Everything about running one provider's CLI that is not true of the others, in one place. The
+ * table below is keyed by provider id, so a provider added to the registry is a type error until
+ * its adapter is written here; nothing else needs to know how any of them is invoked.
  */
-export function cliInvocation(
-  provider: HealProvider,
-  input: {
-    readonly prompt: string
-    readonly model?: string | undefined
-    readonly effort?: HealEffort | undefined
-    readonly lastMessageFile: string
-  },
-): CliInvocation {
-  const model = input.model?.trim() ? input.model.trim() : undefined
-  switch (provider) {
-    case 'claude':
+export interface CliAdapter {
+  /** Where the CLI keeps its login, which it needs and nothing else does. */
+  readonly loginEnv: readonly string[]
+  /**
+   * The headless command for one turn. None may run a shell outside a sandbox, and each is checked
+   * against the CLI's own `--help`.
+   */
+  invocation(input: CliInvocationInput): CliInvocation
+  /** Reads the CLI's final message, or the error it ended on. */
+  readReply(outcome: CliOutcome, lastMessage: string | null): CliReply
+  /** Files the CLI reads from the checkout while it runs. They are removed before the diff is taken. */
+  readonly checkoutFiles?: readonly { readonly path: string; readonly content: string }[]
+}
+
+export interface CliInvocationInput {
+  readonly prompt: string
+  readonly model?: string | undefined
+  readonly effort?: HealEffort | undefined
+  readonly lastMessageFile: string
+}
+
+const trimmedModel = (input: CliInvocationInput): string | undefined =>
+  input.model?.trim() ? input.model.trim() : undefined
+
+export const CLI_ADAPTERS: Readonly<Record<HealProvider, CliAdapter>> = {
+  // Claude Code gets file tools only and prints one JSON result.
+  claude: {
+    loginEnv: ['CLAUDE_CONFIG_DIR'],
+    invocation: (input) => {
+      const model = trimmedModel(input)
       return {
         args: [
           '-p',
@@ -158,7 +160,15 @@ export function cliInvocation(
         ],
         stdin: input.prompt,
       }
-    case 'cursor':
+    },
+    readReply: (outcome) => readJsonReply('claude', outcome),
+  },
+  // Cursor has no shell permission and a sandbox, prints one JSON result, and puts effort in the
+  // model's id, so it takes none.
+  cursor: {
+    loginEnv: ['CURSOR_API_KEY', 'CURSOR_CONFIG_DIR'],
+    invocation: (input) => {
+      const model = trimmedModel(input)
       // No --force: a shell command needs an approval nobody is there to give, and the sandbox
       // holds anything that runs anyway. --trust answers the workspace prompt a fresh checkout gets.
       return {
@@ -174,7 +184,15 @@ export function cliInvocation(
         ],
         stdin: null,
       }
-    case 'codex':
+    },
+    readReply: (outcome) => readJsonReply('cursor', outcome),
+    checkoutFiles: [{ path: CURSOR_PERMISSIONS_FILE, content: CURSOR_PERMISSIONS }],
+  },
+  // Codex runs in its own workspace-write sandbox and writes its final message to a file.
+  codex: {
+    loginEnv: ['CODEX_HOME'],
+    invocation: (input) => {
+      const model = trimmedModel(input)
       return {
         args: [
           'exec',
@@ -189,7 +207,14 @@ export function cliInvocation(
         ],
         stdin: input.prompt,
       }
-  }
+    },
+    readReply: readLastMessageReply,
+  },
+}
+
+/** The headless command for one turn on this provider's CLI. */
+export function cliInvocation(provider: HealProvider, input: CliInvocationInput): CliInvocation {
+  return CLI_ADAPTERS[provider].invocation(input)
 }
 
 export interface CliOutcome {
@@ -289,25 +314,21 @@ export interface CliReply {
   readonly error: string | null
 }
 
-/**
- * Reads the final message. Claude Code and Cursor print one JSON object (`result`, `is_error`);
- * Codex wrote its last message to a file. A non-zero exit with nothing parseable is an error
- * carrying the tail of stderr, which is where all three say they hit a limit or need a login.
- */
-export function readCliReply(
-  provider: HealProvider,
-  outcome: CliOutcome,
-  lastMessage: string | null,
-): CliReply {
-  const tail = (text: string): string => text.trim().slice(-2000)
+const tail = (text: string): string => text.trim().slice(-2000)
+
+/** Codex wrote its last message to a file; a failed exit carries the tail of its output. */
+function readLastMessageReply(outcome: CliOutcome, lastMessage: string | null): CliReply {
   if (outcome.timedOut) return { text: '', error: 'The CLI did not finish in time.' }
-  if (provider === 'codex') {
-    if (outcome.code === 0) return { text: (lastMessage ?? '').trim(), error: null }
-    return {
-      text: '',
-      error: tail(`${outcome.stderr}\n${outcome.stdout}`) || 'Codex exited with an error.',
-    }
+  if (outcome.code === 0) return { text: (lastMessage ?? '').trim(), error: null }
+  return {
+    text: '',
+    error: tail(`${outcome.stderr}\n${outcome.stdout}`) || 'Codex exited with an error.',
   }
+}
+
+/** Claude Code and Cursor print one JSON object (`result`, `is_error`) as their last line. */
+function readJsonReply(provider: HealProvider, outcome: CliOutcome): CliReply {
+  if (outcome.timedOut) return { text: '', error: 'The CLI did not finish in time.' }
   const line = outcome.stdout
     .trim()
     .split('\n')
@@ -332,4 +353,16 @@ export function readCliReply(
       tail(`${outcome.stderr}\n${outcome.stdout}`) ||
       `${provider} exited with ${String(outcome.code)}.`,
   }
+}
+
+/**
+ * Reads the final message. A non-zero exit with nothing parseable is an error carrying the tail of
+ * stderr, which is where every one of these CLIs says it hit a limit or needs a login.
+ */
+export function readCliReply(
+  provider: HealProvider,
+  outcome: CliOutcome,
+  lastMessage: string | null,
+): CliReply {
+  return CLI_ADAPTERS[provider].readReply(outcome, lastMessage)
 }

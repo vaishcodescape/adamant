@@ -49,6 +49,19 @@ export function useRunStopMutation() {
   })
 }
 
+/** Resumes a stopped or failed heal from the app, as the same run. */
+export function useRunResumeMutation() {
+  const client = useDataClient()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) => {
+      if (client === null) throw new Error('Sign in to resume a heal.')
+      return client.resumeRun(runId)
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['runs'] }),
+  })
+}
+
 export function useRunCreateMutation() {
   const client = useDataClient()
   const queryClient = useQueryClient()

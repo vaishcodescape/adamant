@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./errors": "./src/errors.ts"
+    "./errors": "./src/errors.ts",
+    "./providers": "./src/providers.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

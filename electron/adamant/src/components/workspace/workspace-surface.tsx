@@ -391,6 +391,8 @@ function WorkspaceBody(props: {
             workspaceKey={workspaceKey}
             folderPath={folderPath}
             onOpenChange={actions.openChanges}
+            onSent={() => actions.openPane('agent')}
+            branch={folder?.branch ?? null}
           />
         </div>
       </PaneFrame>

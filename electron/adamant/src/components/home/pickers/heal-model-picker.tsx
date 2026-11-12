@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   HEAL_PROVIDERS,
+  PROVIDER_SHORT_LABELS,
   type HealEffort,
   type HealModelChoice,
   type HealProvider,
@@ -44,11 +45,7 @@ const HEAL_EFFORT_LABEL: Readonly<Record<HealEffort, string>> = {
 
 const RAIL: readonly HealProvider[] = ['claude', 'codex', 'cursor']
 
-export const HEAL_PROVIDER_LABEL: Readonly<Record<HealProvider, string>> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  cursor: 'Cursor',
-}
+export const HEAL_PROVIDER_LABEL: Readonly<Record<HealProvider, string>> = PROVIDER_SHORT_LABELS
 
 const PICKER_BODY_HEIGHT = 'h-[min(var(--radix-popover-content-available-height),18rem)]'
 
