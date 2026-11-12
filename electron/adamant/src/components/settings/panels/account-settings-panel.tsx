@@ -17,14 +17,6 @@ const PROVIDER_LABEL: Readonly<Record<string, string>> = {
   google: 'Google',
 }
 
-function apiHost(apiUrl: string): string {
-  try {
-    return new URL(apiUrl).host
-  } catch {
-    return apiUrl
-  }
-}
-
 /**
  * Settings ▸ Account: who is signed in, how the session
  * is held, and the way out. Everything shown comes from main's auth status;
@@ -102,7 +94,7 @@ export function AccountSettingsPanel(): ReactNode {
             status={
               signedIn === null
                 ? 'No session.'
-                : `Live, through the Adamant API at ${apiHost(signedIn.apiUrl)}.`
+                : 'Live, through the Adamant API. Its address is in Connection settings.'
             }
             control={signedIn === null ? null : <Badge variant="secondary">Live</Badge>}
           />

@@ -4,30 +4,19 @@ import { BRAND_DARK_GROUND_CLASS, BRAND_DARK_TOKENS_CLASS } from '@/components/a
 import { BrandMark, PhotoBloom } from '@/components/auth/cinematic-backdrop'
 import { AdamantLockup } from '@/components/brand/adamant-mark'
 import { SignInControls } from '@/components/auth/sign-in-controls'
+import { useApiReach } from '@/components/auth/user-profile-card'
 import { DRAG_STYLE } from '@/components/layout/header/title-bar-drag'
 import { useAppInfoQuery } from '@/hooks/api/use-app'
-import { useSession } from '@/hooks/api/use-auth-status'
 import { desktopBridge } from '@/lib/api/data-client'
 import { cn } from '@/lib/utils'
 
 const SIGN_IN_COLOR_VARS = '[--primary:#f8f7f2] [--primary-foreground:#050505] [--ring:#f8f7f2]'
 const SIGN_IN_LANE_CLASS = 'w-[min(100%,31rem)] pt-[clamp(0.35rem,1.2vh,0.8rem)]'
 
-/** The origin without its scheme: `localhost:8787` says where sign-in goes in less room. */
-function originLabel(apiUrl: string): string {
-  try {
-    return new URL(apiUrl).host
-  } catch {
-    return apiUrl
-  }
-}
-
 export function AuthLandingPage(): ReactNode {
-  const session = useSession()
   const appInfo = useAppInfoQuery()
   const hasDesktopBridge = desktopBridge() !== null
-  const apiUrl =
-    session.status === 'signed-out' || session.status === 'pending' ? session.apiUrl : null
+  const connection = useApiReach()
 
   return (
     // The one full-bleed surface: `fixed` takes the viewport rather than sitting inside
@@ -86,12 +75,13 @@ export function AuthLandingPage(): ReactNode {
         </div>
       </section>
 
-      {/* Pinned to the bottom edge: where sign-in goes on the left, the lockup in the middle, the
+      {/* Pinned to the bottom edge: whether Adamant answers on the left, the lockup in the middle, the
           build on the right. Three equal columns, so the lockup stays on the window's axis
           whatever the two beside it say. */}
       <footer className="pointer-events-none absolute inset-x-0 bottom-0 z-10 grid grid-cols-3 items-center gap-4 px-[clamp(1.25rem,4vw,4rem)] pb-[max(clamp(1rem,3vh,2rem),var(--safe-area-inset-bottom))] font-mono text-overline text-white/[0.42]">
-        <span data-testid="auth-landing-api-origin" className="truncate">
-          {apiUrl === null ? '' : originLabel(apiUrl)}
+        {/* A browser tab has no main to ask, so it says nothing rather than check forever. */}
+        <span data-testid="auth-landing-connection" className="truncate">
+          {hasDesktopBridge ? connection.label : ''}
         </span>
         <AdamantLockup className="justify-self-center text-ui-sm text-white/55" optical="small" />
         <span className="justify-self-end">

@@ -6,14 +6,6 @@ import { type HealEntry } from '@/stores/heals/heal-directory-store'
 /** The most heals pushed to the menu; main shows five and folds the rest into "More". */
 const TRAY_HEAL_LIMIT = 12
 
-function host(apiUrl: string): string {
-  try {
-    return new URL(apiUrl).host
-  } catch {
-    return apiUrl
-  }
-}
-
 /**
  * What the menu-bar menu shows, from what the window already knows. Heals that need the person
  * lead, then the ones still running, then the rest, each newest first: the menu is read from
@@ -64,9 +56,7 @@ export function trayStateFor(input: {
     needsYouCount: waiting.size,
     auth: 'signed-in',
     account: email === null ? username : `${username} (${email})`,
-    statusLine:
-      health === undefined
-        ? null
-        : `API ${host(session.apiUrl)} · ${health.ok ? `${health.latencyMs ?? 0}ms` : 'unreachable'}`,
+    // Whether Adamant answers, never where it is: the address is in Settings ▸ Connection.
+    statusLine: health === undefined ? null : health.ok ? 'Connected' : 'Offline',
   }
 }

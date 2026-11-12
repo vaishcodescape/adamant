@@ -2,12 +2,7 @@ import { type ComponentPropsWithRef, type ReactNode } from 'react'
 import { ChevronsUpDown } from 'lucide-react'
 import { type ApiUser } from '@adamant/shared'
 import { UserMenu, UserMenuAvatar } from '@/components/auth/user-menu'
-import {
-  API_REACH_FILL,
-  API_REACH_LABEL,
-  apiHost,
-  useApiReach,
-} from '@/components/auth/user-profile-card'
+import { API_REACH_FILL, API_REACH_LABEL, useApiReach } from '@/components/auth/user-profile-card'
 import {
   SIDE_STRIP_ACCOUNT_ROW_CLASS,
   SIDE_STRIP_HOST_DOT_CLASS,
@@ -28,14 +23,9 @@ export function AccountButton(props: { readonly form: 'row' | 'tile' | 'avatar' 
   return (
     <UserMenu
       user={session.user}
-      apiUrl={session.apiUrl}
       trigger={
         props.form === 'avatar' ? null : (
-          <AccountRowButton
-            collapsed={props.form === 'tile'}
-            user={session.user}
-            apiUrl={session.apiUrl}
-          />
+          <AccountRowButton collapsed={props.form === 'tile'} user={session.user} />
         )
       }
     />
@@ -43,17 +33,16 @@ export function AccountButton(props: { readonly form: 'row' | 'tile' | 'avatar' 
 }
 
 /**
- * The account row: the avatar with the API's dot, the name, and the API this window talks to.
+ * The account row: the avatar with the connection's dot, the name, and Connected or Offline.
  * Collapsed, the avatar tile alone. It is the menu's trigger, so it takes the trigger's props.
  */
 function AccountRowButton(
   props: ComponentPropsWithRef<'button'> & {
     readonly collapsed: boolean
     readonly user: ApiUser
-    readonly apiUrl: string
   },
 ): ReactNode {
-  const { collapsed, user, apiUrl, className, ...buttonProps } = props
+  const { collapsed, user, className, ...buttonProps } = props
   const api = useApiReach()
   return (
     <button
@@ -85,7 +74,7 @@ function AccountRowButton(
         <>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-ui-sm font-medium text-foreground">{user.name}</span>
-            <span className="truncate text-ui-xs text-muted-foreground">{apiHost(apiUrl)}</span>
+            <span className="truncate text-ui-xs text-muted-foreground">{api.label}</span>
           </span>
           <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         </>
