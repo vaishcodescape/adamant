@@ -36,6 +36,12 @@ security: [AGENTS.md](.agents/skills/AGENTS.md) (applies to people as well as ag
    [`write-pull-request`](.agents/skills/write-pull-request/SKILL.md) skill has the rules and an
    example.
 
+## Polishing the product
+
+Use [the polishing workflow](docs/polishing.md) for evidence-based UX, reliability, provider,
+performance and packaging passes. It includes a journey matrix, severity rules, completion gates
+and a ready-to-use agent instruction.
+
 ## Review and merge
 
 The `adamant-protocols` ruleset ([adamant-protocols.json](adamant-protocols.json)) requires:

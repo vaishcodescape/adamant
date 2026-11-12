@@ -392,3 +392,127 @@ describe('heal timeline: words', () => {
     assert.equal(pullRequestStateLabel('publishing'), 'Open')
   })
 })
+
+describe('historical heal error presentation', () => {
+  it('abstracts stored provider limits without claiming a retry is scheduled', () => {
+    const event = ev(
+      'run.attempt_failed',
+      {
+        attempt: 1,
+        reason:
+          '429 The usage limit has been reached\n\nTroubleshooting URL: https://docs.langchain.com/oss/javascript/langchain/errors/MODEL_RATE_LIMIT/',
+      },
+      1,
+    )
+    const summary = describeHealEvent(event)
+    assert.equal(
+      summary,
+      'Attempt 1 failed: The coding provider reached its usage limit. Check provider usage before retrying.',
+    )
+    assert.equal(
+      build('failed', [event]).closing.text,
+      'Failed: The coding provider reached its usage limit. Check provider usage before retrying.',
+    )
+    assert.doesNotMatch(summary, /will retry|retry automatically|retrying automatically/i)
+  })
+
+  it('does not rewrite sandbox output that only quotes a provider usage limit', () => {
+    const lastFailure =
+      'Assertion failed: 429 The usage limit has been reached\n    at src/billing.ts:42:9'
+    const event = ev('run.gave_up', { attempts: 2, lastFailure }, 1)
+    const summary = describeHealEvent(event)
+    assert.equal(
+      summary,
+      'Gave up after 2 attempts: Assertion failed: 429 The usage limit has been reached\n    at src/billing.ts:42:9',
+    )
+    assert.match(summary, /src\/billing\.ts:42:9/)
+    assert.doesNotMatch(summary, /The coding provider reached its usage limit/)
+    assert.equal(build('failed', [event]).closing.text, summary)
+  })
+
+  it('keeps GitHub and network rate-limit errors distinct from coding-provider limits', () => {
+    const github = ev(
+      'run.publish_failed',
+      { error: 'GitHub API rate limit exceeded for this installation (HTTP 429).' },
+      1,
+    )
+    const network = ev(
+      'run.failed',
+      { reason: 'HTTP 429 from the proxy: request rate limit exceeded.' },
+      2,
+    )
+
+    assert.equal(
+      describeHealEvent(github),
+      'Could not open the pull request: GitHub API rate limit exceeded for this installation (HTTP 429).',
+    )
+    assert.equal(
+      describeHealEvent(network),
+      'Run failed: HTTP 429 from the proxy: request rate limit exceeded.',
+    )
+    assert.equal(
+      build('failed', [github]).closing.text,
+      'Failed: GitHub API rate limit exceeded for this installation (HTTP 429).',
+    )
+  })
+
+  it('preserves useful success and non-error summaries', () => {
+    assert.equal(describeHealEvent(ev('run.succeeded', {}, 1)), 'Run finished')
+    assert.equal(
+      describeHealEvent(ev('run.pr_opened', { prNumber: 97 }, 2)),
+      'Opened pull request #97',
+    )
+    assert.equal(
+      describeHealEvent(ev('agent.diagnostic', { message: 'Tests passed in 12s' }, 3)),
+      'Agent diagnostic: message Tests passed in 12s',
+    )
+  })
+
+  it('scrubs stored failure endpoints and worker paths in rows and closing lines', () => {
+    for (const type of [
+      'run.failed',
+      'run.aborted',
+      'run.gave_up',
+      'run.publish_failed',
+      'run.merge_failed',
+    ]) {
+      const reason =
+        'GET /repos/acme/private failed at http://localhost:8787 from /srv/adamant/work/run-1; src/app.ts:42 is invalid'
+      const event = ev(type, { reason, error: reason, lastFailure: reason }, 1)
+      const shown =
+        describeHealEvent(event) +
+        ' ' +
+        build(type === 'run.aborted' ? 'aborted' : 'failed', [event]).closing.text
+      assert.doesNotMatch(shown, /localhost|8787|\/repos\/|\/srv\/adamant|http:/)
+      assert.match(shown, /src\/app\.ts:42/)
+    }
+
+    const gaveUp = ev(
+      'run.gave_up',
+      {
+        attempts: 2,
+        lastFailure:
+          'Tests failed at http://localhost:8787 from /srv/adamant/work/run-1; src/app.ts:42 is invalid',
+      },
+      2,
+    )
+    const closing = build('failed', [gaveUp]).closing.text
+    assert.doesNotMatch(closing, /localhost|8787|\/srv\/adamant|http:/)
+    assert.match(closing, /src\/app\.ts:42/)
+  })
+
+  it('scrubs unknown event fields before shortening them and leaves the source untouched', () => {
+    const event = ev(
+      'agent.diagnostic',
+      {
+        message: 'x'.repeat(65) + ' https://internal.example.test/very/long/request/path',
+        file: 'src/app.ts:42',
+      },
+      1,
+    )
+    const original = structuredClone(event)
+    assert.doesNotMatch(describeHealEvent(event), /https:|internal\.example/)
+    assert.match(describeHealEvent(event), /src\/app\.ts:42/)
+    assert.deepEqual(event, original)
+  })
+})

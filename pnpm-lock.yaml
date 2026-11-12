@@ -63,6 +63,9 @@ importers:
 
   electron/adamant:
     dependencies:
+      '@adamant/contract':
+        specifier: workspace:*
+        version: link:../../contract
       '@adamant/shared':
         specifier: workspace:*
         version: link:../shared

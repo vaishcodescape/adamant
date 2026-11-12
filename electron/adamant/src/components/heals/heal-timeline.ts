@@ -2,6 +2,7 @@
 // each stage stands, and the sentences the transcript prints. No React and no DOM, so node:test
 // loads it as it is.
 
+import { publicMessage, scrubEndpoints } from '@adamant/contract/errors'
 import { type AuditEvent, type RunStatus } from '@adamant/shared'
 import { HEAL_STAGES, HEAL_STAGE_VERBS, healTone } from '@/components/heals/heal-status'
 
@@ -150,8 +151,19 @@ function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** Old audit records predate the worker's public-error boundary; format them on read too. */
+export function describeHealReason(reason: string): string {
+  const safe = publicMessage(reason, 'The heal stopped on an internal error.', { paths: true })
+  // Only a stored provider limit, not sandbox output that quotes one. The rewrite does not
+  // mean a retry is scheduled now.
+  if (/^(?:429\s+)?(?:the\s+)?usage limit has been reached\.?$/i.test(safe)) {
+    return 'The coding provider reached its usage limit. Check provider usage before retrying.'
+  }
+  return safe
+}
+
 function withReason(lead: string, reason: string | null): string {
-  return reason === null ? lead : `${lead}: ${reason}`
+  return reason === null ? lead : `${lead}: ${describeHealReason(reason)}`
 }
 
 function timeOf(iso: string): number {
@@ -192,7 +204,8 @@ function genericWords(event: AuditEvent): string {
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
       continue
     }
-    const shown = String(value)
+    // Scrub before truncation, otherwise an address can become an unrecognizable fragment.
+    const shown = scrubEndpoints(String(value), { paths: true })
     fields.push(
       `${key} ${shown.length > GENERIC_VALUE_LENGTH ? `${shown.slice(0, GENERIC_VALUE_LENGTH)}…` : shown}`,
     )
@@ -202,6 +215,10 @@ function genericWords(event: AuditEvent): string {
 
 /** One sentence for an audit event, from its type and what its payload holds. */
 export function describeHealEvent(event: AuditEvent): string {
+  return scrubEndpoints(describeEvent(event), { paths: true })
+}
+
+function describeEvent(event: AuditEvent): string {
   const payload = event.payload
   const pr = numberOf(payload, 'prNumber')
   switch (event.eventType) {
@@ -460,7 +477,7 @@ function closingLine(
         const payload = events[index]?.payload
         if (payload === undefined) continue
         const reason = textOf(payload, 'reason') ?? textOf(payload, 'error')
-        if (reason !== null) return { text: `Failed: ${reason}`, tone: 'destructive' }
+        if (reason !== null) return { text: withReason('Failed', reason), tone: 'destructive' }
       }
       return { text: 'Failed', tone: 'destructive' }
     }
