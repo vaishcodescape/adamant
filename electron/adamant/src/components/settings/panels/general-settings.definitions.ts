@@ -58,6 +58,26 @@ export const GENERAL = defineSettingsSection('general', {
     availableWhen: isPreventSleepRowAvailable,
     keywords: ['sleep', 'idle', 'keep awake', 'caffeinate', 'power', 'screensaver', 'suspend'],
   },
+  // How the app uses this computer. Desktop only: a browser tab draws with the browser's GPU.
+  performance: {
+    kind: 'group',
+    search: { anchor: 'general-performance' },
+    label: 'Performance',
+    description: null,
+    breadcrumb: null,
+    availableWhen: isDesktopRowAvailable,
+    keywords: ['gpu', 'graphics', 'rendering', 'battery', 'memory'],
+  },
+  hardwareAcceleration: {
+    kind: 'row',
+    group: 'performance',
+    search: { anchor: 'general-hardware-acceleration' },
+    label: 'Hardware acceleration',
+    description:
+      'Draw the app with the graphics card. Turn it off only if the window flickers, shows blank areas or crashes; drawing then falls to the processor and uses more battery. Takes effect when Adamant restarts.',
+    availableWhen: isDesktopRowAvailable,
+    keywords: ['gpu', 'graphics', 'acceleration', 'flicker', 'blank', 'rendering', 'driver'],
+  },
   // The saved stores are main's, so the group and its one row exist only with main behind the
   // window. Gated together: a danger card with no row in it would be a heading over nothing.
   dangerZone: {

@@ -5,6 +5,14 @@ import { denyPermissions, guardNavigation } from './harden.mjs'
 import { registerIpcHandlers } from './ipc'
 import { flushLocalSettings } from './local-settings-file'
 import { installLogFile } from './log-file'
+import {
+  applyGpuPreference,
+  configureAppUserModelId,
+  configureChromium,
+  configureCodeCache,
+  startRendererMemorySampler,
+} from './performance'
+import { installPowerMonitor, releaseSleepBlockers } from './system-power'
 import { createTray, disposeTray } from './tray'
 import { createMainWindow } from './window'
 import { LocalHostClient } from './local-host-client'
@@ -21,6 +29,10 @@ function mainWindow(): BrowserWindow {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  // Chromium reads these once, as it starts, so they come before anything waits on ready.
+  configureChromium()
+  applyGpuPreference()
+
   app.on('second-instance', () => {
     const [window] = BrowserWindow.getAllWindows()
     if (!window) return
@@ -38,12 +50,17 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     installLogFile()
+    configureAppUserModelId()
+    configureCodeCache()
+    installPowerMonitor()
+    startRendererMemorySampler()
     denyPermissions(session.defaultSession)
     const host = new LocalHostClient(app.getPath('userData'))
     registerIpcHandlers(host)
     let quitting = false
     app.on('before-quit', (event) => {
       flushLocalSettings()
+      releaseSleepBlockers()
       disposeTray()
       stopProviderSignIns()
       if (quitting) return

@@ -1,4 +1,4 @@
-import { ipcRenderer } from 'electron'
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
@@ -7,6 +7,7 @@ import {
   type AppInfo,
   type DetectedProvider,
   type DetectedShell,
+  type HardwareAcceleration,
   type LocalSettingsSnapshot,
   type LogTail,
   type ResourceUsage,
@@ -20,6 +21,9 @@ export const appApi: Pick<
   | 'checkApiHealth'
   | 'getResourceUsage'
   | 'setPreventSleep'
+  | 'onSystemWake'
+  | 'getHardwareAcceleration'
+  | 'setHardwareAcceleration'
   | 'getLogTail'
   | 'revealLogFile'
   | 'detectProviders'
@@ -36,6 +40,18 @@ export const appApi: Pick<
   getResourceUsage: () => ipcRenderer.invoke(IpcChannel.GetResourceUsage) as Promise<ResourceUsage>,
   setPreventSleep: (enabled) =>
     ipcRenderer.invoke(IpcChannel.SetPreventSleep, enabled) as Promise<void>,
+  onSystemWake: (callback) => {
+    const listener = (_event: IpcRendererEvent) => callback()
+    ipcRenderer.on(IpcChannel.SystemWake, listener)
+    return () => ipcRenderer.removeListener(IpcChannel.SystemWake, listener)
+  },
+  getHardwareAcceleration: () =>
+    ipcRenderer.invoke(IpcChannel.GetHardwareAcceleration) as Promise<HardwareAcceleration>,
+  setHardwareAcceleration: (enabled) =>
+    ipcRenderer.invoke(
+      IpcChannel.SetHardwareAcceleration,
+      enabled,
+    ) as Promise<HardwareAcceleration>,
   getLogTail: () => ipcRenderer.invoke(IpcChannel.GetLogTail) as Promise<LogTail>,
   revealLogFile: () => ipcRenderer.invoke(IpcChannel.RevealLogFile) as Promise<void>,
   detectProviders: () =>

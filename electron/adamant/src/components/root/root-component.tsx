@@ -10,6 +10,7 @@ import { PreventSleepController } from '@/components/root/prevent-sleep-controll
 import { TrayBridge } from '@/components/root/tray-bridge'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { useActivitySubscription } from '@/hooks/api/use-activity'
+import { useSystemWakeRefresh } from '@/hooks/api/use-app'
 import { useAuthStatusSubscription, useSession, type Session } from '@/hooks/api/use-auth-status'
 import { HealDirectoryBridge } from '@/hooks/heals/heal-directory-bridge'
 import { prepareTabIntent } from '@/lib/tab-navigation'
@@ -26,6 +27,7 @@ import { useTabsStore } from '@/stores/tabs/store'
  */
 export function RootComponent(): ReactNode {
   useAuthStatusSubscription()
+  useSystemWakeRefresh()
   const session = useSession()
   return (
     <>

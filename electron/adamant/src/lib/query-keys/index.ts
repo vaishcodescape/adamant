@@ -7,6 +7,7 @@ export const queryKeys = {
   appInfo: () => ['app', 'info'] as const,
   apiHealth: () => ['app', 'api-health'] as const,
   resourceUsage: () => ['app', 'resource-usage'] as const,
+  hardwareAcceleration: () => ['app', 'hardware-acceleration'] as const,
   logTail: () => ['app', 'log-tail'] as const,
   detectedProviders: () => ['providers', 'detected'] as const,
   providerUsage: () => ['providers', 'usage'] as const,

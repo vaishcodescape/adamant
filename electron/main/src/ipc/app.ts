@@ -1,6 +1,6 @@
 import { accessSync, constants } from 'node:fs'
 import { cpus, freemem, homedir, totalmem } from 'node:os'
-import { app, powerSaveBlocker, shell } from 'electron'
+import { app, shell } from 'electron'
 import { handle } from './handle'
 import {
   IpcChannel,
@@ -18,8 +18,8 @@ import { detectProviders, providerSearchDirs } from '../providers-detect.mjs'
 import { summarizeResourceUsage } from '../resource-usage.mjs'
 import { getLocalSettingsSnapshot, setLocalSettingValue } from '../local-settings-file'
 import { localSettingEntry } from '../local-settings.mjs'
-
-let sleepBlocker: number | null = null
+import { getHardwareAcceleration, setHardwareAcceleration } from '../performance'
+import { setSleepBlocked } from '../system-power'
 
 function isExecutable(path: string): boolean {
   try {
@@ -64,14 +64,16 @@ export function registerAppIpc(): void {
     }),
   )
 
-  handle(IpcChannel.SetPreventSleep, (_event, enabled: unknown) => {
+  // Keyed by the asking window, so two windows compose and a closed one lets go.
+  handle(IpcChannel.SetPreventSleep, (event, enabled: unknown) => {
     if (typeof enabled !== 'boolean') throw new Error('preventSleep must be true or false')
-    if (enabled && sleepBlocker === null) {
-      sleepBlocker = powerSaveBlocker.start('prevent-app-suspension')
-    } else if (!enabled && sleepBlocker !== null) {
-      powerSaveBlocker.stop(sleepBlocker)
-      sleepBlocker = null
-    }
+    setSleepBlocked(event.sender, enabled)
+  })
+
+  handle(IpcChannel.GetHardwareAcceleration, () => getHardwareAcceleration())
+  handle(IpcChannel.SetHardwareAcceleration, (_event, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') throw new Error('hardwareAcceleration must be true or false')
+    return setHardwareAcceleration(enabled)
   })
 
   handle(IpcChannel.AppIconGet, () => savedAppIcon())
