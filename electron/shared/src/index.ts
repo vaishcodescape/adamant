@@ -155,6 +155,7 @@ export const IpcChannel = {
   WorkspaceDirectoryList: 'files:list-directory',
   WorkspaceFilesSearch: 'files:search-files',
   WorkspaceFileRead: 'files:read-file',
+  WorkspaceFileWrite: 'files:write-file',
   WorkspaceFileReveal: 'files:reveal-file',
   WorktreeSweepGet: 'files:get-worktree-sweep',
   GithubInstallGet: 'github:get-install',
@@ -930,13 +931,48 @@ export interface FileSearchResult {
 /** Largest text file main reads for the file pane. */
 export const WORKSPACE_FILE_MAX_BYTES = 512 * 1024
 
-/** A file for the read-only file pane. Only `text` carries the content. */
+/** Largest text main writes for one save: an edited file may outgrow what it was read at. */
+export const WORKSPACE_FILE_WRITE_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * A file for the file pane. Only `text` carries the content. `revision` is the SHA-256 of the
+ * bytes on disk, the version a save must name so it never overwrites a change it has not seen.
+ * `editable` is false when the bytes are not valid UTF-8: saving the decoded text would change
+ * bytes nobody edited.
+ */
 export type WorkspaceFileContent =
-  | { state: 'text'; text: string; size: number; absolutePath: string }
+  | {
+      state: 'text'
+      text: string
+      size: number
+      absolutePath: string
+      revision: string
+      editable: boolean
+    }
   | { state: 'too-large'; size: number; absolutePath: string }
   | { state: 'binary'; size: number; absolutePath: string }
   /** Listed by git but not on disk: deleted and not yet committed. */
   | { state: 'missing' }
+
+/**
+ * One save. `expectedRevision` is the revision the text was edited from; null creates a file
+ * that must not exist yet. Main writes only while the disk still holds that revision.
+ */
+export interface WorkspaceFileWrite {
+  folder: string
+  path: string
+  text: string
+  expectedRevision: string | null
+}
+
+/**
+ * `conflict` means the file changed (or appeared, or went) since `expectedRevision`: nothing was
+ * written, and `currentRevision` is what is there now (null: no file). A save whose text is
+ * already on disk is `saved`, so a retried save is harmless.
+ */
+export type WorkspaceFileWriteResult =
+  | { status: 'saved'; revision: string; size: number }
+  | { status: 'conflict'; currentRevision: string | null }
 
 /** One linked worktree in a sweep, with whether it is safe to remove and the evidence. */
 export interface SweepEntry {
@@ -1189,6 +1225,11 @@ export interface AdamantApi {
   searchWorkspaceFiles(folder: string, query: string): Promise<FileSearchResult>
   /** Reads a file git lists in the folder. Rejects a path that leaves it, links included. */
   readWorkspaceFile(folder: string, path: string): Promise<WorkspaceFileContent>
+  /**
+   * Saves text into the folder only while the disk still holds the revision it was edited from.
+   * Writes through a temporary file and a rename, so a reader never sees half a file.
+   */
+  writeWorkspaceFile(request: WorkspaceFileWrite): Promise<WorkspaceFileWriteResult>
   /** Shows a file git lists in the folder in the file manager. */
   revealWorkspaceFile(folder: string, path: string): Promise<void>
   /** Which worktrees a sweep may remove, and why the others are kept. Removes nothing. */

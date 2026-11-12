@@ -6,6 +6,7 @@ import {
   type FileSearchResult,
   type WorkspaceDiff,
   type WorkspaceFileContent,
+  type WorkspaceFileWriteResult,
   type WorkspaceFolder,
   type WorkspaceStatus,
   type WorktreeSweep,
@@ -19,6 +20,7 @@ export const filesApi: Pick<
   | 'listWorkspaceDirectory'
   | 'searchWorkspaceFiles'
   | 'readWorkspaceFile'
+  | 'writeWorkspaceFile'
   | 'revealWorkspaceFile'
   | 'getWorktreeSweep'
 > = {
@@ -42,6 +44,13 @@ export const filesApi: Pick<
     ipcRenderer.invoke(IpcChannel.WorkspaceFilesSearch, folder, query) as Promise<FileSearchResult>,
   readWorkspaceFile: (folder, path) =>
     ipcRenderer.invoke(IpcChannel.WorkspaceFileRead, folder, path) as Promise<WorkspaceFileContent>,
+  writeWorkspaceFile: (request) =>
+    ipcRenderer.invoke(IpcChannel.WorkspaceFileWrite, {
+      folder: request.folder,
+      path: request.path,
+      text: request.text,
+      expectedRevision: request.expectedRevision,
+    }) as Promise<WorkspaceFileWriteResult>,
   revealWorkspaceFile: (folder, path) =>
     ipcRenderer.invoke(IpcChannel.WorkspaceFileReveal, folder, path) as Promise<void>,
   getWorktreeSweep: () => ipcRenderer.invoke(IpcChannel.WorktreeSweepGet) as Promise<WorktreeSweep>,

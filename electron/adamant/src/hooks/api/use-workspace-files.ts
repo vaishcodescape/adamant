@@ -99,7 +99,16 @@ export function useWorkspaceSearchQuery(path: string | null, query: string) {
   })
 }
 
-export function useWorkspaceFileQuery(path: string | null, file: string) {
+// How often an open editor checks its file for a change made outside it (an agent, a formatter,
+// another editor), while the window is on screen. Returning to the window checks at once.
+const OPEN_FILE_CHECK_MS = 4000
+
+/**
+ * One file of the folder. `watch` keeps an open editor in step with the disk: the file is read
+ * again on an interval while the window is visible and when it regains focus, and the editor
+ * session decides what a new revision means for unsaved edits.
+ */
+export function useWorkspaceFileQuery(path: string | null, file: string, watch = false) {
   return useQuery<WorkspaceFileContent>({
     queryKey: filesQueryKeys.file(path ?? '', file),
     queryFn: async () =>
@@ -109,6 +118,14 @@ export function useWorkspaceFileQuery(path: string | null, file: string) {
       ),
     enabled: path !== null && desktopBridge() !== null,
     retry: false,
+    ...(watch
+      ? {
+          refetchInterval: () =>
+            document.visibilityState === 'visible' ? OPEN_FILE_CHECK_MS : false,
+          refetchIntervalInBackground: false,
+          refetchOnWindowFocus: 'always' as const,
+        }
+      : {}),
   })
 }
 

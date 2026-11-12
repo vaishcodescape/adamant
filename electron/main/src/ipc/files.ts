@@ -1,6 +1,12 @@
 import { isAbsolute } from 'node:path'
 import { handle } from './handle'
-import { IpcChannel, type DiffScope, type WorkspaceDiffRequest } from '@adamant/shared'
+import {
+  IpcChannel,
+  WORKSPACE_FILE_WRITE_MAX_BYTES,
+  type DiffScope,
+  type WorkspaceDiffRequest,
+  type WorkspaceFileWrite,
+} from '@adamant/shared'
 import {
   getWorkspaceDiff,
   getWorkspaceFolder,
@@ -11,6 +17,8 @@ import {
   revealWorkspaceFile,
   searchWorkspaceFiles,
 } from '../workspace-files'
+import { writeWorkspaceFile } from '../workspace-file-writes'
+import { isRevision } from '../workspace-file-write-rules.mjs'
 
 const MAX_PATH_LENGTH = 4096
 const MAX_QUERY_LENGTH = 200
@@ -68,6 +76,22 @@ function diffRequest(value: unknown): WorkspaceDiffRequest {
   }
 }
 
+/** A save: its text is bounded by characters here and by bytes again in main's writer. */
+function writeRequest(value: unknown): WorkspaceFileWrite {
+  if (!isObject(value)) throw new Error('Invalid save')
+  if (typeof value.text !== 'string' || value.text.length > WORKSPACE_FILE_WRITE_MAX_BYTES) {
+    throw new Error('Invalid save')
+  }
+  const expected = value.expectedRevision
+  if (expected !== null && !isRevision(expected)) throw new Error('Invalid save')
+  return {
+    folder: folderArgument(value.folder),
+    path: relativeArgument(value.path, false),
+    text: value.text,
+    expectedRevision: expected,
+  }
+}
+
 export function registerFilesIpc(): void {
   handle(IpcChannel.WorkspaceFolderGet, (_event, path: unknown) =>
     getWorkspaceFolder(folderArgument(path)),
@@ -86,6 +110,9 @@ export function registerFilesIpc(): void {
   )
   handle(IpcChannel.WorkspaceFileRead, (_event, folder: unknown, path: unknown) =>
     readWorkspaceFile(folderArgument(folder), relativeArgument(path, false)),
+  )
+  handle(IpcChannel.WorkspaceFileWrite, (_event, request: unknown) =>
+    writeWorkspaceFile(writeRequest(request)),
   )
   handle(IpcChannel.WorkspaceFileReveal, (_event, folder: unknown, path: unknown) =>
     revealWorkspaceFile(folderArgument(folder), relativeArgument(path, false)),

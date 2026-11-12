@@ -127,7 +127,7 @@ export function DiffFileSection(props: {
   )
 }
 
-function DiffHunkRows(props: {
+export function DiffHunkRows(props: {
   readonly hunk: DiffHunk
   readonly gutter: CSSProperties
 }): ReactNode {

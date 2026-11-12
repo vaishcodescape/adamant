@@ -44,11 +44,12 @@ import {
   type Containment,
   type LineCounts,
 } from './workspace-file-rules.mjs'
+import { fileRevision, isLosslessUtf8 } from './workspace-file-write-rules.mjs'
 import { listWorktrees, readGitOutput, registeredWorkspacePaths } from './workspaces'
 
 /**
  * The fs and git side of the workspace view: status, diffs, the file tree, one file, and the
- * evidence for a worktree sweep. Everything here reads. Git runs only the subcommands named in
+ * evidence for a worktree sweep. Everything here reads; saves live in workspace-file-writes.ts. Git runs only the subcommands named in
  * this file, none of which writes, stages, resets, cleans or removes, and every folder the
  * renderer names is matched against the saved workspaces and the worktrees git lists for them
  * before anything is read from it.
@@ -106,7 +107,7 @@ async function gitText(cwd: string, args: readonly string[]): Promise<string | n
   return result.ok && result.exitCode === 0 && !result.truncated ? result.stdout : null
 }
 
-function realPath(path: string): string | null {
+export function realPath(path: string): string | null {
   try {
     return realpathSync(path)
   } catch {
@@ -118,7 +119,7 @@ function isDirectory(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
 }
 
-interface ResolvedFolder {
+export interface ResolvedFolder {
   /** The folder with symbolic links resolved: what git runs in and files are read under. */
   root: string
   /** The saved workspace it is, or belongs to. */
@@ -139,7 +140,7 @@ function rememberFolder(folder: ResolvedFolder): ResolvedFolder {
  * sides are compared with symbolic links resolved, so a link cannot stand in for a listed
  * folder, and a folder reached through one is still found.
  */
-async function resolveFolder(path: string): Promise<ResolvedFolder> {
+export async function resolveFolder(path: string): Promise<ResolvedFolder> {
   if (!isAbsolutePath(path)) throw new Error(NOT_LISTED)
   const root = realPath(path)
   if (root === null || !isDirectory(root)) throw new Error('That folder is no longer on disk.')
@@ -382,7 +383,7 @@ export async function searchWorkspaceFiles(path: string, query: string): Promise
  * and nothing under `.git`), whose real location is still inside the folder. Null means it is
  * listed but gone from disk.
  */
-async function listedFile(root: string, relative: string): Promise<string | null> {
+export async function listedFile(root: string, relative: string): Promise<string | null> {
   const segments = relativePathSegments(relative)
   if (segments === null) throw new Error(OUTSIDE)
   const listed = await gitOutput(
@@ -422,7 +423,14 @@ export async function readWorkspaceFile(
   }
   const bytes = await readFile(real)
   if (looksBinary(bytes)) return { state: 'binary', size: stats.size, absolutePath: real }
-  return { state: 'text', text: bytes.toString('utf8'), size: stats.size, absolutePath: real }
+  return {
+    state: 'text',
+    text: bytes.toString('utf8'),
+    size: stats.size,
+    absolutePath: real,
+    revision: fileRevision(bytes),
+    editable: isLosslessUtf8(bytes),
+  }
 }
 
 export async function revealWorkspaceFile(path: string, relative: string): Promise<void> {
