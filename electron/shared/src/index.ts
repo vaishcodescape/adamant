@@ -93,6 +93,9 @@ export const IpcChannel = {
   CheckApiHealth: 'app:check-api-health',
   GetResourceUsage: 'app:get-resource-usage',
   SetPreventSleep: 'app:set-prevent-sleep',
+  SystemWake: 'app:system-wake',
+  GetHardwareAcceleration: 'app:get-hardware-acceleration',
+  SetHardwareAcceleration: 'app:set-hardware-acceleration',
   GetLogTail: 'app:get-log-tail',
   RevealLogFile: 'app:reveal-log-file',
   ProvidersDetect: 'providers:detect',
@@ -422,6 +425,12 @@ export interface ResourceUsage {
   /** Every process behind the totals, in the order Electron listed them. */
   processes: ResourceProcess[]
   system: ResourceSystem
+}
+
+/** The GPU setting as saved, and what this launch is running with; they differ until a restart. */
+export interface HardwareAcceleration {
+  saved: boolean
+  active: boolean
 }
 
 /** The tail of main's log file, for Settings ▸ Diagnostics. */
@@ -1056,6 +1065,11 @@ export interface AdamantApi {
   getResourceUsage(): Promise<ResourceUsage>
   /** Keeps the computer awake while true; main releases it on quit. */
   setPreventSleep(enabled: boolean): Promise<void>
+  /** Called when the computer wakes or its screen is unlocked; returns an unsubscribe. */
+  onSystemWake(callback: () => void): () => void
+  /** Whether the GPU draws the app: as saved, and as this launch started. Saved applies next launch. */
+  getHardwareAcceleration(): Promise<HardwareAcceleration>
+  setHardwareAcceleration(enabled: boolean): Promise<HardwareAcceleration>
   getLogTail(): Promise<LogTail>
   revealLogFile(): Promise<void>
   detectProviders(): Promise<DetectedProvider[]>

@@ -400,6 +400,19 @@ export async function setAutoMerge(autoMerge: boolean): Promise<UserSettings> {
   return parse.settings((await request('/settings', { method: 'PUT', body: { autoMerge } })).body)
 }
 
+/** Each live relay's way to drop its connection and dial again at once. */
+const activityReconnects = new Set<() => void>()
+
+/**
+ * Drops every activity stream's connection and reconnects it now. After the computer sleeps, a
+ * stream's TCP connection can be left half open: no data and no close, so its read waits
+ * forever and the window stops hearing about heals. Main calls this on wake; the API replays
+ * what was missed from the Last-Event-ID each stream kept.
+ */
+export function reconnectActivityStreams(): void {
+  for (const reconnect of activityReconnects) reconnect()
+}
+
 /**
  * Relays GET /activity to one window. Reconnects after a dropped stream with
  * Last-Event-ID so the API replays only what was missed.
@@ -410,9 +423,21 @@ export function relayActivity(
 ): () => void {
   const abort = new AbortController()
   let lastEventId: string | null = null
+  // The current connection, apart from the relay itself: a reconnect ends one, a stop both.
+  let connection: AbortController | null = null
+  let backoff: AbortController | null = null
+  let reconnecting = false
+  const reconnect = (): void => {
+    reconnecting = true
+    connection?.abort()
+    backoff?.abort()
+  }
+  activityReconnects.add(reconnect)
 
   const run = async () => {
     while (!abort.signal.aborted && isAlive()) {
+      connection = new AbortController()
+      const signal = AbortSignal.any([abort.signal, connection.signal])
       try {
         const token = await loadToken()
         if (!token) return
@@ -422,7 +447,7 @@ export function relayActivity(
             Authorization: `Bearer ${token}`,
             ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}),
           },
-          signal: abort.signal,
+          signal,
         })
         if (!response.ok || !response.body) throw new Error(`activity ${response.status}`)
 
@@ -450,12 +475,22 @@ export function relayActivity(
       } catch {
         if (abort.signal.aborted) return
       }
-      await sleep(5_000, abort.signal).catch(() => undefined)
+      // A reconnect asked for (a wake) dials at once; a dropped stream backs off first, and a
+      // wake during the back-off ends it.
+      if (!reconnecting) {
+        backoff = new AbortController()
+        await sleep(5_000, AbortSignal.any([abort.signal, backoff.signal])).catch(() => undefined)
+        backoff = null
+      }
+      reconnecting = false
     }
   }
-  void run()
+  void run().finally(() => activityReconnects.delete(reconnect))
 
-  return () => abort.abort()
+  return () => {
+    activityReconnects.delete(reconnect)
+    abort.abort()
+  }
 }
 
 export async function listHealModels() {

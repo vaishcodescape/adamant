@@ -110,6 +110,9 @@ export function createMainWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // Covered (macOS), minimised or hidden, the window stops drawing and its timers slow, as a
+      // background tab's do. Nothing needs it awake: see performance.ts.
+      backgroundThrottling: true,
     },
   })
 

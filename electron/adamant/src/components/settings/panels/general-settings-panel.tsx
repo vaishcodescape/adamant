@@ -6,7 +6,9 @@ import { PreventSleepSettingsSection } from '@/components/settings/prevent-sleep
 import { WorktreeBranchPrefixSection } from '@/components/settings/worktree-branch-prefix-section'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { ConfirmDestructiveDialog } from '@/components/ui/confirm-destructive-dialog'
+import { useHardwareAccelerationMutation, useHardwareAccelerationQuery } from '@/hooks/api/use-app'
 import { useLocalAppStateClearMutation } from '@/hooks/api/use-local-app-state'
 import { useSettingsAvailabilityContext } from '@/hooks/settings/use-settings-availability-context'
 import { useSettingsDensity } from '@/providers/settings-density-context'
@@ -40,6 +42,17 @@ export function GeneralSettingsPanel() {
           <SettingsRow row={GENERAL.definitions.whenYouQuit} control={null} />
           <WorktreeBranchPrefixSection />
         </SettingsGroup>
+        {GENERAL.definitions.performance.availableWhen(availability) ? (
+          <SettingsGroup
+            group={GENERAL.definitions.performance}
+            showTitle
+            tone="default"
+            dataTestId="settings-general-performance"
+            fill={false}
+          >
+            <HardwareAccelerationRow />
+          </SettingsGroup>
+        ) : null}
         {GENERAL.definitions.dangerZone.availableWhen(availability) ? (
           <SettingsGroup
             group={GENERAL.definitions.dangerZone}
@@ -53,6 +66,32 @@ export function GeneralSettingsPanel() {
         ) : null}
       </div>
     </SettingsPanelShell>
+  )
+}
+
+/**
+ * The GPU switch. Chromium decides at start whether it has a GPU process, so the switch shows
+ * the saved choice and says when it differs from what this launch is running with.
+ */
+function HardwareAccelerationRow(): ReactNode {
+  const state = useHardwareAccelerationQuery()
+  const save = useHardwareAccelerationMutation()
+  const pendingRestart = state.data !== undefined && state.data.saved !== state.data.active
+  return (
+    <SettingsRow
+      row={GENERAL.definitions.hardwareAcceleration}
+      status={pendingRestart ? 'Restart Adamant to apply.' : undefined}
+      hint={save.isError ? save.error.message : undefined}
+      control={
+        <Switch
+          checked={state.data?.saved ?? true}
+          disabled={state.isPending || save.isPending}
+          onCheckedChange={(enabled) => save.mutate(enabled)}
+          aria-label="Hardware acceleration"
+          data-testid="settings-general-hardware-acceleration"
+        />
+      }
+    />
   )
 }
 
