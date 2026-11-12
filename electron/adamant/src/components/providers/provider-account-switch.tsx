@@ -30,7 +30,7 @@ export function AccountDot(props: { readonly color: string }): ReactNode {
 /** Signed in and switched on: the accounts a provider may run as. */
 export function usableAccounts(accounts: ReadonlyArray<ProviderProfile>): ProviderProfile[] {
   return accounts.filter(
-    (account) => account.kind === 'ambient' || (account.enabled && account.signedIn === true),
+    (account) => account.kind === 'ambient' || (account.enabled && account.signedIn !== false),
   )
 }
 
