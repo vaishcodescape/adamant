@@ -9,11 +9,11 @@ import {
   useRepositoryPolicy,
   useRepositoryPolicyMutation,
 } from '@/hooks/api/use-repository-policy'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { bridgeMessage } from '@/lib/api/data-client'
 
 export function HealingPolicy(props: { readonly repositoryId: string }): ReactNode {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   const saved = useRepositoryPolicy(props.repositoryId)
   const mutation = useRepositoryPolicyMutation(props.repositoryId)
   const [draft, setDraft] = useState<RepositoryHealSettings | null>(null)
@@ -95,7 +95,7 @@ export function HealingPolicy(props: { readonly repositoryId: string }): ReactNo
         <Button
           size="sm"
           variant="outline"
-          disabled={!draft || mutation.isPending || source !== 'live'}
+          disabled={!draft || mutation.isPending || !signedIn}
           onClick={save}
         >
           {mutation.isPending ? 'Saving…' : 'Save healing settings'}

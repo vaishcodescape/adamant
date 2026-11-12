@@ -14,7 +14,7 @@ export interface RepairTarget {
   readonly repository: RepositorySlug | null
 }
 
-// The same two lengths `COMMIT_SHA` in lib/api/data-client.ts accepts (SHA-1 and SHA-256), found
+// The same two lengths `COMMIT_SHA` in main's api-client.ts accepts (SHA-1 and SHA-256), found
 // anywhere in the text. The guards on both sides keep a longer hex run, or a word that happens
 // to contain forty hex characters, from being cut down to something that looks like a commit.
 const FULL_SHA = /(?<![0-9a-z])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-z])/i

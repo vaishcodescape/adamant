@@ -1,9 +1,8 @@
 import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ApiUser, type AuthStatus } from '@adamant/shared'
-import { bridgeMessage, desktopBridge, type DataSource } from '@/lib/api/data-client'
+import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { mutationKeys, queryKeys } from '@/lib/query-keys'
-import { useSessionModeStore } from '@/stores/auth/session-mode-store'
 
 /** What main says when there is no main: a plain browser tab running the Vite preview. */
 const NO_BRIDGE_STATUS: AuthStatus = { state: 'signed-out', apiUrl: 'http://localhost:8787' }
@@ -31,17 +30,8 @@ export function useAuthStatusSubscription(): void {
     if (!bridge) return
     return bridge.onAuthChanged((status) => {
       queryClient.setQueryData(queryKeys.authStatus(), status)
-      if (status.state === 'signed-in') useSessionModeStore.getState().setDemo(false)
     })
   }, [queryClient])
-}
-
-const DEMO_USER: ApiUser = {
-  id: 'demo-user',
-  username: 'demo-developer',
-  name: 'demo-developer',
-  email: null,
-  providers: [],
 }
 
 export type Session =
@@ -53,17 +43,11 @@ export type Session =
       readonly userCode: string
       readonly verificationUrl: string
     }
-  | {
-      readonly status: 'signed-in'
-      readonly source: DataSource
-      readonly apiUrl: string
-      readonly user: ApiUser
-    }
+  | { readonly status: 'signed-in'; readonly apiUrl: string; readonly user: ApiUser }
 
-/** Who is using this window: a live account, the sample-data session, or nobody yet. */
+/** Who is using this window: an account, one signing in, or nobody yet. */
 export function useSession(): Session {
   const auth = useAuthStatusQuery()
-  const demo = useSessionModeStore((state) => state.demo)
   const status = auth.data
   if (status === undefined) {
     if (auth.isError) {
@@ -76,7 +60,7 @@ export function useSession(): Session {
     return { status: 'loading' }
   }
   if (status.state === 'signed-in') {
-    return { status: 'signed-in', source: 'live', apiUrl: status.apiUrl, user: status.user }
+    return { status: 'signed-in', apiUrl: status.apiUrl, user: status.user }
   }
   if (status.state === 'pending') {
     return {
@@ -86,14 +70,12 @@ export function useSession(): Session {
       verificationUrl: status.verificationUrl,
     }
   }
-  if (demo) return { status: 'signed-in', source: 'demo', apiUrl: status.apiUrl, user: DEMO_USER }
   return { status: 'signed-out', apiUrl: status.apiUrl, error: status.error ?? null }
 }
 
-/** The data source of the current session, or null while nobody is signed in. */
-export function useDataSource(): DataSource | null {
-  const session = useSession()
-  return session.status === 'signed-in' ? session.source : null
+/** Whether an account is signed in, so the API can be asked for its data. */
+export function useSignedIn(): boolean {
+  return useSession().status === 'signed-in'
 }
 
 export function useAuthStartGithubMutation() {
@@ -105,7 +87,6 @@ export function useAuthStartGithubMutation() {
       if (!bridge) {
         throw new Error('GitHub sign-in runs in the desktop app. Start it with pnpm dev.')
       }
-      useSessionModeStore.getState().setDemo(false)
       return bridge.startGithubSignIn()
     },
     onSuccess: (status) => queryClient.setQueryData(queryKeys.authStatus(), status),
@@ -139,7 +120,6 @@ export function useAuthSignOutMutation() {
   return useMutation({
     mutationKey: mutationKeys.signOut(),
     mutationFn: async (): Promise<AuthStatus> => {
-      useSessionModeStore.getState().setDemo(false)
       const bridge = desktopBridge()
       if (!bridge) return NO_BRIDGE_STATUS
       try {
@@ -157,8 +137,4 @@ export function useAuthSignOutMutation() {
       queryClient.removeQueries({ queryKey: ['settings'] })
     },
   })
-}
-
-export function startDemoSession(): void {
-  useSessionModeStore.getState().setDemo(true)
 }

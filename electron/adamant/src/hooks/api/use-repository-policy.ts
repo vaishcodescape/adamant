@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type RepositoryHealSettings, type RepositoryHealStatus } from '@adamant/shared'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { desktopBridge } from '@/lib/api/data-client'
 
 const POLICY_KEY = 'repository-heal-policy'
@@ -19,15 +19,15 @@ export function healSettingsOf(settings: RepositoryHealSettings): RepositoryHeal
 }
 
 export function useRepositoryPolicy(repositoryId: string | null) {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useQuery({
-    queryKey: [POLICY_KEY, source, repositoryId],
+    queryKey: [POLICY_KEY, repositoryId],
     queryFn: () => {
       const bridge = desktopBridge()
       if (!bridge || !repositoryId) throw new Error('Choose a connected repository.')
       return bridge.getRepositoryHealSettings(repositoryId)
     },
-    enabled: source === 'live' && repositoryId !== null,
+    enabled: signedIn && repositoryId !== null,
     staleTime: 60_000,
     retry: false,
   })
@@ -35,15 +35,15 @@ export function useRepositoryPolicy(repositoryId: string | null) {
 
 /** Every connected repository's healing switch, daily limit and today's use of it. */
 export function useRepositoryPolicies() {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useQuery({
-    queryKey: [POLICY_LIST_KEY, source],
+    queryKey: [POLICY_LIST_KEY],
     queryFn: () => {
       const bridge = desktopBridge()
       if (!bridge) throw new Error('Open the desktop app to see automatic healing.')
       return bridge.listRepositoryHealSettings()
     },
-    enabled: source === 'live',
+    enabled: signedIn,
     staleTime: 30_000,
     retry: false,
   })
@@ -51,7 +51,6 @@ export function useRepositoryPolicies() {
 
 /** Saves a repository's healing settings: whether it heals, on which model, how often a day. */
 export function useRepositoryPolicyMutation(repositoryId: string) {
-  const source = useDataSource()
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (settings: RepositoryHealSettings) => {
@@ -60,15 +59,14 @@ export function useRepositoryPolicyMutation(repositoryId: string) {
       return bridge.setRepositoryHealSettings(repositoryId, healSettingsOf(settings))
     },
     onSuccess: (status: RepositoryHealStatus) => {
-      queryClient.setQueryData([POLICY_KEY, source, repositoryId], status)
-      void queryClient.invalidateQueries({ queryKey: [POLICY_LIST_KEY, source] })
+      queryClient.setQueryData([POLICY_KEY, repositoryId], status)
+      void queryClient.invalidateQueries({ queryKey: [POLICY_LIST_KEY] })
     },
   })
 }
 
 /** Switches healing off on every repository this user manages. */
 export function useStopAllHealing() {
-  const source = useDataSource()
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => {
@@ -77,8 +75,8 @@ export function useStopAllHealing() {
       return bridge.stopAllRepositoryHealing()
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: [POLICY_KEY, source] })
-      void queryClient.invalidateQueries({ queryKey: [POLICY_LIST_KEY, source] })
+      void queryClient.invalidateQueries({ queryKey: [POLICY_KEY] })
+      void queryClient.invalidateQueries({ queryKey: [POLICY_LIST_KEY] })
     },
   })
 }

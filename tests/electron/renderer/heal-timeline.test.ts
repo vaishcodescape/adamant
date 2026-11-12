@@ -6,8 +6,6 @@ installBrowserStubs()
 const SRC = '../../../electron/adamant/src'
 const { buildHealTimeline, describeHealEvent, formatHealDuration, pullRequestStateLabel } =
   await import(`${SRC}/components/heals/heal-timeline.ts`)
-const { demoDetail, demoRuns } = await import(`${SRC}/services/demo.ts`)
-const { parseUnifiedDiff } = await import(`${SRC}/lib/diff/parse-unified-diff.ts`)
 
 interface Group {
   key: string
@@ -367,77 +365,5 @@ describe('heal timeline: words', () => {
     assert.equal(pullRequestStateLabel('awaiting_hitl'), 'Waiting for your review')
     assert.equal(pullRequestStateLabel('succeeded'), 'Merged')
     assert.equal(pullRequestStateLabel('publishing'), 'Open')
-  })
-})
-
-describe('demo session: every heal view pane has something to show', () => {
-  const details = demoRuns.map((run: { id: string }) => demoDetail(run.id))
-
-  it('builds a timeline for every sample run without losing an event', () => {
-    for (const detail of details) {
-      const timeline = build(detail.run.status, detail.auditEvents)
-      const rows = timeline.groups.flatMap((g: Group) => g.rows)
-      assert.equal(rows.length, detail.auditEvents.length, detail.run.id)
-    }
-  })
-
-  it('counts each patched file the way its diff reads', () => {
-    const patched = details.filter((d: { latestPatch: unknown }) => d.latestPatch !== null)
-    assert.ok(patched.length > 0)
-    assert.ok(
-      patched.some((d: { latestPatch: { files: unknown[] } }) => d.latestPatch.files.length > 1),
-    )
-    for (const detail of patched) {
-      assert.deepEqual(
-        detail.latestPatch.files,
-        parseUnifiedDiff(detail.latestPatch.diff).map(
-          (f: { path: string; additions: number; deletions: number }) => ({
-            path: f.path,
-            additions: f.additions,
-            deletions: f.deletions,
-          }),
-        ),
-      )
-      for (const file of detail.latestPatch.files) assert.ok(file.additions + file.deletions > 0)
-    }
-  })
-
-  it('only shows a patch that passed the sandbox, and a pull request only once it was opened', () => {
-    for (const detail of details) {
-      const passed = detail.sandboxResults.some((r: { verdict: string }) => r.verdict === 'pass')
-      assert.equal(detail.latestPatch !== null, passed, detail.run.id)
-      const opened = detail.auditEvents.some(
-        (e: { eventType: string }) => e.eventType === 'run.pr_opened',
-      )
-      assert.equal(detail.prPublication !== null, opened, detail.run.id)
-      if (detail.prPublication !== null) {
-        assert.match(detail.prPublication.url, /^https:\/\/github\.com\/.+\/pull\/\d+$/)
-        assert.ok(detail.prPublication.body.length > 0)
-      }
-    }
-  })
-
-  it('has a sandbox row for every sandbox verdict in the audit trail', () => {
-    for (const detail of details) {
-      const verdicts = detail.auditEvents
-        .filter((e: { eventType: string }) => e.eventType === 'run.sandboxed')
-        .map((e: { payload: { verdict: string } }) => e.payload.verdict)
-      assert.deepEqual(
-        detail.sandboxResults.map((r: { verdict: string }) => r.verdict),
-        verdicts,
-        detail.run.id,
-      )
-    }
-    const all = details.flatMap((d: { sandboxResults: { verdict: string }[] }) => d.sandboxResults)
-    assert.ok(all.some((r: { verdict: string }) => r.verdict === 'pass'))
-    assert.ok(all.some((r: { verdict: string }) => r.verdict === 'fail'))
-  })
-
-  it('the failed sample run reads as two attempts that end in giving up', () => {
-    const failed = details.find((d: { run: { status: string } }) => d.run.status === 'failed')
-    const timeline = build(failed.run.status, failed.auditEvents)
-    assert.equal(timeline.attempts, 2)
-    assert.equal(timeline.closing.text, 'Gave up after 2 attempts: tests still fail')
-    assert.equal(timeline.stages[3].state, 'failed')
   })
 })

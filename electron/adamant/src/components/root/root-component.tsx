@@ -22,7 +22,7 @@ import { useTabsStore } from '@/stores/tabs/store'
 
 /**
  * The window's root: the boot screen while main answers who is signed in, the sign-in page
- * for nobody, and the app (shell, modals, palette) for a live account or the sample session.
+ * for nobody, and the app (shell, modals, palette) for an account.
  */
 export function RootComponent(): ReactNode {
   useAuthStatusSubscription()
@@ -39,8 +39,8 @@ function SessionSurface(props: { readonly session: Session }): ReactNode {
   const { session } = props
   if (session.status === 'loading') return <BootScreen />
   if (session.status !== 'signed-in') return <AuthLandingPage />
-  // Keyed so switching between the sample session and a live account starts from clean state.
-  return <SignedInApp key={`${session.source}:${session.user.id}`} />
+  // Keyed so switching accounts starts from clean state.
+  return <SignedInApp key={session.user.id} />
 }
 
 function SignedInApp(): ReactNode {

@@ -62,7 +62,7 @@ export const ACCOUNT = defineSettingsSection('account', {
     label: 'Session',
     description: null,
     availableWhen: alwaysAvailable,
-    keywords: ['live', 'sample data', 'demo', 'api'],
+    keywords: ['live', 'api'],
   },
   token: {
     kind: 'row',

@@ -89,7 +89,7 @@ import {
   type ShellPanel,
 } from '@/components/workspace-shell/shell-types'
 import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-corner-actions'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { usePerformanceScanAction, usePerformanceScanQuery } from '@/hooks/api/use-performance-scan'
 import { browserAvailable, useBrowserTabCreate, useBrowserTabs } from '@/hooks/api/use-browser-tabs'
 import { useRepositoryPolicy, useRepositoryPolicyMutation } from '@/hooks/api/use-repository-policy'
@@ -223,7 +223,7 @@ export function RepositorySurface(props: { readonly repoId: string }): ReactNode
 
 function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode {
   const scopeId = useId()
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   const navigate = useNavigate()
   const repositories = useRepositoriesQuery()
   const repository = repositories.data?.find((repo) => repo.id === repoId) ?? null
@@ -235,13 +235,13 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
     [runs.data, repoId],
   )
   const activity = useQuery({
-    queryKey: ['repository-activity', source, repoId],
+    queryKey: ['repository-activity', repoId],
     queryFn: async (): Promise<RepositoryActivity> => {
       const bridge = desktopBridge()
       if (!bridge) throw new Error('Open the desktop app to read GitHub activity.')
       return bridge.getRepositoryActivity(repoId)
     },
-    enabled: source === 'live' && repository !== null,
+    enabled: signedIn && repository !== null,
     staleTime: 60_000,
     retry: false,
   })
@@ -505,7 +505,6 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
                 loading={loading}
                 error={error}
                 notices={activity.data?.errors ?? []}
-                demo={source === 'demo'}
                 onOpen={open}
                 onShowPanel={setPanel}
                 onStop={stopHeal}
@@ -719,7 +718,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
         />
       )
     }
-    if (source === 'live' && (kind === 'commit' || kind === 'pull')) {
+    if (signedIn && (kind === 'commit' || kind === 'pull')) {
       const pr = kind === 'pull' ? pullRequests.find((item) => String(item.number) === id) : null
       return (
         <div className="h-full min-h-0 overflow-y-auto">
@@ -1083,7 +1082,6 @@ function Overview(props: {
   readonly loading: boolean
   readonly error: string | null
   readonly notices: readonly string[]
-  readonly demo: boolean
   readonly onOpen: (pane: RepoPane) => void
   readonly onShowPanel: (panel: Panel) => void
   readonly onStop: (runId: string) => void
@@ -1118,11 +1116,6 @@ function Overview(props: {
           {notice}
         </p>
       ))}
-      {props.demo ? (
-        <p className="text-ui-xs text-muted-foreground">
-          Sample heal history. Connect GitHub to load live checks, commits and pull requests.
-        </p>
-      ) : null}
       {props.loading ? (
         <div className="flex flex-col gap-2">
           <Skeleton className="h-8 w-full" />

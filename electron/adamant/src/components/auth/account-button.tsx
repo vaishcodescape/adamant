@@ -15,7 +15,6 @@ import {
   SIDE_TAB_HOVER_CLASS,
 } from '@/components/layout/tabs/side-strip/side-strip-tokens'
 import { useSession } from '@/hooks/api/use-auth-status'
-import { type DataSource } from '@/lib/api/data-client'
 import { cn } from '@/lib/utils'
 
 /**
@@ -29,14 +28,12 @@ export function AccountButton(props: { readonly form: 'row' | 'tile' | 'avatar' 
   return (
     <UserMenu
       user={session.user}
-      source={session.source}
       apiUrl={session.apiUrl}
       trigger={
         props.form === 'avatar' ? null : (
           <AccountRowButton
             collapsed={props.form === 'tile'}
             user={session.user}
-            source={session.source}
             apiUrl={session.apiUrl}
           />
         )
@@ -53,11 +50,10 @@ function AccountRowButton(
   props: ComponentPropsWithRef<'button'> & {
     readonly collapsed: boolean
     readonly user: ApiUser
-    readonly source: DataSource
     readonly apiUrl: string
   },
 ): ReactNode {
-  const { collapsed, user, source, apiUrl, className, ...buttonProps } = props
+  const { collapsed, user, apiUrl, className, ...buttonProps } = props
   const api = useApiReach()
   return (
     <button
@@ -77,24 +73,19 @@ function AccountRowButton(
     >
       <span className="relative flex shrink-0">
         <UserMenuAvatar user={user} size="sm" />
-        {/* The sample session never calls the API, so there is no reach to show for it. */}
-        {source === 'demo' ? null : (
-          <span
-            role="img"
-            aria-label={API_REACH_LABEL[api.reach]}
-            data-testid="side-strip-api-reach"
-            data-reach={api.reach}
-            className={cn(SIDE_STRIP_HOST_DOT_CLASS, API_REACH_FILL[api.reach])}
-          />
-        )}
+        <span
+          role="img"
+          aria-label={API_REACH_LABEL[api.reach]}
+          data-testid="side-strip-api-reach"
+          data-reach={api.reach}
+          className={cn(SIDE_STRIP_HOST_DOT_CLASS, API_REACH_FILL[api.reach])}
+        />
       </span>
       {collapsed ? null : (
         <>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-ui-sm font-medium text-foreground">{user.name}</span>
-            <span className="truncate text-ui-xs text-muted-foreground">
-              {source === 'demo' ? 'Sample data' : apiHost(apiUrl)}
-            </span>
+            <span className="truncate text-ui-xs text-muted-foreground">{apiHost(apiUrl)}</span>
           </span>
           <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         </>

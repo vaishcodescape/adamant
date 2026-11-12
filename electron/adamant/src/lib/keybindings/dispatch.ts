@@ -332,8 +332,7 @@ const STATIC_HANDLERS: Readonly<Partial<Record<ActionId, StaticHandler>>> = {
     r.navigateSettings()
     return true
   },
-  // Unbound by default. Signing out of a sample session and a live account is the same call:
-  // the sample flag is cleared, then main drops the token if there is one.
+  // Unbound by default. Main drops the token; the local clear wins if the server is down.
   'app.sign-out': () => {
     void signOutOfSession()
     return true

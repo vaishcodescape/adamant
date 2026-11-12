@@ -21,10 +21,10 @@ export const DEFAULT_HEAL_NOTIFICATION_SWITCHES: HealNotificationSwitches = {
 
 /**
  * What has been announced so far. `scope` names whose heals these are, so another account's
- * heals (or the sample session's) are never read as changes to this one's.
+ * heals are never read as changes to this one's.
  */
 export interface AnnouncedHeals {
-  /** `source:userId` of the session the record belongs to; null before the first reading. */
+  /** The user id of the account the record belongs to; null before the first reading. */
   readonly scope: string | null
   /** The state last announced for each run, oldest record first. */
   readonly announced: Readonly<Record<string, HealNotificationKind>>
@@ -118,7 +118,7 @@ function sameAnnounced(
 /**
  * One reading of the heal list against what was announced before it.
  *
- * - The first reading for a session (a new account, the sample session, a first launch) only
+ * - The first reading for a session (a new account, a first launch) only
  *   takes note: everything already in a notifiable state is recorded and nothing is raised, so
  *   signing in does not announce a history of old heals.
  * - After that, a heal raises one notification when it enters a notifiable state it was not

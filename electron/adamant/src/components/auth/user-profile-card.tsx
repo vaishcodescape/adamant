@@ -4,7 +4,6 @@ import { PersonAvatar } from '@/components/auth/person-avatar'
 import { healTone } from '@/components/heals/heal-status'
 import { Badge } from '@/components/ui/badge'
 import { useApiHealthQuery } from '@/hooks/api/use-app'
-import { type DataSource } from '@/lib/api/data-client'
 import { showsAccountEmail } from '@/lib/auth/account-identity'
 import { cn } from '@/lib/utils'
 import { useHealDirectoryStore } from '@/stores/heals/heal-directory-store'
@@ -72,13 +71,11 @@ function useHealCounts(): ReadonlyArray<readonly [label: string, count: number, 
  */
 export function UserProfileCard(props: {
   readonly user: ApiUser
-  readonly source: DataSource
   readonly apiUrl: string
   readonly avatarUrl: string | null
 }): ReactNode {
-  const { user, source } = props
-  const demo = source === 'demo'
-  const showEmail = demo || showsAccountEmail(user)
+  const { user } = props
+  const showEmail = showsAccountEmail(user)
   const api = useApiReach()
   const counts = useHealCounts()
   return (
@@ -94,36 +91,29 @@ export function UserProfileCard(props: {
           </span>
           {showEmail ? (
             <span className="truncate text-ui-xs text-muted-foreground select-text">
-              {demo ? 'Exploring with sample heals' : (user.email ?? 'No email on this account')}
+              {user.email ?? 'No email on this account'}
             </span>
           ) : null}
         </div>
       </div>
       <div className="flex min-w-0 items-center gap-1.5">
-        {demo ? (
-          <Badge variant="muted">Sample data</Badge>
-        ) : (
-          user.providers.map((provider) => (
-            <Badge key={provider} variant="muted">
-              {PROVIDER_LABEL[provider] ?? provider}
-            </Badge>
-          ))
-        )}
-        {/* The sample session never calls the API, so its reach says nothing about this window. */}
-        {demo ? null : (
-          <span className="ml-auto flex min-w-0 items-center gap-1.5 text-ui-xs text-muted-foreground">
-            <span
-              role="img"
-              aria-label={API_REACH_LABEL[api.reach]}
-              className={cn('size-1.5 shrink-0 rounded-full', API_REACH_FILL[api.reach])}
-            />
-            <span className="truncate">{apiHost(props.apiUrl)}</span>
-            <span aria-hidden className="text-muted-foreground/60">
-              ·
-            </span>
-            <span className="shrink-0 tabular-nums">{api.detail}</span>
+        {user.providers.map((provider) => (
+          <Badge key={provider} variant="muted">
+            {PROVIDER_LABEL[provider] ?? provider}
+          </Badge>
+        ))}
+        <span className="ml-auto flex min-w-0 items-center gap-1.5 text-ui-xs text-muted-foreground">
+          <span
+            role="img"
+            aria-label={API_REACH_LABEL[api.reach]}
+            className={cn('size-1.5 shrink-0 rounded-full', API_REACH_FILL[api.reach])}
+          />
+          <span className="truncate">{apiHost(props.apiUrl)}</span>
+          <span aria-hidden className="text-muted-foreground/60">
+            ·
           </span>
-        )}
+          <span className="shrink-0 tabular-nums">{api.detail}</span>
+        </span>
       </div>
       <dl className="grid grid-cols-3 divide-x divide-border/50 border-t border-border/50 pt-2.5">
         {counts.map(([label, count, tone]) => (

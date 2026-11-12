@@ -6,7 +6,7 @@ import { mutationKeys, queryKeys } from '@/lib/query-keys'
 export function useSettingsQuery() {
   const client = useDataClient()
   return useQuery({
-    queryKey: queryKeys.settings(client?.source ?? 'live'),
+    queryKey: queryKeys.settings(),
     queryFn: () => {
       if (client === null) throw new Error('Sign in to load settings')
       return client.getSettings()
@@ -24,8 +24,6 @@ export function useSettingsSetAutoMergeMutation() {
       if (client === null) throw new Error('Sign in to change settings')
       return client.setAutoMerge(autoMerge)
     },
-    onSuccess: (saved) => {
-      if (client !== null) queryClient.setQueryData(queryKeys.settings(client.source), saved)
-    },
+    onSuccess: (saved) => queryClient.setQueryData(queryKeys.settings(), saved),
   })
 }

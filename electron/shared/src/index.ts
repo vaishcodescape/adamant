@@ -330,7 +330,6 @@ export const LOCAL_SETTINGS_KEYS = [
   'adamant:command-palette',
   'adamant:settings-section',
   'adamant:heal-reads',
-  'adamant:session',
   'adamant:composer',
   'adamant:resource-monitor',
   'adamant:usage',
@@ -643,8 +642,8 @@ export interface TrayHeal {
 export type TrayIndicator = 'idle' | 'working' | 'attention'
 
 /**
- * What the menu-bar menu shows. The renderer owns all of it (the heals, the sample session, the
- * API reading) and pushes it whenever it changes; main only draws it.
+ * What the menu-bar menu shows. The renderer owns all of it (the heals, the account, the API
+ * reading) and pushes it whenever it changes; main only draws it.
  */
 export interface TrayState {
   /** In the order to show them. Main shows the first five and folds the rest into "More". */
