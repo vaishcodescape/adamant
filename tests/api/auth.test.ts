@@ -712,18 +712,51 @@ describe('session tokens', () => {
 
   it('treats the expiry instant as expired and a revoked session as gone', async (t) => {
     const fake = createFakeAuthDb()
+    const before = await createSession(fake.db, 'user-1')
     const expiring = await createSession(fake.db, 'user-1')
     const revoked = await createSession(fake.db, 'user-1')
-    const [expiringRow, revokedRow] = fake.rows(sessions)
-    assert.ok(expiringRow && revokedRow)
+    const [, , revokedRow] = fake.rows(sessions)
+    assert.ok(revokedRow)
     revokedRow.revokedAt = new Date()
 
-    t.mock.timers.enable({ apis: ['Date'], now: expiring.expiresAt.getTime() - 1 })
-    assert.ok(await authenticateSession(fake.db, expiring.token))
+    // Separate sessions: using one slides its expiry, so each instant is read on a fresh one.
+    t.mock.timers.enable({ apis: ['Date'], now: before.expiresAt.getTime() - 1 })
+    assert.ok(await authenticateSession(fake.db, before.token))
     t.mock.timers.setTime(expiring.expiresAt.getTime())
     assert.equal(await authenticateSession(fake.db, expiring.token), null)
 
     assert.equal(await authenticateSession(fake.db, revoked.token), null)
+  })
+
+  it('slides the expiry with use, never shortens it, and stops at the age cap', async (t) => {
+    const fake = createFakeAuthDb()
+    const { token, expiresAt } = await createSession(fake.db, 'user-1')
+    const row = fake.rows(sessions)[0]
+    assert.ok(row)
+    const at = (key: 'expiresAt' | 'createdAt') => (row[key] as Date).getTime()
+    const day = 86_400_000
+    const start = Date.now()
+
+    t.mock.timers.enable({ apis: ['Date'], now: start + 20 * day })
+    await authenticateSession(fake.db, token)
+    assert.equal(at('expiresAt'), start + 50 * day)
+    assert.ok(at('expiresAt') > expiresAt.getTime())
+
+    // Used again soon after: the expiry only ever moves forward.
+    t.mock.timers.setTime(start + 20 * day + 6 * 60_000)
+    await authenticateSession(fake.db, token)
+    assert.equal(at('expiresAt'), start + 50 * day + 6 * 60_000)
+
+    // Regular use for months: the expiry follows until the session reaches the age cap.
+    for (let elapsed = 40; elapsed <= 170; elapsed += 20) {
+      t.mock.timers.setTime(start + elapsed * day)
+      assert.ok(await authenticateSession(fake.db, token))
+    }
+    const cap = at('createdAt') + 180 * day
+    assert.equal(at('expiresAt'), cap)
+
+    t.mock.timers.setTime(cap)
+    assert.equal(await authenticateSession(fake.db, token), null)
   })
 
   it('records last use at most every five minutes', async (t) => {
