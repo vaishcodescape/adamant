@@ -72,7 +72,13 @@ function fakeGithub(fake: Fake): SyncGitHub & { headCalls: string[] } {
     async pullRequestState({ prNumber }) {
       const pr = fake.prs?.[prNumber]
       if (pr instanceof Error) throw pr
-      return pr ?? { state: 'open', merged: false }
+      return {
+        state: pr?.state ?? 'open',
+        merged: pr?.merged ?? false,
+        headRef: 'adamant/test',
+        headSha: RED,
+        headRepoFullName: 'vaishcodescape/test-repo-swe',
+      }
     },
   }
 }

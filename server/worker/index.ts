@@ -17,7 +17,17 @@ import { deleteExpiredOAuthStates } from '../api/services/authService.ts'
 import { installationProblems, webhookProblems } from './doctor.ts'
 import { createGitHubClient, privateKeyProblem, readGitHubAppConfig } from './github.ts'
 import { createRunProviders } from './providers.ts'
-import { createRunStore, createWorkerDb, type FinishedStatus, type HealRun } from './runs.ts'
+import {
+  claimForMerge,
+  createRunStore,
+  createWorkerDb,
+  recoverPublishingRun,
+  revertClaim,
+  settleHitlMerge,
+  type FinishedStatus,
+  type HealRun,
+  type HitlMergeInput,
+} from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 
 /**
@@ -297,6 +307,144 @@ export async function syncStep(
 /** One job at a time: the API's on-demand request and the minute tick share this key. */
 const SYNC_JOB = { jobKey: 'sync_github', jobKeyMode: 'preserve_run_at', maxAttempts: 1 } as const
 
+export type HitlMergeHelpers = {
+  logger: { info: (msg: string, meta?: Record<string, unknown>) => void }
+}
+
+export type HitlMergeDependencies = {
+  claimForMerge: (runId: string) => Promise<HitlMergeInput | null>
+  settleHitlMerge: (runId: string) => Promise<void>
+  revertClaim: (runId: string) => Promise<void>
+  /**
+   * Crash-recovery: called when claimForMerge returns null to check whether
+   * the run is already in `publishing` from a previous attempt that died.
+   * Optional so existing tests that do not cover this path are not affected.
+   */
+  recoverPublishingRun?: (runId: string) => Promise<HitlMergeInput | null>
+  mergePr: (input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+    headRef: string
+    headSha: string
+    runId: string
+  }) => Promise<void>
+  pullRequestState: (input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+  }) => Promise<{
+    state: string
+    merged: boolean
+    headRef: string
+    headSha: string
+    headRepoFullName: string | null
+  }>
+}
+
+/**
+ * Merges the PR for a run that a human approved via POST /runs/:id/hitl.
+ * Uses a two-phase claim (awaiting_hitl → publishing) so the API can answer
+ * 409 if a decision arrives while the merge is in flight.
+ *
+ * Crash recovery: if the worker died after the GitHub merge but before
+ * settleHitlMerge, the retry detects `prState.merged === true` and settles.
+ */
+export async function hitlMergeStep(
+  payload: unknown,
+  helpers: HitlMergeHelpers,
+  deps: HitlMergeDependencies,
+): Promise<void> {
+  const runId = readRunId(payload)
+
+  // Phase 1: atomic claim (awaiting_hitl → publishing) + all pre-flight checks.
+  let input = await deps.claimForMerge(runId)
+  if (!input) {
+    // Crash-recovery path: a previous worker invocation may have died after the
+    // GitHub merge but before settleHitlMerge. In that case the run is still in
+    // `publishing` with a valid approval. Try to reload the merge input without
+    // repeating the CAS transition.
+    input = deps.recoverPublishingRun ? await deps.recoverPublishingRun(runId) : null
+    if (!input) {
+      // The run moved on (aborted, already succeeded) or approval was invalidated.
+      helpers.logger.info('hitl_merge skipped: no eligible run or approval', { runId })
+      return
+    }
+    helpers.logger.info('hitl_merge: recovered publishing run, checking PR state', { runId })
+  }
+
+  // Phase 2: check the PR state before calling merge. This is the crash recovery
+  // path: if the worker died after the GitHub merge we see merged === true here
+  // and settle without a redundant API call.
+  const prState = await deps.pullRequestState({
+    installationId: input.installationId,
+    owner: input.owner,
+    name: input.name,
+    prNumber: input.prNumber,
+  })
+
+  if (prState.merged) {
+    // Validate PR identity before settling. The recovery path reaches here when
+    // the worker died after a successful GitHub merge but before database settlement.
+    // `merged: true` alone is not sufficient — verify the actual head matches what
+    // was approved, so a PR on the wrong repository or branch cannot trigger settlement.
+    const expectedRepoFullName = `${input.owner}/${input.name}`.toLowerCase()
+    if (
+      prState.headRepoFullName !== expectedRepoFullName ||
+      prState.headRef !== input.headRef ||
+      prState.headSha.toLowerCase() !== input.headSha.toLowerCase()
+    ) {
+      // Fail closed: revert so the run does not silently succeed on wrong PR data.
+      await deps.revertClaim(runId)
+      throw new Error(
+        `hitl_merge: merged PR #${input.prNumber} identity mismatch — ` +
+          `expected ${expectedRepoFullName}:${input.headRef}@${input.headSha}, ` +
+          `got ${prState.headRepoFullName ?? '(deleted)'}:${prState.headRef}@${prState.headSha}`,
+      )
+    }
+    helpers.logger.info('hitl_merge: PR already merged, settling', { runId })
+    await deps.settleHitlMerge(runId)
+    return
+  }
+
+  if (prState.state !== 'open') {
+    // PR was closed without merging (e.g. manually closed). Revert so the run
+    // returns to awaiting_hitl and a human can decide what to do next.
+    await deps.revertClaim(runId)
+    throw new Error(`hitl_merge: PR #${input.prNumber} is ${prState.state}, not open`)
+  }
+
+  // Phase 3: merge. The headSha pins the merge to the commit that passed the sandbox.
+  try {
+    await deps.mergePr({
+      installationId: input.installationId,
+      owner: input.owner,
+      name: input.name,
+      prNumber: input.prNumber,
+      headRef: input.headRef,
+      headSha: input.headSha,
+      runId,
+    })
+  } catch (error) {
+    // GitHub reports "already merged" if the merge went through despite a network
+    // timeout on our side — treat it as success (idempotent).
+    const msg = error instanceof Error ? error.message : ''
+    if (msg.includes('it is merged')) {
+      await deps.settleHitlMerge(runId)
+      return
+    }
+    // Any other GitHub error is transient: revert so graphile-worker can retry.
+    await deps.revertClaim(runId)
+    throw error
+  }
+
+  // Phase 4: settle.
+  await deps.settleHitlMerge(runId)
+  helpers.logger.info('hitl_merge: merged and settled', { runId })
+}
+
 function readRunId(payload: unknown): string {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('graph_step payload must be an object with runId')
@@ -406,6 +554,30 @@ async function main() {
       },
       sync_github: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })
+      },
+      hitl_merge: async (payload, helpers) => {
+        await hitlMergeStep(payload, helpers, {
+          claimForMerge: (runId) => claimForMerge(db, runId),
+          settleHitlMerge: (runId) => settleHitlMerge(db, runId),
+          revertClaim: (runId) => revertClaim(db, runId),
+          recoverPublishingRun: (runId) => recoverPublishingRun(db, runId),
+          mergePr: async ({ installationId, owner, name, prNumber, headRef, headSha }) => {
+            if (!github) throw new Error('GitHub App not configured')
+            await github.mergePullRequest({
+              installationId,
+              owner,
+              name,
+              prNumber,
+              headRef,
+              headSha,
+              commitTitle: `Adamant merge (#${prNumber})`,
+            })
+          },
+          pullRequestState: async ({ installationId, owner, name, prNumber }) => {
+            if (!github) throw new Error('GitHub App not configured')
+            return github.pullRequestState({ installationId, owner, name, prNumber })
+          },
+        })
       },
     },
   })

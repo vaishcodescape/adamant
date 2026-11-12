@@ -42,6 +42,9 @@ describe('CLI run routes', () => {
       }),
       stop: async (_userId: string, runId: string) =>
         runId === 'run-1' ? { run: { ...run, status: 'aborted' as const }, stopped: true } : null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
     } satisfies RunApiStore
     const route = routeFor(store)
     assert.equal((await route.request('/')).status, 401)
@@ -78,6 +81,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
     } satisfies RunApiStore
     const route = routeFor(store)
 
@@ -106,6 +112,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
     } satisfies RunApiStore
     const route = routeFor(store)
     const headers = {
@@ -141,6 +150,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
     } satisfies RunApiStore
     const route = routeFor(store)
     const valid = { repositoryId: 'repo-1', sourceSha: 'a'.repeat(40) }
@@ -177,6 +189,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
     } satisfies RunApiStore
     const route = routeFor(store)
 
@@ -203,6 +218,9 @@ describe('CLI run routes', () => {
       list: async () => [run],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
     } satisfies RunApiStore
     const sessions: Record<string, string> = {
       alice: '00000000-0000-0000-0000-00000000000a',
