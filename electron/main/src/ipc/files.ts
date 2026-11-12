@@ -6,6 +6,7 @@ import {
   WORKSPACE_FILE_WRITE_MAX_BYTES,
   type DiffScope,
   type WorkspaceDiffRequest,
+  type GitHunkRequest,
   type WorkspaceFileWrite,
 } from '@adamant/shared'
 import {
@@ -25,6 +26,14 @@ import {
   trashWorkspacePath,
 } from '../workspace-file-ops'
 import { unwatchWorkspaceFolder, watchWorkspaceFolder } from '../workspace-watcher'
+import {
+  applyWorkspaceHunk,
+  commitWorkspace,
+  listWorkspaceBranches,
+  stageWorkspacePaths,
+  switchWorkspaceBranch,
+  unstageWorkspacePaths,
+} from '../workspace-git'
 import { isRevision } from '../workspace-file-write-rules.mjs'
 
 const MAX_PATH_LENGTH = 4096
@@ -99,6 +108,42 @@ function writeRequest(value: unknown): WorkspaceFileWrite {
   }
 }
 
+function pathsArgument(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 2000) {
+    throw new Error('Invalid paths')
+  }
+  return value.map((path) => relativeArgument(path, false))
+}
+
+const HUNK_KINDS = new Set(['context', 'add', 'del', 'meta'])
+
+function hunkRequest(value: unknown): GitHunkRequest {
+  if (!isObject(value) || !isObject(value.hunk) || !Array.isArray(value.hunk.lines)) {
+    throw new Error('Invalid change')
+  }
+  const { hunk } = value
+  const lines = (hunk.lines as unknown[]).map((line) => {
+    if (!isObject(line) || typeof line.text !== 'string' || !HUNK_KINDS.has(line.kind as string)) {
+      throw new Error('Invalid change')
+    }
+    return { kind: line.kind as GitHunkRequest['hunk']['lines'][number]['kind'], text: line.text }
+  })
+  if (typeof hunk.oldStart !== 'number' || typeof hunk.newStart !== 'number') {
+    throw new Error('Invalid change')
+  }
+  return {
+    folder: folderArgument(value.folder),
+    path: relativeArgument(value.path, false),
+    scope: scopeArgument(value.scope),
+    hunk: { oldStart: hunk.oldStart, newStart: hunk.newStart, lines },
+  }
+}
+
+function textArgument(value: unknown, max: number): string {
+  if (typeof value !== 'string' || value.length > max) throw new Error('Invalid text')
+  return value
+}
+
 export function registerFilesIpc(): void {
   handle(IpcChannel.WorkspaceFolderGet, (_event, path: unknown) =>
     getWorkspaceFolder(folderArgument(path)),
@@ -144,6 +189,22 @@ export function registerFilesIpc(): void {
   )
   handle(IpcChannel.WorkspacePathTrash, (_event, folder: unknown, path: unknown) =>
     trashWorkspacePath(folderArgument(folder), relativeArgument(path, false)),
+  )
+  handle(IpcChannel.GitStage, (_event, folder: unknown, paths: unknown) =>
+    stageWorkspacePaths(folderArgument(folder), pathsArgument(paths)),
+  )
+  handle(IpcChannel.GitUnstage, (_event, folder: unknown, paths: unknown) =>
+    unstageWorkspacePaths(folderArgument(folder), pathsArgument(paths)),
+  )
+  handle(IpcChannel.GitHunk, (_event, request: unknown) => applyWorkspaceHunk(hunkRequest(request)))
+  handle(IpcChannel.GitCommit, (_event, folder: unknown, message: unknown) =>
+    commitWorkspace(folderArgument(folder), textArgument(message, 64 * 1024)),
+  )
+  handle(IpcChannel.GitBranches, (_event, folder: unknown) =>
+    listWorkspaceBranches(folderArgument(folder)),
+  )
+  handle(IpcChannel.GitSwitchBranch, (_event, folder: unknown, branch: unknown, create: unknown) =>
+    switchWorkspaceBranch(folderArgument(folder), textArgument(branch, 255), create === true),
   )
   handle(IpcChannel.WorkspaceFileReveal, (_event, folder: unknown, path: unknown) =>
     revealWorkspaceFile(folderArgument(folder), relativeArgument(path, false)),

@@ -162,6 +162,12 @@ export const IpcChannel = {
   WorkspaceDirectoryCreate: 'files:create-directory',
   WorkspacePathMove: 'files:move-path',
   WorkspacePathTrash: 'files:trash-path',
+  GitStage: 'git:stage',
+  GitUnstage: 'git:unstage',
+  GitHunk: 'git:hunk',
+  GitCommit: 'git:commit',
+  GitBranches: 'git:branches',
+  GitSwitchBranch: 'git:switch-branch',
   WorkspaceFileReveal: 'files:reveal-file',
   WorktreeSweepGet: 'files:get-worktree-sweep',
   GithubInstallGet: 'github:get-install',
@@ -994,6 +1000,46 @@ export interface WorkspaceFilesChange {
   overflow: boolean
 }
 
+/** One hunk of a file's diff, as the diff pane parsed it, to stage or unstage on its own. */
+export interface GitHunk {
+  oldStart: number
+  newStart: number
+  lines: Array<{ kind: 'context' | 'add' | 'del' | 'meta'; text: string }>
+}
+
+/**
+ * Stage a hunk of the unstaged diff (`unstaged`), or take a hunk of the staged diff back out of
+ * the index (`staged`). Only the index changes; the file on disk is never touched.
+ */
+export interface GitHunkRequest {
+  folder: string
+  path: string
+  scope: DiffScope
+  hunk: GitHunk
+}
+
+export interface GitCommitResult {
+  /** The new commit's short id. */
+  commit: string
+  /** Its first line. */
+  summary: string
+}
+
+export interface GitBranch {
+  name: string
+  current: boolean
+  /** The branch it tracks, like `origin/main`, or null. */
+  upstream: string | null
+  ahead: number
+  behind: number
+}
+
+export interface GitBranches {
+  /** The checked-out branch, or null on a detached HEAD. */
+  current: string | null
+  branches: GitBranch[]
+}
+
 /** Whether main is watching the folder; false means it could not, and the renderer polls. */
 export interface WorkspaceWatchResult {
   watching: boolean
@@ -1268,6 +1314,20 @@ export interface AdamantApi {
   moveWorkspacePath(folder: string, from: string, to: string): Promise<void>
   /** Moves a file or directory to the system Trash, where it can be restored. */
   trashWorkspacePath(folder: string, path: string): Promise<void>
+  /** Stages files as they are on disk, deletions included. A conflicted file is marked resolved. */
+  stageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Takes files back out of the index. Their content on disk is untouched. */
+  unstageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Stages or unstages one hunk of a file. Only the index changes. */
+  applyWorkspaceHunk(request: GitHunkRequest): Promise<void>
+  /** Commits what is staged, running the repository's hooks. Refuses when nothing is staged. */
+  commitWorkspace(folder: string, message: string): Promise<GitCommitResult>
+  listWorkspaceBranches(folder: string): Promise<GitBranches>
+  /**
+   * Switches to a local branch, or makes a new one from HEAD and switches to it. Git refuses a
+   * switch that would overwrite uncommitted changes, and that refusal is passed on.
+   */
+  switchWorkspaceBranch(folder: string, branch: string, create: boolean): Promise<void>
   /** Shows a file git lists in the folder in the file manager. */
   revealWorkspaceFile(folder: string, path: string): Promise<void>
   /** Which worktrees a sweep may remove, and why the others are kept. Removes nothing. */

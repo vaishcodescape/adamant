@@ -8,6 +8,8 @@ import {
   type WorkspaceFileContent,
   type WorkspaceFileWriteResult,
   type WorkspaceFilesChange,
+  type GitBranches,
+  type GitCommitResult,
   type WorkspaceWatchResult,
   type WorkspaceFolder,
   type WorkspaceStatus,
@@ -29,6 +31,12 @@ export const filesApi: Pick<
   | 'createWorkspaceDirectory'
   | 'moveWorkspacePath'
   | 'trashWorkspacePath'
+  | 'stageWorkspacePaths'
+  | 'unstageWorkspacePaths'
+  | 'applyWorkspaceHunk'
+  | 'commitWorkspace'
+  | 'listWorkspaceBranches'
+  | 'switchWorkspaceBranch'
   | 'revealWorkspaceFile'
   | 'getWorktreeSweep'
 > = {
@@ -73,6 +81,27 @@ export const filesApi: Pick<
     ipcRenderer.invoke(IpcChannel.WorkspacePathMove, folder, from, to) as Promise<void>,
   trashWorkspacePath: (folder, path) =>
     ipcRenderer.invoke(IpcChannel.WorkspacePathTrash, folder, path) as Promise<void>,
+  stageWorkspacePaths: (folder, paths) =>
+    ipcRenderer.invoke(IpcChannel.GitStage, folder, [...paths]) as Promise<void>,
+  unstageWorkspacePaths: (folder, paths) =>
+    ipcRenderer.invoke(IpcChannel.GitUnstage, folder, [...paths]) as Promise<void>,
+  applyWorkspaceHunk: (request) =>
+    ipcRenderer.invoke(IpcChannel.GitHunk, {
+      folder: request.folder,
+      path: request.path,
+      scope: request.scope,
+      hunk: {
+        oldStart: request.hunk.oldStart,
+        newStart: request.hunk.newStart,
+        lines: request.hunk.lines.map((line) => ({ kind: line.kind, text: line.text })),
+      },
+    }) as Promise<void>,
+  commitWorkspace: (folder, message) =>
+    ipcRenderer.invoke(IpcChannel.GitCommit, folder, message) as Promise<GitCommitResult>,
+  listWorkspaceBranches: (folder) =>
+    ipcRenderer.invoke(IpcChannel.GitBranches, folder) as Promise<GitBranches>,
+  switchWorkspaceBranch: (folder, branch, create) =>
+    ipcRenderer.invoke(IpcChannel.GitSwitchBranch, folder, branch, create) as Promise<void>,
   revealWorkspaceFile: (folder, path) =>
     ipcRenderer.invoke(IpcChannel.WorkspaceFileReveal, folder, path) as Promise<void>,
   getWorktreeSweep: () => ipcRenderer.invoke(IpcChannel.WorktreeSweepGet) as Promise<WorktreeSweep>,
