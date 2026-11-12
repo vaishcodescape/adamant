@@ -23,25 +23,27 @@ export const API_REACH_FILL: Readonly<Record<ApiReach, string>> = {
 }
 
 export const API_REACH_LABEL: Readonly<Record<ApiReach, string>> = {
-  ok: 'The Adamant API is answering',
-  down: 'The Adamant API is not answering',
-  unknown: 'Checking the Adamant API',
+  ok: 'Connected to Adamant',
+  down: 'Adamant is offline',
+  unknown: 'Checking the connection to Adamant',
 }
 
-/** Whether the API this window talks to is answering, for the dot beside the account. */
-export function useApiReach(): { readonly reach: ApiReach; readonly detail: string } {
+/**
+ * The connection in one word, wherever the app shows it. The server's address appears only in
+ * Settings ▸ Connection; everywhere else says whether it answers, not where it is.
+ */
+export const CONNECTION_WORD: Readonly<Record<ApiReach, string>> = {
+  ok: 'Connected',
+  down: 'Offline',
+  // Only until the first health check answers, a moment after launch.
+  unknown: 'Checking…',
+}
+
+/** Whether the server is answering, for the dot beside the account and the word after it. */
+export function useApiReach(): { readonly reach: ApiReach; readonly label: string } {
   const health = useApiHealthQuery()
-  if (health.data === undefined) return { reach: 'unknown', detail: 'checking' }
-  if (!health.data.ok) return { reach: 'down', detail: 'unreachable' }
-  return { reach: 'ok', detail: `${health.data.latencyMs ?? 0}ms` }
-}
-
-export function apiHost(apiUrl: string): string {
-  try {
-    return new URL(apiUrl).host
-  } catch {
-    return apiUrl
-  }
+  const reach: ApiReach = health.data === undefined ? 'unknown' : health.data.ok ? 'ok' : 'down'
+  return { reach, label: CONNECTION_WORD[reach] }
 }
 
 /**
@@ -67,11 +69,10 @@ function useHealCounts(): ReadonlyArray<readonly [label: string, count: number, 
 
 /**
  * Who is signed in, at the head of the account menu: the picture, the name and how the account
- * signs in, the API this window talks to, and what the account has in flight.
+ * signs in, whether this window is connected, and what the account has in flight.
  */
 export function UserProfileCard(props: {
   readonly user: ApiUser
-  readonly apiUrl: string
   readonly avatarUrl: string | null
 }): ReactNode {
   const { user } = props
@@ -108,11 +109,9 @@ export function UserProfileCard(props: {
             aria-label={API_REACH_LABEL[api.reach]}
             className={cn('size-1.5 shrink-0 rounded-full', API_REACH_FILL[api.reach])}
           />
-          <span className="truncate">{apiHost(props.apiUrl)}</span>
-          <span aria-hidden className="text-muted-foreground/60">
-            ·
+          <span className="truncate" data-testid="user-profile-connection">
+            {api.label}
           </span>
-          <span className="shrink-0 tabular-nums">{api.detail}</span>
         </span>
       </div>
       <dl className="grid grid-cols-3 divide-x divide-border/50 border-t border-border/50 pt-2.5">

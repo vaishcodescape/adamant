@@ -31,7 +31,6 @@ import { getSystemTabModalApi } from '@/stores/tabs/system-tab-modal-bridge'
 
 export interface UserMenuProps {
   readonly user: ApiUser
-  readonly apiUrl: string
   /**
    * The element that opens the menu, or `null` for the avatar button. A custom trigger (the strip
    * foot's account row) must be one focusable element that takes a ref.
@@ -131,7 +130,7 @@ export function UserMenu(props: UserMenuProps): ReactNode {
           data-testid="user-menu-content"
         >
           <div className="shrink-0 p-0.5 pb-1" data-testid="user-menu-identity">
-            <UserProfileCard user={user} apiUrl={props.apiUrl} avatarUrl={avatar.data ?? null} />
+            <UserProfileCard user={user} avatarUrl={avatar.data ?? null} />
           </div>
           <div className="shrink-0" data-testid="user-menu-account-actions">
             <DropdownMenuItem

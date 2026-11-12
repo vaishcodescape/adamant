@@ -1,22 +1,19 @@
 import { type ComponentProps, type ReactNode } from 'react'
 import { Server } from 'lucide-react'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
-import { useAuthStatusQuery } from '@/hooks/api/use-auth-status'
+import { CONNECTION_WORD } from '@/components/auth/user-profile-card'
 import { useApiHealthQuery } from '@/hooks/api/use-app'
 import { cn } from '@/lib/utils'
 import { getSystemTabModalApi } from '@/stores/tabs/system-tab-modal-bridge'
 
 /**
  * Adamant's segment in the status bar, with the anatomy of the resource readout (icon, then a
- * short reading): which API this window talks to and whether it is answering. It opens
- * Settings ▸ Connection, where the address and the last check are.
+ * short reading): Connected or Offline. It opens Settings ▸ Connection, the one place the
+ * server's address and the last check are shown.
  */
 export function AdamantStatusSegment(props: ComponentProps<'button'>): ReactNode {
   const { className, ...rest } = props
-  const auth = useAuthStatusQuery()
   const health = useApiHealthQuery()
-  const origin = auth.data?.apiUrl ?? null
-  const host = origin === null ? 'api' : apiHost(origin)
   const ok = health.data?.ok ?? null
   const tone =
     ok === true
@@ -24,11 +21,11 @@ export function AdamantStatusSegment(props: ComponentProps<'button'>): ReactNode
       : ok === false
         ? 'text-destructive'
         : 'text-muted-foreground/70 hover:text-foreground'
-  const label = ok === null ? 'checking' : ok ? `${health.data?.latencyMs ?? 0}ms` : 'unreachable'
+  const label = CONNECTION_WORD[ok === null ? 'unknown' : ok ? 'ok' : 'down']
   const tooltip =
     ok === false
-      ? (health.data?.error ?? 'The Adamant API is not answering.')
-      : 'The Adamant API this window talks to. Open Connection settings.'
+      ? "Adamant's server is not answering. Open Connection settings."
+      : 'Open Connection settings.'
   return (
     <TooltipWrapper
       label={<span className="block max-w-xs text-ui-xs">{tooltip}</span>}
@@ -39,7 +36,7 @@ export function AdamantStatusSegment(props: ComponentProps<'button'>): ReactNode
       <button
         type="button"
         data-testid="status-bar-adamant-segment"
-        aria-label={`Adamant API ${host}: ${label}. Open Connection settings.`}
+        aria-label={`Adamant: ${label}. Open Connection settings.`}
         {...rest}
         onClick={() => {
           getSystemTabModalApi()?.openSettings({
@@ -56,20 +53,8 @@ export function AdamantStatusSegment(props: ComponentProps<'button'>): ReactNode
         )}
       >
         <Server className="size-3 shrink-0" aria-hidden />
-        <span>{host}</span>
-        <span aria-hidden className="opacity-60">
-          ·
-        </span>
-        <span className="tabular-nums">{label}</span>
+        <span data-testid="status-bar-connection">{label}</span>
       </button>
     </TooltipWrapper>
   )
-}
-
-function apiHost(origin: string): string {
-  try {
-    return new URL(origin).host
-  } catch {
-    return origin
-  }
 }
