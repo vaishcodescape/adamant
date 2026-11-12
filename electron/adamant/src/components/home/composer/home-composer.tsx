@@ -12,19 +12,10 @@ import { AgentModePicker } from '@/components/home/pickers/agent-mode-picker'
 import { HarnessModelPicker } from '@/components/home/pickers/harness-model-picker'
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
+import { useAgentChat } from '@/hooks/use-agent-chat'
 import { useComposerDraftStore, useComposerStore } from '@/stores/composer/composer-store'
-import {
-  HOME_CHAT_KEY,
-  MAX_QUEUED_MESSAGES,
-  useMessageQueueStore,
-} from '@/stores/composer/message-queue-store'
+import { HOME_CHAT_KEY } from '@/stores/composer/message-queue-store'
 import { useWorkspaceSelectionStore } from '@/stores/workspaces/workspace-selection-store'
-
-// The runner that executes an Agent prompt is a later ticket. Until it lands a sent prompt waits
-// in Home's queue, and anything that needs a turn says so.
-const AGENT_UNAVAILABLE = 'Local agent runs are not available yet.'
-const EMPTY_PROMPT = 'Write a prompt first.'
-const QUEUE_FULL = `The queue holds ${MAX_QUEUED_MESSAGES} messages. Delete one first.`
 
 /** How long the reason stays up after a blocked send was tried. */
 const REASON_REVEAL_MS = 2600
@@ -48,11 +39,8 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
   const setAgentMode = useComposerStore((state) => state.setAgentMode)
   const agentDraft = useComposerDraftStore((state) => state.drafts.agent)
   const setDraft = useComposerDraftStore((state) => state.setDraft)
-  const queueFull = useMessageQueueStore(
-    (state) => (state.queues[HOME_CHAT_KEY]?.length ?? 0) >= MAX_QUEUED_MESSAGES,
-  )
-  const enqueue = useMessageQueueStore((state) => state.enqueue)
   const agentFolder = useAgentFolder()
+  const chat = useAgentChat(HOME_CHAT_KEY, agentFolder)
 
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const focusEditor = useCallback((): boolean => {
@@ -83,15 +71,13 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
     },
     [],
   )
-  const blockedReason =
-    agentDraft.trim().length === 0 ? EMPTY_PROMPT : queueFull ? QUEUE_FULL : null
+  const blockedReason = chat.blockedReason(agentDraft)
   const submit = (): void => {
-    if (blockedReason !== null || !enqueue(HOME_CHAT_KEY, agentDraft, agentMode)) {
+    if (!chat.submit(agentDraft, agentMode, () => setDraft('agent', ''))) {
       revealReason()
       return
     }
     hideReason()
-    setDraft('agent', '')
   }
 
   return (
@@ -119,7 +105,8 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   chatKey={HOME_CHAT_KEY}
                   folderPath={agentFolder}
                   onOpenChange={null}
-                  unavailableReason={AGENT_UNAVAILABLE}
+                  runningId={chat.runningId}
+                  onSendNow={chat.sendNow}
                 />
               }
               editor={
@@ -148,7 +135,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   send={
                     <ComposerSendButton
                       blockedReason={blockedReason}
-                      pending={false}
+                      pending={chat.pending}
                       reasonRevealed={reasonRevealed}
                       onReasonDismiss={hideReason}
                       onSubmit={submit}
@@ -157,6 +144,11 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                 />
               }
             />
+            {chat.sendError !== null ? (
+              <p role="alert" className="text-ui-xs text-pretty text-destructive">
+                {chat.sendError}
+              </p>
+            ) : null}
             <ComposerWorkspaceRow workspaceSlot={props.workspaceSlot} />
           </>
         )}

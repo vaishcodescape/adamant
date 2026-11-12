@@ -1,6 +1,14 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { PROVIDER_IDS, isAgentMode, type AgentMode, type ProviderId } from '@adamant/shared'
+import {
+  AGENT_ACCESS_MODES,
+  PROVIDER_IDS,
+  isAgentAccessMode,
+  isAgentMode,
+  type AgentAccessMode,
+  type AgentMode,
+  type ProviderId,
+} from '@adamant/shared'
 import { basePersistOptions, localSettingsStorage, persistKey, STORE_KEYS } from '@/lib/persist'
 import {
   DEFAULT_EFFORT,
@@ -18,8 +26,8 @@ import {
 export type ComposerMode = 'repair' | 'agent'
 
 // Most restrictive first, the order the access menu lists them in.
-export const ACCESS_MODES = ['supervised', 'auto_accept_edits', 'full_access'] as const
-export type AccessMode = (typeof ACCESS_MODES)[number]
+export const ACCESS_MODES = AGENT_ACCESS_MODES
+export type AccessMode = AgentAccessMode
 
 type ProviderModels = Readonly<Record<ProviderId, string>>
 
@@ -95,7 +103,7 @@ export function readComposerChoices(saved: unknown): ComposerChoices {
     provider: isProviderId(saved.provider) ? saved.provider : DEFAULT_CHOICES.provider,
     models: readModels(saved.models),
     effort: isEffortLevel(saved.effort) ? saved.effort : DEFAULT_CHOICES.effort,
-    access: ACCESS_MODES.find((mode) => mode === saved.access) ?? DEFAULT_CHOICES.access,
+    access: isAgentAccessMode(saved.access) ? saved.access : DEFAULT_CHOICES.access,
     agentMode: isAgentMode(saved.agentMode) ? saved.agentMode : DEFAULT_CHOICES.agentMode,
   }
 }

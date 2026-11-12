@@ -10,15 +10,9 @@ import { AgentModePicker } from '@/components/home/pickers/agent-mode-picker'
 import { HarnessModelPicker } from '@/components/home/pickers/harness-model-picker'
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
+import { useAgentChat } from '@/hooks/use-agent-chat'
 import { useComposerStore } from '@/stores/composer/composer-store'
-import { MAX_QUEUED_MESSAGES, useMessageQueueStore } from '@/stores/composer/message-queue-store'
 import { useWorkspaceViewStore } from '@/stores/workspace-view/workspace-view-store'
-
-// The runner that executes an Agent prompt is a later piece of work. Until it lands a sent
-// prompt waits in the chat's queue, and anything that needs a turn says so.
-const AGENT_UNAVAILABLE = 'Local agent runs are not available yet.'
-const EMPTY_PROMPT = 'Write a prompt first.'
-const QUEUE_FULL = `The queue holds ${MAX_QUEUED_MESSAGES} messages. Delete one first.`
 
 const COMPOSER_SELECTOR = '[data-workspace-agent-composer] [data-composer-editor]'
 
@@ -46,10 +40,7 @@ export function WorkspaceAgentComposer(props: {
   const setAccess = useComposerStore((state) => state.setAccess)
   const agentMode = useComposerStore((state) => state.agentMode)
   const setAgentMode = useComposerStore((state) => state.setAgentMode)
-  const queueFull = useMessageQueueStore(
-    (state) => (state.queues[workspaceKey]?.length ?? 0) >= MAX_QUEUED_MESSAGES,
-  )
-  const enqueue = useMessageQueueStore((state) => state.enqueue)
+  const chat = useAgentChat(workspaceKey, props.folderPath)
   const [reasonRevealed, setReasonRevealed] = useState(false)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const focusEditor = useCallback((): boolean => {
@@ -59,13 +50,13 @@ export function WorkspaceAgentComposer(props: {
     return true
   }, [])
 
-  const blockedReason = draft.trim().length === 0 ? EMPTY_PROMPT : queueFull ? QUEUE_FULL : null
+  const blockedReason = chat.blockedReason(draft)
   const submit = (): void => {
-    if (blockedReason !== null || !enqueue(workspaceKey, draft, agentMode)) {
+    if (!chat.submit(draft, agentMode, () => setAgentDraft(workspaceKey, ''))) {
       setReasonRevealed(true)
       return
     }
-    setAgentDraft(workspaceKey, '')
+    setReasonRevealed(false)
   }
 
   return (
@@ -82,7 +73,8 @@ export function WorkspaceAgentComposer(props: {
                 chatKey={workspaceKey}
                 folderPath={props.folderPath}
                 onOpenChange={props.onOpenChange}
-                unavailableReason={AGENT_UNAVAILABLE}
+                runningId={chat.runningId}
+                onSendNow={chat.sendNow}
               />
             }
             editor={
@@ -115,7 +107,7 @@ export function WorkspaceAgentComposer(props: {
                 send={
                   <ComposerSendButton
                     blockedReason={blockedReason}
-                    pending={false}
+                    pending={chat.pending}
                     reasonRevealed={reasonRevealed}
                     onReasonDismiss={() => setReasonRevealed(false)}
                     onSubmit={submit}
@@ -124,6 +116,11 @@ export function WorkspaceAgentComposer(props: {
               />
             }
           />
+          {chat.sendError !== null ? (
+            <p role="alert" className="mt-2 text-ui-xs text-pretty text-destructive">
+              {chat.sendError}
+            </p>
+          ) : null}
         </div>
       </div>
     </ComposerFocusContext>

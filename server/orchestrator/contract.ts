@@ -154,6 +154,57 @@ export function performanceWorkflow(repositoryId: string, idempotencyKey: string
   })
 }
 
+export const AGENT_PROMPT_TASK = 'agent-prompt'
+
+const AGENT_MODE_LEAD = {
+  agent: 'Make the change the user asked for. Keep it the smallest complete edit.',
+  plan: 'Investigate the checkout and return a concrete plan with file:line evidence and the exact changes you would make. Wait for approval before editing.',
+  debug:
+    'Reproduce the described bug from the code, find the cause with file:line evidence, and make the smallest fix. Do not weaken tests.',
+  'multi-task':
+    'Propose a split into parallel tasks, each with its own scope and a short prompt. Wait for confirmation before any of them run.',
+} as const
+
+/**
+ * The body of one Agent composer turn. Plan, multi-task and supervised turns stay read-only so a
+ * queued prompt cannot silently edit; other modes may edit the isolated snapshot only.
+ */
+export function composeAgentTaskPrompt(input: {
+  text: string
+  mode: keyof typeof AGENT_MODE_LEAD
+  access: 'supervised' | 'auto_accept_edits' | 'full_access'
+}): string {
+  const text = input.text.trim().slice(0, 12_000)
+  const readOnly =
+    input.mode === 'plan' || input.mode === 'multi-task' || input.access === 'supervised'
+  const accessLine = readOnly
+    ? 'Do not edit files. Return the work as a written answer.'
+    : input.access === 'full_access'
+      ? 'You may edit files in this snapshot. The result is an unverified diff, not a published change.'
+      : 'You may edit files in this snapshot. Do not run shell commands.'
+  return [AGENT_MODE_LEAD[input.mode], accessLine, 'User request:', text].join('\n\n')
+}
+
+/** One composer prompt as a single local-host task on the chosen provider's harness. */
+export function agentPromptWorkflow(input: {
+  repositoryId: string
+  idempotencyKey: string
+  prompt: string
+  provider: 'claude' | 'codex' | 'cursor' | 'deepagents'
+}) {
+  return WorkflowInput.parse({
+    repositoryId: input.repositoryId,
+    idempotencyKey: input.idempotencyKey,
+    tasks: [
+      {
+        name: AGENT_PROMPT_TASK,
+        prompt: input.prompt,
+        harness: input.provider,
+      },
+    ],
+  })
+}
+
 export const HostRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('repositories') }),
   z.object({

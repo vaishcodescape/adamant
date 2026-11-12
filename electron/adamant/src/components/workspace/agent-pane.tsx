@@ -1,15 +1,18 @@
 import { type ReactNode } from 'react'
 import { GitBranch, MessageSquareText } from 'lucide-react'
-import { type WorkspaceFolder } from '@adamant/shared'
+import { type AgentPromptTurn, type WorkspaceFolder } from '@adamant/shared'
 import { focusWorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { Button } from '@/components/ui/button'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
-
-const AGENT_UNAVAILABLE = 'Local agent runs are not available yet.'
+import { useAgentRunStore } from '@/stores/composer/agent-run-store'
 
 /** The Agent tab. The command itself lives in the box under every pane of this workspace. */
-export function WorkspaceAgentPane(props: { readonly folder: WorkspaceFolder }): ReactNode {
+export function WorkspaceAgentPane(props: {
+  readonly workspaceKey: string
+  readonly folder: WorkspaceFolder
+}): ReactNode {
   const { folder } = props
+  const turn = useAgentRunStore((state) => state.turns[props.workspaceKey])
   return (
     <div
       data-testid="workspace-agent-pane"
@@ -27,9 +30,10 @@ export function WorkspaceAgentPane(props: { readonly folder: WorkspaceFolder }):
         </div>
         <p className="text-ui-sm text-pretty text-muted-foreground">
           Write the command in the box at the bottom of this workspace. It stays there while you
-          look at a file, a terminal, or the diff. {AGENT_UNAVAILABLE} The text is kept for this
-          folder until a run can start. To fix a red build now, start a heal from Home.
+          look at a file, a terminal, or the diff. Sends run on the coding provider you picked, in
+          an isolated snapshot of this folder&apos;s HEAD.
         </p>
+        <TurnStatus turn={turn} />
         <Button
           type="button"
           variant="outline"
@@ -47,10 +51,12 @@ export function WorkspaceAgentPane(props: { readonly folder: WorkspaceFolder }):
 
 /** The Agent panel in the sidebar: where the prompt runs, and the way to it. */
 export function AgentPanel(props: {
+  readonly workspaceKey: string
   readonly folder: WorkspaceFolder
   readonly onOpenPrompt: () => void
 }): ReactNode {
   const { folder } = props
+  const turn = useAgentRunStore((state) => state.turns[props.workspaceKey])
   return (
     <div data-testid="workspace-agent-panel" className="flex flex-col gap-3 px-2 pt-1">
       <dl className="flex flex-col gap-2 text-ui-xs">
@@ -89,7 +95,45 @@ export function AgentPanel(props: {
         <MessageSquareText data-icon="inline-start" />
         Open the agent prompt
       </Button>
-      <p className="text-ui-xs text-pretty text-muted-foreground">{AGENT_UNAVAILABLE}</p>
+      <TurnStatus turn={turn} compact />
     </div>
+  )
+}
+
+function TurnStatus(props: {
+  readonly turn: AgentPromptTurn | undefined
+  readonly compact?: boolean
+}): ReactNode {
+  const { turn } = props
+  if (turn === undefined || turn.state === 'none') {
+    return (
+      <p className="text-ui-xs text-pretty text-muted-foreground">
+        Send a prompt from the box below to start a turn.
+      </p>
+    )
+  }
+  if (turn.state === 'running') {
+    return <p className="text-ui-xs text-muted-foreground">The agent is working on this folder.</p>
+  }
+  if (turn.state === 'failed' || turn.state === 'cancelled') {
+    return (
+      <p role="alert" className="text-ui-sm text-pretty text-destructive">
+        {turn.error ?? (turn.state === 'cancelled' ? 'The turn was stopped.' : 'The turn failed.')}
+      </p>
+    )
+  }
+  if (turn.summary === null) {
+    return <p className="text-ui-xs text-muted-foreground">The agent finished this turn.</p>
+  }
+  return (
+    <p
+      className={
+        props.compact === true
+          ? 'text-ui-xs text-pretty whitespace-pre-wrap text-muted-foreground'
+          : 'text-ui-sm text-pretty whitespace-pre-wrap'
+      }
+    >
+      {turn.summary}
+    </p>
   )
 }

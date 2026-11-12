@@ -30,6 +30,8 @@ interface MessageQueueState {
   readonly remove: (chatKey: string, id: string) => void
   /** Moves one prompt to where another is, as a drag drops it. */
   readonly move: (chatKey: string, id: string, overId: string) => void
+  /** Puts one prompt at the front so Send now runs it next. */
+  readonly promote: (chatKey: string, id: string) => void
   readonly setPaused: (chatKey: string, paused: boolean) => void
 }
 
@@ -103,6 +105,17 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
       const queue = queueOf(state.queues, chatKey)
       const moved = moveQueued(queue, id, overId)
       return moved === queue ? state : { queues: withQueue(state.queues, chatKey, moved) }
+    }),
+  promote: (chatKey, id) =>
+    set((state) => {
+      const queue = queueOf(state.queues, chatKey)
+      const from = queue.findIndex((message) => message.id === id)
+      if (from <= 0) return state
+      const next = [...queue]
+      const [moved] = next.splice(from, 1)
+      if (moved === undefined) return state
+      next.unshift(moved)
+      return { queues: withQueue(state.queues, chatKey, next) }
     }),
   setPaused: (chatKey, paused) =>
     set((state) => {

@@ -2,6 +2,7 @@ import { ipcRenderer } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
+  type AgentPromptTurn,
   type LocalRepository,
   type LocalWorkflow,
   type LocalWorkflowSnapshot,
@@ -19,6 +20,9 @@ export const localHostApi: Pick<
   | 'getPerformanceScan'
   | 'startPerformanceScan'
   | 'cancelPerformanceScan'
+  | 'getAgentPrompt'
+  | 'startAgentPrompt'
+  | 'cancelAgentPrompt'
 > = {
   chooseRepository: () =>
     ipcRenderer.invoke(IpcChannel.ChooseRepository) as Promise<LocalRepository | null>,
@@ -38,4 +42,14 @@ export const localHostApi: Pick<
     ipcRenderer.invoke(IpcChannel.PerformanceScanStart, folderPath) as Promise<PerformanceScan>,
   cancelPerformanceScan: (folderPath) =>
     ipcRenderer.invoke(IpcChannel.PerformanceScanCancel, folderPath) as Promise<PerformanceScan>,
+  getAgentPrompt: (folderPath, messageId) =>
+    ipcRenderer.invoke(
+      IpcChannel.AgentPromptGet,
+      folderPath,
+      messageId,
+    ) as Promise<AgentPromptTurn>,
+  startAgentPrompt: (request) =>
+    ipcRenderer.invoke(IpcChannel.AgentPromptStart, request) as Promise<AgentPromptTurn>,
+  cancelAgentPrompt: (folderPath) =>
+    ipcRenderer.invoke(IpcChannel.AgentPromptCancel, folderPath) as Promise<AgentPromptTurn>,
 }

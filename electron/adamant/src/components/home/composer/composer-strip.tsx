@@ -59,8 +59,10 @@ interface ComposerStripProps {
   readonly folderPath: string | null
   /** Opens one changed file's diff; null where the chat has no pane to open it in. */
   readonly onOpenChange: ((scope: DiffScope, path: string) => void) | null
-  /** Why nothing can run now: the reason Send now and Undo all carry while they wait. */
-  readonly unavailableReason: string
+  /** The queued message currently running, if any. */
+  readonly runningId: string | null
+  /** Sends one queued prompt now, moving it to the front if it was waiting. */
+  readonly onSendNow: (id: string) => void
 }
 
 interface ChangedEntry {
@@ -69,9 +71,8 @@ interface ChangedEntry {
 }
 
 /**
- * What sits on top of a chat's prompt, as Traycer draws it: the uncommitted changes in the
- * agent's checkout, and the prompts waiting for the agent's next turn. Draws nothing when
- * there is neither.
+ * What sits on top of a chat's prompt: the uncommitted changes in the agent's checkout, and the
+ * prompts waiting for the agent's next turn. Draws nothing when there is neither.
  */
 export function ComposerStrip(props: ComposerStripProps): ReactNode {
   const status = useWorkspaceStatusQuery(props.folderPath)
@@ -92,17 +93,14 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
       className="flex flex-col divide-y divide-border overflow-hidden rounded-t-lg border-b border-border"
     >
       {changes.length > 0 ? (
-        <ChangedFilesSection
-          changes={changes}
-          onOpenChange={props.onOpenChange}
-          unavailableReason={props.unavailableReason}
-        />
+        <ChangedFilesSection changes={changes} onOpenChange={props.onOpenChange} />
       ) : null}
       {queue.length > 0 ? (
         <MessageQueueSection
           chatKey={props.chatKey}
           queue={queue}
-          unavailableReason={props.unavailableReason}
+          runningId={props.runningId}
+          onSendNow={props.onSendNow}
         />
       ) : null}
     </div>
@@ -112,7 +110,6 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
 function ChangedFilesSection(props: {
   readonly changes: ReadonlyArray<ChangedEntry>
   readonly onOpenChange: ((scope: DiffScope, path: string) => void) | null
-  readonly unavailableReason: string
 }): ReactNode {
   const { changes, onOpenChange } = props
   const [open, setOpen] = useState(false)
@@ -133,9 +130,14 @@ function ChangedFilesSection(props: {
           <span className={cn(STAT_CLASS, 'text-success')}>+{added}</span>
           <span className={cn(STAT_CLASS, 'text-destructive')}>−{removed}</span>
         </CollapsibleTrigger>
-        {/* Undo reverts the edits an agent's turn made. The checkout's other changes are the
-            user's own, so there is nothing safe to undo until an agent turn has run. */}
-        <TooltipWrapper label={props.unavailableReason} side="top" sideOffset={4} align="end">
+        {/* Undo would revert the edits an agent's turn made. The checkout's other changes are
+            the user's own, so there is nothing safe to undo until a turn has written a patch. */}
+        <TooltipWrapper
+          label="Nothing to undo. The agent has not changed files in this checkout yet."
+          side="top"
+          sideOffset={4}
+          align="end"
+        >
           <Button
             type="button"
             variant="ghost"
@@ -205,7 +207,8 @@ function ChangedFilesSection(props: {
 function MessageQueueSection(props: {
   readonly chatKey: string
   readonly queue: ReadonlyArray<QueuedMessage>
-  readonly unavailableReason: string
+  readonly runningId: string | null
+  readonly onSendNow: (id: string) => void
 }): ReactNode {
   const { chatKey, queue } = props
   const paused = useMessageQueueStore((state) => state.paused[chatKey] ?? false)
@@ -279,7 +282,8 @@ function MessageQueueSection(props: {
                   message={message}
                   position={index + 1}
                   paused={paused}
-                  unavailableReason={props.unavailableReason}
+                  running={props.runningId === message.id}
+                  onSendNow={props.onSendNow}
                 />
               ))}
             </ol>
@@ -295,7 +299,8 @@ function QueuedMessageRow(props: {
   readonly message: QueuedMessage
   readonly position: number
   readonly paused: boolean
-  readonly unavailableReason: string
+  readonly running: boolean
+  readonly onSendNow: (id: string) => void
 }): ReactNode {
   const { chatKey, message } = props
   const update = useMessageQueueStore((state) => state.update)
@@ -359,7 +364,7 @@ function QueuedMessageRow(props: {
       <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-foreground/3 py-0.5 pr-0.5 pl-1 ring-1 ring-border ring-inset">
         <QueuedModeBadge message={message} />
         <span className="pr-1 text-ui-xs whitespace-nowrap text-muted-foreground">
-          {props.paused ? 'Paused' : 'Queued for next turn'}
+          {props.running ? 'Sending' : props.paused ? 'Paused' : 'Queued for next turn'}
         </span>
         {editing === null ? (
           <IconAction label="Edit message" onClick={() => setEditing(message.text)}>
@@ -374,18 +379,14 @@ function QueuedMessageRow(props: {
           <Trash2 className="size-3.5" />
         </IconAction>
         {editing === null ? (
-          <TooltipWrapper label={props.unavailableReason} side="top" sideOffset={4} align="end">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Send now"
-              aria-disabled
-              className="text-muted-foreground aria-disabled:cursor-not-allowed"
-            >
-              <Send className="size-3.5" />
-            </Button>
-          </TooltipWrapper>
+          <IconAction
+            label={props.running ? 'Already sending' : 'Send now'}
+            onClick={() => {
+              if (!props.running) props.onSendNow(message.id)
+            }}
+          >
+            <Send className="size-3.5" />
+          </IconAction>
         ) : null}
       </div>
     </li>
