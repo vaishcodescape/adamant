@@ -354,7 +354,7 @@ export const ACTION_META: Readonly<Record<ActionId, ActionMeta>> = {
   'app.sign-out': {
     id: 'app.sign-out',
     label: 'Sign out',
-    description: 'Sign out of this account, or leave the sample data session.',
+    description: 'Sign out of this account.',
     category: 'app',
     kind: 'chord',
     defaultChord: null,

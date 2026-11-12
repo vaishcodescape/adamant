@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { resortByNameTier, searchFuzzyMatches } from '@/lib/composer/fuzzy-ranking'
 import { githubQueryKeys } from '@/lib/query-keys/github'
@@ -69,7 +69,7 @@ function ConnectRepositoryList(): ReactNode {
     closeDialog()
     navigateToTabIntent(navigate, repositoryTabIntent(repositoryId), undefined)
   }
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
   const [wantedId, setWantedId] = useState<string | null>(null)
@@ -83,13 +83,13 @@ function ConnectRepositoryList(): ReactNode {
       if (bridge === null) throw new Error('Connecting a repository runs in the desktop app.')
       return bridge.listGithubAccountRepos()
     },
-    enabled: source === 'live',
+    enabled: signedIn,
     retry: false,
   })
   const waitingRepo = phase.kind === 'waiting' ? phase.repo : null
 
   useEffect(() => {
-    if (waitingRepo === null || source !== 'live') return
+    if (waitingRepo === null || !signedIn) return
     let cancelled = false
     let tries = 0
     const tick = async (): Promise<void> => {
@@ -102,7 +102,7 @@ function ConnectRepositoryList(): ReactNode {
       if (cancelled) return
       if (status !== null) {
         const refreshed = await queryClient.fetchQuery({
-          queryKey: queryKeys.repositories('live'),
+          queryKey: queryKeys.repositories(),
           queryFn: () => bridge.listRepositories(),
         })
         const match = findConnected(refreshed, waitingRepo)
@@ -123,20 +123,13 @@ function ConnectRepositoryList(): ReactNode {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [navigate, pollEpoch, queryClient, source, waitingRepo])
+  }, [navigate, pollEpoch, queryClient, signedIn, waitingRepo])
 
-  if (source === 'demo') {
-    return (
-      <QuietNote>
-        The sample session is not connected to GitHub. Sign in to connect a repository.
-      </QuietNote>
-    )
-  }
   if (desktopBridge() === null) {
     return <QuietNote>Open the desktop app to connect a GitHub repository.</QuietNote>
   }
   // A disabled query stays pending, so a signed-out session would spin forever.
-  if (source !== 'live') {
+  if (!signedIn) {
     return <QuietNote>Sign in to connect a repository.</QuietNote>
   }
 

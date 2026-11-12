@@ -1,8 +1,6 @@
-import { type DataSource } from '@/lib/api/data-client'
-
 /**
- * Central query key builders. Run data is keyed by its source so the demo session and a live
- * account never read each other's cache.
+ * Central query key builders. Sign-out drops an account's runs, repositories and settings by the
+ * first segment of these keys, so another account never reads them.
  */
 export const queryKeys = {
   authStatus: () => ['auth', 'status'] as const,
@@ -18,10 +16,10 @@ export const queryKeys = {
   avatar: (userId: string) => ['auth', 'avatar', userId] as const,
   workspaces: () => ['workspaces', 'list'] as const,
   worktrees: () => ['workspaces', 'worktrees'] as const,
-  runs: (source: DataSource) => ['runs', source, 'list'] as const,
-  run: (source: DataSource, runId: string) => ['runs', source, 'detail', runId] as const,
-  repositories: (source: DataSource) => ['repositories', source, 'list'] as const,
-  settings: (source: DataSource) => ['settings', source] as const,
+  runs: () => ['runs', 'list'] as const,
+  run: (runId: string) => ['runs', 'detail', runId] as const,
+  repositories: () => ['repositories', 'list'] as const,
+  settings: () => ['settings'] as const,
 }
 
 export const mutationKeys = {

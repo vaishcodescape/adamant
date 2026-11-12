@@ -11,7 +11,7 @@ import { healLimitSummary } from '@/components/repositories/heal-limit'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { useRepositoryPolicy, useRepositoryPolicyMutation } from '@/hooks/api/use-repository-policy'
 import { useRepositoriesQuery, useRunsQuery } from '@/hooks/api/use-runs'
 import { bridgeMessage } from '@/lib/api/data-client'
@@ -85,17 +85,16 @@ function RepositoryHealingRow(props: {
 }): ReactNode {
   const { repository } = props
   const navigate = useNavigate()
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   const policy = useRepositoryPolicy(repository.id)
   const save = useRepositoryPolicyMutation(repository.id)
   const settings = policy.data
-  // The demo has no settings to read; its repositories show as watched.
-  const on = settings?.automatic ?? source === 'demo'
+  const on = settings?.automatic ?? false
   const limited = settings !== undefined && on ? healLimitSummary(settings).reached : null
   const running = props.heals.find((run) => ACTIVE.has(run.status)) ?? null
   const waiting = props.heals.filter((run) => NEEDS_YOU.has(run.status)).length
   const status =
-    policy.isError && source === 'live'
+    policy.isError && signedIn
       ? bridgeMessage(policy.error, 'Healing settings are unavailable.')
       : waiting > 0
         ? `${waiting} waiting for your review`
@@ -127,7 +126,7 @@ function RepositoryHealingRow(props: {
         <span
           className={cn(
             'block truncate text-ui-xs',
-            policy.isError && source === 'live' ? 'text-destructive' : 'text-muted-foreground',
+            policy.isError && signedIn ? 'text-destructive' : 'text-muted-foreground',
           )}
         >
           {status}

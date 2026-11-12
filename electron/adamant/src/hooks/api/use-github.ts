@@ -1,13 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type GithubInstall, type GithubInstallationStatus } from '@adamant/shared'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { queryKeys } from '@/lib/query-keys'
 import { githubMutationKeys, githubQueryKeys } from '@/lib/query-keys/github'
-
-/** Why the sample session cannot install the GitHub App, shown beside its disabled button. */
-export const SAMPLE_INSTALL_REASON =
-  'The sample session is not connected to GitHub. Sign in to install the GitHub App.'
 
 const NO_BRIDGE_REASON = 'Installing the GitHub App runs in the desktop app.'
 
@@ -25,21 +21,20 @@ async function fromMain<T>(call: Promise<T>, fallback: string): Promise<T> {
 }
 
 /**
- * Whether the GitHub App can be installed from here (GET /github/install, through main). The
- * sample session and a plain browser have no API to ask, so they answer with the reason the
- * button is off; main answers the same way for an API that has no App configured.
+ * Whether the GitHub App can be installed from here (GET /github/install, through main). A plain
+ * browser has no API to ask, so it answers with the reason the button is off; main answers the
+ * same way for an API that has no App configured.
  */
 export function useGithubInstallQuery() {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useQuery<GithubInstall>({
-    queryKey: githubQueryKeys.install(source ?? 'live'),
+    queryKey: githubQueryKeys.install(),
     queryFn: () => {
-      if (source === 'demo') return unavailable(SAMPLE_INSTALL_REASON)
       const bridge = desktopBridge()
       if (bridge === null) return unavailable(NO_BRIDGE_REASON)
       return fromMain(bridge.getGithubInstall(), 'Could not ask the Adamant API.')
     },
-    enabled: source !== null,
+    enabled: signedIn,
     staleTime: 60_000,
     retry: false,
   })
@@ -67,7 +62,7 @@ export function useGithubInstallOpenMutation() {
  */
 export function useGithubInstallationCheckMutation() {
   const queryClient = useQueryClient()
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useMutation<
     GithubInstallationStatus | null,
     Error,
@@ -75,7 +70,7 @@ export function useGithubInstallationCheckMutation() {
   >({
     mutationKey: githubMutationKeys.checkInstallation(),
     mutationFn: async ({ owner, name }) => {
-      if (source !== 'live') throw new Error('The sample session has no API to ask.')
+      if (!signedIn) throw new Error('Sign in to check a repository.')
       const bridge = desktopBridge()
       if (bridge === null) throw new Error('Checking a repository runs in the desktop app.')
       return fromMain(
@@ -84,9 +79,7 @@ export function useGithubInstallationCheckMutation() {
       )
     },
     onSettled: () => {
-      if (source !== null) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.repositories(source) })
-      }
+      if (signedIn) void queryClient.invalidateQueries({ queryKey: queryKeys.repositories() })
     },
   })
 }

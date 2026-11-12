@@ -44,7 +44,7 @@ function last(events: AuditEvent[], types: string[]): AuditEvent | undefined {
   return undefined
 }
 
-/** The PR the run opened, from `run.pr_opened` (live) or the demo evidence. */
+/** The PR the run opened, from `run.pr_opened` or the events after it. */
 export function pullRequestOf(detail: RunDetail): { url: string; number: number | null } | null {
   const opened = last(detail.auditEvents, ['run.pr_opened', 'run.awaiting_review', 'run.merged'])
   const url = opened?.payload.prUrl
@@ -52,27 +52,20 @@ export function pullRequestOf(detail: RunDetail): { url: string; number: number 
     const n = opened?.payload.prNumber
     return { url, number: typeof n === 'number' ? n : null }
   }
-  return detail.evidence?.prUrl ? { url: detail.evidence.prUrl, number: null } : null
+  return null
 }
 
 /**
- * The run's progress as far as its status, audit trail and evidence show it.
+ * The run's progress as far as its status and audit trail show it.
  * Nothing is assumed to have passed: a stage with no event is pending, not green.
  */
 export function deriveStages(detail: RunDetail): Stage[] {
-  const { run, auditEvents: events, evidence } = detail
+  const { run, auditEvents: events } = detail
   const finished = ['succeeded', 'failed', 'aborted', 'report_only'].includes(run.status)
   const failedRun = run.status === 'failed' || run.status === 'aborted'
 
   const sandboxed = last(events, ['run.sandboxed'])
-  const verdict =
-    typeof sandboxed?.payload.verdict === 'string'
-      ? sandboxed.payload.verdict
-      : evidence?.dockerValidationPassed === true
-        ? 'pass'
-        : evidence?.dockerValidationPassed === false
-          ? 'fail'
-          : null
+  const verdict = typeof sandboxed?.payload.verdict === 'string' ? sandboxed.payload.verdict : null
   const attempts = events.filter((e) => e.eventType === 'run.attempt_failed').length
 
   const stages: Stage[] = (Object.keys(STAGE_EVENTS) as Stage['key'][]).map((key) => {
@@ -101,10 +94,6 @@ export function deriveStages(detail: RunDetail): Stage[] {
       state = 'active'
     }
 
-    // Demo runs carry evidence instead of the worker's events.
-    if (state === 'pending' && key === 'diagnose' && evidence?.baselineFailure) state = 'done'
-    if (state === 'pending' && key === 'patch' && evidence?.candidatePatch) state = 'done'
-    if (state === 'pending' && key === 'publish' && evidence?.prUrl) state = 'done'
     if (state === 'pending' && key === 'merge' && run.status === 'succeeded') state = 'done'
     if (state === 'pending' && key === 'merge' && run.status === 'awaiting_hitl') state = 'waiting'
 

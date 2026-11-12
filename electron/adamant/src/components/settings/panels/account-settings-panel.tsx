@@ -36,7 +36,6 @@ export function AccountSettingsPanel(): ReactNode {
   const compact = useSettingsDensity() === 'compact'
   const signedIn = session.status === 'signed-in' ? session : null
   const user = signedIn?.user ?? null
-  const demo = signedIn?.source === 'demo'
 
   return (
     <SettingsPanelShell
@@ -74,11 +73,7 @@ export function AccountSettingsPanel(): ReactNode {
           />
           <SettingsRow
             row={ACCOUNT.definitions.providers}
-            status={
-              demo
-                ? 'The sample session is not linked to a provider.'
-                : 'How this account signs in to the Adamant API.'
-            }
+            status="How this account signs in to the Adamant API."
             control={
               user === null || user.providers.length === 0 ? (
                 <span className="text-ui-sm text-muted-foreground">None</span>
@@ -105,27 +100,17 @@ export function AccountSettingsPanel(): ReactNode {
           <SettingsRow
             row={ACCOUNT.definitions.sessionKind}
             status={
-              demo
-                ? 'Sample data, kept in this window. Nothing here reaches the Adamant API.'
-                : signedIn === null
-                  ? 'No session.'
-                  : `Live, through the Adamant API at ${apiHost(signedIn.apiUrl)}.`
+              signedIn === null
+                ? 'No session.'
+                : `Live, through the Adamant API at ${apiHost(signedIn.apiUrl)}.`
             }
-            control={
-              signedIn === null ? null : (
-                <Badge variant={demo ? 'muted' : 'secondary'}>{demo ? 'Sample' : 'Live'}</Badge>
-              )
-            }
+            control={signedIn === null ? null : <Badge variant="secondary">Live</Badge>}
           />
           {/* A sentence, not a control: there is nothing to reveal or copy. */}
-          {demo ? null : <SettingsRow row={ACCOUNT.definitions.token} control={null} />}
+          <SettingsRow row={ACCOUNT.definitions.token} control={null} />
           <SettingsRow
             row={ACCOUNT.definitions.signOut}
-            status={
-              demo
-                ? 'Leaves the sample session and returns to the sign-in page.'
-                : ACCOUNT.definitions.signOut.description
-            }
+            status={ACCOUNT.definitions.signOut.description}
             control={
               <Button
                 variant="destructive"

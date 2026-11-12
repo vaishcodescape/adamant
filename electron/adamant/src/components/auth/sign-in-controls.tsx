@@ -3,7 +3,6 @@ import { DeviceCodeProgress } from '@/components/auth/device-code-progress'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Button } from '@/components/ui/button'
 import {
-  startDemoSession,
   useAuthCancelMutation,
   useAuthStartGithubMutation,
   useSession,
@@ -58,16 +57,6 @@ export function SignInControls(): ReactNode {
         {start.isPending ? (
           <AgentSpinningDots variant="dots" className="ml-0.5" testId="signin-spinner" />
         ) : null}
-      </Button>
-      <Button
-        type="button"
-        size="inline"
-        variant="link"
-        onClick={startDemoSession}
-        data-testid="signin-demo-link"
-        className="self-center font-sans text-white/[0.72] hover:text-white"
-      >
-        Explore with sample data
       </Button>
     </div>
   )

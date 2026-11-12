@@ -1,15 +1,5 @@
 import { useState, type ReactElement, type ReactNode } from 'react'
-import {
-  FlaskConical,
-  Keyboard,
-  LogOut,
-  Monitor,
-  Moon,
-  Settings,
-  Sun,
-  SunMoon,
-  UserRound,
-} from 'lucide-react'
+import { Keyboard, LogOut, Monitor, Moon, Settings, Sun, SunMoon, UserRound } from 'lucide-react'
 import { type ApiUser } from '@adamant/shared'
 import { PersonAvatar } from '@/components/auth/person-avatar'
 import { UserProfileCard } from '@/components/auth/user-profile-card'
@@ -31,7 +21,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useAvatarQuery } from '@/hooks/api/use-avatar'
-import { type DataSource } from '@/lib/api/data-client'
 import { signOutOfSession } from '@/lib/commands/actions/sign-out'
 import { formatChordForDisplay } from '@/lib/keybindings/chord'
 import { type SettingsSectionId } from '@/lib/settings-sections'
@@ -42,7 +31,6 @@ import { getSystemTabModalApi } from '@/stores/tabs/system-tab-modal-bridge'
 
 export interface UserMenuProps {
   readonly user: ApiUser
-  readonly source: DataSource
   readonly apiUrl: string
   /**
    * The element that opens the menu, or `null` for the avatar button. A custom trigger (the strip
@@ -91,7 +79,7 @@ export function UserMenuAvatar(props: {
  * from Radix.
  */
 export function UserMenu(props: UserMenuProps): ReactNode {
-  const { user, source } = props
+  const { user } = props
   const placement = useColumnOverlayPlacement('foot')
   const [open, setOpen] = useState(false)
   const [confirmingSignOut, setConfirmingSignOut] = useState(false)
@@ -100,7 +88,6 @@ export function UserMenu(props: UserMenuProps): ReactNode {
   const avatar = useAvatarQuery()
   const theme = useSettingsStore((state) => state.theme)
   const setTheme = useSettingsStore((state) => state.setTheme)
-  const demo = source === 'demo'
   // A menu anchored to the title band needs the band to let a click through to dismiss it.
   useTitleBarDragSuppression('user-menu', open)
 
@@ -144,12 +131,7 @@ export function UserMenu(props: UserMenuProps): ReactNode {
           data-testid="user-menu-content"
         >
           <div className="shrink-0 p-0.5 pb-1" data-testid="user-menu-identity">
-            <UserProfileCard
-              user={user}
-              source={source}
-              apiUrl={props.apiUrl}
-              avatarUrl={avatar.data ?? null}
-            />
+            <UserProfileCard user={user} apiUrl={props.apiUrl} avatarUrl={avatar.data ?? null} />
           </div>
           <div className="shrink-0" data-testid="user-menu-account-actions">
             <DropdownMenuItem
@@ -207,30 +189,17 @@ export function UserMenu(props: UserMenuProps): ReactNode {
               Keyboard shortcuts
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            {demo ? (
-              <DropdownMenuItem
-                data-testid="user-menu-leave-sample"
-                onSelect={() => {
-                  setOpen(false)
-                  void signOutOfSession()
-                }}
-              >
-                <FlaskConical className="size-3.5" />
-                Leave sample data
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem
-                data-testid="user-menu-sign-out"
-                variant="destructive"
-                onSelect={() => {
-                  setOpen(false)
-                  setConfirmingSignOut(true)
-                }}
-              >
-                <LogOut className="size-3.5" />
-                Sign out
-              </DropdownMenuItem>
-            )}
+            <DropdownMenuItem
+              data-testid="user-menu-sign-out"
+              variant="destructive"
+              onSelect={() => {
+                setOpen(false)
+                setConfirmingSignOut(true)
+              }}
+            >
+              <LogOut className="size-3.5" />
+              Sign out
+            </DropdownMenuItem>
           </div>
         </DropdownMenuContent>
       </DropdownMenu>

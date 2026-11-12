@@ -7,7 +7,7 @@ import { mutationKeys, queryKeys } from '@/lib/query-keys'
 export function useRunsQuery() {
   const client = useDataClient()
   return useQuery({
-    queryKey: queryKeys.runs(client?.source ?? 'live'),
+    queryKey: queryKeys.runs(),
     queryFn: () => (client === null ? [] : client.listRuns()),
     enabled: client !== null,
   })
@@ -17,7 +17,7 @@ export function useRunsQuery() {
 export function useRunQuery(runId: string | null) {
   const client = useDataClient()
   return useQuery({
-    queryKey: queryKeys.run(client?.source ?? 'live', runId ?? ''),
+    queryKey: queryKeys.run(runId ?? ''),
     queryFn: () => {
       if (client === null || runId === null) throw new Error('No run selected')
       return client.getRun(runId)
@@ -29,7 +29,7 @@ export function useRunQuery(runId: string | null) {
 export function useRepositoriesQuery() {
   const client = useDataClient()
   return useQuery({
-    queryKey: queryKeys.repositories(client?.source ?? 'live'),
+    queryKey: queryKeys.repositories(),
     queryFn: () => (client === null ? [] : client.listRepositories()),
     enabled: client !== null,
     staleTime: 60_000,

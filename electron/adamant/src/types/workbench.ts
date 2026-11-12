@@ -10,23 +10,8 @@ export type {
   ActivityMessage,
 } from '@adamant/shared'
 
-/**
- * What only demo runs carry. GET /runs/:id now returns the patch, the sandbox
- * verdicts and the pull request (`latestPatch`, `sandboxResults`,
- * `prPublication`); it still has no failure log, so `baselineFailure` is the one
- * field here the heal view reads.
- */
-export interface RunEvidence {
-  baselineFailure?: string
-  candidatePatch?: string
-  dockerValidationPassed?: boolean
-  independentCheckPassed?: boolean
-  prUrl?: string
-}
-
-export interface RunDetail extends ApiRunDetail {
-  evidence?: RunEvidence
-}
+/** GET /runs/:id: the run, its audit trail, the sandbox verdicts, the patch and the PR. */
+export type RunDetail = ApiRunDetail
 
 /** Computed in the renderer from the run list; the API has no metrics route. */
 export interface SystemMetrics {

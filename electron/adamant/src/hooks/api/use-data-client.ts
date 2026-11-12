@@ -1,22 +1,12 @@
 import { useMemo } from 'react'
-import {
-  createDemoClient,
-  createLiveClient,
-  desktopBridge,
-  type DataClient,
-  type DataSource,
-} from '@/lib/api/data-client'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { createLiveClient, desktopBridge, type DataClient } from '@/lib/api/data-client'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 
-const demoClient = createDemoClient()
-
-export function dataClientFor(source: DataSource): DataClient {
-  const bridge = desktopBridge()
-  return source === 'live' && bridge ? createLiveClient(bridge) : demoClient
-}
-
-/** The client for the current session, or null while nobody is signed in. */
+/** The client for the signed-in account, or null while nobody is signed in. */
 export function useDataClient(): DataClient | null {
-  const source = useDataSource()
-  return useMemo(() => (source === null ? null : dataClientFor(source)), [source])
+  const signedIn = useSignedIn()
+  return useMemo(() => {
+    const bridge = desktopBridge()
+    return signedIn && bridge ? createLiveClient(bridge) : null
+  }, [signedIn])
 }

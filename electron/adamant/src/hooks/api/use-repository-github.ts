@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type MergeMethod } from '@adamant/shared'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { invalidateListsAndFolders } from '@/hooks/api/use-workspaces'
 import { desktopBridge } from '@/lib/api/data-client'
 
@@ -12,28 +12,28 @@ function bridgeOrThrow() {
 
 /** A commit with its diff. A commit never changes, so it is read once per session. */
 export function useRepositoryCommit(repositoryId: string, sha: string | null) {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useQuery({
-    queryKey: ['repository-commit', source, repositoryId, sha],
+    queryKey: ['repository-commit', repositoryId, sha],
     queryFn: () => {
       if (sha === null) throw new Error('Choose a commit.')
       return bridgeOrThrow().getRepositoryCommit(repositoryId, sha)
     },
-    enabled: source === 'live' && sha !== null,
+    enabled: signedIn && sha !== null,
     staleTime: Infinity,
     retry: false,
   })
 }
 
 export function usePullRequest(repositoryId: string, number: number | null) {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useQuery({
-    queryKey: ['repository-pull-request', source, repositoryId, number],
+    queryKey: ['repository-pull-request', repositoryId, number],
     queryFn: () => {
       if (number === null) throw new Error('Choose a pull request.')
       return bridgeOrThrow().getPullRequest(repositoryId, number)
     },
-    enabled: source === 'live' && number !== null,
+    enabled: signedIn && number !== null,
     staleTime: 30_000,
     retry: false,
   })

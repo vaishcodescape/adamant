@@ -28,7 +28,7 @@ export function HealNotificationWatcher(): ReactNode {
   const repositoriesSettled = !repositoriesQuery.isPending
   const show = useNotificationShowMutation().mutate
   const navigate = useNavigate()
-  const scope = session.status === 'signed-in' ? `${session.source}:${session.user.id}` : null
+  const scope = session.status === 'signed-in' ? session.user.id : null
 
   useEffect(() => {
     if (scope === null || runs === undefined || !repositoriesSettled) return

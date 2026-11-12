@@ -29,7 +29,7 @@ import {
 import { NarrowOnlyTooltip } from '@/components/home/toolbar/narrow-only-tooltip'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { desktopBridge } from '@/lib/api/data-client'
 import { type ModelOption } from '@/lib/providers/model-catalog'
 import { cn } from '@/lib/utils'
@@ -68,14 +68,14 @@ function isHealProvider(provider: ProviderId): provider is HealProvider {
 }
 
 function useHealCatalog() {
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   return useQuery({
-    queryKey: ['heal-models', source],
+    queryKey: ['heal-models'],
     queryFn: async (): Promise<HealProviderCatalog[]> => {
       const bridge = desktopBridge()
       return bridge === null ? [] : bridge.listHealModels()
     },
-    enabled: source === 'live',
+    enabled: signedIn,
     staleTime: 60_000,
     retry: false,
   })

@@ -4,13 +4,11 @@ import { type AuthStatus } from '@adamant/shared'
 import { desktopBridge } from '@/lib/api/data-client'
 import { queryClient } from '@/lib/query-client'
 import { queryKeys } from '@/lib/query-keys'
-import { useSessionModeStore } from '@/stores/auth/session-mode-store'
 
 const SIGNED_OUT_API = 'http://localhost:8787'
 
-/** Leave a live account and the sample-data session. Local clear wins if the server is down. */
+/** Leave the account. The local clear wins if the server is down. */
 export async function signOutOfSession(): Promise<void> {
-  useSessionModeStore.getState().setDemo(false)
   const current = queryClient.getQueryData<AuthStatus>(queryKeys.authStatus())
   const bridge = desktopBridge()
   let status: AuthStatus
@@ -28,13 +26,4 @@ export async function signOutOfSession(): Promise<void> {
   queryClient.removeQueries({ queryKey: ['runs'] })
   queryClient.removeQueries({ queryKey: ['repositories'] })
   queryClient.removeQueries({ queryKey: ['settings'] })
-}
-
-/**
- * A live account cannot see sample data (`useSession` prefers the live sign-in), so exploring
- * it means signing out and then entering the sample session.
- */
-export async function exploreSampleData(): Promise<void> {
-  await signOutOfSession()
-  useSessionModeStore.getState().setDemo(true)
 }

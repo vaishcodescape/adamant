@@ -27,7 +27,7 @@ import {
   type HealPanelId,
 } from '@/stores/heals/heal-view-store'
 
-/** The demo client and the API both answer a missing run in these words. */
+/** The API answers a missing run in these words. */
 const NOT_FOUND = /not found|answered 404/i
 
 /**
@@ -142,12 +142,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
         case 'changes':
           return <HealChangesPane runId={runId} patch={detail.latestPatch} />
         case 'sandbox':
-          return (
-            <HealSandboxPane
-              results={detail.sandboxResults}
-              baselineFailure={detail.evidence?.baselineFailure ?? null}
-            />
-          )
+          return <HealSandboxPane results={detail.sandboxResults} />
         case 'pull-request':
           return (
             <HealPullRequestPane

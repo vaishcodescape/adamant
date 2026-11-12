@@ -13,7 +13,6 @@ export const STORE_KEYS = {
   commandPalette: 'command-palette',
   settingsSection: 'settings-section',
   healReads: 'heal-reads',
-  session: 'session',
   composer: 'composer',
   resourceMonitor: 'resource-monitor',
   usage: 'usage',

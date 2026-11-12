@@ -11,7 +11,6 @@ import { actionsSource } from '@/lib/commands/sources/actions.source'
 import { directorySource } from '@/lib/commands/sources/directory.source'
 import { helpSource } from '@/lib/commands/sources/help.source'
 import { navigationSource } from '@/lib/commands/sources/navigation.source'
-import { sessionSource } from '@/lib/commands/sources/session.source'
 import { workspacesSource } from '@/lib/commands/sources/workspaces.source'
 import { type CommandContext, type CommandItem } from '@/lib/commands/types'
 
@@ -25,7 +24,6 @@ export function useCommandItems(ctx: CommandContext): UseCommandItemsResult {
   const actionItems = actionsSource.useItems(ctx)
   const navItems = navigationSource.useItems(ctx)
   const directoryItems = directorySource.useItems(ctx)
-  const sessionItems = sessionSource.useItems(ctx)
   const helpItems = helpSource.useItems(ctx)
   const workspaceItems = workspacesSource.useItems(ctx)
 
@@ -35,11 +33,10 @@ export function useCommandItems(ctx: CommandContext): UseCommandItemsResult {
       ...actionItems,
       ...navItems,
       ...directoryItems,
-      ...sessionItems,
       ...helpItems,
       ...workspaceItems,
     ],
-    [syncItems, actionItems, navItems, directoryItems, sessionItems, helpItems, workspaceItems],
+    [syncItems, actionItems, navItems, directoryItems, helpItems, workspaceItems],
   )
 
   return { items, loading: false }

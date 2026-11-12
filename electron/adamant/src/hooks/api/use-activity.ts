@@ -29,12 +29,10 @@ export function useActivitySubscription(): void {
     if (client === null) return
     return client.subscribeActivity((message, at) => {
       useActivityPulseStore.getState().note(at)
-      // Demo replays its sample feed on subscribe; its lists are already complete.
-      if (client.source === 'demo') return
-      void queryClient.invalidateQueries({ queryKey: queryKeys.runs(client.source) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs() })
       const runId = message.data.runId
       if (typeof runId === 'string') {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.run(client.source, runId) })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.run(runId) })
       }
     })
   }, [client, queryClient])

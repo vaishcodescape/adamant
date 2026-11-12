@@ -56,7 +56,6 @@ export function trayStateFor(input: {
         : HEAL_STATUS_LABEL[heal.status],
   }))
   const working = entries.some((heal) => healTone(heal.status) === 'working')
-  const demo = session.source === 'demo'
   const { username, email } = session.user
   const health = input.health
   return {
@@ -64,14 +63,9 @@ export function trayStateFor(input: {
     indicator: waiting.size > 0 ? 'attention' : working ? 'working' : 'idle',
     needsYouCount: waiting.size,
     auth: 'signed-in',
-    account: demo
-      ? `${username} (Sample data)`
-      : email === null
-        ? username
-        : `${username} (${email})`,
-    // The sample session never calls the API, so its reach says nothing about this window.
+    account: email === null ? username : `${username} (${email})`,
     statusLine:
-      demo || health === undefined
+      health === undefined
         ? null
         : `API ${host(session.apiUrl)} · ${health.ok ? `${health.latencyMs ?? 0}ms` : 'unreachable'}`,
   }

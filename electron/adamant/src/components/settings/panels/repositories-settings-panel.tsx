@@ -9,9 +9,7 @@ import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useDataSource } from '@/hooks/api/use-auth-status'
 import {
-  SAMPLE_INSTALL_REASON,
   useGithubInstallationCheckMutation,
   useGithubInstallOpenMutation,
   useGithubInstallQuery,
@@ -30,8 +28,6 @@ const NO_REPOSITORIES: ReadonlyArray<Repository> = []
  */
 export function RepositoriesSettingsPanel(): ReactNode {
   const compact = useSettingsDensity() === 'compact'
-  const source = useDataSource()
-  const sample = source === 'demo'
   const repositoriesQuery = useRepositoriesQuery()
   const install = useGithubInstallQuery()
   const openInstall = useGithubInstallOpenMutation()
@@ -53,16 +49,14 @@ export function RepositoriesSettingsPanel(): ReactNode {
     return () => window.removeEventListener('focus', onFocus)
   }, [installOpened, refetchRepositories])
 
-  const installBlockedReason = sample
-    ? SAMPLE_INSTALL_REASON
-    : install.isPending
-      ? null
-      : install.isError
-        ? install.error.message
-        : install.data.available
-          ? null
-          : (install.data.reason ?? 'The GitHub App is not available from this API.')
-  const canInstall = !sample && install.data?.available === true
+  const installBlockedReason = install.isPending
+    ? null
+    : install.isError
+      ? install.error.message
+      : install.data.available
+        ? null
+        : (install.data.reason ?? 'The GitHub App is not available from this API.')
+  const canInstall = install.data?.available === true
 
   return (
     <SettingsPanelShell
@@ -81,13 +75,11 @@ export function RepositoriesSettingsPanel(): ReactNode {
           <SettingsRow
             row={REPOSITORIES.definitions.status}
             labelStatus={installationBadge({
-              sample,
               settled: repositoriesQuery.isSuccess,
               count: repositories.length,
             })}
             status={
               <InstallationStatus
-                sample={sample}
                 loading={repositoriesQuery.isPending}
                 error={repositoriesQuery.isError ? repositoriesQuery.error.message : null}
                 count={repositories.length}
@@ -151,7 +143,7 @@ export function RepositoriesSettingsPanel(): ReactNode {
               ) : null
             }
           />
-          <CheckRepositoryRow sample={sample} />
+          <CheckRepositoryRow />
         </SettingsGroup>
 
         <SettingsGroup
@@ -170,7 +162,6 @@ export function RepositoriesSettingsPanel(): ReactNode {
             repositories={repositories}
             loading={repositoriesQuery.isPending}
             error={repositoriesQuery.isError ? repositoriesQuery.error.message : null}
-            sample={sample}
             onRetry={() => void refetchRepositories()}
           />
         </SettingsGroup>
@@ -185,11 +176,9 @@ export function RepositoriesSettingsPanel(): ReactNode {
  * renders nothing.
  */
 function installationBadge(input: {
-  readonly sample: boolean
   readonly settled: boolean
   readonly count: number
 }): ReactNode {
-  if (input.sample) return <Badge variant="muted">Sample</Badge>
   if (!input.settled) return null
   return input.count > 0 ? (
     <Badge variant="success">Installed</Badge>
@@ -199,14 +188,10 @@ function installationBadge(input: {
 }
 
 function InstallationStatus(props: {
-  readonly sample: boolean
   readonly loading: boolean
   readonly error: string | null
   readonly count: number
 }): ReactNode {
-  if (props.sample) {
-    return 'The sample session lists sample repositories. They are not installed on GitHub.'
-  }
   if (props.loading) return 'Asking the Adamant API…'
   if (props.error !== null) {
     return (
@@ -234,7 +219,7 @@ function InstallationStatus(props: {
  * makes the API read its installations from GitHub again, so this is the way to recover an
  * install whose webhook never arrived.
  */
-function CheckRepositoryRow(props: { readonly sample: boolean }): ReactNode {
+function CheckRepositoryRow(): ReactNode {
   const [text, setText] = useState('')
   const [formatError, setFormatError] = useState<string | null>(null)
   const check = useGithubInstallationCheckMutation()
@@ -252,11 +237,7 @@ function CheckRepositoryRow(props: { readonly sample: boolean }): ReactNode {
   return (
     <SettingsRow
       row={REPOSITORIES.definitions.check}
-      hint={
-        props.sample
-          ? 'The sample session has no API to ask.'
-          : (formatError ?? (check.isError ? check.error.message : undefined))
-      }
+      hint={formatError ?? (check.isError ? check.error.message : undefined)}
       controlSpansLine
       control={
         <form
@@ -270,7 +251,6 @@ function CheckRepositoryRow(props: { readonly sample: boolean }): ReactNode {
             value={text}
             placeholder="owner/name"
             spellCheck={false}
-            disabled={props.sample}
             aria-label="Repository to check"
             aria-invalid={formatError !== null}
             className="w-[min(60vw,14rem)] max-md:w-full"
@@ -286,7 +266,7 @@ function CheckRepositoryRow(props: { readonly sample: boolean }): ReactNode {
             type="submit"
             variant="outline"
             size="sm"
-            disabled={props.sample || check.isPending || text.trim().length === 0}
+            disabled={check.isPending || text.trim().length === 0}
             data-testid="settings-repositories-check"
           >
             {check.isPending ? (
@@ -336,7 +316,6 @@ function ConnectedRepositories(props: {
   readonly repositories: ReadonlyArray<Repository>
   readonly loading: boolean
   readonly error: string | null
-  readonly sample: boolean
   readonly onRetry: () => void
 }): ReactNode {
   const compact = useSettingsDensity() === 'compact'
@@ -383,21 +362,15 @@ function ConnectedRepositories(props: {
             <GitBranch className="size-3 shrink-0" aria-hidden />
             <span className="truncate font-mono">{repository.defaultBranch}</span>
           </span>
-          {props.sample ? (
-            <Badge variant="muted" size="xs">
-              Sample
-            </Badge>
-          ) : (
-            <a
-              href={`https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`Open ${repository.owner}/${repository.name} on GitHub`}
-              className="shrink-0 rounded-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              <ExternalLink className="size-3.5" aria-hidden />
-            </a>
-          )}
+          <a
+            href={`https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Open ${repository.owner}/${repository.name} on GitHub`}
+            className="shrink-0 rounded-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <ExternalLink className="size-3.5" aria-hidden />
+          </a>
         </li>
       ))}
     </ul>

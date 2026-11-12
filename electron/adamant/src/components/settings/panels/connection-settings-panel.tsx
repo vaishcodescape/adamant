@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { LivePulse } from '@/components/ui/live-pulse'
 import { useActivityPulseStore } from '@/hooks/api/use-activity'
 import { useApiHealthQuery } from '@/hooks/api/use-app'
-import { useAuthStatusQuery, useSession } from '@/hooks/api/use-auth-status'
+import { useAuthStatusQuery } from '@/hooks/api/use-auth-status'
 import { useRelativeTimestamp } from '@/lib/relative-time'
 import { useSettingsDensity } from '@/providers/settings-density-context'
 import { cn } from '@/lib/utils'
@@ -119,12 +119,8 @@ function CheckedAgo(props: { readonly checkedAt: string }): ReactNode {
 
 /** When GET /activity last delivered an event to this window. */
 function LastActivityStatus(): ReactNode {
-  const session = useSession()
   const lastEventAt = useActivityPulseStore((state) => state.lastEventAt)
   const count = useActivityPulseStore((state) => state.count)
-  if (session.status === 'signed-in' && session.source === 'demo') {
-    return 'The sample session replays a recorded feed; there is no live stream.'
-  }
   if (lastEventAt === null) {
     return 'Nothing yet in this session. Events arrive when a heal starts or moves.'
   }

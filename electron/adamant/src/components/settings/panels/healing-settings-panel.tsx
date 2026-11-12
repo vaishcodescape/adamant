@@ -10,7 +10,7 @@ import { ConfirmDestructiveDialog } from '@/components/ui/confirm-destructive-di
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
-import { useDataSource } from '@/hooks/api/use-auth-status'
+import { useSignedIn } from '@/hooks/api/use-auth-status'
 import {
   useRepositoryPolicies,
   useRepositoryPolicyMutation,
@@ -29,7 +29,7 @@ const NOT_MANAGER = 'Only the GitHub installation owner or installer can change 
  */
 export function HealingSettingsPanel(): ReactNode {
   const compact = useSettingsDensity() === 'compact'
-  const source = useDataSource()
+  const signedIn = useSignedIn()
   const policies = useRepositoryPolicies()
   const repositories = useRepositoriesQuery()
   const stopAll = useStopAllHealing()
@@ -58,7 +58,7 @@ export function HealingSettingsPanel(): ReactNode {
           dataTestId="settings-healing"
           fill={false}
         >
-          {source !== 'live' ? (
+          {!signedIn ? (
             <p className="px-3 py-4 text-ui-sm text-muted-foreground">
               Sign in to the Adamant API to manage automatic healing.
             </p>
