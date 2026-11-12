@@ -3,6 +3,7 @@ import { handle } from './handle'
 import { IpcChannel } from '@adamant/shared'
 import { HostRequest } from '../../../../server/orchestrator/contract.ts'
 import { type LocalHostClient } from '../local-host-client'
+import { cancelAgentPrompt, getAgentPrompt, startAgentPrompt } from '../agent-prompts'
 import {
   cancelPerformanceScan,
   getPerformanceScan,
@@ -43,4 +44,9 @@ export function registerLocalHostIpc(host: Pick<LocalHostClient, 'request'>): vo
   handle(IpcChannel.PerformanceScanCancel, (_event, folder: unknown) =>
     cancelPerformanceScan(host, folder),
   )
+  handle(IpcChannel.AgentPromptGet, (_event, folder: unknown, messageId: unknown) =>
+    getAgentPrompt(host, folder, messageId),
+  )
+  handle(IpcChannel.AgentPromptStart, (_event, request: unknown) => startAgentPrompt(host, request))
+  handle(IpcChannel.AgentPromptCancel, (_event, folder: unknown) => cancelAgentPrompt(host, folder))
 }

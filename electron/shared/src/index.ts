@@ -172,6 +172,9 @@ export const IpcChannel = {
   PerformanceScanGet: 'performance:get-scan',
   PerformanceScanStart: 'performance:start-scan',
   PerformanceScanCancel: 'performance:cancel-scan',
+  AgentPromptGet: 'agent:get-prompt',
+  AgentPromptStart: 'agent:start-prompt',
+  AgentPromptCancel: 'agent:cancel-prompt',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -1214,6 +1217,12 @@ export interface AdamantApi {
   /** Starts a read-only scan of the folder's HEAD; a scan already running is returned instead. */
   startPerformanceScan(folderPath: string): Promise<PerformanceScan>
   cancelPerformanceScan(folderPath: string): Promise<PerformanceScan>
+
+  /** The latest Agent composer turn in a registered folder, or a specific queued message's turn. */
+  getAgentPrompt(folderPath: string, messageId?: string): Promise<AgentPromptTurn>
+  /** Starts one prompt on the chosen provider; a turn already running in the folder is returned. */
+  startAgentPrompt(request: AgentPromptRequest): Promise<AgentPromptTurn>
+  cancelAgentPrompt(folderPath: string): Promise<AgentPromptTurn>
 }
 
 declare global {
@@ -1273,6 +1282,34 @@ export type AgentMode = (typeof AGENT_MODES)[number]
 
 export function isAgentMode(value: unknown): value is AgentMode {
   return AGENT_MODES.some((mode) => mode === value)
+}
+
+/** How closely an Agent prompt is allowed to edit the isolated snapshot. */
+export const AGENT_ACCESS_MODES = ['supervised', 'auto_accept_edits', 'full_access'] as const
+export type AgentAccessMode = (typeof AGENT_ACCESS_MODES)[number]
+
+export function isAgentAccessMode(value: unknown): value is AgentAccessMode {
+  return AGENT_ACCESS_MODES.some((mode) => mode === value)
+}
+
+/** One Agent composer turn, run as a local-host workflow on a coding-agent CLI. */
+export interface AgentPromptRequest {
+  folderPath: string
+  /** Stable id of the queued message; reused as the workflow idempotency key. */
+  messageId: string
+  text: string
+  mode: AgentMode
+  provider: ProviderId
+  access: AgentAccessMode
+}
+
+export interface AgentPromptTurn {
+  state: 'none' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  runId: string | null
+  messageId: string | null
+  summary: string | null
+  patch: string | null
+  error: string | null
 }
 
 /** Mirrors `PerfFindingSchema` in `@adamant/contract`. */

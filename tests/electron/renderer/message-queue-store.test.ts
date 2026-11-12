@@ -72,6 +72,19 @@ describe('message queue store', () => {
     )
   })
 
+  it('promotes a waiting prompt to the front', () => {
+    const store = useMessageQueueStore.getState()
+    store.enqueue(HOME_CHAT_KEY, 'a', 'agent')
+    store.enqueue(HOME_CHAT_KEY, 'b', 'agent')
+    store.enqueue(HOME_CHAT_KEY, 'c', 'agent')
+    const [, b] = queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY)
+    assert.ok(b !== undefined)
+    store.promote(HOME_CHAT_KEY, b.id)
+    assert.deepEqual(texts(HOME_CHAT_KEY), ['b', 'a', 'c'])
+    store.promote(HOME_CHAT_KEY, b.id)
+    assert.deepEqual(texts(HOME_CHAT_KEY), ['b', 'a', 'c'])
+  })
+
   it('pauses and resumes one chat', () => {
     const { setPaused } = useMessageQueueStore.getState()
     setPaused(HOME_CHAT_KEY, true)

@@ -308,7 +308,7 @@ function WorkspaceBody(props: {
     const target = workspacePaneTarget(pane)
     switch (workspacePaneKind(pane)) {
       case 'agent':
-        return <WorkspaceAgentPane folder={folder} />
+        return <WorkspaceAgentPane workspaceKey={workspaceKey} folder={folder} />
       case 'changes':
         return (
           <WorkspaceChangesPane
@@ -559,7 +559,13 @@ function WorkspaceSidebar(props: {
   } else {
     switch (panel) {
       case 'agent':
-        body = <AgentPanel folder={folder} onOpenPrompt={() => actions.openPane('agent')} />
+        body = (
+          <AgentPanel
+            workspaceKey={props.workspaceKey}
+            folder={folder}
+            onOpenPrompt={() => actions.openPane('agent')}
+          />
+        )
         break
       case 'changes':
         body = <ChangesPanel folderPath={folder.path} actions={actions} />
