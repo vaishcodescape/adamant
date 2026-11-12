@@ -1,11 +1,11 @@
-import { ipcMain } from 'electron'
+import { handle } from './handle'
 import { IpcChannel } from '@adamant/shared'
 import * as api from '../api-client'
 
 export function registerAuthIpc(): void {
-  ipcMain.handle(IpcChannel.AuthStatus, () => api.getAuthStatus())
-  ipcMain.handle(IpcChannel.AuthStartGithub, () => api.startGithubSignIn())
-  ipcMain.handle(IpcChannel.AuthCancel, () => api.cancelSignIn())
-  ipcMain.handle(IpcChannel.AuthSignOut, () => api.signOut())
-  ipcMain.handle(IpcChannel.AuthAvatar, () => api.getAvatar())
+  handle(IpcChannel.AuthStatus, () => api.getAuthStatus())
+  handle(IpcChannel.AuthStartGithub, () => api.startGithubSignIn())
+  handle(IpcChannel.AuthCancel, () => api.cancelSignIn())
+  handle(IpcChannel.AuthSignOut, () => api.signOut())
+  handle(IpcChannel.AuthAvatar, () => api.getAvatar())
 }

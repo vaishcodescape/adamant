@@ -1,11 +1,12 @@
-import { BrowserWindow, ipcMain, nativeTheme } from 'electron'
+import { BrowserWindow, nativeTheme } from 'electron'
+import { handle } from './handle'
 import { IpcChannel } from '@adamant/shared'
 import { saveChromeColors } from '../local-settings-file'
 import { chromeColors } from '../local-settings.mjs'
 
 export function registerWindowIpc(): void {
   // The overlay's colours are fixed at window creation, so the renderer pushes its theme here.
-  ipcMain.handle(IpcChannel.SetChromeColors, (event, value: unknown) => {
+  handle(IpcChannel.SetChromeColors, (event, value: unknown) => {
     const colors = chromeColors(value)
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return

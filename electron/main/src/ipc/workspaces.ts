@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path'
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow } from 'electron'
+import { handle } from './handle'
 import { IpcChannel, type CreateWorktreeRequest } from '@adamant/shared'
 import {
   addWorkspace,
@@ -49,20 +50,18 @@ function createWorktreeRequest(value: unknown): CreateWorktreeRequest {
 }
 
 export function registerWorkspacesIpc(): void {
-  ipcMain.handle(IpcChannel.WorkspacesList, () => listWorkspaces())
+  handle(IpcChannel.WorkspacesList, () => listWorkspaces())
   // No argument: the folder comes from the native picker, never from the renderer.
-  ipcMain.handle(IpcChannel.WorkspacesAdd, (event) =>
+  handle(IpcChannel.WorkspacesAdd, (event) =>
     addWorkspace(BrowserWindow.fromWebContents(event.sender)),
   )
-  ipcMain.handle(IpcChannel.WorkspacesRemove, (_event, path: unknown) => {
+  handle(IpcChannel.WorkspacesRemove, (_event, path: unknown) => {
     removeWorkspace(pathArgument(path))
   })
-  ipcMain.handle(IpcChannel.WorktreesList, () => listWorktrees())
-  ipcMain.handle(IpcChannel.WorktreesCreate, (_event, request: unknown) =>
+  handle(IpcChannel.WorktreesList, () => listWorktrees())
+  handle(IpcChannel.WorktreesCreate, (_event, request: unknown) =>
     createWorktree(createWorktreeRequest(request)),
   )
-  ipcMain.handle(IpcChannel.WorktreesRemove, (_event, path: unknown) =>
-    removeWorktree(pathArgument(path)),
-  )
-  ipcMain.handle(IpcChannel.RevealPath, (_event, path: unknown) => revealPath(pathArgument(path)))
+  handle(IpcChannel.WorktreesRemove, (_event, path: unknown) => removeWorktree(pathArgument(path)))
+  handle(IpcChannel.RevealPath, (_event, path: unknown) => revealPath(pathArgument(path)))
 }

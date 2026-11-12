@@ -1,7 +1,8 @@
 import { RepositoryHealSettingsSchema } from '../../../../contract/src/heal-settings.ts'
 import { z } from 'zod'
 import { loadRepositoryActivity } from '../repository-activity.mjs'
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow } from 'electron'
+import { handle } from './handle'
 import { IpcChannel, isMergeMethod } from '@adamant/shared'
 import * as api from '../api-client'
 import { listGithubAccountRepos, openGithubAccountRepoInstall } from '../github-account-list.mjs'
@@ -27,32 +28,29 @@ function pullNumber(value: unknown): number {
 }
 
 export function registerGithubIpc(): void {
-  ipcMain.handle(IpcChannel.RepositoryHealSettingsGet, (_event, id: unknown) =>
+  handle(IpcChannel.RepositoryHealSettingsGet, (_event, id: unknown) =>
     api.getRepositoryHealSettings(z.uuid().parse(id)),
   )
-  ipcMain.handle(IpcChannel.RepositoryHealSettingsSet, (_event, id: unknown, settings: unknown) =>
+  handle(IpcChannel.RepositoryHealSettingsSet, (_event, id: unknown, settings: unknown) =>
     api.setRepositoryHealSettings(z.uuid().parse(id), RepositoryHealSettingsSchema.parse(settings)),
   )
   // Neither takes anything from the renderer; who may change what is decided by the API.
-  ipcMain.handle(IpcChannel.RepositoryHealSettingsList, () => api.listRepositoryHealSettings())
-  ipcMain.handle(IpcChannel.RepositoryHealStopAll, () => api.stopAllRepositoryHealing())
-  ipcMain.handle(IpcChannel.RepositoryActivity, async (_event, id: unknown) => {
+  handle(IpcChannel.RepositoryHealSettingsList, () => api.listRepositoryHealSettings())
+  handle(IpcChannel.RepositoryHealStopAll, () => api.stopAllRepositoryHealing())
+  handle(IpcChannel.RepositoryActivity, async (_event, id: unknown) => {
     const ref = await connectedRepository(id)
     return loadRepositoryActivity(ref.owner, ref.name)
   })
-  ipcMain.handle(IpcChannel.RepositoryCommitGet, async (_event, id: unknown, sha: unknown) => {
+  handle(IpcChannel.RepositoryCommitGet, async (_event, id: unknown, sha: unknown) => {
     const ref = await connectedRepository(id)
     if (typeof sha !== 'string') throw new Error('That is not a commit SHA.')
     return loadCommitDetail(ref.owner, ref.name, sha)
   })
-  ipcMain.handle(
-    IpcChannel.RepositoryPullRequestGet,
-    async (_event, id: unknown, number: unknown) => {
-      const ref = await connectedRepository(id)
-      return loadPullRequestDetail(ref.owner, ref.name, pullNumber(number))
-    },
-  )
-  ipcMain.handle(
+  handle(IpcChannel.RepositoryPullRequestGet, async (_event, id: unknown, number: unknown) => {
+    const ref = await connectedRepository(id)
+    return loadPullRequestDetail(ref.owner, ref.name, pullNumber(number))
+  })
+  handle(
     IpcChannel.RepositoryPullRequestMerge,
     async (_event, id: unknown, number: unknown, method: unknown, headSha: unknown) => {
       const ref = await connectedRepository(id)
@@ -61,20 +59,20 @@ export function registerGithubIpc(): void {
       await mergePullRequest(ref.owner, ref.name, pullNumber(number), method, headSha)
     },
   )
-  ipcMain.handle(IpcChannel.RepositoryFolderOpen, async (event, id: unknown) => {
+  handle(IpcChannel.RepositoryFolderOpen, async (event, id: unknown) => {
     const ref = await connectedRepository(id)
     return openRepositoryFolder(BrowserWindow.fromWebContents(event.sender), ref.owner, ref.name)
   })
-  ipcMain.handle(IpcChannel.GithubInstallGet, () => api.getGithubInstall())
+  handle(IpcChannel.GithubInstallGet, () => api.getGithubInstall())
   // Takes nothing from the renderer: which page opens is the API's answer, checked in main.
-  ipcMain.handle(IpcChannel.GithubInstallOpen, () => api.openGithubInstall())
+  handle(IpcChannel.GithubInstallOpen, () => api.openGithubInstall())
   // The renderer is untrusted: only a single owner and a single repository name get through.
-  ipcMain.handle(IpcChannel.GithubInstallationStatus, (_event, owner: unknown, name: unknown) => {
+  handle(IpcChannel.GithubInstallationStatus, (_event, owner: unknown, name: unknown) => {
     const repository = githubRepositoryRef(owner, name)
     return api.getGithubInstallationStatus(repository.owner, repository.name)
   })
-  ipcMain.handle(IpcChannel.GithubAccountRepos, () => listGithubAccountRepos())
-  ipcMain.handle(IpcChannel.GithubAccountRepoConnect, (_event, githubRepoId: unknown) => {
+  handle(IpcChannel.GithubAccountRepos, () => listGithubAccountRepos())
+  handle(IpcChannel.GithubAccountRepoConnect, (_event, githubRepoId: unknown) => {
     if (typeof githubRepoId !== 'string' || !GITHUB_REPO_ID.test(githubRepoId)) {
       throw new Error('Choose a repository from the list.')
     }

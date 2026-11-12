@@ -79,7 +79,7 @@ export function AuthLandingPage(): ReactNode {
                 className="mt-3 font-sans text-ui-xs leading-relaxed text-balance text-white/55"
                 data-testid="auth-landing-preview-note"
               >
-                Open the desktop app (pnpm dev) to sign in.
+                Open the Adamant desktop app to sign in.
               </p>
             )}
           </div>

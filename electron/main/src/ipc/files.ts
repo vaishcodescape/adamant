@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { ipcMain } from 'electron'
+import { handle } from './handle'
 import { IpcChannel, type DiffScope, type WorkspaceDiffRequest } from '@adamant/shared'
 import {
   getWorkspaceDiff,
@@ -69,27 +69,27 @@ function diffRequest(value: unknown): WorkspaceDiffRequest {
 }
 
 export function registerFilesIpc(): void {
-  ipcMain.handle(IpcChannel.WorkspaceFolderGet, (_event, path: unknown) =>
+  handle(IpcChannel.WorkspaceFolderGet, (_event, path: unknown) =>
     getWorkspaceFolder(folderArgument(path)),
   )
-  ipcMain.handle(IpcChannel.WorkspaceStatusGet, (_event, folder: unknown) =>
+  handle(IpcChannel.WorkspaceStatusGet, (_event, folder: unknown) =>
     getWorkspaceStatus(folderArgument(folder)),
   )
-  ipcMain.handle(IpcChannel.WorkspaceDiffGet, (_event, request: unknown) =>
+  handle(IpcChannel.WorkspaceDiffGet, (_event, request: unknown) =>
     getWorkspaceDiff(diffRequest(request)),
   )
-  ipcMain.handle(IpcChannel.WorkspaceDirectoryList, (_event, folder: unknown, directory: unknown) =>
+  handle(IpcChannel.WorkspaceDirectoryList, (_event, folder: unknown, directory: unknown) =>
     listWorkspaceDirectory(folderArgument(folder), relativeArgument(directory, true)),
   )
-  ipcMain.handle(IpcChannel.WorkspaceFilesSearch, (_event, folder: unknown, query: unknown) =>
+  handle(IpcChannel.WorkspaceFilesSearch, (_event, folder: unknown, query: unknown) =>
     searchWorkspaceFiles(folderArgument(folder), queryArgument(query)),
   )
-  ipcMain.handle(IpcChannel.WorkspaceFileRead, (_event, folder: unknown, path: unknown) =>
+  handle(IpcChannel.WorkspaceFileRead, (_event, folder: unknown, path: unknown) =>
     readWorkspaceFile(folderArgument(folder), relativeArgument(path, false)),
   )
-  ipcMain.handle(IpcChannel.WorkspaceFileReveal, (_event, folder: unknown, path: unknown) =>
+  handle(IpcChannel.WorkspaceFileReveal, (_event, folder: unknown, path: unknown) =>
     revealWorkspaceFile(folderArgument(folder), relativeArgument(path, false)),
   )
   // No argument: the sweep covers the saved folders, never one the renderer names.
-  ipcMain.handle(IpcChannel.WorktreeSweepGet, () => getWorktreeSweep())
+  handle(IpcChannel.WorktreeSweepGet, () => getWorktreeSweep())
 }

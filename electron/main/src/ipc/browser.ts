@@ -1,4 +1,6 @@
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { PublicError } from '../../../../contract/src/errors.ts'
+import { handle } from './handle'
 import { IpcChannel, type BrowserTabBounds, type BrowserTabCommand } from '@adamant/shared'
 import { BROWSER_ADDRESS_MAX_LENGTH } from '../browser/address.mjs'
 import { boundsArgument } from '../browser/bounds.mjs'
@@ -37,7 +39,7 @@ function tabIdArgument(value: unknown): string {
 
 function addressArgument(value: unknown): string {
   if (typeof value !== 'string' || value.length > BROWSER_ADDRESS_MAX_LENGTH) {
-    throw new Error('Enter a web address, such as github.com or localhost:3000.')
+    throw new PublicError('invalid', 'Enter a web address, such as github.com or localhost:3000.')
   }
   return value
 }
@@ -58,23 +60,23 @@ function boundsOrNullArgument(value: unknown): BrowserTabBounds | null {
 export function registerBrowserIpc(): void {
   installBrowserTabs()
 
-  ipcMain.handle(IpcChannel.BrowserTabsList, (event) => listTabs(callerWindow(event)))
-  ipcMain.handle(IpcChannel.BrowserTabCreate, (event, address: unknown) =>
+  handle(IpcChannel.BrowserTabsList, (event) => listTabs(callerWindow(event)))
+  handle(IpcChannel.BrowserTabCreate, (event, address: unknown) =>
     openTab(callerWindow(event), address === null ? null : addressArgument(address)),
   )
-  ipcMain.handle(IpcChannel.BrowserTabClose, (event, tabId: unknown) => {
+  handle(IpcChannel.BrowserTabClose, (event, tabId: unknown) => {
     closeTab(callerWindow(event), tabIdArgument(tabId))
   })
-  ipcMain.handle(IpcChannel.BrowserTabNavigate, (event, tabId: unknown, address: unknown) =>
+  handle(IpcChannel.BrowserTabNavigate, (event, tabId: unknown, address: unknown) =>
     navigateTab(callerWindow(event), tabIdArgument(tabId), addressArgument(address)),
   )
-  ipcMain.handle(IpcChannel.BrowserTabCommand, (event, tabId: unknown, command: unknown) => {
+  handle(IpcChannel.BrowserTabCommand, (event, tabId: unknown, command: unknown) => {
     commandTab(callerWindow(event), tabIdArgument(tabId), commandArgument(command))
   })
-  ipcMain.handle(IpcChannel.BrowserTabBounds, (event, tabId: unknown, bounds: unknown) => {
+  handle(IpcChannel.BrowserTabBounds, (event, tabId: unknown, bounds: unknown) => {
     setTabBounds(callerWindow(event), tabIdArgument(tabId), boundsOrNullArgument(bounds))
   })
-  ipcMain.handle(IpcChannel.BrowserTabCapture, (event, tabId: unknown) =>
+  handle(IpcChannel.BrowserTabCapture, (event, tabId: unknown) =>
     captureTab(callerWindow(event), tabIdArgument(tabId)),
   )
 }

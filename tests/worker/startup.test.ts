@@ -496,6 +496,30 @@ describe('worker', () => {
     assert.deepEqual(finished, [['failed', 'workspace root is not writable']])
   })
 
+  it('records why a run failed without the addresses its error named', async () => {
+    const finished: (string | undefined)[][] = []
+
+    await assert.rejects(
+      () =>
+        graphStep(
+          { runId: 'run-1' },
+          { logger: { info: () => {} }, job: { attempts: 3, max_attempts: 3 } },
+          deps({
+            createTools: () => {
+              throw new Error(
+                'Clone failed: https://x-access-token@github.com/acme/demo.git into /var/adamant/run-1/src',
+              )
+            },
+            markFinished: async (_runId, status, reason) => void finished.push([status, reason]),
+          }),
+        ),
+      // The queue still gets the error as it was, for the worker log.
+      /x-access-token@github\.com/,
+    )
+
+    assert.deepEqual(finished, [['failed', 'Clone failed: a service into a path']])
+  })
+
   it('builds the run tools from the loaded run, not from the payload', async () => {
     const { client } = recordingClient()
     const seen: HealRun[] = []

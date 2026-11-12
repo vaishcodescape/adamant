@@ -21,6 +21,14 @@ import {
   type RunSummary,
   type UserSettings,
 } from '@adamant/shared'
+import {
+  codeForStatus,
+  publicMessage,
+  PublicError,
+  PUBLIC_ERROR_MESSAGES,
+  scrubEndpoints,
+  type PublicErrorCode,
+} from '../../../contract/src/errors.ts'
 import { parseSse, resolveApiUrl } from './api-url.mjs'
 import {
   AVATAR_MAX_BYTES,
@@ -38,24 +46,56 @@ const SIGN_IN_TIMEOUT_MS = 15 * 60_000
 const POLL_INTERVAL_MS = 2_000
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
 
-class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message)
+/**
+ * A failed API call, said for the person using the app. The server's address, its routes and
+ * how to start it go to the log; the message only says what happened and what to do.
+ */
+class ApiError extends PublicError {
+  constructor(code: PublicErrorCode, status: number, message?: string) {
+    super(code, message, { status })
   }
 }
 
-let apiUrlError: string | null = null
+let apiUrlError = false
 const apiUrl = (() => {
   try {
     return resolveApiUrl(process.env.ADAMANT_API_URL)
   } catch (error) {
-    apiUrlError = error instanceof Error ? error.message : String(error)
+    apiUrlError = true
+    console.error(
+      '[api] ADAMANT_API_URL is not usable:',
+      error instanceof Error ? error.message : error,
+    )
     return 'invalid'
   }
 })()
+
+const UNREACHABLE_LOG_INTERVAL_MS = 60_000
+let unreachableLoggedAt = 0
+/** Once a minute at most: the app polls the API, and every poll fails the same way. */
+function logUnreachable(error: unknown): void {
+  if (Date.now() - unreachableLoggedAt < UNREACHABLE_LOG_INTERVAL_MS) return
+  unreachableLoggedAt = Date.now()
+  console.warn(
+    `[api] ${apiUrl} did not answer (${error instanceof Error ? error.message : String(error)}). In development, \`pnpm dev\` starts it; ADAMANT_API_URL points the app elsewhere.`,
+  )
+}
+
+/** What a failed reply says: the server's own words below 500, a reference above it. */
+function replyError(status: number, body: unknown): ApiError {
+  const code = codeForStatus(status)
+  if (status >= 500) {
+    const reference = parse.apiErrorReference(body)
+    console.error(`[api] answered ${status}${reference ? ` (reference ${reference})` : ''}`)
+    return new ApiError(
+      code,
+      status,
+      reference ? `${PUBLIC_ERROR_MESSAGES[code]} (Reference ${reference}.)` : undefined,
+    )
+  }
+  const said = parse.apiErrorMessage(body)
+  return new ApiError(code, status, said ? scrubEndpoints(said) : undefined)
+}
 
 let status: AuthStatus = { state: 'signed-out', apiUrl }
 let pendingLogin: { id: string; abort: AbortController } | null = null
@@ -72,13 +112,14 @@ async function request(
   init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
   options: { auth?: boolean } = { auth: true },
 ): Promise<{ status: number; body: unknown }> {
-  if (apiUrlError) throw new Error(apiUrlError)
+  if (apiUrlError) throw new ApiError('misconfigured', 0)
 
   const headers: Record<string, string> = { Accept: 'application/json', ...init.headers }
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
   if (options.auth) {
     const token = await loadToken()
-    if (!token) throw new ApiError('Sign in to load data from the Adamant API.', 401)
+    if (!token)
+      throw new ApiError('unauthorized', 401, 'Sign in to load your heals and repositories.')
     headers.Authorization = `Bearer ${token}`
   }
 
@@ -91,11 +132,10 @@ async function request(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       redirect: 'error',
     })
-  } catch {
-    throw new ApiError(
-      `Can't reach the Adamant API at ${apiUrl}. Start it with "pnpm --filter @adamant/server dev", or set ADAMANT_API_URL.`,
-      0,
-    )
+  } catch (error) {
+    logUnreachable(error)
+    const timedOut = error instanceof Error && error.name === 'TimeoutError'
+    throw new ApiError(timedOut ? 'timeout' : 'unreachable', 0)
   }
 
   const body: unknown = await response.json().catch(() => null)
@@ -104,12 +144,7 @@ async function request(
     await clearToken()
     broadcast({ state: 'signed-out', apiUrl, error: 'Your session ended. Sign in again.' })
   }
-  if (!response.ok && response.status !== 202) {
-    throw new ApiError(
-      parse.apiErrorMessage(body) ?? `The API answered ${response.status}.`,
-      response.status,
-    )
-  }
+  if (!response.ok && response.status !== 202) throw replyError(response.status, body)
   return { status: response.status, body }
 }
 
@@ -124,7 +159,7 @@ async function refreshUser(): Promise<AuthStatus> {
     return {
       state: 'signed-out',
       apiUrl,
-      error: error instanceof Error ? error.message : 'Could not load your account.',
+      error: publicMessage(error, 'Could not load your account.'),
     }
   }
 }
@@ -323,7 +358,7 @@ export async function getGithubInstall(): Promise<GithubInstall> {
     return {
       available: false,
       appSlug: null,
-      reason: error instanceof Error ? error.message : 'The GitHub App is not available.',
+      reason: publicMessage(error, 'The GitHub App is not available.'),
     }
   }
 }
