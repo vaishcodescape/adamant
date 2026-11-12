@@ -329,7 +329,8 @@ export class PostgresStore {
       return true
     })
   }
-  async fail(task: Task, error: unknown, now = Date.now()): Promise<void> {
+  /** `retryAt` replaces the backoff: a task limited by its provider retries when that resets. */
+  async fail(task: Task, error: unknown, now = Date.now(), retryAt?: number): Promise<void> {
     await this.transaction(async (tx) => {
       const retry = task.attempt < MAX_ATTEMPTS
       const result = await tx.query(
@@ -337,7 +338,7 @@ export class PostgresStore {
         [
           retry ? 'queued' : 'failed',
           redactText(error instanceof Error ? error.message : String(error)).slice(0, 2000),
-          now + 1000 * 2 ** task.attempt,
+          retryAt ?? now + 1000 * 2 ** task.attempt,
           task.id,
           task.attempt,
           this.hostId,

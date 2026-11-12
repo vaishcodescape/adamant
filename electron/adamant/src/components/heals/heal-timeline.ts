@@ -93,6 +93,10 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['run.plan_updated', { stage: 2, phase: 'note' }],
   ['run.investigated', { stage: 2, phase: 'note' }],
   ['run.agent_tried', { stage: 2, phase: 'note' }],
+  ['run.provider_limited', { stage: 2, phase: 'note' }],
+  ['run.provider_skipped', { stage: 2, phase: 'note' }],
+  ['run.provider_switched', { stage: 2, phase: 'note' }],
+  ['run.provider_unavailable', { stage: 2, phase: 'note' }],
   ['run.patching', { stage: 2, phase: 'start' }],
   ['run.patched', { stage: 2, phase: 'done' }],
   ['run.sandboxing', { stage: 3, phase: 'start' }],
@@ -104,6 +108,7 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['run.merged', { stage: 5, phase: 'done' }],
   ['run.merge_failed', { stage: 5, phase: 'fail' }],
   ['run.attempt_failed', { stage: null, phase: 'fail' }],
+  ['run.limited', { stage: null, phase: 'note' }],
   ['run.gave_up', { stage: null, phase: 'fail' }],
   ['run.aborted', { stage: null, phase: 'fail' }],
   ['run.failed', { stage: null, phase: 'fail' }],
@@ -249,6 +254,32 @@ export function describeHealEvent(event: AuditEvent): string {
       const lead = attempt === null ? 'Attempt failed' : `Attempt ${String(attempt)} failed`
       return withReason(lead, textOf(payload, 'reason'))
     }
+    case 'run.provider_limited': {
+      const provider = providerName(payload, 'provider')
+      const until = textOf(payload, 'limitedUntil')
+      return payload.quota === true
+        ? `${provider} has no quota left on this account`
+        : `${provider} hit its usage limit${until === null ? '' : `, until ${clockWords(until)}`}`
+    }
+    case 'run.provider_skipped': {
+      const until = textOf(payload, 'limitedUntil')
+      return `Skipped ${providerName(payload, 'provider')}: limited${until === null ? '' : ` until ${clockWords(until)}`}`
+    }
+    case 'run.provider_switched': {
+      const model = textOf(payload, 'model')
+      return `Switched to ${providerName(payload, 'to')}${model === null ? '' : ` (${model})`}`
+    }
+    case 'run.provider_unavailable':
+      return withReason(
+        `${providerName(payload, 'provider')} could not run`,
+        textOf(payload, 'reason'),
+      )
+    case 'run.limited': {
+      const at = textOf(payload, 'resumeAt')
+      return at === null
+        ? 'Waiting for a usage limit to reset'
+        : `Waiting for the usage limit to reset; resumes ${clockWords(at)}`
+    }
     case 'run.publishing':
       return 'Opening the pull request'
     case 'run.pr_opened':
@@ -274,6 +305,27 @@ export function describeHealEvent(event: AuditEvent): string {
     default:
       return genericWords(event)
   }
+}
+
+const PROVIDER_NAMES: ReadonlyMap<string, string> = new Map([
+  ['codex', 'Codex'],
+  ['claude', 'Claude'],
+  ['cursor', 'Cursor'],
+])
+
+function providerName(payload: Record<string, unknown>, key: string): string {
+  const id = textOf(payload, key)
+  return id === null ? 'The provider' : (PROVIDER_NAMES.get(id) ?? id)
+}
+
+/** "3:40 PM" today, with the day before it when the time is later than today. */
+function clockWords(iso: string, now = new Date()): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return iso
+  const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return at.toDateString() === now.toDateString()
+    ? time
+    : `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
 }
 
 interface Classified {

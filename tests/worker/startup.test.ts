@@ -9,11 +9,13 @@ import {
   type SandboxOutcome,
   type SandboxProvider,
 } from '../../server/agent/deps.ts'
+import { createMemoryLimitStore } from '../../server/agent/providers/limits.ts'
 import { createMemoryRecorder } from '../../server/agent/recorder.ts'
 import { ScriptedDeepModel, finalRepair } from '../helpers/deep-model.ts'
 import {
   drainExpiredOAuthStates,
   graphStep,
+  MAX_HEAL_DEFERRALS,
   readConcurrency,
   readSandboxCacheMaxAgeMs,
   readSandboxCacheRoot,
@@ -383,6 +385,8 @@ describe('worker', () => {
             { runId: 'run-1' },
             { logger: { info: () => {} } },
             deps({
+              // No provider CLI counts, whatever this machine has installed.
+              repairOptions: { find: () => null },
               createTools: () => ({
                 git,
                 sandbox,
@@ -391,7 +395,7 @@ describe('worker', () => {
               }),
             }),
           ),
-        /Sign in with the Codex CLI on this machine/,
+        /Sign in with the Codex CLI, or set OPENAI_API_KEY/,
       )
     } finally {
       if (previousKey === undefined) delete process.env.OPENAI_API_KEY
@@ -401,6 +405,73 @@ describe('worker', () => {
     }
 
     assert.deepEqual(disposed, ['configuration failed'])
+  })
+
+  it('queues a limited heal again for the reset, spending none of its attempts', async () => {
+    const limits = createMemoryLimitStore()
+    const resetsAt = new Date(Date.now() + 3_600_000)
+    await limits.record('codex', resetsAt, 'Codex reached its usage limit.')
+    const deferred: { provider: string; resumeAt: Date }[] = []
+    const added: { identifier: string; payload: unknown; runAt: Date; jobKey: string }[] = []
+    const finished: string[] = []
+
+    await graphStep(
+      { runId: 'run-1', modelSettings: { provider: 'codex', onLimit: 'wait' } },
+      {
+        logger: { info: () => {} },
+        job: { attempts: 1, max_attempts: 3 },
+        addJob: async (identifier, payload, spec) => {
+          added.push({ identifier, payload, runAt: spec.runAt, jobKey: spec.jobKey })
+        },
+      },
+      deps({
+        limits,
+        repairOptions: { find: () => null },
+        deferRun: async (_runId, deferral) => {
+          deferred.push(deferral)
+          return true
+        },
+        markFinished: async (_runId, status) => void finished.push(status),
+      }),
+    )
+
+    assert.deepEqual(finished, [])
+    assert.equal(deferred[0]?.provider, 'codex')
+    assert.equal(deferred[0]?.resumeAt.toISOString(), resetsAt.toISOString())
+    assert.equal(added[0]?.identifier, 'graph_step')
+    assert.equal(added[0]?.jobKey, 'run-1')
+    assert.equal(added[0]?.runAt.toISOString(), resetsAt.toISOString())
+    assert.deepEqual(added[0]?.payload, {
+      runId: 'run-1',
+      modelSettings: { provider: 'codex', onLimit: 'wait' },
+      deferrals: 1,
+    })
+  })
+
+  it('fails a heal that has waited for provider limits too often', async () => {
+    const limits = createMemoryLimitStore()
+    await limits.record('codex', new Date(Date.now() + 3_600_000), 'limited')
+    const finished: [string, string | undefined][] = []
+
+    await assert.rejects(
+      graphStep(
+        {
+          runId: 'run-1',
+          modelSettings: { provider: 'codex', onLimit: 'wait' },
+          deferrals: MAX_HEAL_DEFERRALS,
+        },
+        { logger: { info: () => {} }, addJob: async () => {} },
+        deps({
+          limits,
+          repairOptions: { find: () => null },
+          deferRun: async () => true,
+          markFinished: async (_runId, status, reason) => void finished.push([status, reason]),
+        }),
+      ),
+      /Codex is limited until/,
+    )
+    assert.equal(finished[0]?.[0], 'failed')
+    assert.match(finished[0]?.[1] ?? '', /Codex is limited until/)
   })
 
   it('marks the run failed when the run tools cannot be built on the last attempt', async () => {

@@ -1,5 +1,6 @@
 import { type AgentHarness, type Task, WorkflowInput, TaskOutput } from './contract.ts'
 import { type OrchestratorStore, type ClaimedTask } from './store.ts'
+import { ProvidersLimitedError } from '../agent/providers/limits.ts'
 
 /** Durable scheduling belongs to Adamant; a harness executes one bounded task. */
 export class RepositoryOrchestrator {
@@ -159,6 +160,8 @@ export class RepositoryOrchestrator {
       await this.store.finish(task, TaskOutput.parse(output))
     } catch (error) {
       if (this.stopped) await this.store.interrupt(task)
+      else if (error instanceof ProvidersLimitedError)
+        await this.store.fail(task, error, Date.now(), error.resumeAt.getTime())
       else await this.store.fail(task, error)
     } finally {
       await this.store.audit(task.runId, task.id, 'agent.duration', {

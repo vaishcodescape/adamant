@@ -1,5 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type RepositoryHealSettings, type RepositoryHealStatus } from '@adamant/shared'
+import {
+  type HealModelChoice,
+  type HealModelSettings,
+  type RepositoryHealSettings,
+  type RepositoryHealStatus,
+} from '@adamant/shared'
 import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { desktopBridge } from '@/lib/api/data-client'
 
@@ -15,6 +20,25 @@ export function healSettingsOf(settings: RepositoryHealSettings): RepositoryHeal
     automatic: settings.automatic,
     modelSettings: settings.modelSettings,
     maxHealsPerDay: settings.maxHealsPerDay,
+  }
+}
+
+/**
+ * The settings with a new primary choice. The fallbacks and the limit policy stay, except a
+ * fallback that is now the primary itself, which would only be tried twice.
+ */
+export function withPrimaryChoice(
+  settings: HealModelSettings,
+  choice: HealModelChoice,
+): HealModelSettings {
+  const fallbacks = (settings.fallbacks ?? []).filter(
+    (fallback) =>
+      fallback.provider !== choice.provider || (fallback.model ?? '') !== (choice.model ?? ''),
+  )
+  return {
+    ...choice,
+    ...(fallbacks.length > 0 ? { fallbacks } : {}),
+    ...(settings.onLimit === undefined ? {} : { onLimit: settings.onLimit }),
   }
 }
 

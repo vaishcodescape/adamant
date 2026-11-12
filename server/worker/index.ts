@@ -8,7 +8,13 @@ import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import { run } from 'graphile-worker'
 import { evictStaleCaches, warmSandboxImage } from './sandbox-provider.ts'
-import { compileDeepHealGraph, type DeepRepairOptions } from '../agent/deep.ts'
+import {
+  compileDeepHealGraph,
+  type DeepRepairOptions,
+  type HealRouteOptions,
+} from '../agent/deep.ts'
+import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
+import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -35,12 +41,20 @@ import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } 
 export type GraphStepHelpers = {
   logger: { info: (message: string, meta?: Record<string, unknown>) => void }
   job?: { attempts: number; max_attempts: number }
+  /** graphile-worker's; queues the heal again when every provider it may use is limited. */
+  addJob?: (
+    identifier: string,
+    payload: unknown,
+    spec: { runAt: Date; jobKey: string; maxAttempts: number },
+  ) => Promise<unknown>
 }
 
 export type RunTools = {
   git: GitProvider
   sandbox: SandboxProvider
   recorder: RunRecorder
+  /** The run's checkout, which a CLI provider repairs in a worktree of. */
+  workspacePath?: string
   dispose?: () => Promise<void>
 }
 
@@ -54,9 +68,16 @@ export type GraphStepDependencies = {
   autoMerge?: (runId: string) => Promise<boolean>
   /** Whether the run was stopped from the app. Absent in tests that never stop one. */
   isStopped?: (runId: string) => Promise<boolean>
+  /** Back to `queued` until the limit resets. Absent: a limited heal fails like any error. */
+  deferRun?: (
+    runId: string,
+    deferral: { provider: string; resumeAt: Date; reason: string },
+  ) => Promise<boolean>
+  /** Provider limits shared by every heal; absent, each heal learns its own. */
+  limits?: ProviderLimitStore
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
-  repairOptions?: DeepRepairOptions
+  repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find' | 'env'>
   checkpointer?: BaseCheckpointSaver
 }
 
@@ -236,9 +257,9 @@ export async function graphStep(
       { runId, ...runTools },
       {
         ...deps.repairOptions,
-        ...(chosen.provider === undefined ? {} : { provider: chosen.provider }),
-        ...(chosen.model === undefined ? {} : { model: chosen.model }),
-        ...(chosen.effort === undefined ? {} : { effort: chosen.effort }),
+        settings: chosen,
+        ...(deps.limits ? { limits: deps.limits } : {}),
+        ...(tools.workspacePath ? { workspacePath: tools.workspacePath } : {}),
         ...(checkpointer ? { checkpointer } : {}),
       },
     )
@@ -258,6 +279,11 @@ export async function graphStep(
       helpers.logger.info('graph_step stopped by the user', { runId })
       return
     }
+    if (
+      error instanceof ProvidersLimitedError &&
+      (await deferHeal(runId, payload, error, helpers, deps))
+    )
+      return
     const reason = error instanceof Error ? error.message : 'graph_step failed'
     if (isLastAttempt(helpers)) {
       await deps.markFinished(runId, 'failed', reason)
@@ -272,6 +298,55 @@ export async function graphStep(
     // whether the run merged, gave up, or threw.
     await tools?.dispose?.().catch(() => {})
   }
+}
+
+/** A heal queued again for a limit this many times has waited long enough; it fails instead. */
+export const MAX_HEAL_DEFERRALS = 6
+
+function deferralsOf(payload: unknown): number {
+  const value =
+    typeof payload === 'object' && payload !== null && 'deferrals' in payload
+      ? payload.deferrals
+      : 0
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+}
+
+/**
+ * Queues the heal again for when its providers' limits reset, as a fresh job so the wait spends
+ * none of its attempts. False when it cannot wait (no queue to wait in, waited too often), and
+ * the caller fails it with the limit as the reason.
+ */
+async function deferHeal(
+  runId: string,
+  payload: unknown,
+  error: ProvidersLimitedError,
+  helpers: GraphStepHelpers,
+  deps: GraphStepDependencies,
+): Promise<boolean> {
+  const deferrals = deferralsOf(payload)
+  if (!helpers.addJob || !deps.deferRun || deferrals >= MAX_HEAL_DEFERRALS) return false
+  // The run goes back to queued first: a job that ran before that would find it running.
+  const queued = await deps.deferRun(runId, {
+    provider: error.provider,
+    resumeAt: error.resumeAt,
+    reason: error.message,
+  })
+  if (!queued) {
+    helpers.logger.info('graph_step limited run was stopped meanwhile', { runId })
+    return true
+  }
+  const next = { ...(payload as Record<string, unknown>), deferrals: deferrals + 1 }
+  await helpers.addJob('graph_step', next, {
+    runAt: error.resumeAt,
+    jobKey: runId,
+    maxAttempts: 3,
+  })
+  helpers.logger.info('graph_step waiting for a provider limit to reset', {
+    runId,
+    provider: error.provider,
+    resumeAt: error.resumeAt.toISOString(),
+  })
+  return true
 }
 
 /**
@@ -385,6 +460,7 @@ async function main() {
         ...(github ? { github } : {}),
       }),
     checkpointer,
+    limits: createPostgresLimitStore(db),
   }
   const syncStore = createPostgresSyncStore(db, createPostgresWebhookStore(db))
 

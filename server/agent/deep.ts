@@ -1,4 +1,9 @@
-import { type HealEffort, type HealProvider } from '@adamant/contract'
+import {
+  healChoices,
+  type HealEffort,
+  type HealModelSettings,
+  type HealProvider,
+} from '@adamant/contract'
 import { ChatAnthropic } from '@langchain/anthropic'
 import { type BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base'
@@ -20,6 +25,14 @@ import {
   type SandboxProvider,
 } from './deps.ts'
 import { compileHealGraph } from './graph.ts'
+import { createCliRepair } from './providers/cli-repair.ts'
+import {
+  createMemoryLimitStore,
+  ProviderUnavailableError,
+  type ProviderLimitStore,
+} from './providers/limits.ts'
+import { providerReach } from './providers/reach.ts'
+import { createRoutedRepair } from './providers/routing.ts'
 import { promptCacheKey } from './openai.ts'
 import { redactText, type RunRecorder } from './recorder.ts'
 import {
@@ -72,7 +85,7 @@ Finish with repair_result containing diagnosis, plan, and patch.`
 
 export interface DeepRepairOptions {
   apiKey?: string
-  /** Absent means Codex: settings saved before providers existed had only OpenAI models. */
+  /** Absent means Codex here; a heal's route always names one (see `healChoices`). */
   provider?: HealProvider
   model?: string
   effort?: HealEffort
@@ -120,6 +133,12 @@ const models = new Map<string, Map<string, ChatOpenAI>>()
 export function deepModel(options: DeepRepairOptions): BaseChatModel {
   if (options.chatModel) return options.chatModel
   if (options.provider === 'claude') return claudeModel(options)
+  if (options.provider === 'cursor') {
+    throw new ProviderUnavailableError(
+      'cursor',
+      'Cursor has no model API; it runs through its CLI.',
+    )
+  }
   const endpoint = modelEndpoint(options.apiKey)
   const model = options.model ?? process.env.OPENAI_MODEL ?? endpoint.model ?? 'gpt-6'
   let byModel = models.get(endpoint.apiKey)
@@ -370,6 +389,7 @@ export function createDeepRepair(
         await recorder.audit('agent.run', {
           step: 'repair',
           provider: options.provider ?? 'codex',
+          transport: 'api',
           model: deepModelId(options),
           durationMs: Date.now() - startedAt,
           requests: Math.min(calls, maxCalls),
@@ -380,6 +400,75 @@ export function createDeepRepair(
   }
 }
 
+export interface HealRouteOptions {
+  /** The heal's choices and what to do at a limit. Absent: the options' single provider. */
+  settings?: HealModelSettings
+  /** Shared by every heal the worker runs. Absent: limits are remembered for this heal only. */
+  limits?: ProviderLimitStore
+  /** The run's checkout, which a CLI provider repairs a worktree of. Absent: no CLI providers. */
+  workspacePath?: string
+  env?: NodeJS.ProcessEnv
+  /** Finds a provider's CLI; tests pass their own so the host's installed CLIs do not count. */
+  find?: (provider: HealProvider, env: NodeJS.ProcessEnv) => string | null
+}
+
+/**
+ * The repair a heal runs: its choices in order, each on the transport this machine has for it
+ * (a model API key in the worker's own agent loop, else the provider's CLI on its own login),
+ * routed past providers that are limited or cannot run here.
+ */
+export function createHealRepair(
+  bench: Workbench,
+  sandbox: SandboxProvider,
+  recorder: RunRecorder,
+  options: DeepRepairOptions & HealRouteOptions = {},
+): RepairProvider {
+  const { settings, limits, workspacePath, env = process.env, find, ...repairOptions } = options
+  const reachOf = (provider: HealProvider) => providerReach(provider, env, find)
+  // An injected model (offline tests) is the whole route.
+  if (repairOptions.chatModel) return createDeepRepair(bench, sandbox, recorder, repairOptions)
+  const chosen: HealModelSettings = settings ?? {
+    ...(repairOptions.provider === undefined ? {} : { provider: repairOptions.provider }),
+    ...(repairOptions.model === undefined ? {} : { model: repairOptions.model }),
+    ...(repairOptions.effort === undefined ? {} : { effort: repairOptions.effort }),
+  }
+  const choices = healChoices(chosen, (provider) => reachOf(provider).transport !== null)
+  return createRoutedRepair({
+    onLimit: chosen.onLimit ?? 'fallback',
+    limits: limits ?? createMemoryLimitStore(),
+    recorder,
+    candidates: choices.map((choice) => ({
+      choice,
+      create: (): RepairProvider => {
+        const reach = reachOf(choice.provider)
+        if (reach.transport === 'api') {
+          return createDeepRepair(bench, sandbox, recorder, {
+            ...repairOptions,
+            provider: choice.provider,
+            ...(choice.model === undefined ? {} : { model: choice.model }),
+            ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+          })
+        }
+        if (reach.transport === 'cli' && workspacePath !== undefined) {
+          return createCliRepair({
+            provider: choice.provider,
+            model: choice.model,
+            effort: choice.effort,
+            workspacePath,
+            recorder,
+            env,
+            ...(reach.binary === null ? {} : { binary: reach.binary }),
+          })
+        }
+        throw new ProviderUnavailableError(
+          choice.provider,
+          reach.transport === null ? reach.reason : 'This worker has no checkout a CLI could edit.',
+        )
+      },
+    })),
+  })
+}
+
 export function compileDeepHealGraph(
   deps: {
     runId: string
@@ -388,13 +477,13 @@ export function compileDeepHealGraph(
     recorder: RunRecorder
     autoMerge?: () => Promise<boolean>
   },
-  options: DeepRepairOptions & { checkpointer?: BaseCheckpointSaver } = {},
+  options: DeepRepairOptions & HealRouteOptions & { checkpointer?: BaseCheckpointSaver } = {},
 ) {
   const { checkpointer, ...repairOptions } = options
   return compileHealGraph(
     {
       ...deps,
-      repair: createDeepRepair(
+      repair: createHealRepair(
         new SecureGitClient(deps.git, deps.runId, deps.recorder),
         deps.sandbox,
         deps.recorder,

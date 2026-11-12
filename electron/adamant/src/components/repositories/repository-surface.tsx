@@ -92,7 +92,11 @@ import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-c
 import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { usePerformanceScanAction, usePerformanceScanQuery } from '@/hooks/api/use-performance-scan'
 import { browserAvailable, useBrowserTabCreate, useBrowserTabs } from '@/hooks/api/use-browser-tabs'
-import { useRepositoryPolicy, useRepositoryPolicyMutation } from '@/hooks/api/use-repository-policy'
+import {
+  useRepositoryPolicy,
+  useRepositoryPolicyMutation,
+  withPrimaryChoice,
+} from '@/hooks/api/use-repository-policy'
 import {
   useRepositoriesQuery,
   useRunQuery,
@@ -1008,7 +1012,12 @@ function AutomaticHealingBar(props: {
                 <HealModelPicker
                   disabled={!editable}
                   value={settings.modelSettings}
-                  onChange={(modelSettings) => save.mutate({ ...settings, modelSettings })}
+                  onChange={(choice) =>
+                    save.mutate({
+                      ...settings,
+                      modelSettings: withPrimaryChoice(settings.modelSettings, choice),
+                    })
+                  }
                 />
               ) : null}
               {settings ? (

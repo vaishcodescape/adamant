@@ -16,10 +16,23 @@ describe('heal model configuration', () => {
       { model: 'model; cat file' },
       { effort: 'unbounded' },
       { apiKey: 'secret' },
-      { provider: 'cursor' },
+      { provider: 'gemini' },
+      { onLimit: 'retry' },
+      { fallbacks: [{ model: 'no-provider' }] },
+      { fallbacks: [{ provider: 'claude', apiKey: 'secret' }] },
+      { fallbacks: Array.from({ length: 4 }, () => ({ provider: 'claude' })) },
     ])
       assert.equal(HealModelSettingsSchema.safeParse(value).success, false)
-    assert.equal(HealModelSettingsSchema.safeParse({ provider: 'claude' }).success, true)
+    for (const provider of ['claude', 'codex', 'cursor'])
+      assert.equal(HealModelSettingsSchema.safeParse({ provider }).success, true)
+    assert.equal(
+      HealModelSettingsSchema.safeParse({
+        provider: 'claude',
+        fallbacks: [{ provider: 'cursor', model: 'gpt-5' }, { provider: 'codex' }],
+        onLimit: 'fallback',
+      }).success,
+      true,
+    )
     assert.deepEqual(HealModelSettingsSchema.parse({ model: '  model-1  ', effort: 'high' }), {
       model: 'model-1',
       effort: 'high',
@@ -47,14 +60,19 @@ describe('heal model configuration', () => {
           ],
         }),
       )
-      const [codex, claude] = await readHealCatalog({
-        CODEX_HOME: home,
-        OPENAI_MODEL: 'configured-model',
-        OPENAI_API_KEY: 'sk-test',
-      })
+      const [codex, claude, cursor] = await readHealCatalog(
+        {
+          CODEX_HOME: home,
+          OPENAI_MODEL: 'configured-model',
+          OPENAI_API_KEY: 'sk-test',
+        },
+        { find: () => null },
+      )
       assert.deepEqual(codex, {
         provider: 'codex',
         available: true,
+        transport: 'api',
+        via: 'OPENAI_API_KEY',
         models: [
           {
             id: 'configured-model',
@@ -66,7 +84,10 @@ describe('heal model configuration', () => {
       })
       assert.equal(claude?.provider, 'claude')
       assert.equal(claude?.available, false)
-      assert.match(claude?.reason ?? '', /ANTHROPIC_API_KEY/)
+      assert.match(claude?.reason ?? '', /Claude Code.*ANTHROPIC_API_KEY/)
+      assert.equal(cursor?.provider, 'cursor')
+      assert.equal(cursor?.available, false)
+      assert.match(cursor?.reason ?? '', /cursor-agent/)
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -74,13 +95,14 @@ describe('heal model configuration', () => {
   it('offers each provider only when the worker has a credential for it', async () => {
     const home = await mkdtemp(path.join(tmpdir(), 'adamant-models-empty-'))
     try {
-      const [codex, claude] = await readHealCatalog({
-        CODEX_HOME: home,
-        ANTHROPIC_API_KEY: 'sk-ant-test',
-      })
+      const [codex, claude] = await readHealCatalog(
+        { CODEX_HOME: home, ANTHROPIC_API_KEY: 'sk-ant-test' },
+        { find: () => null },
+      )
       assert.equal(codex?.available, false)
       assert.match(codex?.reason ?? '', /Codex CLI|OPENAI_API_KEY/)
       assert.equal(claude?.available, true)
+      assert.equal(claude?.transport, 'api')
       assert.equal(claude?.reason, undefined)
       assert.deepEqual(
         claude?.models.map((model) => model.id),
