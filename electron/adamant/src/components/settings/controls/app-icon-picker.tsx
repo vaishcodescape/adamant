@@ -37,7 +37,10 @@ export function AppIconPicker(): ReactNode {
         {APP_ICON_OPTIONS.map((option) => (
           <ChoiceTile
             key={option.id}
-            onClick={() => {
+            onClick={(event) => {
+              // A click on the radio (or the one Radix sends it on Space and the arrow keys) has
+              // already chosen through `onValueChange`; only the rest of the tile chooses here.
+              if (event.target instanceof Element && event.target.closest('[role="radio"]')) return
               if (available) choose(option.id)
             }}
             className="group items-center gap-1.5 px-2 pt-2 pb-2.5 text-center has-[[data-slot=radio-group-item]:disabled]:opacity-50"
