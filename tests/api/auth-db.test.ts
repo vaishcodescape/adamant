@@ -149,6 +149,66 @@ describe('auth on Postgres', { skip: url ? false : 'ADAMANT_TEST_DATABASE_URL is
       assert.equal(await authenticateSession(db(), second.token), null)
     })
 
+    it('slides a session forward with use, up to a cap on its total age', async () => {
+      const userId = await addUser('slide')
+      const day = 24 * 60 * 60 * 1000
+      const fresh = await createSession(db(), userId)
+      await db()
+        .update(sessions)
+        .set({ expiresAt: sql`now() + interval '1 day'`, lastUsedAt: null })
+        .where(eq(sessions.id, fresh.sessionId))
+
+      await authenticateSession(db(), fresh.token)
+      const [slid] = await db().select().from(sessions).where(eq(sessions.id, fresh.sessionId))
+      const gain = (slid?.expiresAt.getTime() ?? 0) - Date.now()
+      assert.ok(gain > 29 * day && gain <= 30 * day, `expires in ${gain}ms`)
+
+      const old = await createSession(db(), userId)
+      await db()
+        .update(sessions)
+        .set({
+          createdAt: sql`now() - interval '179 days'`,
+          expiresAt: sql`now() + interval '2 hours'`,
+          lastUsedAt: null,
+        })
+        .where(eq(sessions.id, old.sessionId))
+
+      await authenticateSession(db(), old.token)
+      const [capped] = await db().select().from(sessions).where(eq(sessions.id, old.sessionId))
+      const left = (capped?.expiresAt.getTime() ?? 0) - Date.now()
+      assert.ok(left > 0 && left <= day + 60_000, `expires in ${left}ms`)
+    })
+
+    it('prunes sessions a week after they ended, and no sooner', async () => {
+      const userId = await addUser('prune')
+      const ended = await createSession(db(), userId)
+      const recent = await createSession(db(), userId)
+      const revoked = await createSession(db(), userId)
+      await db()
+        .update(sessions)
+        .set({ expiresAt: sql`now() - interval '8 days'` })
+        .where(eq(sessions.id, ended.sessionId))
+      await db()
+        .update(sessions)
+        .set({ expiresAt: sql`now() - interval '1 hour'` })
+        .where(eq(sessions.id, recent.sessionId))
+      await db()
+        .update(sessions)
+        .set({ revokedAt: sql`now() - interval '8 days'` })
+        .where(eq(sessions.id, revoked.sessionId))
+
+      assert.ok((await deleteExpiredOAuthStates(db())) >= 2)
+
+      const left = await db()
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(eq(sessions.userId, userId))
+      assert.deepEqual(
+        left.map((row) => row.id),
+        [recent.sessionId],
+      )
+    })
+
     it('refuses the session of a deleted user', async () => {
       const userId = await addUser('gone')
       const { token, sessionId } = await createSession(db(), userId)
