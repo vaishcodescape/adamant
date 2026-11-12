@@ -49,6 +49,7 @@ import { HealModelPicker } from '@/components/home/pickers/heal-model-picker'
 import { MergeModePicker } from '@/components/home/pickers/merge-mode-picker'
 import { HEAL_STATUS_LABEL } from '@/components/heals/heal-status'
 import { HealStatusBadge } from '@/components/heals/heal-status-badge'
+import { describeHealEvent, describeHealReason } from '@/components/heals/heal-timeline'
 import {
   HealLimitStepper,
   healLimitBadge,
@@ -1613,12 +1614,7 @@ function HealPane(props: {
       <div className="flex flex-col gap-3">
         {data.auditEvents.slice(-8).map((event) => (
           <div key={event.id} className="border-l-2 pl-3 text-ui-sm">
-            <p className="font-medium">{event.eventType}</p>
-            {eventReason(event.payload) ? (
-              <p className="mt-1 whitespace-pre-wrap text-ui-xs text-muted-foreground">
-                {eventReason(event.payload)}
-              </p>
-            ) : null}
+            <p className="font-medium">{describeHealEvent(event)}</p>
           </div>
         ))}
       </div>
@@ -1746,7 +1742,7 @@ function dateLabel(value: string): string {
 function eventReason(payload: Record<string, unknown>): string {
   for (const key of ['reason', 'error', 'summary', 'message']) {
     const value = payload[key]
-    if (typeof value === 'string') return value
+    if (typeof value === 'string') return describeHealReason(value)
   }
   return ''
 }
