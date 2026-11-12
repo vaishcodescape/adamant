@@ -145,8 +145,15 @@ export function modelEndpoint(
   env: NodeJS.ProcessEnv = process.env,
 ): ModelEndpoint {
   if (explicit) return { apiKey: explicit }
-  const subscription = readCodexSubscription(env)
-  if (subscription) return subscription
+  // An expired or API-key Codex login is not a verdict on the other sources: a gateway or key
+  // that is set still works, and the login's own error is what remains when none is.
+  let unusable: unknown
+  try {
+    const subscription = readCodexSubscription(env)
+    if (subscription) return subscription
+  } catch (error) {
+    unusable = error
+  }
   const gateway = neonGatewayOptions(env)
   if (gateway) {
     const model = env.NEON_AI_MODEL
@@ -159,5 +166,5 @@ export function modelEndpoint(
   }
   const fromEnv = env.OPENAI_API_KEY
   if (fromEnv) return { apiKey: fromEnv }
-  throw new Error(SIGNED_OUT)
+  throw unusable ?? new Error(SIGNED_OUT)
 }

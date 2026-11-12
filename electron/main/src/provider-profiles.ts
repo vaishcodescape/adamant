@@ -250,7 +250,7 @@ function run(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   timeout = STATUS_TIMEOUT_MS,
-): Promise<{ readonly code: number; readonly output: string }> {
+): Promise<{ readonly code: number; readonly output: string; readonly inconclusive: boolean }> {
   return new Promise((resolve) => {
     execFile(
       file,
@@ -258,7 +258,11 @@ function run(
       { env, timeout, maxBuffer: 2_000_000, windowsHide: true },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
-        resolve({ code, output: `${stdout}${stderr}` })
+        // A missing binary, a timeout or a kill says nothing about the login itself.
+        const inconclusive =
+          error !== null &&
+          (typeof error.code === 'string' || error.killed === true || error.signal != null)
+        resolve({ code, output: `${stdout}${stderr}`, inconclusive })
       },
     )
   })
@@ -294,8 +298,11 @@ async function readIdentity(
       let json: unknown = null
       try {
         json = JSON.parse(await readFile(join(home, 'auth.json'), 'utf8'))
-      } catch {
-        json = null
+      } catch (error) {
+        // Only a missing file means signed out; an unreadable or half-written one is unknown.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return { signedIn: null, identity: null }
+        }
       }
       const identity = codexIdentity(json)
       return { signedIn: identity !== null, identity }
@@ -303,6 +310,7 @@ async function readIdentity(
     const env = await profileEnv(record)
     if (providerId === 'claude') {
       const status = await run(binary('claude'), ['auth', 'status', '--json'], env)
+      if (status.inconclusive) return { signedIn: null, identity: null }
       try {
         return claudeIdentity(JSON.parse(status.output))
       } catch {
@@ -310,6 +318,7 @@ async function readIdentity(
       }
     }
     const status = await run(binary('cursor'), ['status'], env)
+    if (status.inconclusive) return { signedIn: null, identity: null }
     return cursorIdentity(status.output)
   } catch {
     return { signedIn: null, identity: null }
