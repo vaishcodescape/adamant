@@ -1,19 +1,42 @@
 /**
  * Development orchestrator.
  *
- * Runs the three halves of the app together: Vite's dev server for the React
- * renderer (with HMR), watch-mode bundles for the main and preload processes,
- * and an Electron instance that is relaunched whenever those bundles change.
+ * Runs the whole app together: the API and the worker from server/ (each
+ * restarted by Node's watch mode when its code changes), Vite's dev server for
+ * the React renderer (with HMR), watch-mode bundles for the main and preload
+ * processes, and an Electron instance that is relaunched whenever those bundles
+ * change.
+ *
+ * The server is left alone when ADAMANT_API_URL names another machine, or when
+ * an API already answers there (one started by hand, say). The worker needs
+ * DATABASE_URL, and ADAMANT_DEV_WORKER=off keeps it from syncing GitHub and
+ * running heals.
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { styleText } from 'node:util'
 import electronPath from 'electron'
 import { build, createServer } from 'vite'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+const serverRoot = fileURLToPath(new URL('../server/', import.meta.url))
 const configFor = (dir) =>
   fileURLToPath(new URL(`../electron/${dir}/vite.config.mts`, import.meta.url))
+
+// Main's default, and the origin the OAuth redirect URIs in .env.example point at.
+const apiUrl = new URL(process.env.ADAMANT_API_URL || 'http://localhost:8787')
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const API_START_TIMEOUT_MS = 20_000
+
+/** The API and the worker, while they run. @type {import('node:child_process').ChildProcess[]} */
+const services = []
+// A crash in this script must not leave the server holding its port.
+process.on('exit', () => {
+  for (const child of services) if (child.exitCode === null) child.kill()
+})
 
 /** @type {import('node:child_process').ChildProcess | null} */
 let electronProcess = null
@@ -24,6 +47,9 @@ let restartTimer = null
 // whole dev session.
 let restarting = false
 let restartQueued = false
+
+// Not awaited yet: the API boots while Vite and the bundles do.
+const apiReady = startServer()
 
 const server = await createServer({ configFile: configFor('adamant') })
 await server.listen()
@@ -40,10 +66,101 @@ const watchers = await Promise.all([
   watchPackage('main', scheduleRestart),
 ])
 
+// Electron asks the API who is signed in as it opens, so it waits for an answer.
+await apiReady
 startElectron()
 
 process.on('SIGINT', () => void shutdown(0))
 process.on('SIGTERM', () => void shutdown(0))
+
+/**
+ * Starts the API, then the worker, from server/. Resolves once the API answers
+ * its health check, or after API_START_TIMEOUT_MS, so a server that cannot boot
+ * (Postgres down, say) still leaves the renderer to work on.
+ */
+async function startServer() {
+  if (!LOOPBACK_HOSTS.has(apiUrl.hostname)) {
+    log('api', `using ${apiUrl.origin} (ADAMANT_API_URL)`)
+    return
+  }
+  if (await apiAnswers()) {
+    log('api', `already running at ${apiUrl.origin}; leaving it and the worker alone`)
+    return
+  }
+
+  // A second, not ten, for open streams to close when an edit restarts it: Electron reconnects.
+  startService('api', 'api/index.ts', {
+    PORT: apiUrl.port || '80',
+    ADAMANT_API_SHUTDOWN_TIMEOUT_MS: '1000',
+  })
+  if (process.env.ADAMANT_DEV_WORKER === 'off') {
+    log('worker', 'off (ADAMANT_DEV_WORKER=off)')
+  } else if (!process.env.DATABASE_URL) {
+    log('worker', 'not started: it needs DATABASE_URL')
+  } else {
+    startService('worker', 'worker/index.ts')
+  }
+
+  const deadline = Date.now() + API_START_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if (await apiAnswers()) return
+    await delay(250)
+  }
+  log('api', `no answer at ${apiUrl.origin}/health yet; starting Electron anyway`)
+}
+
+async function apiAnswers() {
+  try {
+    const response = await fetch(new URL('/health', apiUrl), { signal: AbortSignal.timeout(1000) })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Runs a server entry point in Node's watch mode, which restarts it when a file
+ * it imports changes and, after a crash, waits for the fix instead of exiting.
+ * Each line it prints is prefixed with its name.
+ *
+ * @param {'api' | 'worker'} name
+ * @param {string} entry relative to server/
+ * @param {Record<string, string>} [env]
+ */
+function startService(name, entry, env = {}) {
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--watch', entry], {
+    cwd: serverRoot,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  createInterface({ input: child.stdout }).on('line', (line) => log(name, line))
+  createInterface({ input: child.stderr }).on('line', (line) => log(name, line, process.stderr))
+  services.push(child)
+}
+
+/**
+ * @param {'api' | 'worker'} name
+ * @param {string} line
+ */
+function log(name, line, stream = process.stdout) {
+  const tag = styleText(name === 'api' ? 'cyan' : 'magenta', `[${name}]`.padEnd(8), { stream })
+  stream.write(`${tag} ${line}\n`)
+}
+
+/**
+ * Stops a server process, killing it outright if it has not exited in 5 s (an
+ * API still draining a stream, say).
+ *
+ * @param {import('node:child_process').ChildProcess} child
+ */
+async function stopService(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const exited = once(child, 'exit')
+  child.kill()
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
+  await exited
+  clearTimeout(timer)
+}
 
 /**
  * Bundles a Node-side package in watch mode. Resolves once the first build has
@@ -140,6 +257,10 @@ async function shutdown(code) {
   electronProcess = null
   if (previous && previous.exitCode === null) previous.kill()
 
-  await Promise.allSettled([...watchers.map((w) => w.close()), server.close()])
+  await Promise.allSettled([
+    ...watchers.map((w) => w.close()),
+    server.close(),
+    ...services.map(stopService),
+  ])
   process.exit(code)
 }
