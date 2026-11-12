@@ -5,7 +5,7 @@ import {
   healAllowance,
   type ConflictRepair,
 } from '@adamant/contract'
-import { and, eq, gt, sql } from 'drizzle-orm'
+import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import {
   auditEvents,
   githubInstallations,
@@ -307,7 +307,8 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
           updatedAt: new Date(),
           version: sql`${runs.version} + 1`,
         })
-        .where(eq(runs.id, runId))
+        // A run stopped from the app stays stopped, whatever happens to its PR.
+        .where(and(eq(runs.id, runId), ne(runs.status, 'aborted')))
     },
 
     async recordAudit(runId, eventType, payload) {

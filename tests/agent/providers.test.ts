@@ -119,6 +119,24 @@ describe('provider limits: reading what a provider said', () => {
   })
 })
 
+describe('provider limits: output that only mentions numbers and words', () => {
+  it('does not read a failing test log as a limit or a sign-out', () => {
+    for (const log of [
+      'AssertionError: expected 429 to equal 200 at src/api.test.ts:12',
+      'expected status 401, received 403 in auth.test.ts',
+      'quota calculation is wrong: 3 !== 4; authenticated user missing',
+    ]) {
+      assert.equal(classifyProviderError('codex', new Error(log)), null)
+    }
+  })
+
+  it('still reads what the providers actually say', () => {
+    assert.ok(classifyProviderError('codex', new Error('You have hit your usage limit.')))
+    assert.ok(classifyProviderError('claude', new Error('Invalid API key · Please run /login')))
+    assert.ok(classifyProviderError('codex', new Error('You exceeded your current quota.')))
+  })
+})
+
 describe('provider routing', () => {
   const stub = (result: () => Promise<typeof repaired>): RepairProvider => ({ repair: result })
   const limited = (provider: 'codex' | 'claude' | 'cursor', resets: Date | null) => () =>

@@ -9,6 +9,13 @@ const NETWORK_CODES = new Set([
   'EHOSTUNREACH',
 ])
 
+/** Thrown at the next publishing step of a run that was stopped from the app. */
+export class RunStoppedError extends Error {
+  constructor() {
+    super('The heal was stopped')
+  }
+}
+
 function field(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)[key]
@@ -51,6 +58,18 @@ export function publicRunReason(error: unknown): string {
   if (error instanceof TypeError && error.message === 'fetch failed')
     return 'A service this heal needs could not be reached. The heal will try again.'
   return publicMessage(error, 'The heal stopped on an internal error.', { paths: true })
+}
+
+/**
+ * The reason for an error that ends the run where it is, with nothing queued to try again. Only
+ * the worker's own catch hands an error back to the queue; a publish or merge step that records
+ * its failure does not, so it must not promise a retry.
+ */
+export function finalRunReason(error: unknown): string {
+  return publicRunReason(error).replace(
+    / The heal will try again\.$/,
+    ' Start the heal again to retry.',
+  )
 }
 
 /** Text a heal records that came from a tool (git, the sandbox), with the worker's paths out. */
