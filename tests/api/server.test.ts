@@ -27,6 +27,7 @@ const store = {
   list: async () => [],
   detail: async () => null,
   stop: async () => null,
+  resume: async () => null,
 } satisfies RunApiStore
 
 function authenticatedApp(runStore?: RunApiStore, options: ServerOptions = {}) {

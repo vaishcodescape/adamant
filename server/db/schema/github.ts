@@ -83,16 +83,16 @@ export const repositories = pgTable(
 )
 
 /** Repository policy survives desktop restarts and applies to webhook and sync heals. */
-// Healing is opt-in: a repository heals only once its owner switches it on, and then at most
-// `max_heals_per_day` times in any rolling 24 hours, so connecting many repositories to one
-// model provider cannot spend its tokens unattended.
+// Healing is on for a new repository: a failed default-branch check starts a heal without anyone
+// asking, at most `max_heals_per_day` times in any rolling 24 hours, so connecting many
+// repositories to one model provider cannot spend its tokens unattended. The owner can switch it off.
 export const repositoryHealSettings = pgTable(
   'repository_heal_settings',
   {
     repositoryId: uuid('repository_id')
       .primaryKey()
       .references(() => repositories.id, { onDelete: 'cascade' }),
-    automatic: boolean('automatic').notNull().default(false),
+    automatic: boolean('automatic').notNull().default(true),
     modelSettings: jsonb('model_settings').$type<HealModelSettings>().notNull().default({}),
     maxHealsPerDay: integer('max_heals_per_day').notNull().default(3),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

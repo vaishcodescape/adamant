@@ -102,6 +102,11 @@ export function createRunsRoute(
     const result = await store.stop(c.get('userId'), c.req.param('id'))
     return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
   })
+  // Resuming puts back a heal that ended without a result; it works on the same run and history.
+  route.post('/:id/resume', async (c) => {
+    const result = await store.resume(c.get('userId'), c.req.param('id'))
+    return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+  })
   route.get('/:id', async (c) => {
     const detail = await store.detail(c.get('userId'), c.req.param('id'))
     return detail ? c.json(detail) : c.json({ error: 'Run not found' }, 404)

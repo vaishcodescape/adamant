@@ -58,6 +58,7 @@ export function registerRunsIpc(): void {
     api.createRun(createRunRequest(request)),
   )
   handle(IpcChannel.RunsStop, (_event, id: unknown) => api.stopRun(runId(id)))
+  handle(IpcChannel.RunsResume, (_event, id: unknown) => api.resumeRun(runId(id)))
   handle(IpcChannel.HealModels, () => api.listHealModels())
   handle(IpcChannel.ReposList, () => api.listRepositories())
 }

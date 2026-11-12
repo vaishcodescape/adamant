@@ -23,6 +23,8 @@ function turn(state: TurnState, messageId: string, extra: Record<string, unknown
     summary: state === 'succeeded' ? 'done' : null,
     patch: null,
     error: state === 'failed' ? 'no' : null,
+    steps: [],
+    plan: null,
     ...extra,
   }
 }

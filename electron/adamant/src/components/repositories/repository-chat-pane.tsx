@@ -1,7 +1,9 @@
-import { type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { GitBranch, Sparkles } from 'lucide-react'
+import { AgentTranscript } from '@/components/chat/agent-transcript'
 import { focusWorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
+import { sentOf, useAgentRunStore } from '@/stores/composer/agent-run-store'
 import { useWorkspaceViewStore } from '@/stores/workspace-view/workspace-view-store'
 
 /**
@@ -21,10 +23,18 @@ export function RepositoryChatPane(props: {
   readonly noClone: ReactNode
 }): ReactNode {
   const setAgentDraft = useWorkspaceViewStore((state) => state.setAgentDraft)
+  const sent = useAgentRunStore((state) => sentOf(state.sent, props.chatKey))
+  const end = useRef<HTMLDivElement | null>(null)
+  // The newest message and its reply stay in view as they arrive.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' })
+  }, [sent])
+  const started = sent.length > 0
   return (
     <div data-testid="repository-chat" className="flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-5 px-6 pt-10 pb-6">
-        <div className="flex flex-col gap-1.5">
+        {started ? <AgentTranscript chatKey={props.chatKey} /> : null}
+        <div className={started ? 'hidden' : 'flex flex-col gap-1.5'}>
           <h1 className="text-title-sm font-medium">
             What would you like to work on in {props.fullName}?
           </h1>
@@ -40,7 +50,7 @@ export function RepositoryChatPane(props: {
         {props.clonePath === null ? (
           <div className="rounded-xl border border-border/70">{props.noClone}</div>
         ) : null}
-        {props.suggestions.length > 0 ? (
+        {!started && props.suggestions.length > 0 ? (
           <ul aria-label="Suggestions" className="flex flex-col gap-1.5">
             {props.suggestions.map((suggestion) => (
               <li key={suggestion}>
@@ -59,6 +69,7 @@ export function RepositoryChatPane(props: {
             ))}
           </ul>
         ) : null}
+        <div ref={end} />
       </div>
     </div>
   )

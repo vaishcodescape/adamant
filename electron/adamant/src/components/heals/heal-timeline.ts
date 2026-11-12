@@ -112,6 +112,8 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['run.limited', { stage: null, phase: 'note' }],
   ['run.no_failure', { stage: null, phase: 'note' }],
   ['run.gave_up', { stage: null, phase: 'fail' }],
+  ['run.resumed', { stage: null, phase: 'note' }],
+  ['run.sandbox_unavailable', { stage: 3, phase: 'note' }],
   ['run.aborted', { stage: null, phase: 'fail' }],
   ['run.failed', { stage: null, phase: 'fail' }],
 ])
@@ -312,6 +314,10 @@ function describeEvent(event: AuditEvent): string {
       return withReason('Merge refused', textOf(payload, 'error'))
     case 'run.no_failure':
       return 'No failed check found at this commit'
+    case 'run.sandbox_unavailable':
+      return 'The sandbox could not run, so no fix could be tested. Waiting, then trying again. Start Docker if it is not running'
+    case 'run.resumed':
+      return 'Carrying on from where it left off'
     case 'run.gave_up':
       return gaveUpWords(payload)
     case 'run.aborted':

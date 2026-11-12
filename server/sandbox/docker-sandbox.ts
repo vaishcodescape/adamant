@@ -23,6 +23,10 @@ const FORBIDDEN_SECRET_KEYS = [
   'COOKIE',
 ]
 
+/** What the docker CLI prints when no daemon answers: the command never ran. */
+const DAEMON_UNREACHABLE =
+  /failed to connect to the docker api|cannot connect to the docker daemon|is the docker daemon running/i
+
 function isDirectory(target: string): boolean {
   try {
     return fs.statSync(target).isDirectory()
@@ -369,6 +373,21 @@ export class DockerSandbox {
             durationMs: Date.now() - startTime,
             reason: 'INFRA_FAILURE',
             error: 'docker could not start the container',
+          })
+          return
+        }
+        // The CLI exits 1, not 125, when it cannot reach the daemon at all (Docker Desktop is not
+        // running). Nothing ran, so this is not a verdict on the candidate.
+        if (code !== 0 && DAEMON_UNREACHABLE.test(stderr)) {
+          resolve({
+            success: false,
+            exitCode: code,
+            stdout,
+            stderr: stderr + '\n[sandbox infra failure] the docker daemon is not running',
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INFRA_FAILURE',
+            error: 'the docker daemon is not running',
           })
           return
         }

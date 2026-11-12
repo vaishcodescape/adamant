@@ -48,7 +48,7 @@ export function HealingSettingsPanel(): ReactNode {
     >
       <div className={cn('flex flex-col', compact ? 'gap-3.5' : 'gap-5')}>
         <p className="text-ui-xs text-pretty text-muted-foreground">
-          New repositories start with healing off. A repository that is on heals at most its daily
+          New repositories start with healing on. A repository that is on heals at most its daily
           limit in any 24 hours; failures past the limit are skipped, not saved for later.
         </p>
         <SettingsGroup

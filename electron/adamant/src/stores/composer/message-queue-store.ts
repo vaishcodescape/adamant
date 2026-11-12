@@ -16,6 +16,9 @@ export interface QueuedMessage {
 
 type Queues = Readonly<Record<string, ReadonlyArray<QueuedMessage>>>
 
+/** Why a queue is held: by hand, after a turn failed, or after the running turn was stopped. */
+export type PauseReason = 'manual' | 'error' | 'stopped'
+
 /**
  * Prompts sent while the agent cannot take them, per chat, in the order they will run. Kept in
  * memory like Home's drafts: a queue survives switching tabs and is gone when the app quits.
@@ -24,6 +27,8 @@ interface MessageQueueState {
   readonly queues: Queues
   /** Chats whose queue is held: nothing leaves it until it is resumed. */
   readonly paused: Readonly<Record<string, boolean>>
+  /** The reason each held queue is held; absent for a queue that is not paused. */
+  readonly pauseReasons: Readonly<Record<string, PauseReason>>
   /** Adds a prompt at the end. False when it is blank or the queue is full. */
   readonly enqueue: (chatKey: string, text: string, mode: AgentMode) => boolean
   readonly update: (chatKey: string, id: string, text: string) => void
@@ -32,7 +37,12 @@ interface MessageQueueState {
   readonly move: (chatKey: string, id: string, overId: string) => void
   /** Puts one prompt at the front so Send now runs it next. */
   readonly promote: (chatKey: string, id: string) => void
-  readonly setPaused: (chatKey: string, paused: boolean) => void
+  readonly setPaused: (chatKey: string, paused: boolean, reason?: PauseReason) => void
+  /**
+   * Gives a prompt a new id, keeping its place. A prompt the agent already ran under its old id
+   * (and failed or was stopped on) would otherwise be answered with that same finished run.
+   */
+  readonly renew: (chatKey: string, id: string) => void
 }
 
 const EMPTY: ReadonlyArray<QueuedMessage> = []
@@ -71,6 +81,7 @@ export function moveQueued(
 export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
   queues: {},
   paused: {},
+  pauseReasons: {},
   enqueue: (chatKey, text, mode) => {
     const trimmed = text.trim()
     const queue = queueOf(get().queues, chatKey)
@@ -117,11 +128,27 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
       next.unshift(moved)
       return { queues: withQueue(state.queues, chatKey, next) }
     }),
-  setPaused: (chatKey, paused) =>
+  setPaused: (chatKey, paused, reason = 'manual') =>
     set((state) => {
-      if ((state.paused[chatKey] ?? false) === paused) return state
-      return {
-        paused: paused ? { ...state.paused, [chatKey]: true } : without(state.paused, chatKey),
-      }
+      if ((state.paused[chatKey] ?? false) === paused && !paused) return state
+      return paused
+        ? {
+            paused: { ...state.paused, [chatKey]: true },
+            pauseReasons: { ...state.pauseReasons, [chatKey]: reason },
+          }
+        : {
+            paused: without(state.paused, chatKey),
+            pauseReasons: without(state.pauseReasons, chatKey),
+          }
     }),
+  renew: (chatKey, id) =>
+    set((state) => ({
+      queues: withQueue(
+        state.queues,
+        chatKey,
+        queueOf(state.queues, chatKey).map((message) =>
+          message.id === id ? { ...message, id: crypto.randomUUID() } : message,
+        ),
+      ),
+    })),
 }))
