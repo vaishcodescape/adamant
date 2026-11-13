@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import type { GitHunk } from '@adamant/shared'
+import type { GitHunk } from '@adamant/desktop-contract'
 import {
   BRANCH_FORMAT,
   commitMessageProblem,
@@ -12,8 +12,8 @@ import {
   describeWriteFailure,
   hunkPatch,
   parseBranches,
-} from '../../electron/main/src/workspace-git-rules.mts'
-import { parseUnifiedDiff } from '../../electron/adamant/src/lib/diff/parse-unified-diff.ts'
+} from '../../apps/desktop/src/main/workspace-git-rules.mts'
+import { parseUnifiedDiff } from '../../apps/desktop/src/renderer/lib/diff/parse-unified-diff.ts'
 
 const hunk = (lines: GitHunk['lines'], oldStart = 3, newStart = 3): GitHunk => ({
   oldStart,

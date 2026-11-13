@@ -5,7 +5,7 @@ import {
   codexLimitsFromRateLimits,
   parseResetText,
   planName,
-} from '../../electron/main/src/provider-usage.mts'
+} from '../../apps/desktop/src/main/provider-usage.mts'
 
 // What `claude -p /usage` printed on this machine on 2026-11-13 (Claude Code 2.1.311).
 const CLAUDE_USAGE = `You are currently using your subscription to power your Claude Code usage

@@ -16,7 +16,7 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "paths": {
-      "@adamant/shared": ["./electron/shared/src/index.ts"]
+      "@adamant/desktop-contract": ["./packages/desktop-contract/src/index.ts"]
     }
   }
 }

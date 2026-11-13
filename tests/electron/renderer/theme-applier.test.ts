@@ -5,7 +5,7 @@ import { installBrowserStubs, installDocumentStub } from '../../helpers/renderer
 installBrowserStubs()
 // The applier does its first apply and subscribes at import, so the document must exist first.
 const doc = installDocumentStub()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { seedLocalSettings } = await import(`${SRC}/lib/persist/local-settings-storage.ts`)
 seedLocalSettings({}, { setLocalSetting: async () => {} })
 const applier = await import(`${SRC}/lib/theme-applier.ts`)

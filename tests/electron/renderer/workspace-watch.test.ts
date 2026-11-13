@@ -4,11 +4,11 @@ import {
   movedPath,
   pathsUnder,
   staleReads,
-} from '../../../electron/adamant/src/lib/workspace/watch-invalidation.ts'
+} from '../../../apps/desktop/src/renderer/lib/workspace/watch-invalidation.ts'
 import {
   defaultPaneLayout,
   retargetPanes,
-} from '../../../electron/adamant/src/stores/workspace-view/pane-layout.ts'
+} from '../../../apps/desktop/src/renderer/stores/workspace-view/pane-layout.ts'
 
 const change = (paths: string[], extra: { git?: boolean; overflow?: boolean } = {}) => ({
   folder: '/repo',

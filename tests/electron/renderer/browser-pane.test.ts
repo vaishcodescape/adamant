@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const geometry = await import(`${SRC}/components/browser/browser-geometry.ts`)
 const display = await import(`${SRC}/components/browser/browser-tab-display.ts`)
 const { createPlacement, STILL_LINGER_MS, STILL_PATIENCE_MS } = await import(

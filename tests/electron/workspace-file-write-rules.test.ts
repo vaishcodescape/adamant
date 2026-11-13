@@ -6,7 +6,7 @@ import {
   isRevision,
   temporarySiblingName,
   writeDecision,
-} from '../../electron/main/src/workspace-file-write-rules.mts'
+} from '../../apps/desktop/src/main/workspace-file-write-rules.mts'
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 

@@ -5,11 +5,11 @@ import {
   isValidBranchName,
   managedWorktreeDir as mainManagedWorktreeDir,
   worktreeRemovalRefusal,
-} from '../../../electron/main/src/git-worktrees.mts'
+} from '../../../apps/desktop/src/main/git-worktrees.mts'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { seedLocalSettings } = await import(`${SRC}/lib/persist/local-settings-storage.ts`)
 // Seeded before the store module loads, as main.tsx does; the writer is a spy, so nothing hits disk.
 seedLocalSettings({}, { setLocalSetting: async () => {} })

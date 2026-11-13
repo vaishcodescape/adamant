@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { DirectoryListing, SweepEntry, Worktree } from '@adamant/shared'
+import type { DirectoryListing, SweepEntry, Worktree } from '@adamant/desktop-contract'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
-import type { FileTreeRow } from '../../../electron/adamant/src/lib/workspace/file-tree-rows.ts'
+import type { FileTreeRow } from '../../../apps/desktop/src/renderer/lib/workspace/file-tree-rows.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { seedLocalSettings } = await import(`${SRC}/lib/persist/local-settings-storage.ts`)
 // Seeded before the store module loads, as main.tsx does; the writer never touches disk.
 seedLocalSettings({}, { setLocalSetting: async () => {} })

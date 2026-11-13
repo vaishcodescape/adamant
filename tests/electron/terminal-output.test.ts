@@ -6,13 +6,13 @@ import {
   createOutputBatcher,
   createScrollback,
   type BatchClock,
-} from '../../electron/main/src/terminal/output.mts'
+} from '../../apps/desktop/src/main/terminal/output.mts'
 import {
   createCwdScanner,
   foregroundProcessName,
   parseLsofCwd,
   pathFromFileUrl,
-} from '../../electron/main/src/terminal/tracking.mts'
+} from '../../apps/desktop/src/main/terminal/tracking.mts'
 
 /** A clock the test moves by hand; timers fire when time reaches them. */
 function fakeClock(): BatchClock & { advance(ms: number): void } {

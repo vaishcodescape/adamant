@@ -7,7 +7,7 @@ import {
   parseGpuPreference,
   RENDERER_MEMORY_WARN_KB,
   type PowerSaveBlockerApi,
-} from '../../electron/main/src/power-rules.mts'
+} from '../../apps/desktop/src/main/power-rules.mts'
 
 function fakePower() {
   const started = new Set<number>()

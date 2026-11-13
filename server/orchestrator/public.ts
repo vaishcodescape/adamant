@@ -34,6 +34,6 @@ export {
   type ApprovalDecision,
   type HarnessCapabilities,
   type HarnessEvent,
-} from '../../contract/src/workspace-sessions.ts'
+} from '../../packages/contract/src/workspace-sessions.ts'
 export { SessionHarnessRegistry } from './session-registry.ts'
 export type { HarnessTurnInput, HarnessSession, SessionHarness } from './session-harness.ts'

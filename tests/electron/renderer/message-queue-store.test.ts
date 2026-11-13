@@ -6,7 +6,7 @@ import {
   moveQueued,
   queueOf,
   useMessageQueueStore,
-} from '../../../electron/adamant/src/stores/composer/message-queue-store.ts'
+} from '../../../apps/desktop/src/renderer/stores/composer/message-queue-store.ts'
 
 const texts = (chatKey: string): string[] =>
   queueOf(useMessageQueueStore.getState().queues, chatKey).map((message) => message.text)

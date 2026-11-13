@@ -6,7 +6,7 @@ import {
   installPermissionsUrl,
   parseGhRepo,
   parseGhRepoLines,
-} from '../../electron/main/src/github-account-repos.mts'
+} from '../../apps/desktop/src/main/github-account-repos.mts'
 
 describe('parseGhRepo', () => {
   it('reads the flat object gh --jq prints', () => {

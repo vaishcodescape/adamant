@@ -8,7 +8,7 @@ import {
   sessionSettingsForMode,
   type SessionSettings,
 } from '@adamant/contract'
-import { AGENT_MODES, isAgentMode } from '../../electron/shared/src/index.ts'
+import { AGENT_MODES, isAgentMode } from '../../packages/desktop-contract/src/index.ts'
 
 const writable: SessionSettings = {
   cwd: '/repo',

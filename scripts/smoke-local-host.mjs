@@ -33,7 +33,7 @@ function launch() {
   const env = { ...process.env }
   delete env.OPENAI_API_KEY
   child = utilityProcess.fork(
-    path.resolve(scriptDirectory, '../electron/main/dist/local-host.js'),
+    path.resolve(scriptDirectory, '../apps/desktop/dist/main/local-host.js'),
     [path.join(directory, 'state')],
     { stdio: 'inherit', env },
   )

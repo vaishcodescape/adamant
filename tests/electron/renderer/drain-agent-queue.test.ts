@@ -4,7 +4,7 @@ import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
 const { drainAgentQueue } =
-  await import('../../../electron/adamant/src/stores/composer/drain-agent-queue.ts')
+  await import('../../../apps/desktop/src/renderer/stores/composer/drain-agent-queue.ts')
 
 type DrainQueuedMessage = { id: string; text: string; mode: 'agent' }
 type TurnState = 'none' | 'running' | 'succeeded' | 'failed' | 'cancelled'

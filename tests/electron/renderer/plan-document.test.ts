@@ -5,7 +5,7 @@ import {
   planFileName,
   revisePlanPrompt,
   splitPlanPrompt,
-} from '../../../electron/adamant/src/lib/agent/plan-document.ts'
+} from '../../../apps/desktop/src/renderer/lib/agent/plan-document.ts'
 
 describe('plan documents', () => {
   const day = new Date('2026-11-13T10:00:00Z')

@@ -11,7 +11,7 @@ import {
   tabStartedLoading,
   tabStoppedLoading,
   tabTitled,
-} from '../../electron/main/src/browser/state.mts'
+} from '../../apps/desktop/src/main/browser/state.mts'
 
 const NO_HISTORY = { canGoBack: false, canGoForward: false }
 const CAN_GO_BACK = { canGoBack: true, canGoForward: false }

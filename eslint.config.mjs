@@ -10,7 +10,7 @@ export default tseslint.config(
       '**/dist/**',
       'release/**',
       'node_modules/**',
-      'electron/adamant/src/routeTree.gen.ts',
+      'apps/desktop/src/renderer/routeTree.gen.ts',
     ],
   },
 
@@ -20,8 +20,8 @@ export default tseslint.config(
   // Main, preload and the server run in Node/Electron.
   {
     files: [
-      'electron/main/**/*.ts',
-      'electron/preload/**/*.ts',
+      'apps/desktop/src/main/**/*.ts',
+      'apps/desktop/src/preload/**/*.ts',
       'server/**/*.ts',
       'tests/**/*.ts',
       'scripts/**/*.mjs',
@@ -34,7 +34,7 @@ export default tseslint.config(
 
   // The renderer is a browser document.
   {
-    files: ['electron/adamant/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     languageOptions: {
       globals: { ...globals.browser },
     },

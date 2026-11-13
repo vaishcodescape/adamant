@@ -7,7 +7,7 @@ import {
   trayMenuItems,
   trayTooltip,
   type TrayMenuItem,
-} from '../../electron/main/src/tray-menu.mts'
+} from '../../apps/desktop/src/main/tray-menu.mts'
 
 const heal = (n: number) => ({ runId: `run-${n}`, title: `repo · sha${n}`, subtitle: 'Running' })
 const signedIn = {

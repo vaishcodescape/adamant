@@ -57,8 +57,16 @@ GitHub webhooks use the hosted API. Electron runs the local host through typed I
 ## Layout
 
 ```
-contract/           shared zod schemas
-electron/           desktop shell (Heal UI later)
+apps/
+  desktop/          @adamant/desktop — one package for the Electron application
+    src/main/       windows, OS access, IPC handlers and local host supervision
+    src/preload/    explicit bridge exposed as window.adamant
+    src/renderer/   React UI
+    resources/      desktop icons
+    dist/           separate main, preload and renderer build outputs
+packages/
+  desktop-contract/ @adamant/desktop-contract — desktop API types and IPC channels
+  contract/         @adamant/contract — shared domain schemas
 server/             @adamant/server — one package.json and one tsconfig.json
   api/              Hono: webhooks, runs, /activity
   db/               Drizzle; drizzle.config.ts lives here

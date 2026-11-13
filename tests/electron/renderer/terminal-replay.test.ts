@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createReplayGate } from '../../../electron/adamant/src/lib/terminal/replay-gate.ts'
+import { createReplayGate } from '../../../apps/desktop/src/renderer/lib/terminal/replay-gate.ts'
 import {
   INPUT_CHUNK_LENGTH,
   chunkInput,
-} from '../../../electron/adamant/src/lib/terminal/terminal-input.ts'
+} from '../../../apps/desktop/src/renderer/lib/terminal/terminal-input.ts'
 
 /** A pane that records what it was asked to draw and how many batches were confirmed. */
 function pane() {

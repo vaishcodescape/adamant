@@ -3,7 +3,7 @@ import {
   NativeHarnessId,
   SessionSettings,
   type HarnessCapabilities,
-} from '../../contract/src/workspace-sessions.ts'
+} from '../../packages/contract/src/workspace-sessions.ts'
 
 import { type HarnessSession, type SessionHarness } from './session-harness.ts'
 

@@ -14,7 +14,7 @@ import {
   terminalSizeArgument,
   terminalTitleArgument,
   terminalWriteArgument,
-} from '../../electron/main/src/terminal/rules.mts'
+} from '../../apps/desktop/src/main/terminal/rules.mts'
 
 describe('where a terminal may start', () => {
   const allowed = ['/Users/a', '/Users/a/code/api', '/Users/a/.adamant/worktrees/api/fix']

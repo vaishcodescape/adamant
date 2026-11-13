@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { APP_ICON_IDS, DEFAULT_APP_ICON } from '../../electron/shared/src/index.ts'
+import { APP_ICON_IDS, DEFAULT_APP_ICON } from '../../packages/desktop-contract/src/index.ts'
 import {
   APP_ICON_ID_LIST,
   requireAppIconId,
   savedAppIconId,
-} from '../../electron/main/src/app-icon-id.mts'
+} from '../../apps/desktop/src/main/app-icon-id.mts'
 
 describe('app icon ids', () => {
   it('main accepts exactly the ids the contract lists', () => {

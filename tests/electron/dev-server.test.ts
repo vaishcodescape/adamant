@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { devServerUrl } from '../../electron/main/src/dev-server.mts'
+import { devServerUrl } from '../../apps/desktop/src/main/dev-server.mts'
 
 describe('dev server URL', () => {
   it('uses the loopback URL scripts/dev.mjs injects', () => {

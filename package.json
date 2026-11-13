@@ -5,13 +5,13 @@
   "description": "Self-healing codebase AI agent for developers",
   "license": "MIT",
   "author": "Aditya Vaish",
-  "main": "electron/main/dist/index.js",
+  "main": "apps/desktop/dist/main/index.js",
   "engines": {
     "node": ">=22.16.0"
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/dev.mjs",
-    "build": "pnpm --filter @adamant/shared typecheck && pnpm -r --parallel build",
+    "build": "pnpm --filter @adamant/desktop-contract typecheck && pnpm -r --parallel build",
     "typecheck": "pnpm -r --parallel typecheck && tsc --noEmit -p tests/tsconfig.json",
     "test": "node --experimental-strip-types --test tests/api/*.test.ts tests/agent/*.test.ts tests/sandbox/*.test.ts tests/db/*.test.ts tests/worker/*.test.ts tests/electron/*.test.ts tests/electron/renderer/*.test.ts tests/contract.test.ts tests/providers.test.ts",
     "lint": "eslint .",
@@ -21,7 +21,7 @@
     "start": "pnpm build && electron .",
     "package": "pnpm build && electron-builder --config electron-builder.yml",
     "package:dir": "pnpm build && electron-builder --config electron-builder.yml --dir",
-    "clean": "rm -rf release electron/*/dist electron/*/*.tsbuildinfo"
+    "clean": "rm -rf release apps/desktop/dist apps/desktop/*.tsbuildinfo"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

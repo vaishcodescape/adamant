@@ -8,7 +8,7 @@ import {
   TAB_OPEN_GESTURE_WINDOW_MS,
   type TabContents,
   type TabSession,
-} from '../../electron/main/src/browser/policy.mts'
+} from '../../apps/desktop/src/main/browser/policy.mts'
 
 type Listener = (...args: never[]) => void
 

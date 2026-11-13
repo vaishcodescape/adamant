@@ -6,7 +6,7 @@ import {
   parseEtcShells,
   resolveShell,
   type ShellProbe,
-} from '../../electron/main/src/terminal/shells.mts'
+} from '../../apps/desktop/src/main/terminal/shells.mts'
 
 /** A machine that has exactly the given files, with `links` resolving one path to another. */
 function machine(

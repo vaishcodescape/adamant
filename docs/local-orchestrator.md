@@ -109,7 +109,7 @@ version are rejected without rewriting their data.
 - `stdio.ts` and `index.ts`: bounded JSON-lines transport and a headless entry point.
 - `public.ts`: the supported embedding and harness-adapter API.
 
-`electron/main/src/local-host.ts` runs the service in a utility process;
+`apps/desktop/src/main/local-host.ts` runs the service in a utility process;
 `local-host-client.ts` supervises it. Shared/preload expose only:
 
 - `chooseRepository()` and `listLocalRepositories()`

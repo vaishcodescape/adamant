@@ -1,0 +1,693 @@
+// Provider accounts: the Terminal account each CLI is signed in to on its own, plus managed
+// accounts Adamant signs in separately. A managed Claude Code or Codex account is a config folder
+// of its own (CLAUDE_CONFIG_DIR / CODEX_HOME) whose skills, settings and instructions link back
+// to the user's folder; a managed Cursor account is an API key kept encrypted with safeStorage.
+// Credentials never leave main: the renderer sees labels, identities and sign-in progress.
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { accessSync, constants } from 'node:fs'
+import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, relative, isAbsolute } from 'node:path'
+import { app, BrowserWindow, safeStorage } from 'electron'
+import {
+  IpcChannel,
+  PROVIDER_IDS,
+  type ProviderAccountIdentity,
+  type ProviderId,
+  type ProviderModelList,
+  type ProviderProfile,
+  type ProviderProfilePatch,
+  type ProviderProfilesSnapshot,
+  type ProviderSignIn,
+} from '@adamant/desktop-contract'
+import {
+  ACCENT_COLORS,
+  apiKey as requireApiKey,
+  asksForCode,
+  claudeIdentity,
+  codexIdentity,
+  cursorIdentity,
+  deviceCode,
+  failureLine,
+  fallbackModels,
+  parseCodexModelCache,
+  parseCursorModels,
+  profileLabel,
+  SHARED_ENTRIES,
+  signInCode as requireSignInCode,
+  signInUrl,
+} from './provider-accounts.mjs'
+import { detectProviders, providerSearchDirs } from './providers-detect.mjs'
+import { launchPlan, type LaunchPlan } from '../../../../server/shared/process.ts'
+
+interface ManagedRecord {
+  id: string
+  providerId: ProviderId
+  label: string
+  enabled: boolean
+  accentColor: string
+  createdAt: number
+  signedIn: boolean | null
+  identity: ProviderAccountIdentity | null
+}
+
+interface Document {
+  version: 1
+  profiles: ManagedRecord[]
+  selected: Record<ProviderId, string | null>
+}
+
+interface Ambient {
+  signedIn: boolean | null
+  identity: ProviderAccountIdentity | null
+  checkedAt: number
+}
+
+const EMPTY_SELECTION: Record<ProviderId, string | null> = {
+  claude: null,
+  codex: null,
+  cursor: null,
+}
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000
+const STATUS_TIMEOUT_MS = 20_000
+const AMBIENT_STALE_MS = 60_000
+const MODELS_STALE_MS = 5 * 60_000
+const MAX_OUTPUT = 64_000
+
+let document: Document | null = null
+const ambient = new Map<ProviderId, Ambient>()
+const signIns = new Map<string, { child: ChildProcessWithoutNullStreams; state: ProviderSignIn }>()
+const failures = new Map<string, ProviderSignIn>()
+const modelCache = new Map<string, { at: number; list: ProviderModelList }>()
+
+function dataDir(): string {
+  return app.getPath('userData')
+}
+
+function accountsRoot(): string {
+  return join(dataDir(), 'provider-accounts')
+}
+
+function documentPath(): string {
+  return join(dataDir(), 'provider-profiles.json')
+}
+
+function secretsPath(): string {
+  return join(dataDir(), 'provider-secrets.json')
+}
+
+function profileDir(record: ManagedRecord): string {
+  return join(accountsRoot(), record.providerId, record.id)
+}
+
+function isProviderId(value: unknown): value is ProviderId {
+  return PROVIDER_IDS.some((id) => id === value)
+}
+
+function readRecord(value: unknown): ManagedRecord | null {
+  if (typeof value !== 'object' || value === null) return null
+  const entry = value as Record<string, unknown>
+  if (typeof entry.id !== 'string' || !/^[a-f0-9-]{36}$/.test(entry.id)) return null
+  if (!isProviderId(entry.providerId)) return null
+  let label: string
+  try {
+    label = profileLabel(entry.label)
+  } catch {
+    return null
+  }
+  const identity =
+    typeof entry.identity === 'object' && entry.identity !== null
+      ? (entry.identity as ProviderAccountIdentity)
+      : null
+  return {
+    id: entry.id,
+    providerId: entry.providerId,
+    label,
+    enabled: entry.enabled !== false,
+    accentColor:
+      typeof entry.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(entry.accentColor)
+        ? entry.accentColor
+        : ACCENT_COLORS[0],
+    createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
+    signedIn: typeof entry.signedIn === 'boolean' ? entry.signedIn : null,
+    identity,
+  }
+}
+
+async function load(): Promise<Document> {
+  if (document) return document
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(await readFile(documentPath(), 'utf8'))
+  } catch {
+    parsed = null
+  }
+  const raw =
+    typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+  const profiles = Array.isArray(raw.profiles)
+    ? raw.profiles.flatMap((entry) => readRecord(entry) ?? [])
+    : []
+  const selected = { ...EMPTY_SELECTION }
+  const savedSelection =
+    typeof raw.selected === 'object' && raw.selected !== null
+      ? (raw.selected as Record<string, unknown>)
+      : {}
+  for (const id of PROVIDER_IDS) {
+    const choice = savedSelection[id]
+    if (typeof choice === 'string' && profiles.some((p) => p.id === choice && p.providerId === id))
+      selected[id] = choice
+  }
+  document = { version: 1, profiles, selected }
+  return document
+}
+
+async function save(): Promise<void> {
+  if (!document) return
+  const path = documentPath()
+  await mkdir(dataDir(), { recursive: true })
+  // Write then rename, so a crash mid-write leaves the previous file rather than half a file.
+  await writeFile(`${path}.tmp`, JSON.stringify(document), { mode: 0o600 })
+  await rename(`${path}.tmp`, path)
+}
+
+async function readSecrets(): Promise<Record<string, string>> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(secretsPath(), 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null) return {}
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+
+async function writeSecrets(secrets: Record<string, string>): Promise<void> {
+  const path = secretsPath()
+  await mkdir(dataDir(), { recursive: true })
+  await writeFile(`${path}.tmp`, JSON.stringify(secrets), { mode: 0o600 })
+  await rename(`${path}.tmp`, path)
+}
+
+async function storedApiKey(profileId: string): Promise<string | null> {
+  const sealed = (await readSecrets())[profileId]
+  if (sealed === undefined || !safeStorage.isEncryptionAvailable()) return null
+  try {
+    return safeStorage.decryptString(Buffer.from(sealed, 'base64'))
+  } catch {
+    return null
+  }
+}
+
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function searchDirs(): string[] {
+  return providerSearchDirs(process.env, homedir(), process.platform)
+}
+
+function binary(providerId: ProviderId): string {
+  const [found] = detectProviders([providerId], searchDirs(), process.platform, isExecutable)
+  if (!found?.path)
+    throw new Error(
+      `The ${providerId === 'cursor' ? 'cursor-agent' : providerId} command was not found`,
+    )
+  return found.path
+}
+
+/** A Finder-launched app's PATH leaves out the directories the CLIs and their runtimes live in. */
+function baseEnv(): NodeJS.ProcessEnv {
+  const separator = process.platform === 'win32' ? ';' : ':'
+  return { ...process.env, PATH: searchDirs().join(separator) }
+}
+
+function ambientHome(providerId: 'claude' | 'codex'): string {
+  if (providerId === 'claude') return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+  return process.env.CODEX_HOME || join(homedir(), '.codex')
+}
+
+async function profileEnv(record: ManagedRecord | null): Promise<NodeJS.ProcessEnv> {
+  const env = baseEnv()
+  if (record === null) return env
+  if (record.providerId === 'claude') return { ...env, CLAUDE_CONFIG_DIR: profileDir(record) }
+  if (record.providerId === 'codex') return { ...env, CODEX_HOME: profileDir(record) }
+  const key = await storedApiKey(record.id)
+  // Without its key a Cursor account must not quietly fall back to the Terminal login.
+  if (key === null) throw new Error(`${record.label} has no Cursor API key yet`)
+  return { ...env, CURSOR_API_KEY: key }
+}
+
+function run(
+  file: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  timeout = STATUS_TIMEOUT_MS,
+): Promise<{ readonly code: number; readonly output: string; readonly inconclusive: boolean }> {
+  return new Promise((resolve) => {
+    // On Windows the CLI is often an npm shim, which cannot be started without its script.
+    let plan: LaunchPlan
+    try {
+      plan = launchPlan(file, args)
+    } catch {
+      resolve({ code: 1, output: '', inconclusive: true })
+      return
+    }
+    execFile(
+      plan.command,
+      [...plan.args],
+      { env: { ...env, ...plan.env }, timeout, maxBuffer: 2_000_000, windowsHide: true },
+      (error, stdout, stderr) => {
+        const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
+        // A missing binary, a timeout or a kill says nothing about the login itself.
+        const inconclusive =
+          error !== null &&
+          (typeof error.code === 'string' || error.killed === true || error.signal != null)
+        resolve({ code, output: `${stdout}${stderr}`, inconclusive })
+      },
+    )
+  })
+}
+
+/** Links the user's shared CLI files into a new account folder; the login stays separate. */
+async function createOverlay(record: ManagedRecord): Promise<void> {
+  const dir = profileDir(record)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  if (record.providerId === 'cursor') return
+  const source = ambientHome(record.providerId)
+  for (const entry of SHARED_ENTRIES[record.providerId]) {
+    const from = join(source, entry)
+    try {
+      await lstat(from)
+    } catch {
+      continue
+    }
+    await symlink(from, join(dir, entry)).catch(() => undefined)
+  }
+}
+
+async function readIdentity(
+  providerId: ProviderId,
+  record: ManagedRecord | null,
+): Promise<{
+  readonly signedIn: boolean | null
+  readonly identity: ProviderAccountIdentity | null
+}> {
+  try {
+    if (providerId === 'codex') {
+      const home = record === null ? ambientHome('codex') : profileDir(record)
+      let json: unknown = null
+      try {
+        json = JSON.parse(await readFile(join(home, 'auth.json'), 'utf8'))
+      } catch (error) {
+        // Only a missing file means signed out; an unreadable or half-written one is unknown.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return { signedIn: null, identity: null }
+        }
+      }
+      const identity = codexIdentity(json)
+      return { signedIn: identity !== null, identity }
+    }
+    const env = await profileEnv(record)
+    if (providerId === 'claude') {
+      const status = await run(binary('claude'), ['auth', 'status', '--json'], env)
+      if (status.inconclusive) return { signedIn: null, identity: null }
+      try {
+        return claudeIdentity(JSON.parse(status.output))
+      } catch {
+        return { signedIn: status.code === 0 ? null : false, identity: null }
+      }
+    }
+    const status = await run(binary('cursor'), ['status'], env)
+    if (status.inconclusive) return { signedIn: null, identity: null }
+    return cursorIdentity(status.output)
+  } catch {
+    return { signedIn: null, identity: null }
+  }
+}
+
+function signInState(id: string): ProviderSignIn {
+  return signIns.get(id)?.state ?? failures.get(id) ?? { state: 'idle' }
+}
+
+async function snapshot(): Promise<ProviderProfilesSnapshot> {
+  const doc = await load()
+  const profiles: ProviderProfile[] = []
+  for (const providerId of PROVIDER_IDS) {
+    const terminal = ambient.get(providerId)
+    profiles.push({
+      id: null,
+      providerId,
+      label: 'Terminal account',
+      kind: 'ambient',
+      auth: 'oauth',
+      enabled: true,
+      signedIn: terminal?.signedIn ?? null,
+      identity: terminal?.identity ?? null,
+      accentColor: '#71717a',
+      signIn: { state: 'idle' },
+    })
+    for (const record of doc.profiles.filter((entry) => entry.providerId === providerId)) {
+      profiles.push({
+        id: record.id,
+        providerId,
+        label: record.label,
+        kind: 'managed',
+        auth: providerId === 'cursor' ? 'api-key' : 'oauth',
+        enabled: record.enabled,
+        signedIn: record.signedIn,
+        identity: record.identity,
+        accentColor: record.accentColor,
+        signIn: signInState(record.id),
+      })
+    }
+  }
+  return { profiles, selected: { ...doc.selected } }
+}
+
+async function broadcast(): Promise<ProviderProfilesSnapshot> {
+  const next = await snapshot()
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send(IpcChannel.ProviderProfilesChanged, next)
+  }
+  return next
+}
+
+let refreshing: Promise<void> | null = null
+/** Re-reads the Terminal accounts when they are stale, then tells the windows. */
+function refreshAmbient(): void {
+  if (refreshing) return
+  const stale = PROVIDER_IDS.filter(
+    (id) => (ambient.get(id)?.checkedAt ?? 0) < Date.now() - AMBIENT_STALE_MS,
+  )
+  if (stale.length === 0) return
+  refreshing = (async () => {
+    await Promise.all(
+      stale.map(async (providerId) => {
+        const read = await readIdentity(providerId, null)
+        ambient.set(providerId, { ...read, checkedAt: Date.now() })
+      }),
+    )
+    await broadcast()
+  })().finally(() => {
+    refreshing = null
+  })
+}
+
+async function findRecord(profileId: unknown): Promise<ManagedRecord> {
+  if (typeof profileId !== 'string') throw new Error('Unknown account')
+  const record = (await load()).profiles.find((entry) => entry.id === profileId)
+  if (!record) throw new Error('That account no longer exists')
+  return record
+}
+
+async function finishSignIn(record: ManagedRecord, code: number, output: string): Promise<void> {
+  signIns.delete(record.id)
+  const read = await readIdentity(record.providerId, record)
+  if (code === 0 && read.signedIn !== false) {
+    failures.delete(record.id)
+    record.signedIn = read.signedIn ?? true
+    record.identity = read.identity
+    record.enabled = true
+  } else {
+    failures.set(record.id, { state: 'failed', message: failureLine(output) })
+    record.signedIn = read.signedIn
+  }
+  modelCache.delete(`${record.providerId}:${record.id}`)
+  await save()
+  await broadcast()
+}
+
+async function startSignIn(record: ManagedRecord): Promise<void> {
+  if (record.providerId === 'cursor') throw new Error('Cursor accounts sign in with an API key')
+  signIns.get(record.id)?.child.kill()
+  failures.delete(record.id)
+  await createOverlay(record)
+  const args = record.providerId === 'claude' ? ['auth', 'login'] : ['login', '--device-auth']
+  const plan = launchPlan(binary(record.providerId), args)
+  const child = spawn(plan.command, [...plan.args], {
+    env: { ...(await profileEnv(record)), ...plan.env },
+    stdio: 'pipe',
+    windowsHide: true,
+  })
+  let output = ''
+  const state: Extract<ProviderSignIn, { state: 'waiting' }> = {
+    state: 'waiting',
+    url: null,
+    code: null,
+    acceptsCode: false,
+    startedAt: Date.now(),
+  }
+  signIns.set(record.id, { child, state })
+  const timer = setTimeout(() => child.kill(), SIGN_IN_TIMEOUT_MS)
+  const onOutput = (chunk: Buffer): void => {
+    output = (output + chunk.toString('utf8')).slice(-MAX_OUTPUT)
+    const url = signInUrl(output)
+    const code = record.providerId === 'codex' ? deviceCode(output) : null
+    const accepts = record.providerId === 'claude' && asksForCode(output)
+    if (url !== state.url || code !== state.code || accepts !== state.acceptsCode) {
+      state.url = url
+      state.code = code
+      state.acceptsCode = accepts
+      void broadcast()
+    }
+  }
+  child.stdout.on('data', onOutput)
+  child.stderr.on('data', onOutput)
+  child.on('error', (error) => {
+    output += `\n${error.message}`
+  })
+  child.on('close', (code) => {
+    clearTimeout(timer)
+    if (signIns.get(record.id)?.child !== child) return
+    void finishSignIn(record, code ?? 1, output)
+  })
+}
+
+export async function listProviderProfiles(): Promise<ProviderProfilesSnapshot> {
+  refreshAmbient()
+  return snapshot()
+}
+
+export async function addProviderProfile(
+  providerId: unknown,
+  label: unknown,
+): Promise<ProviderProfilesSnapshot> {
+  if (!isProviderId(providerId)) throw new Error('Unknown provider')
+  const doc = await load()
+  const used = doc.profiles.filter((entry) => entry.providerId === providerId).length
+  if (used >= 12) throw new Error('A provider can have at most 12 accounts')
+  const record: ManagedRecord = {
+    id: randomUUID(),
+    providerId,
+    label: profileLabel(label),
+    // Off until it is signed in, so a half-added account is never chosen for a prompt.
+    enabled: false,
+    accentColor: ACCENT_COLORS[used % ACCENT_COLORS.length] ?? ACCENT_COLORS[0],
+    createdAt: Date.now(),
+    signedIn: false,
+    identity: null,
+  }
+  doc.profiles.push(record)
+  await save()
+  await createOverlay(record)
+  if (providerId !== 'cursor') await startSignIn(record)
+  return broadcast()
+}
+
+export async function signInProviderProfile(profileId: unknown): Promise<ProviderProfilesSnapshot> {
+  await startSignIn(await findRecord(profileId))
+  return broadcast()
+}
+
+export async function submitProviderSignInCode(
+  profileId: unknown,
+  code: unknown,
+): Promise<ProviderProfilesSnapshot> {
+  const record = await findRecord(profileId)
+  const session = signIns.get(record.id)
+  if (!session) throw new Error('That sign-in is no longer waiting')
+  session.child.stdin.write(`${requireSignInCode(code)}\n`)
+  return broadcast()
+}
+
+export async function cancelProviderSignIn(profileId: unknown): Promise<ProviderProfilesSnapshot> {
+  const record = await findRecord(profileId)
+  const session = signIns.get(record.id)
+  signIns.delete(record.id)
+  session?.child.kill()
+  return broadcast()
+}
+
+export async function setProviderApiKey(
+  profileId: unknown,
+  key: unknown,
+): Promise<ProviderProfilesSnapshot> {
+  const record = await findRecord(profileId)
+  if (record.providerId !== 'cursor') throw new Error('Only Cursor accounts use an API key')
+  const value = requireApiKey(key)
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('This computer cannot encrypt the key, so it was not saved')
+  }
+  // Checked with the CLI before it is kept, so a mistyped key never becomes an account.
+  const status = await run(binary('cursor'), ['status'], { ...baseEnv(), CURSOR_API_KEY: value })
+  const read = cursorIdentity(status.output)
+  if (!read.signedIn) throw new Error('Cursor did not accept that API key')
+  const secrets = await readSecrets()
+  secrets[record.id] = safeStorage.encryptString(value).toString('base64')
+  await writeSecrets(secrets)
+  record.signedIn = true
+  record.identity = read.identity
+  record.enabled = true
+  failures.delete(record.id)
+  modelCache.delete(`cursor:${record.id}`)
+  await save()
+  return broadcast()
+}
+
+export async function updateProviderProfile(
+  profileId: unknown,
+  patch: unknown,
+): Promise<ProviderProfilesSnapshot> {
+  const record = await findRecord(profileId)
+  if (typeof patch !== 'object' || patch === null) throw new Error('Nothing to change')
+  const { label, enabled } = patch as ProviderProfilePatch
+  if (label !== undefined) record.label = profileLabel(label)
+  if (enabled !== undefined) {
+    if (typeof enabled !== 'boolean') throw new Error('enabled must be true or false')
+    record.enabled = enabled
+    const doc = await load()
+    if (!enabled && doc.selected[record.providerId] === record.id)
+      doc.selected[record.providerId] = null
+  }
+  await save()
+  return broadcast()
+}
+
+export async function removeProviderProfile(profileId: unknown): Promise<ProviderProfilesSnapshot> {
+  const record = await findRecord(profileId)
+  const doc = await load()
+  signIns.get(record.id)?.child.kill()
+  signIns.delete(record.id)
+  failures.delete(record.id)
+  doc.profiles = doc.profiles.filter((entry) => entry.id !== record.id)
+  if (doc.selected[record.providerId] === record.id) doc.selected[record.providerId] = null
+  await save()
+  const secrets = await readSecrets()
+  if (record.id in secrets) {
+    delete secrets[record.id]
+    await writeSecrets(secrets)
+  }
+  // Only ever a folder Adamant made under its own accounts root. Removing the folder unlinks the
+  // shared entries; what they point at in the user's own CLI folder is untouched.
+  const dir = profileDir(record)
+  const inside = relative(accountsRoot(), dir)
+  if (inside.length > 0 && !inside.startsWith('..') && !isAbsolute(inside)) {
+    await rm(dir, { recursive: true, force: true })
+  }
+  modelCache.delete(`${record.providerId}:${record.id}`)
+  return broadcast()
+}
+
+export async function selectProviderProfile(
+  providerId: unknown,
+  profileId: unknown,
+): Promise<ProviderProfilesSnapshot> {
+  if (!isProviderId(providerId)) throw new Error('Unknown provider')
+  const doc = await load()
+  if (profileId === null) {
+    doc.selected[providerId] = null
+  } else {
+    const record = await findRecord(profileId)
+    if (record.providerId !== providerId)
+      throw new Error('That account belongs to another provider')
+    if (!record.enabled) throw new Error(`${record.label} is turned off`)
+    doc.selected[providerId] = record.id
+  }
+  await save()
+  return broadcast()
+}
+
+async function readCodexModels(record: ManagedRecord | null): Promise<ProviderModelList> {
+  const homes =
+    record === null ? [ambientHome('codex')] : [profileDir(record), ambientHome('codex')]
+  for (const home of homes) {
+    try {
+      const models = parseCodexModelCache(
+        JSON.parse(await readFile(join(home, 'models_cache.json'), 'utf8')),
+      )
+      if (models !== null)
+        return { providerId: 'codex', profileId: record?.id ?? null, models, error: null }
+    } catch {
+      // A new account has no cache until Codex has run once; the Terminal account's list is the
+      // same catalogue.
+    }
+  }
+  return {
+    providerId: 'codex',
+    profileId: record?.id ?? null,
+    models: fallbackModels('codex'),
+    error: 'Run Codex once to load its model list.',
+  }
+}
+
+async function readCursorModels(record: ManagedRecord | null): Promise<ProviderModelList> {
+  const profileId = record?.id ?? null
+  try {
+    const result = await run(binary('cursor'), ['models'], await profileEnv(record))
+    const models = parseCursorModels(result.output)
+    if (models !== null && models.length > 1)
+      return { providerId: 'cursor', profileId, models, error: null }
+    return {
+      providerId: 'cursor',
+      profileId,
+      models: fallbackModels('cursor'),
+      error: /authentication required|not logged in/i.test(result.output)
+        ? 'Sign in to Cursor to load its models.'
+        : failureLine(result.output),
+    }
+  } catch (cause) {
+    return {
+      providerId: 'cursor',
+      profileId,
+      models: fallbackModels('cursor'),
+      error: cause instanceof Error ? cause.message : 'Cursor models could not be read',
+    }
+  }
+}
+
+export async function listProviderModels(
+  providerId: unknown,
+  profileId: unknown,
+): Promise<ProviderModelList> {
+  if (!isProviderId(providerId)) throw new Error('Unknown provider')
+  const record = profileId === null ? null : await findRecord(profileId)
+  if (record !== null && record.providerId !== providerId) {
+    throw new Error('That account belongs to another provider')
+  }
+  const key = `${providerId}:${record?.id ?? 'terminal'}`
+  const cached = modelCache.get(key)
+  if (cached && cached.at > Date.now() - MODELS_STALE_MS) return cached.list
+  const list: ProviderModelList =
+    providerId === 'claude'
+      ? { providerId, profileId: record?.id ?? null, models: fallbackModels('claude'), error: null }
+      : providerId === 'codex'
+        ? await readCodexModels(record)
+        : await readCursorModels(record)
+  modelCache.set(key, { at: Date.now(), list })
+  return list
+}
+
+/** Sign-ins are child processes; none may outlive the app. */
+export function stopProviderSignIns(): void {
+  for (const session of signIns.values()) session.child.kill()
+  signIns.clear()
+}

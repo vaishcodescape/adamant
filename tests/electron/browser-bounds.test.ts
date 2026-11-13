@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { boundsArgument, viewRect } from '../../electron/main/src/browser/bounds.mts'
+import { boundsArgument, viewRect } from '../../apps/desktop/src/main/browser/bounds.mts'
 
 const WINDOW = { width: 1280, height: 800 }
 

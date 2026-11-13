@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { DEFAULT_API_URL, parseSse, resolveApiUrl } from '../../electron/main/src/api-url.mts'
+import { DEFAULT_API_URL, parseSse, resolveApiUrl } from '../../apps/desktop/src/main/api-url.mts'
 
 describe('resolveApiUrl', () => {
   it('defaults to the local API', () => {

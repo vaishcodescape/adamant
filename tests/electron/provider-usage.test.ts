@@ -5,7 +5,7 @@ import {
   codexUsageFromRollout,
   cursorActivityFromRows,
   usageWindowLabel,
-} from '../../electron/main/src/provider-usage.mts'
+} from '../../apps/desktop/src/main/provider-usage.mts'
 
 const MTIME = Date.parse('2026-11-10T09:00:00.000Z')
 

@@ -4,7 +4,7 @@ import {
   terminalKeyAction,
   type TerminalKeyContext,
   type TerminalKeyEvent,
-} from '../../../electron/adamant/src/lib/terminal/terminal-keys.ts'
+} from '../../../apps/desktop/src/renderer/lib/terminal/terminal-keys.ts'
 
 type Modifier = 'meta' | 'ctrl' | 'alt' | 'shift'
 

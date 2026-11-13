@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { startAgentControl, type ControlActions } from '../../electron/main/src/agent-control.mts'
+import {
+  startAgentControl,
+  type ControlActions,
+} from '../../apps/desktop/src/main/agent-control.mts'
 import { CONTROL_ENV } from '../../server/agent/providers/control-env.ts'
 
 const actions: ControlActions = {

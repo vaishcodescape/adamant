@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { type AgentStep } from '../../../electron/shared/src/index.ts'
+import { type AgentStep } from '../../../packages/desktop-contract/src/index.ts'
 import {
   formatElapsed,
   groupSteps,
   thoughtSummary,
   workingVerb,
-} from '../../../electron/adamant/src/lib/composer/agent-steps.ts'
+} from '../../../apps/desktop/src/renderer/lib/composer/agent-steps.ts'
 
 let sequence = 0
 function step(

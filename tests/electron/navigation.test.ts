@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { externalUrl } from '../../electron/shared/src/index.ts'
+import { externalUrl } from '../../packages/desktop-contract/src/index.ts'
 
 describe('external navigation policy', () => {
   it('lets the two web schemes through', () => {

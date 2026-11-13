@@ -1,6 +1,6 @@
 packages:
-  - 'contract'
-  - 'electron/*'
+  - 'apps/*'
+  - 'packages/*'
   - 'server'
   - 'tests'
 allowBuilds:

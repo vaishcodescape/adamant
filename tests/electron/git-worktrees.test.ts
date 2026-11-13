@@ -15,7 +15,7 @@ import {
   remoteSlug,
   toWorktree,
   worktreeRemovalRefusal,
-} from '../../electron/main/src/git-worktrees.mts'
+} from '../../apps/desktop/src/main/git-worktrees.mts'
 
 const SHA = '1234abc1234abc1234abc1234abc1234abc1234a'
 const ROOT = '/Users/a/.adamant/worktrees'

@@ -8,7 +8,7 @@ import {
   parseFrontmatter,
   parseSlashInvocation,
   rootsFor,
-} from '../../electron/main/src/slash-command-rules.mts'
+} from '../../apps/desktop/src/main/slash-command-rules.mts'
 
 // The shape of a SKILL.md as the CLIs install them.
 const SKILL = `---

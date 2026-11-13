@@ -6,11 +6,11 @@ import {
   mergePullRequest,
   type GhResult,
   type RunGh,
-} from '../../electron/main/src/github-detail.mts'
+} from '../../apps/desktop/src/main/github-detail.mts'
 import {
   groupCommitsByDay,
   mergeNotes,
-} from '../../electron/adamant/src/lib/github/pull-request-view.ts'
+} from '../../apps/desktop/src/renderer/lib/github/pull-request-view.ts'
 
 const head = 'b'.repeat(40)
 const repoSettings = {

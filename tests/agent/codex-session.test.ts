@@ -8,7 +8,7 @@ import {
   HarnessSessionRef,
   type HarnessEvent,
   type SessionSettings,
-} from '../../contract/src/workspace-sessions.ts'
+} from '../../packages/contract/src/workspace-sessions.ts'
 import { type HarnessSession } from '../../server/orchestrator/session-harness.ts'
 import { CodexSessionHarness } from '../../server/orchestrator/codex-session.ts'
 
