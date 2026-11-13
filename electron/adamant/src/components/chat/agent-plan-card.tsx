@@ -1,10 +1,12 @@
-import { type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Check, CircleDashed, FileDiff, ListTree, Play, Square, X } from 'lucide-react'
 import { type AgentPlanTask, type AgentTaskStatus } from '@adamant/shared'
 import { MarkdownText } from '@/components/chat/markdown-text'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { useAgentTasks } from '@/hooks/use-agent-tasks'
+import { cn } from '@/lib/utils'
 
 const STATUS_LABEL: Readonly<Record<AgentTaskStatus['status'], string>> = {
   waiting: 'Waiting for another task',
@@ -29,6 +31,22 @@ function StatusIcon(props: { readonly status: AgentTaskStatus['status'] }): Reac
   }
 }
 
+/** The unticked tasks and every task that waits on one of them: none of these will run. */
+function leftOut(plan: readonly AgentPlanTask[], unticked: ReadonlySet<string>): Set<string> {
+  const out = new Set(unticked)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const task of plan) {
+      if (!out.has(task.name) && task.dependsOn.some((name) => out.has(name))) {
+        out.add(task.name)
+        grew = true
+      }
+    }
+  }
+  return out
+}
+
 function filesIn(patch: string): number {
   return patch.split('\n').filter((line) => line.startsWith('diff --git ')).length
 }
@@ -43,8 +61,22 @@ export function AgentPlanCard(props: {
   readonly plan: readonly AgentPlanTask[]
 }): ReactNode {
   const { run, error, running, start, stop } = useAgentTasks(props.folder, props.messageId)
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(() => new Set())
+  const [review, setReview] = useState(true)
+  const planned = new Set(props.plan.map((task) => task.name))
+  // The review is the one task of the run that the plan did not propose.
+  const reviewTask = run?.tasks.find((task) => !planned.has(task.name)) ?? null
   const statusOf = (name: string): AgentTaskStatus | undefined =>
     run?.tasks.find((task) => task.name === name)
+  const skipped = leftOut(props.plan, unticked)
+  const kept = props.plan.length - skipped.size
+  const toggle = (name: string): void =>
+    setUnticked((current) => {
+      const next = new Set(current)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
   return (
     <section
       data-testid="agent-plan"
@@ -56,9 +88,15 @@ export function AgentPlanCard(props: {
           {props.plan.length} {props.plan.length === 1 ? 'task' : 'tasks'} in parallel
         </h3>
         {run === null ? (
-          <Button type="button" size="xs" data-testid="agent-plan-run" onClick={start}>
+          <Button
+            type="button"
+            size="xs"
+            data-testid="agent-plan-run"
+            disabled={kept === 0}
+            onClick={() => start([...unticked], review)}
+          >
             <Play data-icon="inline-start" />
-            Run {props.plan.length === 1 ? 'task' : `${String(props.plan.length)} tasks`}
+            Run {kept === 1 ? 'task' : `${String(kept)} tasks`}
           </Button>
         ) : running ? (
           <Button type="button" size="xs" variant="outline" onClick={stop}>
@@ -71,17 +109,36 @@ export function AgentPlanCard(props: {
         {props.plan.map((task) => {
           const status = statusOf(task.name)
           const files = status?.patch ? filesIn(status.patch) : 0
+          const out = run === null && skipped.has(task.name)
           return (
-            <li key={task.name} className="flex flex-col gap-1" data-testid="agent-plan-task">
+            <li
+              key={task.name}
+              className={cn('flex flex-col gap-1', out && 'opacity-50')}
+              data-testid="agent-plan-task"
+            >
               <div className="flex items-center gap-2 text-ui-sm">
-                {status === undefined ? (
+                {run === null ? (
+                  <Checkbox
+                    checked={!unticked.has(task.name)}
+                    onCheckedChange={() => toggle(task.name)}
+                    aria-label={`Run ${task.name}`}
+                  />
+                ) : status === undefined ? (
                   <CircleDashed aria-hidden className="size-3.5 text-muted-foreground" />
                 ) : (
                   <StatusIcon status={status.status} />
                 )}
                 <span className="font-mono text-ui-xs font-medium">{task.name}</span>
                 <span className="ml-auto shrink-0 text-ui-xs text-muted-foreground">
-                  {status === undefined ? 'Not started' : STATUS_LABEL[status.status]}
+                  {run === null
+                    ? out
+                      ? unticked.has(task.name)
+                        ? 'Skipped'
+                        : 'Skipped: waits on a skipped task'
+                      : 'Not started'
+                    : status === undefined
+                      ? 'Skipped'
+                      : STATUS_LABEL[status.status]}
                 </span>
               </div>
               {status?.summary ? (
@@ -108,6 +165,34 @@ export function AgentPlanCard(props: {
           )
         })}
       </ol>
+      {run === null ? (
+        <label className="flex w-fit items-center gap-2 text-ui-xs text-muted-foreground">
+          <Checkbox checked={review} onCheckedChange={(next) => setReview(next === true)} />
+          Review the results when every task is done (one more read-only agent)
+        </label>
+      ) : reviewTask !== null ? (
+        <div
+          className="flex flex-col gap-1 border-t border-border/60 pt-2"
+          data-testid="agent-plan-review"
+        >
+          <div className="flex items-center gap-2 text-ui-sm">
+            <StatusIcon status={reviewTask.status} />
+            <span className="font-medium">Review</span>
+            <span className="ml-auto shrink-0 text-ui-xs text-muted-foreground">
+              {STATUS_LABEL[reviewTask.status]}
+            </span>
+          </div>
+          {reviewTask.summary ? (
+            <div className="pl-5.5">
+              <MarkdownText source={reviewTask.summary} />
+            </div>
+          ) : reviewTask.error ? (
+            <p role="alert" className="pl-5.5 text-ui-xs text-destructive">
+              {reviewTask.error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {error === null ? null : (
         <p role="alert" className="text-ui-xs text-destructive">
           {error}

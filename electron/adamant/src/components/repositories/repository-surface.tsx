@@ -13,6 +13,7 @@ import {
   Eye,
   FileDiff,
   Gauge,
+  ListPlus,
   GitBranch,
   GitPullRequest,
   Globe,
@@ -118,6 +119,15 @@ import { eventLabel } from '@/lib/stages'
 import { healTabIntent, navigateToTabIntent } from '@/lib/tab-navigation'
 import { cn } from '@/lib/utils'
 import { usePerformanceSettingsStore } from '@/stores/performance/performance-settings-store'
+import { queueOf, useMessageQueueStore } from '@/stores/composer/message-queue-store'
+import {
+  isCheckFixQueued,
+  isFixQueued,
+  queueCheckFix,
+  queuePerformanceFixes,
+} from '@/lib/agent/queue-fixes'
+import { revealLine } from '@/lib/editor/editor-session'
+import { bufferKey } from '@/stores/editor/editor-buffers'
 import { useKeybindingStore } from '@/stores/settings/keybinding-store'
 import { useRepositoryEntry } from '@/stores/heals/heal-directory-store'
 import {
@@ -567,6 +577,16 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
             onStart={() => startScan.mutate()}
             onCancel={() => cancelScan.mutate()}
             onOpen={open}
+            onQueueAll={() => {
+              if (
+                queuePerformanceFixes(
+                  chatKey,
+                  scan.data?.findings ?? [],
+                  scan.data?.baseSha ?? null,
+                ) > 0
+              )
+                actions.openPane('agent')
+            }}
           />
         )
       case 'terminals':
@@ -740,6 +760,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
           chatKey={chatKey}
           suggestions={suggestions}
           noClone={noClone('panel')}
+          onOpenFile={clonePath === null ? undefined : actions.openFile}
         />
       )
     }
@@ -773,7 +794,16 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
             <FindingPane
               finding={findings[Number(id)] ?? null}
               scan={scan.data}
-              onOpenFile={clonePath === null ? null : actions.openFile}
+              chatKey={chatKey}
+              onOpenFile={
+                clonePath === null
+                  ? null
+                  : (path, line) => {
+                      actions.openFile(path)
+                      if (line !== null) revealLine(bufferKey(clonePath, path), line)
+                    }
+              }
+              onQueued={() => actions.openPane('agent')}
             />
           ) : kind === 'heal' ? (
             <HealPane
@@ -787,7 +817,9 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
               heals={heals}
               healing={policy.data}
               defaultBranch={defaultBranch}
+              chatKey={clonePath === null ? null : chatKey}
               onOpen={open}
+              onQueued={() => actions.openPane('agent')}
             />
           ) : kind === 'commit' ? (
             <CommitPane commit={commits.find((item) => item.sha === id) ?? null} />
@@ -1735,9 +1767,14 @@ function CheckPane(props: {
   readonly heals: readonly RunSummary[]
   readonly healing: RepositoryHealStatus | undefined
   readonly defaultBranch: string | null
+  /** The repository chat a fix is queued in; null when there is no local clone to fix it in. */
+  readonly chatKey: string | null
   readonly onOpen: (pane: RepoPane) => void
+  readonly onQueued: () => void
 }): ReactNode {
-  const { check } = props
+  const { check, chatKey } = props
+  // Read so the button turns to Queued (and back) as the chat's queue changes.
+  useMessageQueueStore((state) => (chatKey === null ? null : queueOf(state.queues, chatKey)))
   if (!check) return <Missing />
   const failed = check.conclusion === 'failure' || check.conclusion === 'timed_out'
   const run = healFor(props.heals, check.sha)
@@ -1761,6 +1798,24 @@ function CheckPane(props: {
         </div>
       ) : null}
       <div className="flex flex-wrap gap-2">
+        {failed && chatKey !== null ? (
+          isCheckFixQueued(chatKey, check) ? (
+            <Button size="xs" variant="outline" disabled>
+              Fix queued
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              title="Queue a fix in this repository's agent chat"
+              onClick={() => {
+                if (queueCheckFix(chatKey, check)) props.onQueued()
+              }}
+            >
+              <ListPlus />
+              Fix with agent
+            </Button>
+          )
+        ) : null}
         <GitHubLink url={check.url} />
       </div>
     </>
@@ -1922,6 +1977,7 @@ function PerformancePanel(props: {
   readonly onStart: () => void
   readonly onCancel: () => void
   readonly onOpen: (pane: RepoPane) => void
+  readonly onQueueAll: () => void
 }): ReactNode {
   const { scan } = props
   const auto = usePerformanceSettingsStore((state) => !state.manualOnly.includes(props.clonePath))
@@ -1984,6 +2040,17 @@ function PerformancePanel(props: {
                 {scan?.state === 'none' ? 'Scan now' : 'Scan again'}
               </Button>
             )}
+            {!running && (scan?.findings.length ?? 0) > 0 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={props.onQueueAll}
+                title="Queue an agent fix for every finding, worst first"
+              >
+                <ListPlus />
+                Queue all fixes
+              </Button>
+            ) : null}
             <label className="ml-auto flex items-center gap-2 text-ui-xs text-muted-foreground">
               Scan on new commits
               <Switch
@@ -2046,9 +2113,13 @@ const PERF_IMPACT_ORDER: readonly PerformanceFinding['impact'][] = [
 function FindingPane(props: {
   readonly finding: PerformanceFinding | null
   readonly scan: PerformanceScan | undefined
-  readonly onOpenFile: ((path: string) => void) | null
+  readonly chatKey: string
+  readonly onOpenFile: ((path: string, line: number | null) => void) | null
+  readonly onQueued: () => void
 }): ReactNode {
   const { finding } = props
+  // Read so the button turns to Queued (and back) as the chat's queue changes.
+  useMessageQueueStore((state) => queueOf(state.queues, props.chatKey))
   if (finding === null) {
     return (
       <p className="text-ui-sm text-muted-foreground">
@@ -2075,10 +2146,30 @@ function FindingPane(props: {
           {location}
         </code>
         {props.onOpenFile ? (
-          <Button size="xs" variant="outline" onClick={() => props.onOpenFile?.(finding.file)}>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => props.onOpenFile?.(finding.file, finding.line)}
+          >
             Open file
           </Button>
         ) : null}
+        {isFixQueued(props.chatKey, finding) ? (
+          <Button size="xs" variant="outline" disabled>
+            Fix queued
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            onClick={() => {
+              if (queuePerformanceFixes(props.chatKey, [finding], props.scan?.baseSha ?? null) > 0)
+                props.onQueued()
+            }}
+          >
+            <ListPlus />
+            Queue fix
+          </Button>
+        )}
       </div>
       {finding.evidence ? (
         <section className="flex flex-col gap-1">
@@ -2097,7 +2188,8 @@ function FindingPane(props: {
         </section>
       ) : null}
       <p className="text-ui-xs text-muted-foreground">
-        Found by a read-only scan of the committed code. Nothing was changed or run.
+        Found by a read-only scan of the committed code. Nothing was changed or run until you queue
+        a fix; the agent then works on it in this repository's chat.
       </p>
     </>
   )

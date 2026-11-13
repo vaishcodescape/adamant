@@ -19,6 +19,7 @@ import {
 import { type AgentPromptTurn, type ProviderId } from '@adamant/shared'
 import { AgentPlanCard } from '@/components/chat/agent-plan-card'
 import { MarkdownText } from '@/components/chat/markdown-text'
+import { PlanDocumentRow } from '@/components/chat/plan-document-row'
 import { ProviderIcon } from '@/components/providers/provider-icon'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { WorkingShimmerText } from '@/components/ui/working-shimmer-text'
@@ -65,7 +66,11 @@ function filesIn(patch: string): number {
  * (working, the answer, the files it changed, or why it stopped). Prompts still waiting their
  * turn are not here; they sit in the queue above the composer until the agent takes them.
  */
-export function AgentTranscript(props: { readonly chatKey: string }): ReactNode {
+export function AgentTranscript(props: {
+  readonly chatKey: string
+  /** Opens a file of the chat's folder, where the chat has somewhere to show one. */
+  readonly onOpenFile?: ((path: string) => void) | undefined
+}): ReactNode {
   const sent = useAgentRunStore((state) => sentOf(state.sent, props.chatKey))
   if (sent.length === 0) return null
   return (
@@ -81,6 +86,16 @@ export function AgentTranscript(props: { readonly chatKey: string }): ReactNode 
             </p>
           </div>
           <AgentReply turn={entry.turn} provider={entry.provider} startedAt={entry.startedAt} />
+          {entry.mode === 'plan' && entry.turn.state === 'succeeded' && entry.turn.summary ? (
+            <PlanDocumentRow
+              chatKey={props.chatKey}
+              sentId={entry.id}
+              folder={entry.folder}
+              request={entry.text}
+              plan={entry.turn.summary}
+              onOpenFile={props.onOpenFile}
+            />
+          ) : null}
           {entry.turn.state === 'succeeded' &&
           entry.turn.plan !== null &&
           entry.turn.messageId !== null ? (

@@ -6,6 +6,7 @@ import { DiffFileHeader, DiffHunkRows } from '@/components/workspace-shell/diff-
 import { parseUnifiedDiff, type DiffFile } from '@/lib/diff/parse-unified-diff'
 import {
   applyProposalFile,
+  undoProposalFile,
   unsupportedReason,
   type ProposalOutcome,
 } from '@/lib/editor/apply-proposal'
@@ -27,6 +28,13 @@ export function AgentProposal(props: {
   return <ProposalBody key={props.turnId} {...props} files={files} />
 }
 
+function withoutKey<Value>(
+  record: Readonly<Record<number, Value>>,
+  key: number,
+): Readonly<Record<number, Value>> {
+  return Object.fromEntries(Object.entries(record).filter(([id]) => id !== String(key)))
+}
+
 type Chosen = Readonly<Record<number, ReadonlySet<number>>>
 
 function allChosen(files: ReadonlyArray<DiffFile>): Chosen {
@@ -46,6 +54,7 @@ function ProposalBody(props: {
   const [chosen, setChosen] = useState<Chosen>(() => allChosen(files))
   const [outcomes, setOutcomes] = useState<Readonly<Record<number, ProposalOutcome>>>({})
   const [busy, setBusy] = useState(false)
+  const [undoErrors, setUndoErrors] = useState<Readonly<Record<number, string>>>({})
 
   const toggle = (file: number, hunk: number): void =>
     setChosen((current) => {
@@ -75,6 +84,29 @@ function ProposalBody(props: {
     }
   }
 
+  /** Puts written files back, newest last-applied first; a refused one keeps its outcome. */
+  const undo = async (indexes: ReadonlyArray<number>): Promise<void> => {
+    setBusy(true)
+    try {
+      for (const index of [...indexes].reverse()) {
+        const outcome = outcomes[index]
+        if (outcome?.status !== 'written') continue
+        const error = await undoProposalFile(folderPath, outcome.undo)
+        if (error === null) {
+          setOutcomes((current) => withoutKey(current, index))
+        }
+        setUndoErrors((current) =>
+          error === null ? withoutKey(current, index) : { ...current, [index]: error },
+        )
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const written = files
+    .map((_file, index) => index)
+    .filter((index) => outcomes[index]?.status === 'written')
   const pending = files
     .map((file, index) => ({ file, index }))
     .filter(
@@ -98,10 +130,25 @@ function ProposalBody(props: {
         <div className="min-w-0 flex-1">
           <h3 className="text-ui-sm font-medium">Proposed changes</h3>
           <p className="text-ui-xs text-muted-foreground">
-            Nothing is applied yet. {String(hunkTotal)} {hunkTotal === 1 ? 'change' : 'changes'}{' '}
-            chosen in {String(files.length)} {files.length === 1 ? 'file' : 'files'}.
+            {written.length > 0
+              ? `${String(written.length)} ${written.length === 1 ? 'file' : 'files'} applied on disk. `
+              : 'Nothing is applied yet. '}
+            {String(hunkTotal)} {hunkTotal === 1 ? 'change' : 'changes'} chosen in{' '}
+            {String(files.length)} {files.length === 1 ? 'file' : 'files'}.
           </p>
         </div>
+        {written.length > 0 ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="agent-proposal-undo"
+            disabled={busy}
+            onClick={() => void undo(written)}
+          >
+            Undo applied
+          </Button>
+        ) : null}
         <Button
           type="button"
           size="sm"
@@ -121,6 +168,8 @@ function ProposalBody(props: {
           busy={busy}
           onToggle={(hunk) => toggle(index, hunk)}
           onReview={() => void run([index], true)}
+          undoError={undoErrors[index] ?? null}
+          onUndo={() => void undo([index])}
         />
       ))}
     </section>
@@ -160,6 +209,8 @@ function ProposalFile(props: {
   readonly busy: boolean
   readonly onToggle: (hunk: number) => void
   readonly onReview: () => void
+  readonly undoError: string | null
+  readonly onUndo: () => void
 }): ReactNode {
   const { file, chosen, outcome } = props
   const unsupported = unsupportedReason(file)
@@ -201,6 +252,24 @@ function ProposalFile(props: {
         <p className="px-3 py-2 text-ui-xs text-muted-foreground">{unsupported}</p>
       ) : null}
       <OutcomeNote outcome={outcome} />
+      {outcome?.status === 'written' ? (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={props.busy}
+            onClick={props.onUndo}
+          >
+            {file.status === 'added' ? 'Undo (move to Trash)' : 'Undo'}
+          </Button>
+          {props.undoError === null ? null : (
+            <span role="alert" className="text-ui-xs text-destructive">
+              {props.undoError}
+            </span>
+          )}
+        </div>
+      ) : null}
       {unsupported === null ? (
         <div className="overflow-x-auto">
           <div className="w-max min-w-full font-mono text-code-xs leading-5">

@@ -21,6 +21,8 @@ export function RepositoryChatPane(props: {
   readonly suggestions: ReadonlyArray<string>
   /** Shown instead of the folder line while there is no clone on this computer. */
   readonly noClone: ReactNode
+  /** Opens a file of the clone, such as a plan saved from an answer. */
+  readonly onOpenFile?: ((path: string) => void) | undefined
 }): ReactNode {
   const setAgentDraft = useWorkspaceViewStore((state) => state.setAgentDraft)
   const sent = useAgentRunStore((state) => sentOf(state.sent, props.chatKey))
@@ -33,7 +35,7 @@ export function RepositoryChatPane(props: {
   return (
     <div data-testid="repository-chat" className="flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-end gap-5 px-6 pt-10 pb-6">
-        {started ? <AgentTranscript chatKey={props.chatKey} /> : null}
+        {started ? <AgentTranscript chatKey={props.chatKey} onOpenFile={props.onOpenFile} /> : null}
         <div className={started ? 'hidden' : 'flex flex-col gap-1.5'}>
           <h1 className="text-title-sm font-medium">
             What would you like to work on in {props.fullName}?
