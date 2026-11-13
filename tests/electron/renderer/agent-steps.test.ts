@@ -4,6 +4,7 @@ import { type AgentStep } from '../../../electron/shared/src/index.ts'
 import {
   formatElapsed,
   groupSteps,
+  thoughtSummary,
   workingVerb,
 } from '../../../electron/adamant/src/lib/composer/agent-steps.ts'
 
@@ -75,6 +76,13 @@ describe('agent step groups', () => {
 
 describe('agent working line', () => {
   it('says what the agent is on from its last step', () => {
+    assert.equal(
+      thoughtSummary(
+        [step('read_file', 'a.ts'), step('read_file', 'a.ts'), step('shell', 'pnpm test')],
+        24_000,
+      ),
+      'Thought for 24s, read 1 file, ran 1 command',
+    )
     assert.equal(workingVerb([]), 'Thinking')
     assert.equal(workingVerb([step('read_file', 'a.ts'), step('edit_file', 'a.ts')]), 'Editing')
     assert.equal(workingVerb([step('execute', 'pnpm test')]), 'Running')

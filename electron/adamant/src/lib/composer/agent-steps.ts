@@ -107,6 +107,23 @@ export function groupSteps(steps: readonly AgentStep[]): StepGroup[] {
   })
 }
 
+/**
+ * One line for a finished burst of work: "Thought for 24s, read 1 file, ran 11 commands".
+ * A file read twice counts once. Commands count each time they ran.
+ */
+export function thoughtSummary(steps: readonly AgentStep[], elapsedMs: number): string {
+  const reads = new Set(
+    steps.flatMap((step) =>
+      familyOf(step.kind) === 'read' && step.detail !== null ? [step.detail] : [],
+    ),
+  ).size
+  const runs = steps.filter((step) => familyOf(step.kind) === 'run').length
+  const parts = [`Thought for ${formatElapsed(elapsedMs)}`]
+  if (reads > 0) parts.push(reads === 1 ? 'read 1 file' : `read ${reads} files`)
+  if (runs > 0) parts.push(runs === 1 ? 'ran 1 command' : `ran ${runs} commands`)
+  return parts.join(', ')
+}
+
 /** The verb on the live status line: "Thinking" before the first step, then what it is on. */
 export function workingVerb(steps: readonly AgentStep[]): string {
   const last = steps.at(-1)

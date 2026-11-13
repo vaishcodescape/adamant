@@ -4,6 +4,7 @@ import { COMPOSER_EDITOR_CLASSNAME } from '@/components/home/composer/composer-e
 import { SlashCommandMenu } from '@/components/home/composer/slash-command-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { useSlashCommandsQuery } from '@/hooks/api/use-slash-commands'
+import { formatChordForDisplay } from '@/lib/keybindings/chord'
 import { SlashCommandChip } from '@/components/home/composer/slash-command-chip'
 import {
   applySlashItem,
@@ -35,10 +36,17 @@ interface ComposerEditorProps {
   readonly spellCheck: boolean
   readonly onChange: (value: string) => void
   readonly onSubmit: () => void
+  /** ⌘Enter while a turn is running: run this draft next, ahead of the queue. */
+  readonly onSteer?: (() => void) | null
   readonly slash?: ComposerSlashOptions | null
 }
 
 const NO_ITEMS: SlashMenuItem[] = []
+
+/** Shown while a turn is running: Enter waits, the chord runs this draft next. */
+export function queueSteerPlaceholder(): string {
+  return `Enter to queue · ${formatChordForDisplay('mod+enter')} to steer this turn`
+}
 
 export function ComposerEditor({
   ref,
@@ -48,6 +56,7 @@ export function ComposerEditor({
   spellCheck,
   onChange,
   onSubmit,
+  onSteer = null,
   slash = null,
 }: ComposerEditorProps): ReactNode {
   const local = useRef<HTMLTextAreaElement | null>(null)
@@ -192,12 +201,13 @@ export function ComposerEditor({
               removeChip()
               return
             }
-            // Enter sends, with or without the platform modifier; Shift+Enter is the newline. A
-            // composing IME uses Enter to commit its candidate, which must not send half a word.
+            // Enter queues. ⌘Enter steers when a turn is already running. Shift+Enter is the
+            // newline. A composing IME uses Enter to commit its candidate, which must not send.
             if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
             if (event.nativeEvent.isComposing) return
             event.preventDefault()
-            onSubmit()
+            if ((event.metaKey || event.ctrlKey) && onSteer !== null) onSteer()
+            else onSubmit()
           }}
         />
       </div>
