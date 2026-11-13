@@ -2,6 +2,7 @@ import { desktopBridge, bridgeMessage } from '@/lib/api/data-client'
 import { applyHunks } from '@/lib/editor/apply-hunks'
 import { bufferText, hasBuffer, openBuffer, proposeIntoBuffer } from '@/lib/editor/editor-session'
 import { type DiffFile } from '@/lib/diff/parse-unified-diff'
+import { undoStep, type ProposalUndo } from '@/lib/editor/proposal-undo'
 import { queryClient } from '@/lib/query-client'
 import { filesQueryKeys } from '@/lib/query-keys/files'
 import { bufferKey } from '@/stores/editor/editor-buffers'
@@ -20,7 +21,13 @@ import { bufferKey } from '@/stores/editor/editor-buffers'
 
 export type ProposalOutcome =
   | { readonly status: 'in-editor'; readonly applied: number; readonly failed: number }
-  | { readonly status: 'written'; readonly applied: number; readonly failed: number }
+  | {
+      readonly status: 'written'
+      readonly applied: number
+      readonly failed: number
+      /** How to put the file back; see `undoProposalFile`. */
+      readonly undo: ProposalUndo
+    }
   | { readonly status: 'not-applied'; readonly reason: string }
 
 /** Why a file of the patch cannot be applied from here, or null when it can. */
@@ -103,8 +110,47 @@ export async function applyProposalFile(
       }
     }
     void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(folder) })
-    return { status: 'written', ...counts(chosen, result.applied) }
+    return {
+      status: 'written',
+      ...counts(chosen, result.applied),
+      undo: {
+        path: file.path,
+        before: file.status === 'added' ? null : text,
+        revision: written.revision,
+      },
+    }
   } catch (err) {
     return { status: 'not-applied', reason: bridgeMessage(err, 'Could not apply these edits.') }
+  }
+}
+
+/**
+ * Puts a file back as it was before `applyProposalFile` wrote it: its old text, or the Trash for
+ * a file the patch created. Refused when the file changed since. Null when it was undone.
+ */
+export async function undoProposalFile(folder: string, undo: ProposalUndo): Promise<string | null> {
+  const bridge = desktopBridge()
+  if (bridge === null) return 'Available in the desktop app.'
+  try {
+    const content = await bridge.readWorkspaceFile(folder, undo.path)
+    const step = undoStep(
+      undo,
+      content.state === 'text' ? content.revision : content.state === 'missing' ? null : '',
+    )
+    if (step.kind === 'refuse') return step.reason
+    if (step.kind === 'trash') await bridge.trashWorkspacePath(folder, undo.path)
+    else {
+      const written = await bridge.writeWorkspaceFile({
+        folder,
+        path: undo.path,
+        text: step.text,
+        expectedRevision: step.expectedRevision,
+      })
+      if (written.status === 'conflict') return 'The file changed after the changes were applied.'
+    }
+    void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(folder) })
+    return null
+  } catch (err) {
+    return bridgeMessage(err, 'Could not undo these changes.')
   }
 }
