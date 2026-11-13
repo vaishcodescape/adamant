@@ -14,6 +14,7 @@ import {
 } from '@adamant/shared'
 import {
   AGENT_PROMPT_TASK,
+  MAX_PLAN_TASKS,
   HostRequest,
   Repository,
   Task,
@@ -23,6 +24,7 @@ import {
   agentTasksWorkflow,
   composeAgentTaskPrompt,
   parseTaskPlan,
+  withoutSkipped,
   PromptContext,
   PromptHistory,
   type PlanTask,
@@ -364,9 +366,16 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
   }
   const started = tasksByMessage.get(messageId)
   if (started !== undefined) return taskRunOf(await snapshot(host, started.runId))
-  const plan = planByMessage.get(messageId)
-  if (plan === undefined)
+  const proposed = planByMessage.get(messageId)
+  if (proposed === undefined)
     throw new PublicError('invalid', 'There is no plan to run for that message.')
+  const skip = z
+    .array(z.string().max(64))
+    .max(MAX_PLAN_TASKS)
+    .safeParse(request.skip ?? [])
+  // Only a subset of what the agent proposed can run; the renderer never names new tasks.
+  const plan = skip.success ? withoutSkipped(proposed, skip.data) : null
+  if (plan === null) throw new PublicError('invalid', 'Choose at least one task from the plan.')
   const repository = await hostRepository(host, folder, true)
   if (repository === null) {
     throw new PublicError('unavailable', 'The repository host could not take this folder.')
@@ -383,6 +392,7 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
           access: request.access,
           provider: request.provider,
           context: contextByMessage.get(messageId),
+          review: request.review === true,
         }),
       }),
     )

@@ -1569,6 +1569,10 @@ export interface AgentTasksRequest {
   messageId: string
   provider: ProviderId
   access: AgentAccessMode
+  /** Names of proposed tasks not to run; tasks that wait on them are left out too. */
+  skip?: string[]
+  /** Adds a read-only task that checks every result once all of them have finished. */
+  review?: boolean
 }
 
 export interface AgentPromptTurn {

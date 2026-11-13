@@ -42,15 +42,26 @@ export function useAgentTasks(folder: string, messageId: string) {
     }
   }, [folder, messageId, running])
 
-  const start = useCallback((): void => {
-    const bridge = desktopBridge()
-    if (bridge === null) return
-    setError(null)
-    bridge
-      .startAgentTasks({ folderPath: folder, messageId, provider, access })
-      .then(setRun)
-      .catch((reason: unknown) => setError(bridgeMessage(reason, START_FAILED)))
-  }, [access, folder, messageId, provider])
+  /** Runs the plan, leaving out `skip` (and what waits on it), with a final review if asked. */
+  const start = useCallback(
+    (skip: readonly string[] = [], review = false): void => {
+      const bridge = desktopBridge()
+      if (bridge === null) return
+      setError(null)
+      bridge
+        .startAgentTasks({
+          folderPath: folder,
+          messageId,
+          provider,
+          access,
+          skip: [...skip],
+          review,
+        })
+        .then(setRun)
+        .catch((reason: unknown) => setError(bridgeMessage(reason, START_FAILED)))
+    },
+    [access, folder, messageId, provider],
+  )
 
   const stop = useCallback((): void => {
     const bridge = desktopBridge()

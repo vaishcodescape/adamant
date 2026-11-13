@@ -5,9 +5,11 @@ import {
   AGENT_PROMPT_TASK,
   agentPromptWorkflow,
   agentTasksWorkflow,
+  reviewTaskName,
   composeAgentTaskPrompt,
   parseTaskPlan,
   PromptContext,
+  withoutSkipped,
 } from '../../server/orchestrator/contract.ts'
 
 describe('agent prompt workflow', () => {
@@ -201,5 +203,58 @@ describe('prompt context', () => {
       PromptContext.safeParse({ uncommitted: Array.from({ length: 41 }, () => 'a') }).success,
       false,
     )
+  })
+})
+
+describe('skipping tasks of a plan', () => {
+  const plan = [
+    { name: 'api', prompt: 'Build the API', dependsOn: [] },
+    { name: 'tests', prompt: 'Test the API', dependsOn: ['api'] },
+    { name: 'docs', prompt: 'Document it', dependsOn: ['tests'] },
+    { name: 'lint', prompt: 'Fix lint', dependsOn: [] },
+  ]
+  const names = (tasks: { name: string }[] | null) => tasks?.map((task) => task.name) ?? null
+
+  it('keeps the whole plan when nothing is skipped', () => {
+    assert.deepEqual(names(withoutSkipped(plan, [])), ['api', 'tests', 'docs', 'lint'])
+  })
+
+  it('drops a skipped task and everything that waits on it', () => {
+    assert.deepEqual(names(withoutSkipped(plan, ['api'])), ['lint'])
+    assert.deepEqual(names(withoutSkipped(plan, ['docs'])), ['api', 'tests', 'lint'])
+  })
+
+  it('refuses names that are not in the plan, and skipping everything', () => {
+    assert.equal(withoutSkipped(plan, ['made-up']), null)
+    assert.equal(withoutSkipped(plan, ['api', 'lint']), null)
+  })
+})
+
+describe('reviewing a plan once it has run', () => {
+  const plan = [
+    { name: 'api', prompt: 'Build the API', dependsOn: [] },
+    { name: 'review', prompt: 'Review the docs', dependsOn: [] },
+  ]
+  const build = (review: boolean) =>
+    agentTasksWorkflow({
+      repositoryId: '00000000-0000-4000-8000-000000000000',
+      idempotencyKey: 'agent-tasks:m1',
+      tasks: plan,
+      access: 'auto_accept_edits',
+      provider: 'claude',
+      review,
+    })
+
+  it('adds a read-only review that waits for every task, under a free name', () => {
+    assert.equal(reviewTaskName(plan), 'final-review')
+    const last = build(true).tasks.at(-1)
+    assert.equal(last?.name, 'final-review')
+    assert.deepEqual(last?.dependsOn, ['api', 'review'])
+    assert.match(last?.prompt ?? '', /Do not edit files/)
+    assert.match(last?.prompt ?? '', /proposed diff follow this prompt/)
+  })
+
+  it('adds nothing unless asked', () => {
+    assert.equal(build(false).tasks.length, 2)
   })
 })
