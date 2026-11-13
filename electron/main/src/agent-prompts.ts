@@ -103,6 +103,8 @@ function stepsOf(events: z.infer<typeof Snapshot>['events']): AgentPromptTurn['s
           : INLINE_DETAIL.has(name)
             ? `${label} ${detail}`
             : `${label}: ${detail}`,
+      kind: name,
+      detail,
       outcome: event.payload?.outcome === 'ok' ? 'ok' : 'error',
     })
   }

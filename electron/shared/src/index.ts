@@ -1533,6 +1533,10 @@ export interface AgentStep {
   id: number
   /** Plain words for what the agent did, e.g. "Read a file". */
   label: string
+  /** The tool the host reported, e.g. `edit_file` or `shell`; steps of one kind are grouped. */
+  kind: string
+  /** What it acted on, e.g. a path from the checkout or a command; null when not reported. */
+  detail: string | null
   outcome: 'ok' | 'error'
 }
 

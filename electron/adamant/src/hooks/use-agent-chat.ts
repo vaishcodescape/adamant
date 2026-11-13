@@ -123,7 +123,7 @@ export function useAgentChat(
             plan: null,
           }
         }
-        recordSent(chatKey, message, started, folder)
+        recordSent(chatKey, { ...message, provider }, started, folder)
         return started
       },
       get: async (messageId) => {

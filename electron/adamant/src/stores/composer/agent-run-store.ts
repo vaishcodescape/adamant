@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { type AgentMode, type AgentPromptTurn } from '@adamant/shared'
+import { type AgentMode, type AgentPromptTurn, type ProviderId } from '@adamant/shared'
 
 /** A prompt the agent has taken, with the turn it started: the chat's transcript. */
 export interface SentPrompt {
@@ -8,6 +8,10 @@ export interface SentPrompt {
   readonly mode: AgentMode
   /** The folder it ran in, which a confirmed plan's tasks run in too. */
   readonly folder: string
+  /** The coding CLI it ran on, whose mark leads the reply. */
+  readonly provider: ProviderId
+  /** When the agent took it, for the time the status line counts. */
+  readonly startedAt: number
   readonly turn: AgentPromptTurn
 }
 
@@ -22,7 +26,12 @@ interface AgentRunState {
    */
   readonly recordSent: (
     chatKey: string,
-    message: { readonly id: string; readonly text: string; readonly mode: AgentMode },
+    message: {
+      readonly id: string
+      readonly text: string
+      readonly mode: AgentMode
+      readonly provider: ProviderId
+    },
     turn: AgentPromptTurn,
     folder: string,
   ) => void
@@ -61,6 +70,8 @@ export const useAgentRunStore = create<AgentRunState>((set) => ({
         text: message.text,
         mode: message.mode,
         folder,
+        provider: message.provider,
+        startedAt: known?.startedAt ?? Date.now(),
         turn,
       }
       const next =
