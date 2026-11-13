@@ -124,7 +124,7 @@ export function createMainWindow(): BrowserWindow {
   rememberGeometry(window)
 
   // Showing only once the first frame is painted avoids a white flash. The first
-  // launch fills the work area, the way Traycer's does; a saved window comes back as it was.
+  // launch fills the work area; a saved window comes back as it was.
   window.once('ready-to-show', () => {
     if (placement.maximized) window.maximize()
     window.show()

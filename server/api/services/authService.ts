@@ -20,7 +20,7 @@ export type OAuthIdentityInput = {
 /**
  * What the account shows. A provider name wins. Otherwise the stored username is
  * an internal key (`github_<login>`, `google_<handle>`), and the account shows
- * the login or handle, the way Traycer shows `name ?? providerHandle`.
+ * the login or handle: `name ?? providerHandle`.
  */
 export function presentedAccountName(username: string, displayName: string | null): string {
   const named = displayName?.trim() ?? ''

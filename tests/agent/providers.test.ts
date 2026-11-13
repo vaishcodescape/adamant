@@ -6,13 +6,15 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { healChoices } from '@adamant/contract'
 import { LlmTruncatedError, type RepairProvider } from '../../server/agent/deps.ts'
-import { parseCursorModels, readHealCatalog } from '../../server/agent/heal-models.ts'
+import { readHealCatalog } from '../../server/agent/heal-models.ts'
+import { parseCursorModels } from '../../server/agent/providers/adapters/cursor.ts'
+import { type CliRunner } from '../../server/agent/providers/cli.ts'
 import {
   cliEnvironment,
   cliInvocation,
+  PROVIDER_ADAPTERS,
   readCliReply,
-  type CliRunner,
-} from '../../server/agent/providers/cli.ts'
+} from '../../server/agent/providers/registry.ts'
 import { createCliRepair, splitReply } from '../../server/agent/providers/cli-repair.ts'
 import {
   classifyProviderError,
@@ -353,10 +355,59 @@ describe('provider CLIs', () => {
       effort: 'high',
       lastMessageFile: '/tmp/m',
     })
-    assert.deepEqual(codex.args.slice(0, 3), ['exec', '--sandbox', 'workspace-write'])
+    assert.equal(codex.args[0], 'exec')
+    assert.ok(codex.args.join(' ').includes('-c sandbox_mode="workspace-write"'))
+    assert.ok(codex.args.includes('--json'))
+    assert.ok(!codex.args.includes('sandbox_workspace_write.network_access=true'))
     assert.ok(codex.args.includes('model_reasoning_effort="high"'))
     assert.equal(codex.args.at(-1), '-')
     assert.equal(codex.stdin, 'fix')
+  })
+
+  it('lets a workspace turn start sandboxed tools and still refuses a shell on a heal', () => {
+    const heal = cliInvocation('claude', { prompt: 'fix', lastMessageFile: '/tmp/m' })
+    const denied = heal.args.slice(heal.args.indexOf('--disallowedTools'))
+    assert.ok(denied.includes('Bash'))
+    assert.ok(!heal.args.includes('--settings'))
+
+    const workspace = cliInvocation('claude', {
+      prompt: 'fix',
+      lastMessageFile: '/tmp/m',
+      commandTools: true,
+    })
+    const allowed = workspace.args.slice(
+      workspace.args.indexOf('--allowedTools'),
+      workspace.args.indexOf('--disallowedTools'),
+    )
+    const stillDenied = workspace.args.slice(workspace.args.indexOf('--disallowedTools'))
+    assert.ok(allowed.includes('Bash'))
+    assert.ok(!stillDenied.includes('Bash'))
+    assert.ok(stillDenied.includes('WebFetch'))
+    assert.ok(workspace.args.join(' ').includes('--permission-prompts none'))
+    const settings = workspace.args[workspace.args.indexOf('--settings') + 1] ?? ''
+    assert.match(settings, /"enabled":true/)
+    assert.match(settings, /"autoAllowBashIfSandboxed":true/)
+    assert.match(settings, /"allowedDomains":\[\]/)
+
+    const cursor = cliInvocation('cursor', {
+      prompt: 'fix',
+      lastMessageFile: '/tmp/m',
+      commandTools: true,
+    })
+    assert.ok(cursor.args.join(' ').includes('--sandbox enabled'))
+    assert.ok(cursor.args.includes('--force'))
+    assert.equal(
+      PROVIDER_ADAPTERS.cursor.cli
+        .checkoutFiles?.({ commandTools: true })[0]
+        ?.content.includes('Shell(*)'),
+      true,
+    )
+    assert.equal(
+      PROVIDER_ADAPTERS.cursor.cli
+        .checkoutFiles?.({ commandTools: false })[0]
+        ?.content.includes('"deny"'),
+      true,
+    )
   })
 
   it('gives a CLI its own login and nothing of the worker’s secrets', () => {

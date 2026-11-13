@@ -11,7 +11,7 @@ import {
 } from '../contract/src/providers.ts'
 import { CLI_SEARCH_NAMES } from './helpers/provider-tables.ts'
 import * as shared from '../electron/shared/src/index.ts'
-import { apiAdapter } from '../server/agent/providers/api.ts'
+import { apiAdapter } from '../server/agent/providers/registry.ts'
 import { PROVIDER_LABEL, ProviderUnavailableError } from '../server/agent/providers/limits.ts'
 
 describe('provider definitions', () => {

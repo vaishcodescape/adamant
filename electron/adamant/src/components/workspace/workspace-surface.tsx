@@ -86,6 +86,7 @@ import {
   workspaceLayoutOf,
 } from '@/stores/workspace-view/workspace-view-store'
 import { useWorkspaceSelectionStore } from '@/stores/workspaces/workspace-selection-store'
+import { WorktreeSwitcher } from '@/components/worktree/worktree-switcher'
 
 const NO_TERMINALS: ReadonlyArray<TerminalInfo> = []
 const NO_TABS: ReadonlyArray<BrowserTab> = []
@@ -199,9 +200,7 @@ function WorkspaceHeader(props: {
           {folder.isWorktree ? (
             <Badge variant="muted">Worktree of {folder.workspaceName}</Badge>
           ) : null}
-          <span className="shrink-0 font-mono text-ui-xs text-muted-foreground">
-            {folder.branch ?? 'detached HEAD'}
-          </span>
+          <WorktreeSwitcher folder={folder} />
           <StartTruncatedText className="block min-w-0 flex-1 text-ui-xs text-muted-foreground">
             {folder.path}
           </StartTruncatedText>

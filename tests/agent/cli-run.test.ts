@@ -3,7 +3,11 @@ import { mkdtemp, readFile, rm, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { CURSOR_PERMISSIONS_FILE, type CliRunner } from '../../server/agent/providers/cli.ts'
+import {
+  CURSOR_PERMISSIONS_FILE,
+  CURSOR_SANDBOX_PERMISSIONS,
+} from '../../server/agent/providers/adapters/cursor.ts'
+import { type CliRunner } from '../../server/agent/providers/cli.ts'
 import { runProviderCli } from '../../server/agent/providers/cli-run.ts'
 
 const ok: CliRunner = async () => ({
@@ -81,6 +85,28 @@ describe('runProviderCli', () => {
         runner,
       })
       assert.ok(seen.length > 0)
+      await assert.rejects(access(path.join(cwd, CURSOR_PERMISSIONS_FILE)))
+    })
+  })
+
+  it('allows sandboxed shell for a workspace turn and removes that file afterwards', async () => {
+    let seen = ''
+    let forced = false
+    const runner: CliRunner = async ({ cwd, args }) => {
+      seen = await readFile(path.join(cwd, CURSOR_PERMISSIONS_FILE), 'utf8')
+      forced = args.includes('--force') && args.includes('--sandbox')
+      return { code: 0, stdout: '{"result":"ok"}', stderr: '', timedOut: false }
+    }
+    await inFolder(async (cwd) => {
+      await runProviderCli({
+        ...base(cwd, async () => ''),
+        provider: 'cursor',
+        binary: '/bin/cursor-agent',
+        commandTools: true,
+        runner,
+      })
+      assert.equal(seen, CURSOR_SANDBOX_PERMISSIONS)
+      assert.equal(forced, true)
       await assert.rejects(access(path.join(cwd, CURSOR_PERMISSIONS_FILE)))
     })
   })

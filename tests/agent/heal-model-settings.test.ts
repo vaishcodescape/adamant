@@ -135,7 +135,9 @@ describe('heal model configuration', () => {
       }
       for (const effort of ['high', 'low'] as const)
         await assert.rejects(
-          deepModel({ model: 'gpt-6-test-choice', effort }).invoke('Connection check'),
+          deepModel({ model: 'gpt-6-test-choice', effort }).then((model) =>
+            model.invoke('Connection check'),
+          ),
           /scripted stop/,
         )
       assert.equal(requests.length, 2)
@@ -156,12 +158,12 @@ describe('heal model configuration', () => {
       await rm(home, { recursive: true, force: true })
     }
   })
-  it('fails a Claude heal closed without an API key and never borrows the Claude Code login', () => {
+  it('fails a Claude heal closed without an API key and never borrows the Claude Code login', async () => {
     const previous = process.env.ANTHROPIC_API_KEY
     delete process.env.ANTHROPIC_API_KEY
     try {
-      assert.throws(
-        () => deepModel({ provider: 'claude', model: 'claude-opus-5-5' }),
+      await assert.rejects(
+        deepModel({ provider: 'claude', model: 'claude-opus-5-5' }),
         /ANTHROPIC_API_KEY/,
       )
     } finally {
@@ -185,8 +187,8 @@ describe('heal model configuration', () => {
         )
       }
       await assert.rejects(
-        deepModel({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' }).invoke(
-          'Connection check',
+        deepModel({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' }).then((model) =>
+          model.invoke('Connection check'),
         ),
         /scripted stop/,
       )
@@ -196,7 +198,7 @@ describe('heal model configuration', () => {
       assert.equal(request?.stream, true)
       assert.deepEqual(request?.thinking, { type: 'adaptive' })
       assert.deepEqual(request?.output_config, { effort: 'low' })
-      assert.throws(() => deepModel({ provider: 'claude', model: 'gpt-6' }), /not a Claude model/)
+      await assert.rejects(deepModel({ provider: 'claude', model: 'gpt-6' }), /not a Claude model/)
     } finally {
       globalThis.fetch = previousFetch
       if (previousKey === undefined) delete process.env.ANTHROPIC_API_KEY

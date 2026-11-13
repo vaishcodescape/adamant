@@ -5,6 +5,7 @@ import { AgentPlanCard } from '@/components/chat/agent-plan-card'
 import { MarkdownText } from '@/components/chat/markdown-text'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { sentOf, useAgentRunStore, type SentPrompt } from '@/stores/composer/agent-run-store'
+import { PromptText } from '@/components/chat/prompt-text'
 
 /** The answer without its machine-readable task list, which the plan card shows instead. */
 function withoutPlanBlock(answer: string): string {
@@ -29,7 +30,7 @@ export function AgentTranscript(props: { readonly chatKey: string }): ReactNode 
       {sent.map((entry: SentPrompt) => (
         <li key={entry.id} className="flex flex-col gap-2">
           <p className="w-fit max-w-[85%] self-end rounded-lg bg-muted px-3 py-2 text-ui-sm break-words whitespace-pre-wrap">
-            {entry.text}
+            <PromptText text={entry.text} folderPath={entry.folder} />
           </p>
           <AgentReply turn={entry.turn} />
           {entry.turn.state === 'succeeded' &&

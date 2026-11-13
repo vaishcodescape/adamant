@@ -101,6 +101,12 @@ export interface TaskContext {
 
 export interface AgentHarness {
   execute(context: TaskContext): Promise<TaskOutput>
+  /**
+   * How long one task may run on this harness. A CLI that edits, installs and runs tests needs
+   * far longer than the host's default budget for a model loop; the runtime gives a task the
+   * longer of the two, and a harness that stalls is stopped by its own idle watchdog first.
+   */
+  readonly timeoutMs?: number | undefined
 }
 
 export function repairWorkflow(repositoryId: string, prompt: string, idempotencyKey: string) {
@@ -250,6 +256,16 @@ function contextLines(context: PromptContext): string[] {
 }
 
 /**
+ * The line each access level puts in a task's prompt. A task carries only its prompt, so this is
+ * also how a harness reads back what the user allowed; both sides use these constants.
+ */
+export const ACCESS_LINES = {
+  readOnly: 'Do not edit files. Return the work as a written answer.',
+  edit: 'You may edit files in this snapshot. Do not run shell commands.',
+  full: 'You may edit files in this snapshot. The result is an unverified diff, not a published change.',
+} as const
+
+/**
  * The body of one Agent composer turn. Plan, multi-task and supervised turns stay read-only so a
  * queued prompt cannot silently edit; other modes may edit the isolated snapshot only.
  */
@@ -264,10 +280,10 @@ export function composeAgentTaskPrompt(input: {
   const readOnly =
     input.mode === 'plan' || input.mode === 'multi-task' || input.access === 'supervised'
   const accessLine = readOnly
-    ? 'Do not edit files. Return the work as a written answer.'
+    ? ACCESS_LINES.readOnly
     : input.access === 'full_access'
-      ? 'You may edit files in this snapshot. The result is an unverified diff, not a published change.'
-      : 'You may edit files in this snapshot. Do not run shell commands.'
+      ? ACCESS_LINES.full
+      : ACCESS_LINES.edit
   const facts = input.context === undefined ? [] : contextLines(input.context)
   const earlier = input.history ?? []
   return [

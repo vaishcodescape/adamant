@@ -119,9 +119,17 @@ export class RepositoryOrchestrator {
   }
   private launch(task: ClaimedTask) {
     const controller = new AbortController()
-    const timeout = setTimeout(
-      () => controller.abort(new Error('Agent task timed out')),
+    // A CLI harness edits, installs and runs tests; the host default is sized for a model loop.
+    const budget = Math.max(
       this.options.taskTimeoutMs ?? 300_000,
+      this.harnesses.get(task.harness)?.timeoutMs ?? 0,
+    )
+    const timeout = setTimeout(
+      () =>
+        controller.abort(
+          new Error(`Agent task timed out after ${String(Math.round(budget / 60_000))} minutes`),
+        ),
+      budget,
     )
     const done = this.execute(task, controller.signal).finally(async () => {
       clearTimeout(timeout)

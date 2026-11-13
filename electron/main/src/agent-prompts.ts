@@ -29,6 +29,7 @@ import {
 } from '../../../server/orchestrator/contract.ts'
 import { type LocalHostClient } from './local-host-client'
 import { getWorkspaceFolder } from './workspace-files'
+import { expandPrompt } from './slash-commands'
 
 type Host = Pick<LocalHostClient, 'request'>
 
@@ -69,16 +70,39 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   try_patch: 'Tried a patch',
   read_messages: 'Read messages',
   send_message: 'Sent a message',
+  // What the CLIs report, in the host's names for them.
+  shell: 'Ran',
+  execute: 'Ran',
+  delete_file: 'Deleted a file',
+  web: 'Looked something up',
+  task: 'Delegated a subtask',
+  mcp: 'Used an MCP tool',
+  start_tool: 'Started a tool',
+  call_tool: 'Used a tool',
+  close_tool: 'Closed a tool',
 }
+
+/** Steps whose detail is the object of the sentence: "Ran pnpm test", not "Ran: pnpm test". */
+const INLINE_DETAIL = new Set(['shell', 'execute'])
 
 function stepsOf(events: z.infer<typeof Snapshot>['events']): AgentPromptTurn['steps'] {
   const steps: AgentPromptTurn['steps'] = []
   for (const event of events) {
     if (event.type !== 'agent.tool') continue
     const name = typeof event.payload?.name === 'string' ? event.payload.name : 'a tool'
+    const detail =
+      typeof event.payload?.detail === 'string' ? event.payload.detail.slice(0, 160) : null
+    const label = TOOL_LABELS[name] ?? `Used ${name.replaceAll('_', ' ')}`
     steps.push({
       id: event.sequence,
-      label: TOOL_LABELS[name] ?? `Used ${name.replaceAll('_', ' ')}`,
+      label:
+        detail === null
+          ? INLINE_DETAIL.has(name)
+            ? 'Ran a command'
+            : label
+          : INLINE_DETAIL.has(name)
+            ? `${label} ${detail}`
+            : `${label}: ${detail}`,
       outcome: event.payload?.outcome === 'ok' ? 'ok' : 'error',
     })
   }
@@ -232,8 +256,10 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   const context = PromptContext.safeParse(request.context)
   const history = PromptHistory.safeParse(request.history)
   if (context.success) contextByMessage.set(messageId, context.data)
+  // `/skill args` becomes the skill's instructions and the request, the same on every provider.
+  const expanded = await expandPrompt(text, folder, provider)
   const prompt = composeAgentTaskPrompt({
-    text,
+    text: expanded.text,
     mode,
     access,
     context: context.success ? context.data : undefined,

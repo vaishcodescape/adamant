@@ -174,8 +174,9 @@ const STATE_WORDS: Readonly<Record<ProviderUsageState, string>> = {
   unavailable: 'No local reading',
 }
 
-export function usageStateWord(state: ProviderUsageState): string {
-  return STATE_WORDS[state]
+/** `Live` when the limits came from the account just now; otherwise what the state says. */
+export function usageStateWord(usage: Pick<ProviderUsage, 'state' | 'live'>): string {
+  return usage.state === 'ready' && usage.live ? 'Live' : STATE_WORDS[usage.state]
 }
 
 /** The sentence a provider with no reading shows. Main supplies it; these cover a gap. */

@@ -20,12 +20,12 @@ describe('provider detection', () => {
     assert.ok(!providerSearchDirs({ PATH: '' }, '/home/a', 'linux').includes(''))
   })
 
-  it('splits PATH on ; and looks for .cmd and .exe on Windows', () => {
+  it('splits PATH on ; and looks for a native .exe before an npm .cmd shim on Windows', () => {
     const dirs = providerSearchDirs({ PATH: 'C:\\a;C:\\b' }, 'C:\\Users\\a', 'win32')
     assert.deepEqual(dirs.slice(0, 2), ['C:\\a', 'C:\\b'])
     assert.deepEqual(providerBinaryNames('cursor', 'win32'), [
-      'cursor-agent.cmd',
       'cursor-agent.exe',
+      'cursor-agent.cmd',
       'cursor-agent',
     ])
     assert.deepEqual(providerBinaryNames('claude', 'darwin'), ['claude'])

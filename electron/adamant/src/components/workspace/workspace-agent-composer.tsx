@@ -105,6 +105,7 @@ export function WorkspaceAgentComposer(props: {
                   setAgentDraft(workspaceKey, text)
                 }}
                 onSubmit={submit}
+                slash={{ folderPath: props.folderPath, onLocalCommand: setAgentMode }}
               />
             }
             toolbar={

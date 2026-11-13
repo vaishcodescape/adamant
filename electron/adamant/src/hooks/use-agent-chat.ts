@@ -52,7 +52,16 @@ function delay(ms: number): Promise<void> {
   })
 }
 
-export function useAgentChat(chatKey: string, folderPath: string | null) {
+/**
+ * `folderPending`: the folder does not exist yet but is being made for this prompt (a worktree
+ * created on send). A prompt may be queued meanwhile; it runs once `folderPath` is set.
+ */
+export function useAgentChat(
+  chatKey: string,
+  folderPath: string | null,
+  options: { readonly folderPending?: boolean } = {},
+) {
+  const folderPending = options.folderPending === true
   const enqueue = useMessageQueueStore((state) => state.enqueue)
   const promote = useMessageQueueStore((state) => state.promote)
   const renew = useMessageQueueStore((state) => state.renew)
@@ -165,7 +174,7 @@ export function useAgentChat(chatKey: string, folderPath: string | null) {
   }, [folderPath, paused, queueLength, runDrain])
 
   const blockedReason = (draft: string): string | null => {
-    if (folderPath === null) return NO_FOLDER
+    if (folderPath === null && !folderPending) return NO_FOLDER
     if (draft.trim().length === 0) return EMPTY_PROMPT
     if (queueLength >= MAX_QUEUED_MESSAGES) return QUEUE_FULL
     return null

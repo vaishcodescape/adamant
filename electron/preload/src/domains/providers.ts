@@ -5,11 +5,13 @@ import {
   type ProviderModelList,
   type ProviderProfilesSnapshot,
   type ProviderUsage,
+  type SlashCommand,
 } from '@adamant/shared'
 
 export const providersApi: Pick<
   AdamantApi,
   | 'getProviderUsage'
+  | 'listSlashCommands'
   | 'listProviderModels'
   | 'listProviderProfiles'
   | 'onProviderProfilesChanged'
@@ -22,7 +24,14 @@ export const providersApi: Pick<
   | 'removeProviderProfile'
   | 'selectProviderProfile'
 > = {
-  getProviderUsage: () => ipcRenderer.invoke(IpcChannel.ProvidersUsage) as Promise<ProviderUsage[]>,
+  getProviderUsage: (options) =>
+    ipcRenderer.invoke(IpcChannel.ProvidersUsage, options) as Promise<ProviderUsage[]>,
+  // Each field is passed by name, so anything else the renderer adds never reaches main.
+  listSlashCommands: (request) =>
+    ipcRenderer.invoke(IpcChannel.SlashCommandsList, {
+      folderPath: request.folderPath,
+      provider: request.provider,
+    }) as Promise<SlashCommand[]>,
   listProviderModels: (providerId, profileId) =>
     ipcRenderer.invoke(
       IpcChannel.ProvidersModels,
