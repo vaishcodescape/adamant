@@ -162,6 +162,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
           }
           return validation.runValidation(input)
         },
+        unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
     : validation
 

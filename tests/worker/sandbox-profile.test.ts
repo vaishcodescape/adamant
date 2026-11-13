@@ -291,4 +291,34 @@ describe('sandbox profile', () => {
     await sandbox.dispose()
     assert.strictEqual(disposed, 1)
   })
+
+  it('checks the detected image is usable without deciding the sandbox early', async () => {
+    const dir = await checkout({ 'pyproject.toml': PYPROJECT_DEV })
+    const asked: string[] = []
+    let validated = 0
+    const sandbox = createDetectingSandbox(
+      dir,
+      node,
+      (settings) => ({
+        runValidation: async () => {
+          validated += 1
+          return { verdict: 'pass', commands: [settings.testCommand], output: '' }
+        },
+        unavailable: async () => {
+          asked.push(settings.image)
+          return settings.image.startsWith('python') ? 'Docker could not pull it.' : null
+        },
+        dispose: async () => {},
+      }),
+      {},
+    )
+
+    assert.strictEqual(await sandbox.unavailable?.(), 'Docker could not pull it.')
+    assert.match(asked[0] ?? '', /^python/)
+    // A candidate that changes the profile still decides the sandbox the validations use.
+    await fs.rm(path.join(dir, 'pyproject.toml'))
+    const first = await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'a' })
+    assert.deepStrictEqual(first.commands, [node.testCommand])
+    assert.strictEqual(validated, 1)
+  })
 })

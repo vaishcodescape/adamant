@@ -37,7 +37,7 @@ export interface SandboxRunnerOptions {
   readonly timeoutMs?: number
   readonly installTimeoutMs?: number
   readonly sandbox?: Pick<DockerSandbox, 'run'> &
-    Partial<Pick<DockerSandbox, 'removeRunContainers'>>
+    Partial<Pick<DockerSandbox, 'removeRunContainers' | 'unavailable'>>
 }
 
 export interface DockerSandboxProvider extends SandboxProvider {
@@ -265,6 +265,10 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
         ...(quick.exitCode === null ? {} : { exitCode: quick.exitCode }),
         durationMs: install.durationMs + quick.durationMs,
       }
+    },
+
+    async unavailable() {
+      return (await docker.unavailable?.(options.image ?? DEFAULT_SANDBOX_IMAGE)) ?? null
     },
 
     async dispose() {

@@ -257,6 +257,83 @@ describe('DockerSandbox', () => {
     assert.strictEqual(result.reason, 'INFRA_FAILURE')
   })
 
+  it('reports an image that could not be pulled as an infra failure, not a failed candidate', async () => {
+    const mockSpawn: SpawnFunction = () => {
+      const proc = createMockProcess()
+      process.nextTick(() => {
+        proc.stderr.emit(
+          'data',
+          'Unable to find image \'python:3.14-slim\' locally\ndocker: error getting credentials - err: exec: "docker-credential-desktop": executable file not found in $PATH, out: ``',
+        )
+        proc.emit('close', 127)
+      })
+      return proc as unknown as ChildProcess
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    const result = await sandbox.run({ workspacePath: process.cwd(), command: 'pytest' })
+
+    assert.strictEqual(result.success, false)
+    assert.strictEqual(result.reason, 'INFRA_FAILURE')
+  })
+
+  it('keeps a failing test that printed output a completed failure, whatever its stderr says', async () => {
+    const mockSpawn: SpawnFunction = () => {
+      const proc = createMockProcess()
+      process.nextTick(() => {
+        proc.stdout.emit('data', '1 failed\n')
+        proc.stderr.emit('data', 'Error response from daemon: quoted by a test fixture\n')
+        proc.emit('close', 1)
+      })
+      return proc as unknown as ChildProcess
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    const result = await sandbox.run({ workspacePath: process.cwd(), command: 'pytest' })
+
+    assert.strictEqual(result.reason, 'COMPLETED')
+  })
+
+  it('says why no container can run before a heal pays for a repair', async () => {
+    // Each call is answered by the first rule matching its arguments.
+    const scripted =
+      (rules: [string, number, string?][]): SpawnFunction =>
+      (_cmd, args) => {
+        const proc = createMockProcess()
+        const [, code, stderr] = rules.find(([prefix]) => args.join(' ').startsWith(prefix)) ?? [
+          '',
+          0,
+        ]
+        process.nextTick(() => {
+          if (stderr) proc.stderr.emit('data', stderr)
+          proc.emit('close', code)
+        })
+        return proc as unknown as ChildProcess
+      }
+
+    const down = new DockerSandbox({ spawnFn: scripted([['version', 1]]) })
+    assert.match((await down.unavailable('node:22')) ?? '', /Docker is not running/)
+
+    const present = new DockerSandbox({ spawnFn: scripted([['image inspect', 0]]) })
+    assert.strictEqual(await present.unavailable('node:22'), null)
+
+    const pulls = new DockerSandbox({ spawnFn: scripted([['image inspect', 1]]) })
+    assert.strictEqual(await pulls.unavailable('node:22'), null)
+
+    const helper = new DockerSandbox({
+      spawnFn: scripted([
+        ['image inspect', 1],
+        [
+          'pull',
+          1,
+          'error getting credentials - err: exec: "docker-credential-desktop": executable file not found in $PATH',
+        ],
+      ]),
+    })
+    assert.match(
+      (await helper.unavailable('python:3.14-slim')) ?? '',
+      /python:3\.14-slim: docker-credential-desktop is not on the worker's PATH/,
+    )
+  })
+
   it('reports a non-zero exit as a completed test failure', async () => {
     const mockSpawn: SpawnFunction = () => closeSoon(createMockProcess(), 2)
     const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
