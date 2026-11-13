@@ -14,7 +14,7 @@ import {
 
 /**
  * PATH, then the places these CLIs install to that a service's PATH often leaves out. Mirrors
- * `providerSearchDirs` in electron/main/src/providers-detect.mts.
+ * `providerSearchDirs` in apps/desktop/src/main/providers-detect.mts.
  */
 export function cliSearchDirs(env: NodeJS.ProcessEnv, home: string, platform: string): string[] {
   const separator = platform === 'win32' ? ';' : ':'

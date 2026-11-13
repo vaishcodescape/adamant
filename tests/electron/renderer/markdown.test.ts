@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { parseInline, parseMarkdown, safeHref } = await import(`${SRC}/lib/markdown.ts`)
 
 describe('parseMarkdown', () => {

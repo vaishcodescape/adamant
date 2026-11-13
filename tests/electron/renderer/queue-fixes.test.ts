@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, describe, it } from 'node:test'
-import type { PerformanceFinding } from '@adamant/shared'
+import type { PerformanceFinding } from '@adamant/desktop-contract'
 import {
   checkFixPrompt,
   isCheckFixQueued,
@@ -8,12 +8,12 @@ import {
   queueCheckFix,
   performanceFixPrompt,
   queuePerformanceFixes,
-} from '../../../electron/adamant/src/lib/agent/queue-fixes.ts'
+} from '../../../apps/desktop/src/renderer/lib/agent/queue-fixes.ts'
 import {
   MAX_QUEUED_MESSAGES,
   queueOf,
   useMessageQueueStore,
-} from '../../../electron/adamant/src/stores/composer/message-queue-store.ts'
+} from '../../../apps/desktop/src/renderer/stores/composer/message-queue-store.ts'
 
 const finding = (overrides: Partial<PerformanceFinding> = {}): PerformanceFinding => ({
   title: 'N+1 query in listUsers',

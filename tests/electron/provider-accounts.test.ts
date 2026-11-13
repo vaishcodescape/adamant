@@ -14,7 +14,7 @@ import {
   profileLabel,
   SHARED_ENTRIES,
   signInUrl,
-} from '../../electron/main/src/provider-accounts.mts'
+} from '../../apps/desktop/src/main/provider-accounts.mts'
 
 const jwt = (claims: object) =>
   `${Buffer.from('{}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`

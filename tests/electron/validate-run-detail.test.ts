@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { BadResponseError, runDetail } from '../../electron/main/src/validate.mts'
+import { BadResponseError, runDetail } from '../../apps/desktop/src/main/validate.mts'
 
 const run = {
   id: 'run-1',

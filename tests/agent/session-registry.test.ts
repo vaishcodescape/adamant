@@ -5,7 +5,7 @@ import {
   type HarnessSessionRef,
   type NativeHarnessId,
   type SessionSettings,
-} from '../../contract/src/workspace-sessions.ts'
+} from '../../packages/contract/src/workspace-sessions.ts'
 import { SessionHarnessRegistry } from '../../server/orchestrator/session-registry.ts'
 import {
   type HarnessSession,

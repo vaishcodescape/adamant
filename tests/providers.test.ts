@@ -8,9 +8,9 @@ import {
   PROVIDER_SHORT_LABELS,
   isProviderId,
   providerRecord,
-} from '../contract/src/providers.ts'
+} from '../packages/contract/src/providers.ts'
 import { CLI_SEARCH_NAMES } from './helpers/provider-tables.ts'
-import * as shared from '../electron/shared/src/index.ts'
+import * as shared from '../packages/desktop-contract/src/index.ts'
 import { apiAdapter } from '../server/agent/providers/registry.ts'
 import { PROVIDER_LABEL, ProviderUnavailableError } from '../server/agent/providers/limits.ts'
 

@@ -4,7 +4,7 @@ import {
   detectProviders,
   providerBinaryNames,
   providerSearchDirs,
-} from '../../electron/main/src/providers-detect.mts'
+} from '../../apps/desktop/src/main/providers-detect.mts'
 
 describe('provider detection', () => {
   it('searches PATH first, then the install directories a GUI launch leaves out', () => {

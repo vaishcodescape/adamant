@@ -24,7 +24,7 @@ import { build, createServer } from 'vite'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const serverRoot = fileURLToPath(new URL('../server/', import.meta.url))
 const configFor = (dir) =>
-  fileURLToPath(new URL(`../electron/${dir}/vite.config.mts`, import.meta.url))
+  fileURLToPath(new URL(`../apps/desktop/vite.${dir}.config.mts`, import.meta.url))
 
 // Main's default, and the origin the OAuth redirect URIs in .env.example point at.
 const apiUrl = new URL(process.env.ADAMANT_API_URL || 'http://localhost:8787')
@@ -51,7 +51,7 @@ let restartQueued = false
 // Not awaited yet: the API boots while Vite and the bundles do.
 const apiReady = startServer()
 
-const server = await createServer({ configFile: configFor('adamant') })
+const server = await createServer({ configFile: configFor('renderer') })
 await server.listen()
 
 const devServerUrl = server.resolvedUrls?.local?.[0]

@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@adamant/desktop-contract": ["../../packages/desktop-contract/src/index.ts"],
+      "@/*": ["./src/renderer/*"]
+    }
+  },
+  "include": ["src/renderer", "vite.renderer.config.mts"]
+}

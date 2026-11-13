@@ -1,11 +1,23 @@
 {
   "files": [],
   "references": [
-    { "path": "./contract" },
-    { "path": "./electron/shared" },
-    { "path": "./electron/main" },
-    { "path": "./electron/preload" },
-    { "path": "./electron/adamant" },
-    { "path": "./server" }
+    {
+      "path": "./packages/contract"
+    },
+    {
+      "path": "./packages/desktop-contract"
+    },
+    {
+      "path": "./apps/desktop/tsconfig.main.json"
+    },
+    {
+      "path": "./apps/desktop/tsconfig.preload.json"
+    },
+    {
+      "path": "./apps/desktop/tsconfig.renderer.json"
+    },
+    {
+      "path": "./server"
+    }
   ]
 }

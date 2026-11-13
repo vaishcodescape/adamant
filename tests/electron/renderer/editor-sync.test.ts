@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { diffLines, mergeText } = await import(`${SRC}/lib/editor/text-merge.ts`)
 const { applyHunks } = await import(`${SRC}/lib/editor/apply-hunks.ts`)
 const { parseUnifiedDiff } = await import(`${SRC}/lib/diff/parse-unified-diff.ts`)

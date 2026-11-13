@@ -6,7 +6,7 @@ import {
   githubInstallUrl,
   githubRepositoryRef,
   installationStatus,
-} from '../../electron/main/src/validate.mts'
+} from '../../apps/desktop/src/main/validate.mts'
 
 const INSTALL = 'https://github.com/apps/adamant-ci/installations/new'
 

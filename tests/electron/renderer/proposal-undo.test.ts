@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { undoStep } from '../../../electron/adamant/src/lib/editor/proposal-undo.ts'
+import { undoStep } from '../../../apps/desktop/src/renderer/lib/editor/proposal-undo.ts'
 
 describe('proposal undo', () => {
   const edited = { path: 'src/a.ts', before: 'old\n', revision: 'r2' }

@@ -6,7 +6,7 @@ import {
   worktreeBranchFor,
   worktreeRequest,
   worktreeSourceOptions,
-} from '../../../electron/adamant/src/lib/worktree/worktree-source.ts'
+} from '../../../apps/desktop/src/renderer/lib/worktree/worktree-source.ts'
 
 describe('worktree sources', () => {
   const branches = ['main', 'feature/login', 'fix/typo']

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { DirectoryEntry } from '@adamant/shared'
-import { withUnlistedDirectories } from '../../electron/main/src/workspace-file-rules.mts'
+import type { DirectoryEntry } from '@adamant/desktop-contract'
+import { withUnlistedDirectories } from '../../apps/desktop/src/main/workspace-file-rules.mts'
 import {
   ChangeBatch,
   classifyChange,
   differsOnlyInCase,
   moveProblem,
-} from '../../electron/main/src/workspace-watch-rules.mts'
+} from '../../apps/desktop/src/main/workspace-watch-rules.mts'
 
 describe('classifyChange', () => {
   it('reports a path inside the folder with forward slashes', () => {

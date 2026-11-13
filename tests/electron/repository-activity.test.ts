@@ -3,8 +3,8 @@ import { describe, it } from 'node:test'
 import {
   loadFailedJobLogs,
   loadRepositoryActivity,
-} from '../../electron/main/src/repository-activity.mts'
-import { repositoryHealth } from '../../electron/adamant/src/lib/github/repository-health.ts'
+} from '../../apps/desktop/src/main/repository-activity.mts'
+import { repositoryHealth } from '../../apps/desktop/src/renderer/lib/github/repository-health.ts'
 
 const check = {
   id: 1,

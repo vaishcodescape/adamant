@@ -1,10 +1,13 @@
 // Resolves the renderer's `@/` alias and extensionless relative imports so node:test can load
-// electron/adamant sources unchanged. Test-only; nothing here ships.
+// apps/desktop/src/renderer sources unchanged. Test-only; nothing here ships.
 import { existsSync, statSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 
-const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../electron/adamant/src')
+const SRC = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../apps/desktop/src/renderer',
+)
 const EXTS = ['.ts', '.tsx', '/index.ts', '/index.tsx']
 
 function probe(base) {

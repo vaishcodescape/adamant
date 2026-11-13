@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import {
   summarizeResourceUsage,
   type ProcessMetricLike,
-} from '../../electron/main/src/resource-usage.mts'
+} from '../../apps/desktop/src/main/resource-usage.mts'
 
 const system = { cpuCount: 8, totalMemoryBytes: 16 * 1024 ** 3, freeMemoryBytes: 4 * 1024 ** 3 }
 

@@ -6,7 +6,7 @@ import {
   type HarnessSessionRef,
   type HarnessTurnResult,
   type SessionSettings,
-} from '../../contract/src/workspace-sessions.ts'
+} from '../../packages/contract/src/workspace-sessions.ts'
 
 export interface HarnessTurnInput {
   readonly prompt: string
