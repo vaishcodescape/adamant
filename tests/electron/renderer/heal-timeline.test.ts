@@ -373,6 +373,18 @@ describe('heal timeline: words', () => {
       say('run.limited', { provider: 'claude', resumeAt: new Date().toISOString() }),
       /^Waiting for the usage limit to reset; resumes \d/,
     )
+    assert.match(
+      say('run.sandbox_unavailable', {
+        reason:
+          "Docker could not pull python:3.12-slim: docker-credential-desktop is not on the worker's PATH.",
+        resumeAt: new Date().toISOString(),
+      }),
+      /^Docker could not pull python:3\.12-slim: docker-credential-desktop is not on the worker's PATH; tries again \d/,
+    )
+    assert.equal(
+      say('run.sandbox_unavailable', {}),
+      'The sandbox could not run, so no fix could be tested',
+    )
     assert.equal(
       say('run.provider_unavailable', { provider: 'cursor', reason: 'Install the Cursor CLI.' }),
       'Cursor could not run: Install the Cursor CLI.',
