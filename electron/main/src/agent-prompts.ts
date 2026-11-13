@@ -29,6 +29,7 @@ import {
 } from '../../../server/orchestrator/contract.ts'
 import { type LocalHostClient } from './local-host-client'
 import { getWorkspaceFolder } from './workspace-files'
+import { loadFailedJobLogs } from './repository-activity.mjs'
 import { expandPrompt } from './slash-commands'
 
 type Host = Pick<LocalHostClient, 'request'>
@@ -220,6 +221,34 @@ export async function getAgentPrompt(
   )
 }
 
+const FAILURE_LOG_TIMEOUT_MS = 15_000
+
+/**
+ * The failing checks' job logs, read with the user's own `gh` login. Only runs of the folder's
+ * own origin repository are read, the checked-out branch's first; anything slow or unreadable
+ * gives '' so the prompt still goes.
+ */
+async function readFailureLogs(folder: string, context: PromptContext): Promise<string> {
+  if (context.failingChecks.length === 0) return ''
+  const remote = (await getWorkspaceFolder(folder).catch(() => null))?.remote ?? null
+  const [owner, name] = remote?.split('/') ?? []
+  if (owner === undefined || name === undefined) return ''
+  const prefix = `/${owner}/${name}/actions/runs/`.toLowerCase()
+  const runIds = [...context.failingChecks]
+    .sort((a, b) => Number(b.branch === context.branch) - Number(a.branch === context.branch))
+    .flatMap((check) => {
+      const url = URL.parse(check.url)
+      if (url?.origin !== 'https://github.com') return []
+      const path = url.pathname.toLowerCase()
+      return path.startsWith(prefix) ? (/^\d+/.exec(path.slice(prefix.length))?.[0] ?? []) : []
+    })
+  if (runIds.length === 0) return ''
+  return Promise.race([
+    loadFailedJobLogs(owner, name, runIds).catch(() => ''),
+    new Promise<string>((resolve) => setTimeout(() => resolve(''), FAILURE_LOG_TIMEOUT_MS)),
+  ])
+}
+
 export async function startAgentPrompt(host: Host, input: unknown): Promise<AgentPromptTurn> {
   if (typeof input !== 'object' || input === null) {
     throw new PublicError('invalid', 'That prompt could not be sent.')
@@ -259,13 +288,17 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   const history = PromptHistory.safeParse(request.history)
   if (context.success) contextByMessage.set(messageId, context.data)
   // `/skill args` becomes the skill's instructions and the request, the same on every provider.
-  const expanded = await expandPrompt(text, folder, provider)
+  const [expanded, failureLogs] = await Promise.all([
+    expandPrompt(text, folder, provider),
+    context.success ? readFailureLogs(folder, context.data) : Promise.resolve(''),
+  ])
   const prompt = composeAgentTaskPrompt({
     text: expanded.text,
     mode,
     access,
     context: context.success ? context.data : undefined,
     history: history.success ? history.data : undefined,
+    failureLogs,
   })
   let started: z.infer<typeof Workflow>
   try {

@@ -36,6 +36,23 @@ const PullRequest = z.object({
 
 type ReadGithub = (endpoint: string) => Promise<unknown>
 
+const Job = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  conclusion: z.string().nullable(),
+})
+const MAX_LOG_RUNS = 2
+const MAX_LOG_JOBS = 3
+const MAX_JOB_LOG_CHARS = 4000
+// Actions prefixes every line with an ISO timestamp, which costs room and says nothing here.
+const LOG_TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z /gm
+// What follows the failed step is the runner tidying up, which would push the error out of the tail.
+const POST_JOB = /^Post job cleanup\./m
+// Colour and cursor codes are noise to the agent, and no terminal control belongs in a prompt.
+const TERMINAL_CODES =
+  // eslint-disable-next-line no-control-regex
+  /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u0008\u000b-\u001f\u007f]/g
+
 function readOpenPullRequests(owner: string, name: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -94,6 +111,66 @@ export function readGithubActivity(endpoint: string): Promise<unknown> {
       },
     )
   })
+}
+
+/**
+ * A job's log as text. `gh api` follows the redirect to the log file; only the end is kept. A
+ * newer gh will not print the colour codes logs carry without a flag an older one does not know,
+ * so the flag is tried first.
+ */
+export async function readGithubLog(endpoint: string): Promise<string> {
+  const run = (flags: readonly string[]) =>
+    new Promise<string>((resolve, reject) => {
+      execFile(
+        'gh',
+        ['api', '--method', 'GET', ...flags, endpoint],
+        { timeout: 20_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
+        (error, stdout) => {
+          if (error) reject(new Error('GitHub job log unavailable'))
+          else resolve(stdout.slice(-MAX_JOB_LOG_CHARS * 4))
+        },
+      )
+    })
+  return run(['--allow-escape-sequences']).catch(() => run([]))
+}
+
+/**
+ * The ends of the failed jobs' logs for these workflow runs, so the agent reads the error
+ * instead of asking for it. A run or job that cannot be read is left out; none gives ''.
+ */
+export async function loadFailedJobLogs(
+  owner: string,
+  name: string,
+  runIds: readonly string[],
+  read: ReadGithub = readGithubActivity,
+  readLog: (endpoint: string) => Promise<string> = readGithubLog,
+): Promise<string> {
+  const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+  const runs = [...new Set(runIds)].filter((id) => /^\d{1,20}$/.test(id)).slice(0, MAX_LOG_RUNS)
+  const jobLists = await Promise.allSettled(
+    runs.map((id) =>
+      read(`${base}/actions/runs/${id}/jobs?filter=latest&per_page=100`).then(
+        (body) => z.object({ jobs: z.array(Job) }).parse(body).jobs,
+      ),
+    ),
+  )
+  const failed = jobLists
+    .flatMap((list) => (list.status === 'fulfilled' ? list.value : []))
+    .filter((job) => job.conclusion === 'failure')
+    .slice(0, MAX_LOG_JOBS)
+  const sections = await Promise.allSettled(
+    failed.map(async (job) => {
+      const text = (await readLog(`${base}/actions/jobs/${String(job.id)}/logs`))
+        .replace(TERMINAL_CODES, '')
+        .replace(LOG_TIMESTAMP, '')
+      const end = text.search(POST_JOB)
+      const log = (end === -1 ? text : text.slice(0, end)).trimEnd().slice(-MAX_JOB_LOG_CHARS)
+      return `=== job: ${redactText(job.name).slice(0, 200)} ===\n${redactText(log)}`
+    }),
+  )
+  return sections
+    .flatMap((section) => (section.status === 'fulfilled' ? [section.value] : []))
+    .join('\n\n')
 }
 
 /** The caller resolves owner/name from the connected-repository list, never renderer paths. */

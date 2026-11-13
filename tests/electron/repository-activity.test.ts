@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { loadRepositoryActivity } from '../../electron/main/src/repository-activity.mts'
+import {
+  loadFailedJobLogs,
+  loadRepositoryActivity,
+} from '../../electron/main/src/repository-activity.mts'
 import { repositoryHealth } from '../../electron/adamant/src/lib/github/repository-health.ts'
 
 const check = {
@@ -76,5 +79,38 @@ describe('repository activity', () => {
       ),
       /unexpected repository link/,
     )
+  })
+
+  it('reads the end of each failed job log, without timestamps, and skips what fails', async () => {
+    const asked: string[] = []
+    const logs = await loadFailedJobLogs(
+      'acme',
+      'repo',
+      ['11', '11', '12', 'not-a-run'],
+      async (endpoint) => {
+        asked.push(endpoint)
+        if (endpoint.includes('/runs/12/')) throw new Error('gone')
+        return {
+          jobs: [
+            { id: 5, name: 'test', conclusion: 'failure' },
+            { id: 6, name: 'lint', conclusion: 'success' },
+            { id: 7, name: 'build', conclusion: 'failure' },
+          ],
+        }
+      },
+      async (endpoint) => {
+        if (endpoint.endsWith('/jobs/7/logs')) throw new Error('expired')
+        return '2026-11-13T10:00:00.1234567Z setup\n2026-11-13T10:00:01.0000000Z Error: boom token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n\u001b[31m##[error]Process completed with exit code 1.\u001b[0m\nPost job cleanup.\n[command]/usr/bin/git config --unset\n'
+      },
+    )
+    assert.deepEqual(asked, [
+      '/repos/acme/repo/actions/runs/11/jobs?filter=latest&per_page=100',
+      '/repos/acme/repo/actions/runs/12/jobs?filter=latest&per_page=100',
+    ])
+    assert.equal(logs.split('=== job:').length, 2)
+    assert.match(logs, /=== job: test ===\nsetup\nError: boom/)
+    assert.doesNotMatch(logs, /2026-11-13T/)
+    assert.ok(logs.endsWith('##[error]Process completed with exit code 1.'))
+    assert.doesNotMatch(logs, /ghp_abcdefghijklmnopqrstuvwxyz0123456789/)
   })
 })
