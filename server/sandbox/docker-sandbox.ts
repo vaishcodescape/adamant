@@ -12,6 +12,31 @@ export const CACHE_MOUNT = '/adamant-cache'
 const CLI_TIMEOUT_MS = 30_000
 /** A cold pull is tens of megabytes; a slow or private registry takes longer. */
 const PULL_TIMEOUT_MS = 10 * 60_000
+/** `docker desktop start` blocks until the engine is up, or this long. */
+const DESKTOP_START_TIMEOUT_MS = 90_000
+/** How long to wait after a launch before giving a heal up. Docker Desktop is often 20–40s. */
+const DAEMON_WAIT_MS = 90_000
+const DAEMON_POLL_MS = 500
+
+/** What a person launches when `docker desktop start` is not there. Empty where we have no launcher. */
+function dockerLaunches(): { command: string; args: string[] }[] {
+  switch (process.platform) {
+    case 'darwin':
+      return [{ command: 'open', args: ['-a', 'Docker'] }]
+    case 'linux':
+      // Docker Desktop first, then the engine. Neither is asked for a password.
+      return [
+        { command: 'systemctl', args: ['--user', 'start', 'docker-desktop'] },
+        { command: 'systemctl', args: ['start', 'docker'] },
+      ]
+    default:
+      return []
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 const FORBIDDEN_SECRET_KEYS = [
   'TOKEN',
   'SECRET',
@@ -46,15 +71,23 @@ export class DockerSandbox {
   private defaultImage: string
   private defaultTimeoutMs: number
   private spawnFn: SpawnFunction
+  private daemonPollMs: number
+  private daemonWaitMs: number
 
   constructor(options?: {
     defaultImage?: string
     defaultTimeoutMs?: number
     spawnFn?: SpawnFunction
+    /** How often to ask a daemon that was just started. Tests shrink this. */
+    daemonPollMs?: number
+    /** How long a just-started daemon may take to answer. Tests shrink this. */
+    daemonWaitMs?: number
   }) {
     this.defaultImage = options?.defaultImage ?? 'node:22-bookworm-slim'
     this.defaultTimeoutMs = options?.defaultTimeoutMs ?? 60000
     this.spawnFn = options?.spawnFn ?? ((cmd, args) => spawn(cmd, args))
+    this.daemonPollMs = options?.daemonPollMs ?? DAEMON_POLL_MS
+    this.daemonWaitMs = options?.daemonWaitMs ?? DAEMON_WAIT_MS
   }
 
   /**
@@ -84,11 +117,13 @@ export class DockerSandbox {
   /**
    * Why no container could run `image` now, or null when one can: the daemon answers and the
    * image is on disk or pulls. Asked before a heal spends a repair on a candidate nothing could
-   * test. Never throws.
+   * test. A daemon that is installed but stopped is started first; a heal should not wait out
+   * a retry just because Docker Desktop was quit. Never throws.
    */
   async unavailable(image = this.defaultImage): Promise<string | null> {
-    const daemon = await this.docker(['version', '--format', '{{.Server.Version}}'])
-    if (!daemon.ok) return 'Docker is not running, so no fix could be tested.'
+    if (!(await this.ensureDaemon())) {
+      return 'Docker is not running, so no fix could be tested.'
+    }
     if ((await this.docker(['image', 'inspect', '--format', '{{.Id}}', image])).ok) return null
     const pulled = await this.docker(['pull', '--quiet', image], PULL_TIMEOUT_MS)
     if (pulled.ok) return null
@@ -98,8 +133,45 @@ export class DockerSandbox {
       : `Docker could not pull ${image}, so no fix could be tested.`
   }
 
+  /** True when the daemon answers. Starts it once when it does not, then waits for it. */
+  private async ensureDaemon(): Promise<boolean> {
+    if (await this.daemonUp()) return true
+    if (!(await this.launchDocker())) return false
+    const deadline = Date.now() + this.daemonWaitMs
+    for (;;) {
+      if (await this.daemonUp()) return true
+      if (Date.now() >= deadline) return false
+      await delay(this.daemonPollMs)
+    }
+  }
+
+  private daemonUp(): Promise<boolean> {
+    return this.docker(['version', '--format', '{{.Server.Version}}']).then((result) => result.ok)
+  }
+
+  /**
+   * `docker desktop start` brings Docker Desktop's engine up and returns when it is listening.
+   * Where that plugin is missing, the platform launcher is the same thing a person would click.
+   */
+  private async launchDocker(): Promise<boolean> {
+    if ((await this.docker(['desktop', 'start'], DESKTOP_START_TIMEOUT_MS)).ok) return true
+    for (const fallback of dockerLaunches()) {
+      if ((await this.cli(fallback.command, fallback.args)).ok) return true
+    }
+    return false
+  }
+
   /** A short docker CLI call. `ok` is false, with empty stdout, when it fails or hangs. */
   private docker(
+    args: string[],
+    timeoutMs = CLI_TIMEOUT_MS,
+  ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+    return this.cli('docker', args, timeoutMs)
+  }
+
+  /** A short CLI call. `ok` is false, with empty stdout, when it fails or hangs. */
+  private cli(
+    command: string,
     args: string[],
     timeoutMs = CLI_TIMEOUT_MS,
   ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
@@ -108,7 +180,7 @@ export class DockerSandbox {
       let stderr = ''
       const failed = () => ({ ok: false, stdout: '', stderr })
       try {
-        proc = this.spawnFn('docker', args)
+        proc = this.spawnFn(command, args)
       } catch {
         return resolve(failed())
       }

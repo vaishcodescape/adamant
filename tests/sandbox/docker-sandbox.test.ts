@@ -309,8 +309,74 @@ describe('DockerSandbox', () => {
         return proc as unknown as ChildProcess
       }
 
-    const down = new DockerSandbox({ spawnFn: scripted([['version', 1]]) })
+    const down = new DockerSandbox({
+      spawnFn: scripted([
+        ['version', 1],
+        ['desktop start', 1],
+        // The platform launcher (`open`, `systemctl`) is not docker, so it matches nothing above.
+        ['', 1],
+      ]),
+    })
     assert.match((await down.unavailable('node:22')) ?? '', /Docker is not running/)
+
+    const calls: string[] = []
+    let versions = 0
+    const started = new DockerSandbox({
+      spawnFn: (command, args) => {
+        calls.push([command, ...args].join(' '))
+        const proc = createMockProcess()
+        const line = args.join(' ')
+        let code = 0
+        if (line.startsWith('version')) {
+          versions += 1
+          code = versions === 1 ? 1 : 0
+        }
+        process.nextTick(() => proc.emit('close', code))
+        return proc as unknown as ChildProcess
+      },
+    })
+    assert.strictEqual(await started.unavailable('node:22'), null)
+    assert.ok(calls.some((call) => call === 'docker desktop start'))
+    assert.equal(calls.filter((call) => !call.startsWith('docker ')).length, 0)
+    assert.equal(calls.filter((call) => call.startsWith('docker version')).length, 2)
+
+    // The desktop plugin is missing: the platform launcher starts Docker, then the image check runs.
+    const launched: string[] = []
+    let seenVersion = 0
+    const viaLauncher = new DockerSandbox({
+      spawnFn: (command, args) => {
+        launched.push([command, ...args].join(' '))
+        const proc = createMockProcess()
+        const line = [command, ...args].join(' ')
+        let code = 0
+        if (line.startsWith('docker version')) {
+          seenVersion += 1
+          code = seenVersion === 1 ? 1 : 0
+        } else if (line === 'docker desktop start') {
+          code = 1
+        }
+        process.nextTick(() => proc.emit('close', code))
+        return proc as unknown as ChildProcess
+      },
+    })
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+      assert.strictEqual(await viaLauncher.unavailable('node:22'), null)
+      const opener =
+        process.platform === 'darwin' ? 'open -a Docker' : 'systemctl --user start docker-desktop'
+      assert.ok(launched.includes(opener))
+    } else {
+      assert.match((await viaLauncher.unavailable('node:22')) ?? '', /Docker is not running/)
+    }
+
+    const stuck = new DockerSandbox({
+      daemonPollMs: 5,
+      daemonWaitMs: 40,
+      spawnFn: scripted([
+        ['version', 1],
+        ['desktop start', 0],
+      ]),
+    })
+    assert.match((await stuck.unavailable('node:22')) ?? '', /Docker is not running/)
 
     const present = new DockerSandbox({ spawnFn: scripted([['image inspect', 0]]) })
     assert.strictEqual(await present.unavailable('node:22'), null)
