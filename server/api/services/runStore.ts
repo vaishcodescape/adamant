@@ -78,7 +78,16 @@ export interface RunApiStore {
    * cannot see; `stopped: false` with the run as it is when it had already finished.
    */
   stop(userId: string, runId: string): Promise<{ run: RunSummary; stopped: boolean } | null>
+  /**
+   * Puts a stopped or failed heal back in the queue as the same run, so its earlier attempts stay
+   * on record and the worker carries on from them. Null for a run the user cannot see;
+   * `resumed: false` with the run as it is when it is not stopped or failed.
+   */
+  resume(userId: string, runId: string): Promise<{ run: RunSummary; resumed: boolean } | null>
 }
+
+/** The states a resume applies to: the heal ended without a result and can be picked up again. */
+const RESUMABLE = ['aborted', 'failed'] as const
 
 /** The states a stop applies to. A run waiting on its PR is settled on GitHub instead. */
 const STOPPABLE = ['queued', 'running'] as const
@@ -327,6 +336,36 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       })
     },
 
+    async resume(userId, runId) {
+      if (!UUID.test(runId)) return null
+      return db.transaction(async (tx) => {
+        const resumed = await tx
+          .update(runs)
+          .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+          .where(and(eq(runs.id, runId), visibleTo(userId), inArray(runs.status, RESUMABLE)))
+          .returning()
+        const run = resumed[0]
+        if (run) {
+          const [policy] = await tx
+            .select({ modelSettings: repositoryHealSettings.modelSettings })
+            .from(repositoryHealSettings)
+            .where(eq(repositoryHealSettings.repositoryId, run.repositoryId))
+            .limit(1)
+          await enqueueGraphStep(tx, runId, policy?.modelSettings)
+          await tx
+            .insert(auditEvents)
+            .values({ runId, eventType: 'run.resumed', actorUserId: userId, payload: {} })
+          return { run: toRunSummary(run), resumed: true }
+        }
+        const rows = await tx
+          .select()
+          .from(runs)
+          .where(and(eq(runs.id, runId), visibleTo(userId)))
+          .limit(1)
+        return rows[0] ? { run: toRunSummary(rows[0]), resumed: false } : null
+      })
+    },
+
     async detail(userId, runId) {
       // Not a uuid cannot name a run; asking Postgres would be a 500.
       if (!UUID.test(runId)) return null
@@ -545,6 +584,32 @@ export function createMemoryRunApiStore(
       entry.events.push(toAuditEvent(event))
       options.activity?.publish(auditEvent(event))
       return { run: memorySummary(entry), stopped: true }
+    },
+
+    async resume(userId, runId) {
+      const entry = entries.get(runId)
+      if (!entry || entry.userId !== userId) return null
+      if (!RESUMABLE.some((status) => status === entry.run.status)) {
+        return { run: memorySummary(entry), resumed: false }
+      }
+      const now = new Date()
+      entry.run = RunSummarySchema.parse({
+        ...entry.run,
+        status: 'queued',
+        version: entry.run.version + 1,
+        updatedAt: now.toISOString(),
+      })
+      const event = {
+        id: randomUUID(),
+        runId,
+        eventType: 'run.resumed',
+        payload: {},
+        actorUserId: userId,
+        createdAt: now,
+      }
+      entry.events.push(toAuditEvent(event))
+      options.activity?.publish(auditEvent(event))
+      return { run: memorySummary(entry), resumed: true }
     },
 
     async detail(userId, runId) {

@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, count, desc, eq, sql } from 'drizzle-orm'
 import { type WebhookStore } from '../api/services/webhookStore.ts'
 import {
   auditEvents,
   githubInstallations,
   prPublications,
   repositories,
+  repositoryHealSettings,
   runs,
   type Db,
 } from '../db/client.ts'
+import { enqueueGraphStep } from '../api/services/jobs.ts'
 import { type GitHubClient } from './github.ts'
+
+/** How often the sync puts one failed heal back for a commit that is still red. */
+const MAX_AUTOMATIC_RETRIES = 2
 
 /**
  * Webhooks are the fast path, not the only one. GitHub does not redeliver a delivery
@@ -49,6 +54,12 @@ export interface SyncStore extends Pick<
   ): Promise<T>
   /** Runs whose PR is open and waiting for a person. */
   awaitingReview(): Promise<ReviewRun[]>
+  /**
+   * Puts a heal that failed on this commit back in the queue as the same run, so a commit that is
+   * still red gets another go with its earlier attempts. Null when there is nothing to retry or
+   * the retries are used up. Absent in tests that never retry.
+   */
+  retryFailed?(repositoryId: string, sourceSha: string): Promise<string | null>
   /** False when the run already left review, as when the merge webhook got there first. */
   finishReview(runId: string, status: 'succeeded' | 'aborted', prNumber: number): Promise<boolean>
 }
@@ -201,7 +212,9 @@ async function queueRedHead(
       sourceSha: head.headSha,
       idempotencyKey: `workflow_run:${head.headSha}`,
     })
-    if (!runId) return null
+    // The commit already has a run. When that heal failed and the build is still red, it tries
+    // again; a green head never got here, so a fixed commit is left alone.
+    if (!runId) return store.retryFailed?.(repo.repositoryRowId, head.headSha) ?? null
     await tx.recordAudit(runId, 'run.queued', {
       sourceSha: head.headSha,
       repository: `${repo.owner}/${repo.name}`,
@@ -236,6 +249,50 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
         .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
         .where(eq(runs.status, 'awaiting_hitl'))
       return rows.map((row) => ({ ...row, installationId: String(row.installationId) }))
+    },
+
+    retryFailed(repositoryId, sourceSha) {
+      return db.transaction(async (tx) => {
+        const [failed] = await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(
+            and(
+              eq(runs.repositoryId, repositoryId),
+              eq(runs.sourceSha, sourceSha),
+              eq(runs.status, 'failed'),
+            ),
+          )
+          .orderBy(desc(runs.createdAt))
+          .limit(1)
+          .for('update')
+        if (!failed) return null
+        const [policy] = await tx
+          .select({
+            automatic: repositoryHealSettings.automatic,
+            modelSettings: repositoryHealSettings.modelSettings,
+          })
+          .from(repositoryHealSettings)
+          .where(eq(repositoryHealSettings.repositoryId, repositoryId))
+          .limit(1)
+        if (policy?.automatic === false) return null
+        const [tried] = await tx
+          .select({ retries: count() })
+          .from(auditEvents)
+          .where(and(eq(auditEvents.runId, failed.id), eq(auditEvents.eventType, 'run.resumed')))
+        if ((tried?.retries ?? 0) >= MAX_AUTOMATIC_RETRIES) return null
+        await tx
+          .update(runs)
+          .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+          .where(eq(runs.id, failed.id))
+        await enqueueGraphStep(tx, failed.id, policy?.modelSettings)
+        await tx.insert(auditEvents).values({
+          runId: failed.id,
+          eventType: 'run.resumed',
+          payload: { via: 'sync', reason: 'The check is still red.' },
+        })
+        return failed.id
+      })
     },
 
     finishReview(runId, status, prNumber) {

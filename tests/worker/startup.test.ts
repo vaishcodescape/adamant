@@ -412,7 +412,7 @@ describe('worker', () => {
     const limits = createMemoryLimitStore()
     const resetsAt = new Date(Date.now() + 3_600_000)
     await limits.record('codex', resetsAt, 'Codex reached its usage limit.')
-    const deferred: { provider: string; resumeAt: Date }[] = []
+    const deferred: { provider: string | null; resumeAt: Date }[] = []
     const added: { identifier: string; payload: unknown; runAt: Date; jobKey: string }[] = []
     const finished: string[] = []
 
@@ -447,6 +447,45 @@ describe('worker', () => {
       modelSettings: { provider: 'codex', onLimit: 'wait' },
       deferrals: 1,
     })
+  })
+
+  it('queues a heal again when the sandbox could not run, spending none of its attempts', async () => {
+    const { client } = recordingClient()
+    const deferred: { provider: string | null; resumeAt: Date }[] = []
+    const added: { identifier: string; runAt: Date }[] = []
+    const finished: string[] = []
+    const down = {
+      runValidation: async () => ({
+        verdict: 'error' as const,
+        commands: ['test'],
+        output: 'failed to connect to the docker API',
+      }),
+    }
+
+    await graphStep(
+      { runId: 'run-1' },
+      {
+        logger: { info: () => {} },
+        job: { attempts: 1, max_attempts: 3 },
+        addJob: async (identifier, _payload, spec) => {
+          added.push({ identifier, runAt: spec.runAt })
+        },
+      },
+      deps({
+        repairOptions: { chatModel: client, model: 'gpt-6' },
+        createTools: () => ({ git, sandbox: down, recorder: createMemoryRecorder() }),
+        deferRun: async (_runId, deferral) => {
+          deferred.push(deferral)
+          return true
+        },
+        markFinished: async (_runId, status) => void finished.push(status),
+      }),
+    )
+
+    assert.deepEqual(finished, [])
+    assert.equal(deferred[0]?.provider, null)
+    assert.equal(added[0]?.identifier, 'graph_step')
+    assert.ok((added[0]?.runAt.getTime() ?? 0) > Date.now())
   })
 
   it('fails a heal that has waited for provider limits too often', async () => {

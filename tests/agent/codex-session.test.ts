@@ -24,7 +24,9 @@ async function setup(mode = 'normal', overrides: Partial<SessionSettings> = {}) 
     executable: process.execPath,
     args: ['--experimental-strip-types', fixture],
     env: { ...process.env, ADAMANT_CODEX_FIXTURE_MODE: mode },
-    requestTimeoutMs: mode === 'timeout' ? 1000 : 30_000,
+    // The timeout fixture never answers the turn. The same budget covers process
+    // startup, so it has to outlast a busy machine or initialize fails first.
+    requestTimeoutMs: mode === 'timeout' ? 10_000 : 30_000,
   })
   const session = await harness.openSession({ ...settings(directory), ...overrides })
   return {

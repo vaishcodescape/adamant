@@ -398,18 +398,34 @@ function PaneTab<Id extends string>(props: {
             <button
               type="button"
               onClick={handleClose}
-              aria-label={`Close ${descriptor.title}`}
+              aria-label={
+                descriptor.modified === true
+                  ? `Close ${descriptor.title} (unsaved changes)`
+                  : `Close ${descriptor.title}`
+              }
               // Reached by the pointer and, on the active tab, by Delete; a tab stop per tab
               // would double the stops in the strip.
               tabIndex={-1}
               data-testid={`${testId}-tab-close-${pane}`}
+              data-modified={descriptor.modified === true ? 'true' : undefined}
               className={cn(
-                'inline-flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 transition-[background-color,color,opacity] hover:bg-foreground/5 focus-visible:opacity-100',
+                'group/close inline-flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 transition-[background-color,color,opacity] hover:bg-foreground/5 focus-visible:opacity-100',
                 'group-focus-within:opacity-100 group-hover:opacity-100',
-                active && 'opacity-100',
+                (active || descriptor.modified === true) && 'opacity-100',
               )}
             >
-              <X aria-hidden className="size-3" />
+              {descriptor.modified === true ? (
+                <>
+                  <span
+                    aria-hidden
+                    data-testid={`${testId}-tab-modified-${pane}`}
+                    className="size-2 rounded-full bg-foreground/70 group-hover/close:hidden"
+                  />
+                  <X aria-hidden className="hidden size-3 group-hover/close:block" />
+                </>
+              ) : (
+                <X aria-hidden className="size-3" />
+              )}
             </button>
           )}
         </div>

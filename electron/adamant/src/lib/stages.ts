@@ -185,6 +185,8 @@ export function eventLabel(type: string): string {
     'run.merged': 'Pull request merged',
     'run.merge_failed': 'Merge failed',
     'run.gave_up': 'Gave up',
+    'run.resumed': 'Resumed',
+    'run.sandbox_unavailable': 'Waiting for the sandbox',
     'model.call': 'Model call',
     'agent.tool': 'Agent tool call',
     'agent.run': 'Agent run',

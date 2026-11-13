@@ -42,8 +42,8 @@ export function HealingPolicy(props: { readonly repositoryId: string }): ReactNo
       </div>
       <p className="text-ui-xs text-muted-foreground">
         When on, the worker heals failed default-branch checks, up to the daily limit. New
-        repositories start with healing off. Saved settings apply to future heals; running heals
-        keep their original model.
+        repositories start with healing on. Saved settings apply to future heals; running heals keep
+        their original model.
       </p>
       <div className="flex items-center justify-between gap-3">
         <span className="text-ui-xs font-medium">Healing model</span>

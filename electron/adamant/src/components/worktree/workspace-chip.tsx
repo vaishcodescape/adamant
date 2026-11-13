@@ -42,6 +42,7 @@ import { navigateToTabIntent, workspaceTabIntent } from '@/lib/tab-navigation'
 import { cn } from '@/lib/utils'
 import { deriveWorkspaceChipLabel } from '@/lib/worktree/workspace-chip-label'
 import { proposeWorktreeBranch } from '@/lib/worktree/worktree-branch-name'
+import { worktreeBranchFor } from '@/lib/worktree/worktree-source'
 import {
   changeCountLabel,
   filterWorktrees,
@@ -70,6 +71,7 @@ const MODE_OPTIONS: ReadonlyArray<SettingsSegmentedOption<WorkspaceMode>> = [
 
 const NO_WORKSPACES: ReadonlyArray<Workspace> = []
 const NO_WORKTREES: ReadonlyArray<Worktree> = []
+const NO_BRANCHES: ReadonlyArray<string> = []
 
 /**
  * The chip under the prompt that says where local agent work runs: a folder, and either its own
@@ -85,6 +87,7 @@ export function WorkspaceChip(): ReactNode {
   const mode = useWorkspaceSelectionStore((state) => state.mode)
   const worktreePath = useWorkspaceSelectionStore((state) => state.worktreePath)
   const draftBranch = useWorkspaceSelectionStore((state) => state.draftBranch)
+  const draftSource = useWorkspaceSelectionStore((state) => state.draftSource)
   const selectWorkspace = useWorkspaceSelectionStore((state) => state.selectWorkspace)
   const selected = workspaces.find((workspace) => workspace.path === workspacePath) ?? null
   // Change counts cost a `git status` per worktree, so they are read only once they can be seen.
@@ -171,7 +174,8 @@ export function WorkspaceChip(): ReactNode {
               label={deriveWorkspaceChipLabel({
                 workspace: selected,
                 mode,
-                draftBranch,
+                // The branch the worktree will be on: the existing one, or the name typed.
+                draftBranch: worktreeBranchFor(draftSource, draftBranch),
                 worktreePath,
                 worktrees:
                   worktreesQuery.data === undefined ? null : (group?.worktrees ?? NO_WORKTREES),
@@ -428,7 +432,12 @@ function WorkspaceModeSection(props: {
         </div>
       ) : null}
       {mode === 'new-worktree' ? (
-        <NewWorktreeForm workspace={workspace} root={props.root} worktrees={worktrees} />
+        <NewWorktreeForm
+          workspace={workspace}
+          root={props.root}
+          worktrees={worktrees}
+          branches={group?.branches ?? NO_BRANCHES}
+        />
       ) : null}
       {mode === 'existing-worktree' ? (
         <ExistingWorktreeList

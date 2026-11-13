@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { basePersistOptions, localSettingsStorage, persistKey, STORE_KEYS } from '@/lib/persist'
+import {
+  CURRENT_SOURCE,
+  parseWorktreeSource,
+  type WorktreeSource,
+} from '@/lib/worktree/worktree-source'
 
 /** Where local agent work runs: the checkout itself, a worktree to be made, or one that exists. */
 export type WorkspaceMode = 'local' | 'new-worktree' | 'existing-worktree'
@@ -27,16 +32,19 @@ interface WorkspaceSelectionState {
   readonly worktreePath: string | null
   /** The branch name in the new-worktree form; empty until the form has offered one. */
   readonly draftBranch: string
+  /** Where the new worktree starts: the current commit, with its changes, or another branch. */
+  readonly draftSource: WorktreeSource
   readonly selectWorkspace: (path: string | null) => void
   readonly setMode: (mode: WorkspaceMode) => void
   /** Chooses an existing worktree, which also switches to `existing-worktree` mode. */
   readonly selectWorktree: (path: string) => void
   readonly setDraftBranch: (branch: string) => void
+  readonly setDraftSource: (source: WorktreeSource) => void
 }
 
 type PersistedWorkspaceSelection = Pick<
   WorkspaceSelectionState,
-  'workspacePath' | 'mode' | 'worktreePath' | 'draftBranch'
+  'workspacePath' | 'mode' | 'worktreePath' | 'draftBranch' | 'draftSource'
 >
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -56,19 +64,23 @@ export const useWorkspaceSelectionStore = create<WorkspaceSelectionState>()(
       mode: 'local',
       worktreePath: null,
       draftBranch: '',
+      draftSource: CURRENT_SOURCE,
       selectWorkspace: (path) =>
         set((state) => {
           if (state.workspacePath === path) return state
-          // A worktree belongs to one workspace, so the choice of one does not carry over.
+          // A worktree belongs to one workspace, so the choice of one does not carry over, and
+          // neither do another folder's branches.
           return {
             workspacePath: path,
             worktreePath: null,
+            draftSource: CURRENT_SOURCE,
             mode: state.mode === 'existing-worktree' ? 'local' : state.mode,
           }
         }),
       setMode: (mode) => set({ mode }),
       selectWorktree: (path) => set({ mode: 'existing-worktree', worktreePath: path }),
       setDraftBranch: (draftBranch) => set({ draftBranch: draftBranch.slice(0, MAX_DRAFT_LENGTH) }),
+      setDraftSource: (draftSource) => set({ draftSource }),
     }),
     {
       ...basePersistOptions(persistKey(STORE_KEYS.workspace)),
@@ -78,6 +90,7 @@ export const useWorkspaceSelectionStore = create<WorkspaceSelectionState>()(
         mode: state.mode,
         worktreePath: state.worktreePath,
         draftBranch: state.draftBranch,
+        draftSource: state.draftSource,
       }),
       // The saved value is a file on disk: each field is re-checked rather than merged as-is.
       merge: (persistedState, currentState) => {
@@ -91,6 +104,7 @@ export const useWorkspaceSelectionStore = create<WorkspaceSelectionState>()(
             typeof saved.draftBranch === 'string'
               ? saved.draftBranch.slice(0, MAX_DRAFT_LENGTH)
               : '',
+          draftSource: parseWorktreeSource(saved.draftSource),
         }
       },
     },

@@ -10,6 +10,7 @@ import {
   type WorkspaceStatus,
   type WorktreeSweep,
 } from '@adamant/shared'
+import { isWorkspaceFolderWatched } from '@/hooks/api/use-workspace-watch'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { queryKeys } from '@/lib/query-keys'
 import { filesMutationKeys, filesQueryKeys } from '@/lib/query-keys/files'
@@ -99,7 +100,17 @@ export function useWorkspaceSearchQuery(path: string | null, query: string) {
   })
 }
 
-export function useWorkspaceFileQuery(path: string | null, file: string) {
+// How often an open editor checks its file for an outside change when main could not watch its
+// folder. A watched folder is checked only when main reports a change (see use-workspace-watch).
+const UNWATCHED_CHECK_MS = 4000
+
+/**
+ * One file of the folder. `watch` keeps an open editor in step with the disk: the file is read
+ * again when main reports it changed, when the window regains focus, and, only for a folder
+ * main could not watch, on an interval while the window is visible. The editor session decides
+ * what a new revision means for unsaved edits.
+ */
+export function useWorkspaceFileQuery(path: string | null, file: string, watch = false) {
   return useQuery<WorkspaceFileContent>({
     queryKey: filesQueryKeys.file(path ?? '', file),
     queryFn: async () =>
@@ -109,6 +120,18 @@ export function useWorkspaceFileQuery(path: string | null, file: string) {
       ),
     enabled: path !== null && desktopBridge() !== null,
     retry: false,
+    ...(watch
+      ? {
+          refetchInterval: () =>
+            path !== null &&
+            !isWorkspaceFolderWatched(path) &&
+            document.visibilityState === 'visible'
+              ? UNWATCHED_CHECK_MS
+              : false,
+          refetchIntervalInBackground: false,
+          refetchOnWindowFocus: 'always' as const,
+        }
+      : {}),
   })
 }
 

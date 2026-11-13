@@ -35,8 +35,7 @@ export function AutomaticHealing(): ReactNode {
           <h2 className="text-ui-sm font-medium text-foreground">Automatic healing</h2>
           <p className="text-ui-xs text-pretty text-muted-foreground">
             On a repository that is switched on, a failed CI or CD workflow on its default branch
-            starts a heal on its own, up to its daily limit. New repositories start with healing
-            off.
+            starts a heal on its own, up to its daily limit. New repositories start with healing on.
           </p>
         </div>
         <Button variant="ghost" size="xs" onClick={() => openSettingsSection('healing')}>
@@ -59,7 +58,7 @@ export function AutomaticHealing(): ReactNode {
         </div>
       ) : list.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-ui-sm text-muted-foreground">
-          <span>No repositories are connected yet. They start with healing off.</span>
+          <span>No repositories are connected yet. They start with healing on.</span>
           <Button variant="outline" size="xs" onClick={() => openSettingsSection('repositories')}>
             Connect a repository
           </Button>

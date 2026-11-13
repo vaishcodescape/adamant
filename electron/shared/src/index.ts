@@ -6,9 +6,11 @@
  */
 export type HealEffort = 'low' | 'medium' | 'high' | 'xhigh'
 
-/** Mirrors `HEAL_PROVIDERS`: the coding agents a heal can run on, by API key or by CLI login. */
-export const HEAL_PROVIDERS = ['codex', 'claude', 'cursor'] as const
-export type HealProvider = (typeof HEAL_PROVIDERS)[number]
+import type { ProviderId } from '../../../contract/src/providers.ts'
+
+/** The coding agents a heal can run on, by API key or by CLI login, in the order it tries them. */
+export { HEAL_PROVIDERS, PROVIDER_SHORT_LABELS } from '../../../contract/src/providers.ts'
+export type HealProvider = ProviderId
 
 /** Mirrors `HealModelChoiceSchema`. An absent model is the provider's own default. */
 export interface HealModelChoice {
@@ -71,6 +73,7 @@ export const IpcChannel = {
   RunsGet: 'runs:get',
   RunsCreate: 'runs:create',
   RunsStop: 'runs:stop',
+  RunsResume: 'runs:resume',
   HealModels: 'runs:models',
   RepositoryActivity: 'repos:activity',
   RepositoryCommitGet: 'repos:commit-get',
@@ -100,6 +103,7 @@ export const IpcChannel = {
   RevealLogFile: 'app:reveal-log-file',
   ProvidersDetect: 'providers:detect',
   ProvidersUsage: 'providers:get-usage',
+  SlashCommandsList: 'agent:list-commands',
   ProvidersModels: 'providers:list-models',
   ProviderProfilesList: 'providers:list-profiles',
   ProviderProfilesChanged: 'providers:profiles-changed',
@@ -152,6 +156,19 @@ export const IpcChannel = {
   WorkspaceDirectoryList: 'files:list-directory',
   WorkspaceFilesSearch: 'files:search-files',
   WorkspaceFileRead: 'files:read-file',
+  WorkspaceFileWrite: 'files:write-file',
+  WorkspaceWatch: 'files:watch',
+  WorkspaceUnwatch: 'files:unwatch',
+  WorkspaceFilesChanged: 'files:changed',
+  WorkspaceDirectoryCreate: 'files:create-directory',
+  WorkspacePathMove: 'files:move-path',
+  WorkspacePathTrash: 'files:trash-path',
+  GitStage: 'git:stage',
+  GitUnstage: 'git:unstage',
+  GitHunk: 'git:hunk',
+  GitCommit: 'git:commit',
+  GitBranches: 'git:branches',
+  GitSwitchBranch: 'git:switch-branch',
   WorkspaceFileReveal: 'files:reveal-file',
   WorktreeSweepGet: 'files:get-worktree-sweep',
   GithubInstallGet: 'github:get-install',
@@ -175,6 +192,9 @@ export const IpcChannel = {
   AgentPromptGet: 'agent:get-prompt',
   AgentPromptStart: 'agent:start-prompt',
   AgentPromptCancel: 'agent:cancel-prompt',
+  AgentTasksStart: 'agent:start-tasks',
+  AgentTasksGet: 'agent:get-tasks',
+  AgentTasksCancel: 'agent:cancel-tasks',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -442,8 +462,7 @@ export interface LogTail {
   lines: string[]
 }
 
-export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const
-export type ProviderId = (typeof PROVIDER_IDS)[number]
+export { PROVIDER_IDS, type ProviderId } from '../../../contract/src/providers.ts'
 
 /**
  * A coding-agent CLI on this machine. Detection only looks for the binary; signing in and the
@@ -610,6 +629,18 @@ export interface ProviderUsage {
   activity: ProviderActivity | null
   /** When the CLI wrote the reading (epoch milliseconds), or null when unknown. */
   capturedAt: number | null
+  /**
+   * The windows were read from the account just now, through the CLI's own usage command,
+   * rather than from what the CLI last wrote to disk. False for a local reading.
+   */
+  live: boolean
+  /** The subscription the account is on, as the provider names it (`Plus`, `Pro`), or null. */
+  plan: string | null
+}
+
+/** `force`: read the account's limits again now rather than within the cooldown. */
+export interface ProviderUsageOptions {
+  force?: boolean
 }
 
 /** A local git repository the user added, which worktrees are created from. */
@@ -644,6 +675,8 @@ export interface Worktree {
 export interface WorkspaceWorktrees {
   workspace: Workspace
   worktrees: Worktree[]
+  /** Its local branches, sorted, for a new worktree to start from or check out. */
+  branches: string[]
   /** Safe to show; set when git could not list this workspace. */
   error: string | null
 }
@@ -657,11 +690,23 @@ export interface WorktreeListing {
 export interface CreateWorktreeRequest {
   /** A workspace from `listWorkspaces`. */
   workspacePath: string
-  /** The new branch, e.g. `adamant-local/brave-otter`. */
+  /** The new branch, e.g. `adamant-local/brave-otter`, or with `existing` the branch to check out. */
   branch: string
-  /** Branch or commit to start from; null for the workspace's current HEAD. */
+  /** Branch or commit to start from; null for the workspace's current HEAD. Unused with `existing`. */
   baseRef: string | null
+  /**
+   * `new` (the default) makes `branch` from `baseRef`. `existing` checks out a branch that is
+   * already there, as it is, with no new branch.
+   */
+  checkout?: WorktreeCheckout
+  /**
+   * Copy the folder's uncommitted and untracked changes into the new worktree, leaving them in
+   * the folder too. Only for a new branch from the current HEAD, where they apply cleanly.
+   */
+  carryChanges?: boolean
 }
+
+export type WorktreeCheckout = 'new' | 'existing'
 
 /** A heal in the menu-bar menu. */
 export interface TrayHeal {
@@ -925,13 +970,107 @@ export interface FileSearchResult {
 /** Largest text file main reads for the file pane. */
 export const WORKSPACE_FILE_MAX_BYTES = 512 * 1024
 
-/** A file for the read-only file pane. Only `text` carries the content. */
+/** Largest text main writes for one save: an edited file may outgrow what it was read at. */
+export const WORKSPACE_FILE_WRITE_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * A file for the file pane. Only `text` carries the content. `revision` is the SHA-256 of the
+ * bytes on disk, the version a save must name so it never overwrites a change it has not seen.
+ * `editable` is false when the bytes are not valid UTF-8: saving the decoded text would change
+ * bytes nobody edited.
+ */
 export type WorkspaceFileContent =
-  | { state: 'text'; text: string; size: number; absolutePath: string }
+  | {
+      state: 'text'
+      text: string
+      size: number
+      absolutePath: string
+      revision: string
+      editable: boolean
+    }
   | { state: 'too-large'; size: number; absolutePath: string }
   | { state: 'binary'; size: number; absolutePath: string }
   /** Listed by git but not on disk: deleted and not yet committed. */
   | { state: 'missing' }
+
+/**
+ * One save. `expectedRevision` is the revision the text was edited from; null creates a file
+ * that must not exist yet. Main writes only while the disk still holds that revision.
+ */
+export interface WorkspaceFileWrite {
+  folder: string
+  path: string
+  text: string
+  expectedRevision: string | null
+}
+
+/**
+ * `conflict` means the file changed (or appeared, or went) since `expectedRevision`: nothing was
+ * written, and `currentRevision` is what is there now (null: no file). A save whose text is
+ * already on disk is `saved`, so a retried save is harmless.
+ */
+export type WorkspaceFileWriteResult =
+  | { status: 'saved'; revision: string; size: number }
+  | { status: 'conflict'; currentRevision: string | null }
+
+/**
+ * What changed on disk in a watched folder since the last batch. `paths` are relative, with `/`
+ * between names, and may name files or directories, created, changed or removed alike: the
+ * renderer reads each again rather than trusting what kind of change it was. `git` is set when
+ * the repository's own state moved (index, HEAD, refs). `overflow` means too much changed to
+ * list, or the watcher could not say what: read the whole folder again.
+ */
+export interface WorkspaceFilesChange {
+  folder: string
+  paths: string[]
+  git: boolean
+  overflow: boolean
+}
+
+/** One hunk of a file's diff, as the diff pane parsed it, to stage or unstage on its own. */
+export interface GitHunk {
+  oldStart: number
+  newStart: number
+  lines: Array<{ kind: 'context' | 'add' | 'del' | 'meta'; text: string }>
+}
+
+/**
+ * Stage a hunk of the unstaged diff (`unstaged`), or take a hunk of the staged diff back out of
+ * the index (`staged`). Only the index changes; the file on disk is never touched.
+ */
+export interface GitHunkRequest {
+  folder: string
+  path: string
+  scope: DiffScope
+  hunk: GitHunk
+}
+
+export interface GitCommitResult {
+  /** The new commit's short id. */
+  commit: string
+  /** Its first line. */
+  summary: string
+}
+
+export interface GitBranch {
+  name: string
+  current: boolean
+  /** The branch it tracks, like `origin/main`, or null. */
+  upstream: string | null
+  ahead: number
+  behind: number
+}
+
+export interface GitBranches {
+  /** The checked-out branch, or null on a detached HEAD. */
+  current: string | null
+  branches: GitBranch[]
+}
+
+/** Whether main is watching the folder; false means it could not, and the renderer polls. */
+export interface WorkspaceWatchResult {
+  watching: boolean
+}
 
 /** One linked worktree in a sweep, with whether it is safe to remove and the evidence. */
 export interface SweepEntry {
@@ -1019,6 +1158,8 @@ export interface AdamantApi {
   createRun(request: CreateRunRequest): Promise<RunSummary>
   /** Stops a queued or running heal; it publishes nothing more. */
   stopRun(id: string): Promise<RunSummary>
+  /** Puts a stopped or failed heal back in the queue as the same run, to carry on from where it was. */
+  resumeRun(id: string): Promise<RunSummary>
   listHealModels(): Promise<HealProviderCatalog[]>
   getRepositoryActivity(repositoryId: string): Promise<RepositoryActivity>
   /** One commit of a connected repository with its diff, read through the user's `gh`. */
@@ -1076,8 +1217,16 @@ export interface AdamantApi {
   getLogTail(): Promise<LogTail>
   revealLogFile(): Promise<void>
   detectProviders(): Promise<DetectedProvider[]>
-  /** Usage each coding-agent CLI recorded locally. Reads state files only, never credentials. */
-  getProviderUsage(): Promise<ProviderUsage[]>
+  /**
+   * Each coding-agent CLI's usage: its account's live limits through the CLI's own usage command,
+   * and what it recorded locally. Never reads a credential.
+   */
+  getProviderUsage(options?: ProviderUsageOptions): Promise<ProviderUsage[]>
+  /**
+   * The skills and custom commands a prompt can start with `/`, for this provider in this folder
+   * (null: only the user's own). Read from the CLIs' skill and command folders; never a credential.
+   */
+  listSlashCommands(request: SlashCommandsRequest): Promise<SlashCommand[]>
   /** The models a provider's CLI offers the given account (null for the Terminal account). */
   listProviderModels(providerId: ProviderId, profileId: string | null): Promise<ProviderModelList>
   listProviderProfiles(): Promise<ProviderProfilesSnapshot>
@@ -1182,6 +1331,38 @@ export interface AdamantApi {
   searchWorkspaceFiles(folder: string, query: string): Promise<FileSearchResult>
   /** Reads a file git lists in the folder. Rejects a path that leaves it, links included. */
   readWorkspaceFile(folder: string, path: string): Promise<WorkspaceFileContent>
+  /**
+   * Saves text into the folder only while the disk still holds the revision it was edited from.
+   * Writes through a temporary file and a rename, so a reader never sees half a file.
+   */
+  writeWorkspaceFile(request: WorkspaceFileWrite): Promise<WorkspaceFileWriteResult>
+  /** Starts telling this window about changes on disk in a folder. Counted: one call, one unwatch. */
+  watchWorkspaceFolder(folder: string): Promise<WorkspaceWatchResult>
+  unwatchWorkspaceFolder(folder: string): void
+  onWorkspaceFilesChanged(callback: (change: WorkspaceFilesChange) => void): () => void
+  /** Makes a directory in the folder, with any missing parents. Refuses one that exists. */
+  createWorkspaceDirectory(folder: string, path: string): Promise<void>
+  /**
+   * Renames or moves a file or directory inside the folder. Refuses a target that exists, a
+   * path git ignores, and moving a directory into itself.
+   */
+  moveWorkspacePath(folder: string, from: string, to: string): Promise<void>
+  /** Moves a file or directory to the system Trash, where it can be restored. */
+  trashWorkspacePath(folder: string, path: string): Promise<void>
+  /** Stages files as they are on disk, deletions included. A conflicted file is marked resolved. */
+  stageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Takes files back out of the index. Their content on disk is untouched. */
+  unstageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Stages or unstages one hunk of a file. Only the index changes. */
+  applyWorkspaceHunk(request: GitHunkRequest): Promise<void>
+  /** Commits what is staged, running the repository's hooks. Refuses when nothing is staged. */
+  commitWorkspace(folder: string, message: string): Promise<GitCommitResult>
+  listWorkspaceBranches(folder: string): Promise<GitBranches>
+  /**
+   * Switches to a local branch, or makes a new one from HEAD and switches to it. Git refuses a
+   * switch that would overwrite uncommitted changes, and that refusal is passed on.
+   */
+  switchWorkspaceBranch(folder: string, branch: string, create: boolean): Promise<void>
   /** Shows a file git lists in the folder in the file manager. */
   revealWorkspaceFile(folder: string, path: string): Promise<void>
   /** Which worktrees a sweep may remove, and why the others are kept. Removes nothing. */
@@ -1223,6 +1404,10 @@ export interface AdamantApi {
   /** Starts one prompt on the chosen provider; a turn already running in the folder is returned. */
   startAgentPrompt(request: AgentPromptRequest): Promise<AgentPromptTurn>
   cancelAgentPrompt(folderPath: string): Promise<AgentPromptTurn>
+  /** Runs the plan a multi-task answer proposed, one task per worktree. */
+  startAgentTasks(request: AgentTasksRequest): Promise<AgentTaskRun>
+  getAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
+  cancelAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
 }
 
 declare global {
@@ -1292,13 +1477,92 @@ export function isAgentAccessMode(value: unknown): value is AgentAccessMode {
   return AGENT_ACCESS_MODES.some((mode) => mode === value)
 }
 
+/** What the app knows about the repository when a prompt is sent; the agent's snapshot lacks it. */
+export interface AgentPromptContext {
+  branch: string | null
+  /** Paths changed in the user's checkout but not committed. */
+  uncommitted: string[]
+  failingChecks: { name: string; branch: string | null; sha: string; url: string }[]
+  /** Pull requests with merge conflicts, as "#12 title". */
+  conflicts: string[]
+}
+
+/** An earlier turn of the conversation, sent with a follow-up so it has something to refer to. */
+export interface AgentPromptHistoryTurn {
+  prompt: string
+  reply: string
+}
+
 /** One Agent composer turn, run as a local-host workflow on a coding-agent CLI. */
+/** A skill (a folder with a SKILL.md) or a custom command (one markdown file). */
+export type SlashCommandKind = 'skill' | 'command'
+/** The repository's own (`project`) or the user's, from their home or CLI config folder. */
+export type SlashCommandSource = 'project' | 'user'
+
+/** One entry of the `/` menu. Its file stays in main; sending `/name` is how it is used. */
+export interface SlashCommand {
+  name: string
+  description: string
+  /** What it takes after its name, e.g. `[issue number]`, or null. */
+  argumentHint: string | null
+  kind: SlashCommandKind
+  source: SlashCommandSource
+}
+
+export interface SlashCommandsRequest {
+  /** A folder `getWorkspaceFolder` accepts, or null for the user's own commands only. */
+  folderPath: string | null
+  provider: ProviderId
+}
+
 export interface AgentPromptRequest {
   folderPath: string
   /** Stable id of the queued message; reused as the workflow idempotency key. */
   messageId: string
   text: string
   mode: AgentMode
+  provider: ProviderId
+  access: AgentAccessMode
+  context?: AgentPromptContext
+  history?: AgentPromptHistoryTurn[]
+}
+
+/** One thing the agent did during a turn, as the host recorded it. */
+export interface AgentStep {
+  /** The host's event sequence, so a step keeps its place between polls. */
+  id: number
+  /** Plain words for what the agent did, e.g. "Read a file". */
+  label: string
+  outcome: 'ok' | 'error'
+}
+
+/** One task of a split the agent proposed. It runs only once the person confirms the plan. */
+export interface AgentPlanTask {
+  name: string
+  prompt: string
+  dependsOn: string[]
+}
+
+/** One task of a confirmed plan, as the host runs it. */
+export interface AgentTaskStatus {
+  name: string
+  status: 'waiting' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  summary: string | null
+  patch: string | null
+  error: string | null
+}
+
+/** The tasks a confirmed plan started, side by side in their own worktrees. */
+export interface AgentTaskRun {
+  state: 'none' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  runId: string | null
+  tasks: AgentTaskStatus[]
+}
+
+/** Confirms the plan the agent proposed for one message. The tasks are the ones main kept. */
+export interface AgentTasksRequest {
+  folderPath: string
+  messageId: string
   provider: ProviderId
   access: AgentAccessMode
 }
@@ -1310,6 +1574,10 @@ export interface AgentPromptTurn {
   summary: string | null
   patch: string | null
   error: string | null
+  /** What the agent has done so far, oldest first. Empty where the harness reports nothing live. */
+  steps: AgentStep[]
+  /** The split a multi-task answer proposed, if it holds a valid one. */
+  plan: AgentPlanTask[] | null
 }
 
 /** Mirrors `PerfFindingSchema` in `@adamant/contract`. */

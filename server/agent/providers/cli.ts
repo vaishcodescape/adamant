@@ -2,14 +2,14 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { type HealEffort, type HealProvider } from '@adamant/contract'
-
-/** The binary each provider's CLI installs. Mirrors `PROVIDER_BINARIES` in electron/main. */
-export const CLI_BINARIES: Readonly<Record<HealProvider, string>> = {
-  codex: 'codex',
-  claude: 'claude',
-  cursor: 'cursor-agent',
-}
+import { PROVIDER_BINARIES, type HealEffort, type HealProvider } from '@adamant/contract'
+import {
+  DETACH_FOR_TREE_KILL,
+  killTree,
+  launchPlan,
+  runInBackground,
+  type LaunchPlan,
+} from '../../shared/process.ts'
 
 /**
  * PATH, then the places these CLIs install to that a service's PATH often leaves out. Mirrors
@@ -44,8 +44,9 @@ export function findCli(
   const configured = env[`ADAMANT_${provider.toUpperCase()}_CLI`]?.trim()
   if (configured) return exists(configured) ? configured : null
   const platform = process.platform
-  const base = CLI_BINARIES[provider]
-  const names = platform === 'win32' ? [`${base}.cmd`, `${base}.exe`, base] : [base]
+  const base = PROVIDER_BINARIES[provider]
+  // A native binary first: it starts directly, where an npm shim has to be resolved to its script.
+  const names = platform === 'win32' ? [`${base}.exe`, `${base}.cmd`, base] : [base]
   for (const dir of cliSearchDirs(env, env.HOME ?? homedir(), platform)) {
     for (const name of names) {
       const candidate = join(dir, name)
@@ -74,24 +75,18 @@ const SHARED_ENV = [
   'USERPROFILE',
 ] as const
 
-/** Where each CLI keeps its login, which it needs and nothing else does. */
-const PROVIDER_ENV: Readonly<Record<HealProvider, readonly string[]>> = {
-  codex: ['CODEX_HOME'],
-  claude: ['CLAUDE_CONFIG_DIR'],
-  cursor: ['CURSOR_API_KEY', 'CURSOR_CONFIG_DIR'],
-}
-
 /**
  * The environment a CLI runs with: enough to find its own login, and nothing of the worker's.
  * The worker holds the database URL, the GitHub App key and model API keys, and a CLI working on
  * someone's repository reads text that may try to talk it into printing its environment.
+ * `loginEnv` is where this provider keeps its login; its adapter names it.
  */
-export function cliEnvironment(
-  provider: HealProvider,
+export function cliEnvironmentFor(
+  loginEnv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const result: Record<string, string> = {}
-  for (const name of [...SHARED_ENV, ...PROVIDER_ENV[provider]]) {
+  for (const name of [...SHARED_ENV, ...loginEnv]) {
     const value = env[name]
     if (value !== undefined && value !== '') result[name] = value
   }
@@ -101,18 +96,23 @@ export function cliEnvironment(
   return result
 }
 
-/** Claude Code's file tools. Shell, web and sub-agents are refused, so the sandbox runs code. */
-const CLAUDE_TOOLS = ['Read', 'Edit', 'MultiEdit', 'Write', 'Glob', 'Grep', 'LS']
-const CLAUDE_DENIED = ['Bash', 'WebFetch', 'WebSearch', 'Task', 'NotebookEdit']
-
 /**
- * Cursor's agent reads this from the project. It may read and write the checkout and run no
- * shell command; the file is removed before the diff is taken.
+ * The package registries a full-access turn may reach, so the agent can install what the task
+ * needs. Nothing else: a tool it starts cannot post the checkout anywhere.
  */
-export const CURSOR_PERMISSIONS_FILE = '.cursor/cli.json'
-export const CURSOR_PERMISSIONS = JSON.stringify({
-  permissions: { allow: ['Read(**)', 'Write(**)'], deny: ['Shell(*)'] },
-})
+export const PACKAGE_REGISTRIES = [
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'pypi.org',
+  'files.pythonhosted.org',
+  'crates.io',
+  'index.crates.io',
+  'static.crates.io',
+  'proxy.golang.org',
+  'sum.golang.org',
+  'rubygems.org',
+  'repo.maven.apache.org',
+] as const
 
 export interface CliInvocation {
   readonly args: string[]
@@ -120,83 +120,41 @@ export interface CliInvocation {
   readonly stdin: string | null
 }
 
-/**
- * The headless command for one repair turn, checked against each CLI's own `--help`. None of
- * them may run a shell outside a sandbox: Claude Code gets file tools only, Cursor has no shell
- * permission and a sandbox, and Codex runs in its own workspace-write sandbox. Codex writes its
- * final message to `lastMessageFile`; the other two print a JSON result. Cursor puts effort in
- * the model's id, so it takes none.
- */
-export function cliInvocation(
-  provider: HealProvider,
-  input: {
-    readonly prompt: string
-    readonly model?: string | undefined
-    readonly effort?: HealEffort | undefined
-    readonly lastMessageFile: string
-  },
-): CliInvocation {
-  const model = input.model?.trim() ? input.model.trim() : undefined
-  switch (provider) {
-    case 'claude':
-      return {
-        args: [
-          '-p',
-          '--output-format',
-          'json',
-          '--permission-mode',
-          'acceptEdits',
-          // Nobody is there to answer a prompt, so anything that would ask is refused.
-          '--permission-prompts',
-          'none',
-          ...(model ? ['--model', model] : []),
-          ...(input.effort ? ['--effort', input.effort] : []),
-          '--allowedTools',
-          ...CLAUDE_TOOLS,
-          '--disallowedTools',
-          ...CLAUDE_DENIED,
-        ],
-        stdin: input.prompt,
-      }
-    case 'cursor':
-      // No --force: a shell command needs an approval nobody is there to give, and the sandbox
-      // holds anything that runs anyway. --trust answers the workspace prompt a fresh checkout gets.
-      return {
-        args: [
-          '-p',
-          '--output-format',
-          'json',
-          '--trust',
-          '--sandbox',
-          'enabled',
-          ...(model ? ['--model', model] : []),
-          input.prompt,
-        ],
-        stdin: null,
-      }
-    case 'codex':
-      return {
-        args: [
-          'exec',
-          '--sandbox',
-          'workspace-write',
-          '--skip-git-repo-check',
-          '--output-last-message',
-          input.lastMessageFile,
-          ...(input.effort ? ['-c', `model_reasoning_effort="${input.effort}"`] : []),
-          ...(model ? ['--model', model] : []),
-          '-',
-        ],
-        stdin: input.prompt,
-      }
-  }
+export interface CliInvocationInput {
+  readonly prompt: string
+  readonly model?: string | undefined
+  readonly effort?: HealEffort | undefined
+  readonly lastMessageFile: string
+  /**
+   * The agent may start tools inside the provider's sandbox, use them, and the process group is
+   * closed with the turn. Absent on a heal, which keeps file tools and lets the Docker sandbox
+   * run the tests.
+   */
+  readonly commandTools?: boolean
+  /** What those tools may reach. `packages` is for a full-access turn; absent means nothing. */
+  readonly network?: CliNetwork | undefined
+  /** A session this CLI reported earlier, to carry on with its context instead of starting cold. */
+  readonly resume?: string | undefined
 }
+
+export type CliNetwork = 'none' | 'packages'
+
+export const trimmedModel = (input: CliInvocationInput): string | undefined =>
+  input.model?.trim() ? input.model.trim() : undefined
+
+// Session ids come back from the CLI's own output; anything else is not passed on as an argument.
+// It must not start with a dash, or the CLI would read it as a flag.
+const SESSION_ID = /^[A-Za-z0-9][\w-]{7,127}$/
+export const resumeOf = (input: CliInvocationInput): string | undefined =>
+  input.resume !== undefined && SESSION_ID.test(input.resume) ? input.resume : undefined
 
 export interface CliOutcome {
   readonly code: number | null
   readonly stdout: string
   readonly stderr: string
   readonly timedOut: boolean
+  /** It was stopped for printing nothing for `idleTimeoutMs`, not for running too long. */
+  readonly idle?: boolean
 }
 
 export type CliRunner = (input: {
@@ -207,6 +165,14 @@ export type CliRunner = (input: {
   readonly stdin: string | null
   readonly signal?: AbortSignal | undefined
   readonly timeoutMs: number
+  /**
+   * The run is stopped when stdout and stderr stay silent this long. A streaming CLI prints an
+   * event per step, so silence means it is stuck, and a stuck run should not hold its slot for
+   * the whole `timeoutMs`.
+   */
+  readonly idleTimeoutMs?: number | undefined
+  /** Each complete stdout line as it arrives, for the live event stream. */
+  readonly onLine?: ((line: string) => void) | undefined
 }) => Promise<CliOutcome>
 
 const MAX_OUTPUT = 2_000_000
@@ -218,47 +184,74 @@ function appendBounded(current: string, chunk: string): string {
 }
 
 /**
- * Runs a CLI to completion with bounded output. A timeout or an abort ends the whole process
- * group: the CLIs start helpers of their own that would otherwise outlive the heal.
+ * Runs a CLI to completion with bounded output, below normal priority so the app and the
+ * person's own work stay responsive. A timeout or an abort ends the whole process tree: the CLIs
+ * start helpers of their own that would otherwise outlive the heal.
  */
 export const runCli: CliRunner = (input) =>
   new Promise((resolve, reject) => {
     input.signal?.throwIfAborted()
-    const posix = process.platform !== 'win32'
-    const child = spawn(input.binary, [...input.args], {
+    let plan: LaunchPlan
+    try {
+      plan = launchPlan(input.binary, input.args)
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)))
+      return
+    }
+    const child = spawn(plan.command, [...plan.args], {
       cwd: input.cwd,
-      env: input.env,
+      env: { ...input.env, ...plan.env },
       stdio: ['pipe', 'pipe', 'pipe'],
-      detached: posix,
+      detached: DETACH_FOR_TREE_KILL,
       windowsHide: true,
     })
+    runInBackground(child)
     let stdout = ''
     let stderr = ''
     let timedOut = false
+    let idle = false
+    let pendingLine = ''
     let killTimer: ReturnType<typeof setTimeout> | undefined
+    let idleTimer: ReturnType<typeof setTimeout> | undefined
     const stop = (): void => {
-      const signalTree = (signal: NodeJS.Signals): void => {
-        try {
-          if (posix && child.pid !== undefined) process.kill(-child.pid, signal)
-          else child.kill(signal)
-        } catch {
-          // Already gone.
-        }
-      }
-      signalTree('SIGTERM')
-      killTimer = setTimeout(() => signalTree('SIGKILL'), 5000)
+      killTree(child, 'SIGTERM')
+      killTimer = setTimeout(() => killTree(child, 'SIGKILL'), 5000)
       killTimer.unref()
     }
     const timer = setTimeout(() => {
       timedOut = true
       stop()
     }, input.timeoutMs)
+    const active = (): void => {
+      if (input.idleTimeoutMs === undefined) return
+      clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => {
+        timedOut = true
+        idle = true
+        stop()
+      }, input.idleTimeoutMs)
+    }
+    active()
     const onAbort = (): void => stop()
     input.signal?.addEventListener('abort', onAbort, { once: true })
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      active()
       stdout = appendBounded(stdout, chunk)
+      if (input.onLine === undefined) return
+      const lines = (pendingLine + chunk).split('\n')
+      pendingLine = lines.pop() ?? ''
+      // A listener that throws must not take the run down with it.
+      for (const line of lines) {
+        try {
+          input.onLine(line)
+        } catch {
+          // Progress is best-effort; the reply is read from stdout either way.
+        }
+      }
+      if (pendingLine.length > MAX_OUTPUT) pendingLine = ''
     })
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      active()
       stderr = appendBounded(stderr, chunk)
     })
     child.stdin.on('error', () => {
@@ -266,18 +259,27 @@ export const runCli: CliRunner = (input) =>
     })
     child.on('error', (error) => {
       clearTimeout(timer)
+      clearTimeout(idleTimer)
       input.signal?.removeEventListener('abort', onAbort)
       reject(error)
     })
     child.on('close', (code) => {
       clearTimeout(timer)
+      clearTimeout(idleTimer)
       if (killTimer !== undefined) clearTimeout(killTimer)
       input.signal?.removeEventListener('abort', onAbort)
       if (input.signal?.aborted) {
         reject(input.signal.reason instanceof Error ? input.signal.reason : new Error('Aborted'))
         return
       }
-      resolve({ code, stdout, stderr, timedOut })
+      if (pendingLine.trim() !== '' && input.onLine !== undefined) {
+        try {
+          input.onLine(pendingLine)
+        } catch {
+          // As above.
+        }
+      }
+      resolve({ code, stdout, stderr, timedOut, ...(idle ? { idle } : {}) })
     })
     if (input.stdin === null) child.stdin.end()
     else child.stdin.end(input.stdin)
@@ -289,25 +291,33 @@ export interface CliReply {
   readonly error: string | null
 }
 
+const tail = (text: string): string => text.trim().slice(-2000)
+
+const timeoutReason = (outcome: CliOutcome): string =>
+  outcome.idle === true
+    ? 'The CLI stopped making progress (no output for too long), so it was stopped.'
+    : 'The CLI did not finish in time.'
+
 /**
- * Reads the final message. Claude Code and Cursor print one JSON object (`result`, `is_error`);
- * Codex wrote its last message to a file. A non-zero exit with nothing parseable is an error
- * carrying the tail of stderr, which is where all three say they hit a limit or need a login.
+ * For a CLI that writes its last message to a file. A failed exit carries the tail of its output,
+ * which is where these CLIs say they hit a limit or need a login.
  */
-export function readCliReply(
-  provider: HealProvider,
+export function readLastMessageReply(
+  label: string,
   outcome: CliOutcome,
   lastMessage: string | null,
 ): CliReply {
-  const tail = (text: string): string => text.trim().slice(-2000)
-  if (outcome.timedOut) return { text: '', error: 'The CLI did not finish in time.' }
-  if (provider === 'codex') {
-    if (outcome.code === 0) return { text: (lastMessage ?? '').trim(), error: null }
-    return {
-      text: '',
-      error: tail(`${outcome.stderr}\n${outcome.stdout}`) || 'Codex exited with an error.',
-    }
+  if (outcome.timedOut) return { text: '', error: timeoutReason(outcome) }
+  if (outcome.code === 0) return { text: (lastMessage ?? '').trim(), error: null }
+  return {
+    text: '',
+    error: tail(`${outcome.stderr}\n${outcome.stdout}`) || `${label} exited with an error.`,
   }
+}
+
+/** For a CLI whose last stdout line is one JSON object with `result` and `is_error`. */
+export function readJsonReply(label: string, outcome: CliOutcome): CliReply {
+  if (outcome.timedOut) return { text: '', error: timeoutReason(outcome) }
   const line = outcome.stdout
     .trim()
     .split('\n')
@@ -330,6 +340,6 @@ export function readCliReply(
     text: '',
     error:
       tail(`${outcome.stderr}\n${outcome.stdout}`) ||
-      `${provider} exited with ${String(outcome.code)}.`,
+      `${label} exited with ${String(outcome.code)}.`,
   }
 }

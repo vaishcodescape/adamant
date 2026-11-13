@@ -185,50 +185,86 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
     return allExist(installed.outputs)
   }
 
+  /**
+   * Installs unless the last install still stands. One install at a time: `prepare` may have
+   * started it beside the agent's turn, and a validation arriving meanwhile waits for that one
+   * instead of running a second over the same directory.
+   */
+  let installing: Promise<{ failed: SandboxOutcome | null; durationMs: number }> | null = null
+  function ensureInstalled() {
+    const run = (installing ?? Promise.resolve()).then(() => installNow())
+    installing = run.catch(() => ({ failed: null, durationMs: 0 }))
+    return run
+  }
+  async function installNow(): Promise<{ failed: SandboxOutcome | null; durationMs: number }> {
+    if (!options.installCommand?.trim()) return { failed: null, durationMs: 0 }
+    const print = await fingerprint(
+      [options.workspacePath, installDir],
+      [options.installCommand, options.image ?? ''],
+    )
+    if (await canReuseInstall(print)) return { failed: null, durationMs: 0 }
+
+    const before = await entries(installDir)
+    const install = await execute(options.installCommand, {
+      network: 'bridge',
+      timeoutMs: options.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
+      ...(await installCache()),
+    })
+
+    if (!install.success) {
+      installed = null
+      const verdict = verdictFor(install)
+      return {
+        failed: {
+          // A failed install is never a pass; a pass-shaped result here is an
+          // infrastructure problem, not a verdict on the candidate.
+          verdict: verdict === 'pass' ? 'error' : verdict,
+          commands,
+          output: combine(install),
+          ...(install.exitCode === null ? {} : { exitCode: install.exitCode }),
+          durationMs: install.durationMs,
+        },
+        durationMs: install.durationMs,
+      }
+    }
+
+    const after = await entries(installDir)
+    installed = {
+      fingerprint: print,
+      outputs: [...after]
+        .filter((name) => !before.has(name))
+        .map((name) => path.join(installDir, name)),
+    }
+    return { failed: null, durationMs: install.durationMs }
+  }
+
   return {
     async runValidation(input) {
-      const focus = input.focus ?? []
-      if (options.installCommand?.trim()) {
-        const print = await fingerprint(
-          [options.workspacePath, installDir],
-          [options.installCommand, options.image ?? ''],
-        )
-        if (await canReuseInstall(print)) {
-          return runTests(0, focus)
-        }
+      const install = await ensureInstalled()
+      if (install.failed) return install.failed
+      return runTests(install.durationMs, input.focus ?? [])
+    },
 
-        const before = await entries(installDir)
-        const install = await execute(options.installCommand, {
-          network: 'bridge',
-          timeoutMs: options.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS,
-          ...(await installCache()),
-        })
+    async prepare() {
+      await ensureInstalled().catch(() => {})
+    },
 
-        if (!install.success) {
-          installed = null
-          const verdict = verdictFor(install)
-          return {
-            // A failed install is never a pass; a pass-shaped result here is an
-            // infrastructure problem, not a verdict on the candidate.
-            verdict: verdict === 'pass' ? 'error' : verdict,
-            commands,
-            output: combine(install),
-            ...(install.exitCode === null ? {} : { exitCode: install.exitCode }),
-            durationMs: install.durationMs,
-          }
-        }
-
-        const after = await entries(installDir)
-        installed = {
-          fingerprint: print,
-          outputs: [...after]
-            .filter((name) => !before.has(name))
-            .map((name) => path.join(installDir, name)),
-        }
-        return runTests(install.durationMs, focus)
+    async check(focus) {
+      const focused = await focusedCommand(focus)
+      if (!focused) return null
+      const install = await ensureInstalled()
+      if (install.failed) return install.failed
+      const quick = await execute(focused, {
+        network: 'none',
+        timeoutMs: options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS,
+      })
+      return {
+        verdict: verdictFor(quick),
+        commands: [...commands.slice(0, -1), focused],
+        output: combine(quick),
+        ...(quick.exitCode === null ? {} : { exitCode: quick.exitCode }),
+        durationMs: install.durationMs + quick.durationMs,
       }
-
-      return runTests(0, focus)
     },
 
     async dispose() {

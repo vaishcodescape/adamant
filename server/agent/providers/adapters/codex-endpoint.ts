@@ -1,7 +1,9 @@
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { neonGatewayOptions } from '../neon/gateway.ts'
+import { PROVIDER_DEFINITIONS } from '@adamant/contract'
+import { neonGatewayOptions } from '../../../neon/gateway.ts'
+import { type ModelEndpoint } from '../adapter.ts'
 
 /**
  * Codex runs on the CLI's own ChatGPT login (the terminal account), with no
@@ -12,17 +14,6 @@ const CODEX_RESPONSES_BASE = 'https://chatgpt.com/backend-api/codex'
 const MAX_AUTH_BYTES = 65_536
 const MAX_CONFIG_BYTES = 1_000_000
 const EXPIRY_SKEW_MS = 60_000
-
-export type ModelEndpoint = {
-  apiKey: string
-  baseURL?: string
-  defaultHeaders?: Record<string, string>
-  model?: string
-  /** Neon gateway speaks chat completions. Codex and OpenAI speak the Responses API. */
-  responses?: boolean
-  /** The ChatGPT subscription backend rejects a response that is not streamed. */
-  stream?: boolean
-}
 
 export function codexHome(env: NodeJS.ProcessEnv): string {
   const configured = env.CODEX_HOME
@@ -135,22 +126,23 @@ export function readCodexSubscription(
 const SIGNED_OUT =
   'Sign in with the Codex CLI on this machine. The worker uses that ChatGPT subscription.'
 
+/** One way the worker can reach an OpenAI-style model API here, and what it would be reached with. */
+export type OpenAiSource = { readonly via: string; readonly endpoint: ModelEndpoint }
+
 /**
- * A caller-supplied key (tests), then the Codex CLI login on this machine,
- * then an optional gateway or `OPENAI_API_KEY`. The device subscription is
- * the one a heal uses when nobody has set a key.
+ * The first source this machine has, in order: the Codex CLI login, then an optional gateway or
+ * `OPENAI_API_KEY`. The device subscription is the one a heal uses when nobody has set a key.
+ * An expired or API-key Codex login is not a verdict on the other sources: a gateway or key that
+ * is set still works, and the login's own error is what remains when none is.
  */
-export function modelEndpoint(
-  explicit: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-): ModelEndpoint {
-  if (explicit) return { apiKey: explicit }
-  // An expired or API-key Codex login is not a verdict on the other sources: a gateway or key
-  // that is set still works, and the login's own error is what remains when none is.
+export function openAiSource(env: NodeJS.ProcessEnv = process.env): {
+  source: OpenAiSource | null
+  unusable: unknown
+} {
   let unusable: unknown
   try {
     const subscription = readCodexSubscription(env)
-    if (subscription) return subscription
+    if (subscription) return { source: { via: 'Codex login', endpoint: subscription }, unusable }
   } catch (error) {
     unusable = error
   }
@@ -158,13 +150,32 @@ export function modelEndpoint(
   if (gateway) {
     const model = env.NEON_AI_MODEL
     return {
-      apiKey: gateway.apiKey,
-      baseURL: gateway.configuration.baseURL,
-      responses: false,
-      ...(model ? { model } : {}),
+      source: {
+        via: 'Neon AI gateway',
+        endpoint: {
+          apiKey: gateway.apiKey,
+          baseURL: gateway.configuration.baseURL,
+          responses: false,
+          ...(model ? { model } : {}),
+        },
+      },
+      unusable,
     }
   }
-  const fromEnv = env.OPENAI_API_KEY
-  if (fromEnv) return { apiKey: fromEnv }
+  const name = PROVIDER_DEFINITIONS.codex.apiKeyEnv
+  const fromEnv = name === null ? undefined : env[name]?.trim()
+  if (name !== null && fromEnv)
+    return { source: { via: name, endpoint: { apiKey: fromEnv } }, unusable }
+  return { source: null, unusable }
+}
+
+/** A caller-supplied key (tests), then the first source this machine has. */
+export function modelEndpoint(
+  explicit: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ModelEndpoint {
+  if (explicit) return { apiKey: explicit }
+  const { source, unusable } = openAiSource(env)
+  if (source) return source.endpoint
   throw unusable ?? new Error(SIGNED_OUT)
 }

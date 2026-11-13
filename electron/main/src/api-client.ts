@@ -345,6 +345,12 @@ export async function stopRun(id: string): Promise<RunSummary> {
   return parse.createdRun(body)
 }
 
+/** Resumes a stopped or failed heal as the same run. Any other heal is returned as it is. */
+export async function resumeRun(id: string): Promise<RunSummary> {
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/resume`, { method: 'POST' })
+  return parse.createdRun(body)
+}
+
 export async function createRun(input: CreateRunRequest): Promise<RunSummary> {
   if (!COMMIT_SHA.test(input.sourceSha)) {
     throw new Error('sourceSha must be a full 40-character commit SHA')

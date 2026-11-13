@@ -1,18 +1,25 @@
 import { type ReactNode } from 'react'
 import { GitBranch, MessageSquareText } from 'lucide-react'
 import { type AgentPromptTurn, type WorkspaceFolder } from '@adamant/shared'
+import { AgentProposal } from '@/components/workspace/agent-proposal'
 import { focusWorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { Button } from '@/components/ui/button'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
-import { useAgentRunStore } from '@/stores/composer/agent-run-store'
+import { AgentTranscript } from '@/components/chat/agent-transcript'
+import { formatChordForDisplay } from '@/lib/keybindings/chord'
+import { sentOf, useAgentRunStore } from '@/stores/composer/agent-run-store'
+
+const ASK_CHORD = formatChordForDisplay('mod+l')
 
 /** The Agent tab. The command itself lives in the box under every pane of this workspace. */
 export function WorkspaceAgentPane(props: {
   readonly workspaceKey: string
   readonly folder: WorkspaceFolder
+  readonly onOpenFile: (path: string) => void
 }): ReactNode {
   const { folder } = props
   const turn = useAgentRunStore((state) => state.turns[props.workspaceKey])
+  const sent = useAgentRunStore((state) => sentOf(state.sent, props.workspaceKey))
   return (
     <div
       data-testid="workspace-agent-pane"
@@ -31,9 +38,20 @@ export function WorkspaceAgentPane(props: {
         <p className="text-ui-sm text-pretty text-muted-foreground">
           Write the command in the box at the bottom of this workspace. It stays there while you
           look at a file, a terminal, or the diff. Sends run on the coding provider you picked, in
-          an isolated snapshot of this folder&apos;s HEAD.
+          an isolated snapshot of this folder&apos;s HEAD, and come back as proposed changes you
+          choose from. Select code in a file and press {ASK_CHORD} to bring it, unsaved edits
+          included, into the prompt.
         </p>
-        <TurnStatus turn={turn} />
+        <AgentTranscript chatKey={props.workspaceKey} />
+        {sent.length === 0 ? <TurnStatus turn={turn} /> : null}
+        {turn?.state === 'succeeded' && turn.patch !== null ? (
+          <AgentProposal
+            folderPath={folder.path}
+            turnId={turn.messageId ?? turn.runId ?? 'turn'}
+            patch={turn.patch}
+            onOpenFile={props.onOpenFile}
+          />
+        ) : null}
         <Button
           type="button"
           variant="outline"

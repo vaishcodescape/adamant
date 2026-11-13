@@ -7,6 +7,7 @@ import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
 import { finalRunReason, publicToolText, RunStoppedError } from './public-errors.ts'
 import { redactText } from './recorder.ts'
+import { SANDBOX_RETRY_MS, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
 
@@ -270,10 +271,22 @@ export const createNodes = (deps: AgentDependencies) => {
       const outcome = await deps.sandbox.runValidation({
         attemptNumber: state.attemptNumber,
         candidateHash: state.candidateHash,
-        // The first candidate runs the whole suite. A retry runs the failing
-        // tests first; most retries die there, in seconds instead of minutes.
-        ...(state.attemptNumber > 1 && state.failure ? { focus: state.failure.failingTests } : {}),
+        // The tests named in the log run first on every attempt. A miss ends
+        // there, in seconds. Only a pass continues to the full suite, and only
+        // that full run can say pass, so the merge gate is unchanged.
+        ...(state.failure && state.failure.failingTests.length > 0
+          ? { focus: state.failure.failingTests }
+          : {}),
       })
+
+      // The sandbox itself could not run (Docker is down, say). Another patch could not be tested
+      // either, so the heal waits and carries on later instead of spending attempts and tokens.
+      if (outcome.verdict === 'error') {
+        throw new SandboxUnavailableError(
+          'The sandbox could not run, so no fix could be tested. Start Docker and the heal carries on.',
+          new Date(Date.now() + SANDBOX_RETRY_MS),
+        )
+      }
 
       // The merge gate reads this row back, so it is written before any push.
       await deps.recorder.sandboxResult({

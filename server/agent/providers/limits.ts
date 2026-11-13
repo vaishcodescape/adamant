@@ -1,4 +1,4 @@
-import { type HealProvider } from '@adamant/contract'
+import { PROVIDER_SHORT_LABELS, type HealProvider } from '@adamant/contract'
 
 /**
  * A provider refused work because a usage or rate limit was reached. `resetsAt` is when it said
@@ -51,11 +51,7 @@ export class ProvidersLimitedError extends Error {
   }
 }
 
-export const PROVIDER_LABEL: Readonly<Record<HealProvider, string>> = {
-  codex: 'Codex',
-  claude: 'Claude',
-  cursor: 'Cursor',
-}
+export const PROVIDER_LABEL = PROVIDER_SHORT_LABELS
 
 // Free text is a last resort for CLIs, whose output also carries tool results and test logs. It
 // names phrases a provider says, never a bare status number or a word like "quota" or

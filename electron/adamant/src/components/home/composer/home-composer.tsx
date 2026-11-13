@@ -12,7 +12,12 @@ import { AgentModePicker } from '@/components/home/pickers/agent-mode-picker'
 import { HarnessModelPicker } from '@/components/home/pickers/harness-model-picker'
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
+import { AgentTranscript } from '@/components/chat/agent-transcript'
+import { toast } from 'sonner'
+import { useWorktreeCreateMutation } from '@/hooks/api/use-workspaces'
 import { useAgentChat } from '@/hooks/use-agent-chat'
+import { worktreeBranchNameError } from '@/lib/worktree/worktree-branch-name'
+import { worktreeBranchFor, worktreeRequest } from '@/lib/worktree/worktree-source'
 import { useComposerDraftStore, useComposerStore } from '@/stores/composer/composer-store'
 import { HOME_CHAT_KEY } from '@/stores/composer/message-queue-store'
 import { useWorkspaceSelectionStore } from '@/stores/workspaces/workspace-selection-store'
@@ -40,7 +45,11 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
   const agentDraft = useComposerDraftStore((state) => state.drafts.agent)
   const setDraft = useComposerDraftStore((state) => state.setDraft)
   const agentFolder = useAgentFolder()
-  const chat = useAgentChat(HOME_CHAT_KEY, agentFolder)
+  const chosenFolder = useWorkspaceSelectionStore((state) => state.workspacePath)
+  const worktreeOnSend = useWorktreeOnSend()
+  const chat = useAgentChat(HOME_CHAT_KEY, agentFolder, {
+    folderPending: worktreeOnSend.pending,
+  })
 
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const focusEditor = useCallback((): boolean => {
@@ -71,13 +80,19 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
     },
     [],
   )
-  const blockedReason = chat.blockedReason(agentDraft)
+  const blockedReason = worktreeOnSend.reason ?? chat.blockedReason(agentDraft)
   const submit = (): void => {
+    if (worktreeOnSend.reason !== null) {
+      revealReason()
+      return
+    }
     if (!chat.submit(agentDraft, agentMode, () => setDraft('agent', ''))) {
       revealReason()
       return
     }
     hideReason()
+    // The prompt waits in the queue; it runs once the worktree exists and is chosen.
+    if (worktreeOnSend.pending) worktreeOnSend.create()
   }
 
   return (
@@ -99,6 +114,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
           <AutomaticHealing />
         ) : (
           <>
+            <AgentTranscript chatKey={HOME_CHAT_KEY} />
             <ComposerShell
               strip={
                 <ComposerStrip
@@ -107,6 +123,9 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   onOpenChange={null}
                   runningId={chat.runningId}
                   onSendNow={chat.sendNow}
+                  onStop={chat.stop}
+                  onResume={chat.resume}
+                  workingLabel={chat.workingLabel}
                 />
               }
               editor={
@@ -121,6 +140,11 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                     setDraft('agent', text)
                   }}
                   onSubmit={submit}
+                  // A worktree still to be made has no skills of its own yet: the folder's are listed.
+                  slash={{
+                    folderPath: agentFolder ?? chosenFolder,
+                    onLocalCommand: setAgentMode,
+                  }}
                 />
               }
               toolbar={
@@ -136,6 +160,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                     <ComposerSendButton
                       blockedReason={blockedReason}
                       pending={chat.pending}
+                      onStop={chat.pending && agentDraft.trim() === '' ? chat.stop : null}
                       reasonRevealed={reasonRevealed}
                       onReasonDismiss={hideReason}
                       onSubmit={submit}
@@ -188,6 +213,42 @@ function useEditorFocusOnActivation(
       window.clearTimeout(settle)
     }
   }, [active, editorRef])
+}
+
+/**
+ * A prompt sent with the chip on New worktree makes the worktree first, at send:
+ * the prompt is queued, the worktree is created from the draft name and start, and choosing it
+ * gives the queue its folder. A failure leaves the prompt queued and says why.
+ */
+function useWorktreeOnSend(): {
+  readonly pending: boolean
+  readonly reason: string | null
+  readonly create: () => void
+} {
+  const workspacePath = useWorkspaceSelectionStore((state) => state.workspacePath)
+  const mode = useWorkspaceSelectionStore((state) => state.mode)
+  const draftBranch = useWorkspaceSelectionStore((state) => state.draftBranch)
+  const draftSource = useWorkspaceSelectionStore((state) => state.draftSource)
+  const create = useWorktreeCreateMutation()
+  const pending = mode === 'new-worktree' && workspacePath !== null
+  const name = worktreeBranchFor(draftSource, draftBranch)
+  const nameError = pending ? worktreeBranchNameError(name) : null
+  return {
+    pending,
+    reason: create.isPending ? 'Creating the worktree…' : nameError,
+    create: () => {
+      if (!pending || create.isPending) return
+      create.mutateAsync(worktreeRequest(workspacePath, draftBranch, draftSource)).then(
+        (worktree) => {
+          const selection = useWorkspaceSelectionStore.getState()
+          selection.selectWorktree(worktree.path)
+          selection.setDraftBranch('')
+        },
+        (error: unknown) =>
+          toast.error(error instanceof Error ? error.message : 'Could not create the worktree.'),
+      )
+    },
+  }
 }
 
 /**

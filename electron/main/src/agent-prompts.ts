@@ -9,6 +9,7 @@ import {
   isAgentMode,
   PROVIDER_IDS,
   type AgentPromptTurn,
+  type AgentTaskRun,
   type ProviderId,
 } from '@adamant/shared'
 import {
@@ -19,10 +20,16 @@ import {
   TaskOutput,
   Workflow,
   agentPromptWorkflow,
+  agentTasksWorkflow,
   composeAgentTaskPrompt,
+  parseTaskPlan,
+  PromptContext,
+  PromptHistory,
+  type PlanTask,
 } from '../../../server/orchestrator/contract.ts'
 import { type LocalHostClient } from './local-host-client'
 import { getWorkspaceFolder } from './workspace-files'
+import { expandPrompt } from './slash-commands'
 
 type Host = Pick<LocalHostClient, 'request'>
 
@@ -35,16 +42,84 @@ const SnapshotTask = z
   })
   .loose()
 
+const SnapshotEvent = z
+  .object({
+    sequence: z.number(),
+    type: z.string(),
+    payload: z.record(z.string(), z.unknown()).nullable().optional(),
+  })
+  .loose()
+
 const Snapshot = z.object({
   workflow: Workflow,
   tasks: z.array(SnapshotTask),
+  events: z.array(SnapshotEvent).default([]),
 })
+
+/** What the agent's own tools are called when they are shown to a person. */
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+  list_files: 'Listed files',
+  read_repo_file: 'Read a file',
+  read_file: 'Read a file',
+  search: 'Searched the code',
+  grep: 'Searched the code',
+  glob: 'Looked for files',
+  write_todos: 'Updated its plan',
+  write_file: 'Wrote a file',
+  edit_file: 'Edited a file',
+  try_patch: 'Tried a patch',
+  read_messages: 'Read messages',
+  send_message: 'Sent a message',
+  // What the CLIs report, in the host's names for them.
+  shell: 'Ran',
+  execute: 'Ran',
+  delete_file: 'Deleted a file',
+  web: 'Looked something up',
+  task: 'Delegated a subtask',
+  mcp: 'Used an MCP tool',
+  start_tool: 'Started a tool',
+  call_tool: 'Used a tool',
+  close_tool: 'Closed a tool',
+}
+
+/** Steps whose detail is the object of the sentence: "Ran pnpm test", not "Ran: pnpm test". */
+const INLINE_DETAIL = new Set(['shell', 'execute'])
+
+function stepsOf(events: z.infer<typeof Snapshot>['events']): AgentPromptTurn['steps'] {
+  const steps: AgentPromptTurn['steps'] = []
+  for (const event of events) {
+    if (event.type !== 'agent.tool') continue
+    const name = typeof event.payload?.name === 'string' ? event.payload.name : 'a tool'
+    const detail =
+      typeof event.payload?.detail === 'string' ? event.payload.detail.slice(0, 160) : null
+    const label = TOOL_LABELS[name] ?? `Used ${name.replaceAll('_', ' ')}`
+    steps.push({
+      id: event.sequence,
+      label:
+        detail === null
+          ? INLINE_DETAIL.has(name)
+            ? 'Ran a command'
+            : label
+          : INLINE_DETAIL.has(name)
+            ? `${label} ${detail}`
+            : `${label}: ${detail}`,
+      outcome: event.payload?.outcome === 'ok' ? 'ok' : 'error',
+    })
+  }
+  return steps
+}
 
 const MESSAGE_ID = z.uuid()
 
 /** The run each folder's latest agent prompt is, once started. */
 const latestByFolder = new Map<string, { runId: string; messageId: string }>()
 const runByMessage = new Map<string, { folder: string; runId: string }>()
+/** The plan each multi-task answer proposed. Confirming runs these, never tasks the renderer names. */
+const planByMessage = new Map<string, PlanTask[]>()
+/** The workflow a confirmed plan started, per message. */
+const tasksByMessage = new Map<string, { folder: string; runId: string }>()
+/** The repository facts each prompt was sent with, which its confirmed plan's tasks get too. */
+const contextByMessage = new Map<string, PromptContext>()
 
 function call(host: Host, request: unknown): Promise<unknown> {
   return host.request(HostRequest.parse(request))
@@ -82,6 +157,8 @@ function emptyTurn(): AgentPromptTurn {
     summary: null,
     patch: null,
     error: null,
+    steps: [],
+    plan: null,
   }
 }
 
@@ -91,13 +168,18 @@ function turnOf(found: z.infer<typeof Snapshot>, messageId: string | null): Agen
   const failed = found.tasks.find((entry) => entry.status === 'failed')
   let error: string | null = null
   if (state === 'failed') error = failed?.error ?? 'The agent turn failed.'
+  const summary = task?.output?.summary ?? null
+  const plan = summary === null ? null : parseTaskPlan(summary)
+  if (plan !== null && messageId !== null) planByMessage.set(messageId, plan)
   return {
     state,
     runId: found.workflow.id,
     messageId,
-    summary: task?.output?.summary ?? null,
+    plan,
+    summary,
     patch: task?.output?.patch && task.output.patch.length > 0 ? task.output.patch : null,
     error,
+    steps: stepsOf(found.events),
   }
 }
 
@@ -170,10 +252,18 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   if (repository === null) {
     throw new PublicError('unavailable', 'The repository host could not take this folder.')
   }
+  // Facts and history come from the user's own app; anything malformed is left out, not fatal.
+  const context = PromptContext.safeParse(request.context)
+  const history = PromptHistory.safeParse(request.history)
+  if (context.success) contextByMessage.set(messageId, context.data)
+  // `/skill args` becomes the skill's instructions and the request, the same on every provider.
+  const expanded = await expandPrompt(text, folder, provider)
   const prompt = composeAgentTaskPrompt({
-    text,
+    text: expanded.text,
     mode,
     access,
+    context: context.success ? context.data : undefined,
+    history: history.success ? history.data : undefined,
   })
   let started: z.infer<typeof Workflow>
   try {
@@ -205,4 +295,89 @@ export async function cancelAgentPrompt(host: Host, folderPath: unknown): Promis
   if (latest.state !== 'running' || latest.runId === null) return latest
   await call(host, { method: 'cancel', runId: latest.runId })
   return turnOf(await snapshot(host, current.runId), current.messageId)
+}
+
+function taskRunOf(found: z.infer<typeof Snapshot>): AgentTaskRun {
+  return {
+    state: found.workflow.status,
+    runId: found.workflow.id,
+    tasks: found.tasks.map((task) => ({
+      name: task.name,
+      status: task.status,
+      summary: task.output?.summary ?? null,
+      patch: task.output?.patch && task.output.patch.length > 0 ? task.output.patch : null,
+      error: task.error ?? null,
+    })),
+  }
+}
+
+const NO_TASKS: AgentTaskRun = { state: 'none', runId: null, tasks: [] }
+
+/** Confirms the plan a multi-task answer proposed: its tasks run in parallel, each in a worktree. */
+export async function startAgentTasks(host: Host, input: unknown): Promise<AgentTaskRun> {
+  if (typeof input !== 'object' || input === null) {
+    throw new PublicError('invalid', 'That plan could not be started.')
+  }
+  const request = input as Record<string, unknown>
+  const folder = await listedFolder(request.folderPath)
+  const messageId = MESSAGE_ID.parse(request.messageId)
+  if (!isAgentAccessMode(request.access)) {
+    throw new PublicError('invalid', 'That permission mode is not available.')
+  }
+  if (!isProviderId(request.provider)) {
+    throw new PublicError('invalid', 'Pick a coding provider first.')
+  }
+  const started = tasksByMessage.get(messageId)
+  if (started !== undefined) return taskRunOf(await snapshot(host, started.runId))
+  const plan = planByMessage.get(messageId)
+  if (plan === undefined)
+    throw new PublicError('invalid', 'There is no plan to run for that message.')
+  const repository = await hostRepository(host, folder, true)
+  if (repository === null) {
+    throw new PublicError('unavailable', 'The repository host could not take this folder.')
+  }
+  let workflow: z.infer<typeof Workflow>
+  try {
+    workflow = Workflow.parse(
+      await call(host, {
+        method: 'start',
+        input: agentTasksWorkflow({
+          repositoryId: repository.id,
+          idempotencyKey: `agent-tasks:${messageId}`,
+          tasks: plan,
+          access: request.access,
+          provider: request.provider,
+          context: contextByMessage.get(messageId),
+        }),
+      }),
+    )
+  } catch (error) {
+    mapUnknownHarness(error)
+  }
+  tasksByMessage.set(messageId, { folder, runId: workflow.id })
+  return taskRunOf(await snapshot(host, workflow.id))
+}
+
+export async function getAgentTasks(
+  host: Host,
+  folderPath: unknown,
+  messageId: unknown,
+): Promise<AgentTaskRun> {
+  await listedFolder(folderPath)
+  const started = tasksByMessage.get(MESSAGE_ID.parse(messageId))
+  return started === undefined ? NO_TASKS : taskRunOf(await snapshot(host, started.runId))
+}
+
+export async function cancelAgentTasks(
+  host: Host,
+  folderPath: unknown,
+  messageId: unknown,
+): Promise<AgentTaskRun> {
+  await listedFolder(folderPath)
+  const started = tasksByMessage.get(MESSAGE_ID.parse(messageId))
+  if (started === undefined) return NO_TASKS
+  const found = taskRunOf(await snapshot(host, started.runId))
+  if (found.state !== 'running') return found
+  await call(host, { method: 'cancel', runId: started.runId })
+  return taskRunOf(await snapshot(host, started.runId))
 }

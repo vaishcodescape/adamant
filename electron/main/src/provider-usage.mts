@@ -328,3 +328,191 @@ export function cursorActivityFromRows(
     scored === 0 ? null : { percent: Math.round((written / added) * 1000) / 10, commits: scored }
   return { models, daily, commitShare }
 }
+
+// Live limits: what the CLIs' own usage commands answer (see provider-limits.mts).
+
+const SESSION_MINUTES = 5 * 60
+const WEEK_MINUTES = 7 * 24 * 60
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+const recordOf = (value: unknown): Record<string, unknown> | null =>
+  isRecord(value) ? value : null
+
+/** `plus` → `Plus`, `max_20x` → `Max 20x`. */
+export function planName(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.trim() === '') return null
+  return raw
+    .trim()
+    .split(/[_\s]+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+/** How far `timeZone` is ahead of UTC at `at`, in milliseconds; null for an unknown zone. */
+function zoneOffsetMs(at: number, timeZone: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    }).formatToParts(new Date(at))
+    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+    const wall = Date.UTC(
+      get('year'),
+      get('month') - 1,
+      get('day'),
+      get('hour'),
+      get('minute'),
+      get('second'),
+    )
+    return Number.isFinite(wall) ? wall - Math.floor(at / 1000) * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+/** A wall-clock time in `timeZone` as epoch milliseconds. */
+function zonedEpoch(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): number | null {
+  const wall = Date.UTC(year, month, day, hour, minute)
+  let guess = wall
+  // Twice, so a guess on the other side of a DST change settles.
+  for (let pass = 0; pass < 2; pass++) {
+    const offset = zoneOffsetMs(guess, timeZone)
+    if (offset === null) return null
+    guess = wall - offset
+  }
+  return guess
+}
+
+const RESET =
+  /^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:\(([^)]+)\))?$/i
+
+/**
+ * When a `/usage` window resets, from text such as `Nov 13 at 5:09am (Asia/Calcutta)` or
+ * `5:09am (Asia/Calcutta)`. A date without a year is the next one that is not long past; a time
+ * without a date is the next time it comes round. Null when the text has another shape.
+ */
+export function parseResetText(text: string, now: number, localZone: string): number | null {
+  const match = RESET.exec(text.trim())
+  if (match === null) return null
+  const [, monthName, dayText, yearText, hourText, minuteText, meridiem, zoneText] = match
+  const zone = zoneText?.trim() || localZone
+  let hour = Number(hourText) % 12
+  if (meridiem?.toLowerCase() === 'pm') hour += 12
+  const minute = minuteText === undefined ? 0 : Number(minuteText)
+  const today = new Date(now + (zoneOffsetMs(now, zone) ?? 0))
+  if (monthName === undefined || dayText === undefined) {
+    const at = zonedEpoch(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate(),
+      hour,
+      minute,
+      zone,
+    )
+    return at === null ? null : at <= now ? at + 24 * 60 * 60_000 : at
+  }
+  const month = MONTHS.indexOf(monthName.toLowerCase())
+  if (month < 0) return null
+  const year = yearText === undefined ? today.getUTCFullYear() : Number(yearText)
+  const at = zonedEpoch(year, month, Number(dayText), hour, minute, zone)
+  if (at === null) return null
+  // `Jan 2` read in late December belongs to next year.
+  if (yearText === undefined && at < now - 24 * 60 * 60_000)
+    return zonedEpoch(year + 1, month, Number(dayText), hour, minute, zone)
+  return at
+}
+
+const USAGE_LINE =
+  /^\s*Current (session|week)(?:\s*\(([^)]+)\))?\s*:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/i
+
+/**
+ * The limit windows in Claude Code's `/usage` text: the 5-hour session, the week across all
+ * models, and any week kept for one model. Lines it does not know are skipped, so a CLI that
+ * adds a section only shows less.
+ */
+export function claudeWindowsFromUsageText(
+  text: string,
+  now: number,
+  localZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): ProviderUsageWindow[] {
+  const windows: ProviderUsageWindow[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const match = USAGE_LINE.exec(line)
+    if (match === null) continue
+    const [, span, scope, percent, reset] = match
+    const session = span?.toLowerCase() === 'session'
+    const model = scope !== undefined && !/^all models$/i.test(scope.trim()) ? scope.trim() : null
+    const durationMinutes = session ? SESSION_MINUTES : WEEK_MINUTES
+    const key = session
+      ? 'session'
+      : model === null
+        ? 'weekly'
+        : `weekly-${model.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+    if (windows.some((window) => window.key === key)) continue
+    windows.push({
+      key,
+      label: model === null ? usageWindowLabel(durationMinutes) : `Weekly · ${model.slice(0, 40)}`,
+      usedPercent: Math.max(0, Number(percent)),
+      resetsAt: reset === undefined ? null : parseResetText(reset, now, localZone),
+      durationMinutes,
+    })
+  }
+  return windows
+}
+
+function codexLiveWindow(key: string, value: unknown): ProviderUsageWindow | null {
+  const window = recordOf(value)
+  const usedPercent = finiteNumber(window?.usedPercent)
+  if (window === null || usedPercent === null) return null
+  const minutes = finiteNumber(window.windowDurationMins)
+  const durationMinutes = minutes !== null && minutes > 0 ? minutes : null
+  const resetsAt = finiteNumber(window.resetsAt)
+  return {
+    key,
+    label: usageWindowLabel(durationMinutes),
+    usedPercent: Math.max(0, usedPercent),
+    resetsAt: resetsAt !== null && resetsAt > 0 ? resetsAt * 1000 : null,
+    durationMinutes,
+  }
+}
+
+/** The windows and plan in a Codex app-server `account/rateLimits/read` result. */
+export function codexLimitsFromRateLimits(
+  result: unknown,
+): { windows: ProviderUsageWindow[]; plan: string | null } | null {
+  const limits = recordOf(recordOf(result)?.rateLimits)
+  if (limits === null) return null
+  const windows = [
+    codexLiveWindow('primary', limits.primary),
+    codexLiveWindow('secondary', limits.secondary),
+  ].filter((window): window is ProviderUsageWindow => window !== null)
+  // Limits kept apart from the main one (a model with its own quota) follow it, named.
+  const byId = recordOf(recordOf(result)?.rateLimitsByLimitId)
+  for (const [id, value] of Object.entries(byId ?? {})) {
+    const extra = recordOf(value)
+    if (extra === null || id === limits.limitId) continue
+    const name = typeof extra.limitName === 'string' && extra.limitName ? extra.limitName : id
+    for (const [slot, raw] of [
+      ['primary', extra.primary],
+      ['secondary', extra.secondary],
+    ] as const) {
+      const window = codexLiveWindow(`${id}-${slot}`, raw)
+      if (window !== null)
+        windows.push({ ...window, label: `${window.label} · ${name.slice(0, 40)}` })
+    }
+  }
+  return { windows, plan: planName(limits.planType) }
+}

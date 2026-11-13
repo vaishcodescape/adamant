@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { HEAL_PROVIDERS } from './providers.ts'
 
 export const HealEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh'])
 export const HealModelIdSchema = z
@@ -13,7 +14,6 @@ export const HealModelIdSchema = z
  * has for it: a model API key in the worker's own agent loop, or else the agent's CLI and the
  * login it is signed in with. Cursor has only the CLI.
  */
-export const HEAL_PROVIDERS = ['codex', 'claude', 'cursor'] as const
 export const HealProviderSchema = z.enum(HEAL_PROVIDERS)
 export type HealProvider = z.infer<typeof HealProviderSchema>
 
@@ -129,9 +129,9 @@ export const RepositoryHealSettingsSchema = z
   .strict()
 export type RepositoryHealSettings = z.infer<typeof RepositoryHealSettingsSchema>
 
-/** What a repository with no saved settings gets: healing off until its owner switches it on. */
+/** What a repository with no saved settings gets: healing on, so a red check starts a heal. */
 export const DEFAULT_REPOSITORY_HEAL_SETTINGS: RepositoryHealSettings = {
-  automatic: false,
+  automatic: true,
   modelSettings: {},
   maxHealsPerDay: DEFAULT_MAX_HEALS_PER_DAY,
 }

@@ -1,3 +1,4 @@
+import { PROVIDER_DEFINITIONS } from '@adamant/contract/providers'
 import { type ProviderId } from '@adamant/shared'
 
 /** How each coding-agent CLI is named in the UI. */
@@ -11,8 +12,4 @@ export interface ProviderMeta {
   readonly binary: string
 }
 
-export const PROVIDER_META: Readonly<Record<ProviderId, ProviderMeta>> = {
-  claude: { id: 'claude', label: 'Claude Code', shortLabel: 'Claude', binary: 'claude' },
-  codex: { id: 'codex', label: 'Codex', shortLabel: 'Codex', binary: 'codex' },
-  cursor: { id: 'cursor', label: 'Cursor', shortLabel: 'Cursor', binary: 'cursor-agent' },
-}
+export const PROVIDER_META: Readonly<Record<ProviderId, ProviderMeta>> = PROVIDER_DEFINITIONS

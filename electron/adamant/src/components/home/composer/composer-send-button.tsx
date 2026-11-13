@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, Square } from 'lucide-react'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Button } from '@/components/ui/button'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
@@ -18,6 +18,11 @@ interface ComposerSendButtonProps {
   readonly onReasonDismiss: () => void
   /** Called for every press. The composer decides whether it sends or reveals the reason. */
   readonly onSubmit: () => void
+  /**
+   * Set while the agent is working and there is nothing written to send: the button then stops
+   * the turn instead. Writing something turns it back into Send, which queues the prompt.
+   */
+  readonly onStop?: (() => void) | null
 }
 
 const BUTTON_CLASS_NAME =
@@ -28,6 +33,22 @@ export function ComposerSendButton(props: ComposerSendButtonProps): ReactNode {
   const reasonId = useId()
   const [hovered, setHovered] = useState(false)
   const blocked = blockedReason !== null
+  if (props.onStop) {
+    return (
+      <TooltipWrapper label="Stop" side="top" sideOffset={undefined} align={undefined}>
+        <Button
+          type="button"
+          size="icon"
+          aria-label="Stop"
+          data-testid="composer-stop"
+          className={BUTTON_CLASS_NAME}
+          onClick={props.onStop}
+        >
+          <Square className="size-3.5 fill-current" />
+        </Button>
+      </TooltipWrapper>
+    )
+  }
 
   return (
     <>

@@ -1,11 +1,7 @@
-import type { DetectedProvider, ProviderId } from '@adamant/shared'
+import { PROVIDER_BINARIES } from '../../../contract/src/providers.ts'
 
-/** The binary each provider's CLI installs. */
-export const PROVIDER_BINARIES: Readonly<Record<ProviderId, string>> = {
-  claude: 'claude',
-  codex: 'codex',
-  cursor: 'cursor-agent',
-}
+export { PROVIDER_BINARIES }
+import type { DetectedProvider, ProviderId } from '@adamant/shared'
 
 /**
  * Directories to look in: PATH, then the places these CLIs install to that a Finder-launched
@@ -27,7 +23,8 @@ export function providerSearchDirs(
 
 export function providerBinaryNames(id: ProviderId, platform: string): string[] {
   const base = PROVIDER_BINARIES[id]
-  return platform === 'win32' ? [`${base}.cmd`, `${base}.exe`, base] : [base]
+  // A native binary first: it starts directly, where an npm shim has to be resolved to its script.
+  return platform === 'win32' ? [`${base}.exe`, `${base}.cmd`, base] : [base]
 }
 
 /** Finds each provider's binary with the given existence check; spawns nothing. */

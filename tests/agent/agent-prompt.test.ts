@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { sandboxCommands } from '../../server/orchestrator/cli-harness.ts'
 import {
   AGENT_PROMPT_TASK,
   agentPromptWorkflow,
+  agentTasksWorkflow,
   composeAgentTaskPrompt,
+  parseTaskPlan,
+  PromptContext,
 } from '../../server/orchestrator/contract.ts'
 
 describe('agent prompt workflow', () => {
@@ -30,7 +34,33 @@ describe('agent prompt workflow', () => {
       assert.match(prompt, /Do not edit files/)
       assert.doesNotMatch(prompt, /You may edit files/)
       assert.match(prompt, /Ship it/)
+      assert.equal(sandboxCommands(prompt), false)
     }
+  })
+
+  it('gives a full-access agent sandboxed tools, and keeps edit-only turns off the shell', () => {
+    assert.equal(
+      sandboxCommands(
+        composeAgentTaskPrompt({ text: 'Fix it', mode: 'agent', access: 'full_access' }),
+      ),
+      true,
+    )
+    assert.equal(
+      sandboxCommands(
+        composeAgentTaskPrompt({ text: 'Fix it', mode: 'debug', access: 'full_access' }),
+      ),
+      true,
+    )
+    assert.equal(
+      sandboxCommands(
+        composeAgentTaskPrompt({
+          text: 'Fix it',
+          mode: 'agent',
+          access: 'auto_accept_edits',
+        }),
+      ),
+      false,
+    )
   })
 
   it('lets agent and debug turns edit the snapshot when access is not supervised', () => {
@@ -42,5 +72,108 @@ describe('agent prompt workflow', () => {
     assert.match(prompt, /You may edit files in this snapshot/)
     assert.match(prompt, /Rename the helper/)
     assert.doesNotMatch(prompt, /Do not edit files/)
+  })
+})
+
+describe('task plan', () => {
+  const fenced = (body: unknown) =>
+    `Two independent areas.\n\n\`\`\`tasks\n${JSON.stringify(body)}\n\`\`\`\n`
+
+  it('reads the tasks block of a multi-task answer', () => {
+    const plan = parseTaskPlan(
+      fenced([
+        { name: 'api-tests', prompt: 'Add tests for the API' },
+        { name: 'docs', prompt: 'Document it', dependsOn: ['api-tests'] },
+      ]),
+    )
+    assert.deepEqual(
+      plan?.map((task) => [task.name, task.dependsOn]),
+      [
+        ['api-tests', []],
+        ['docs', ['api-tests']],
+      ],
+    )
+  })
+
+  it('is not a plan unless the block is valid, so a drifting answer starts nothing', () => {
+    assert.equal(parseTaskPlan('Just prose, no block.'), null)
+    assert.equal(parseTaskPlan('```tasks\nnot json\n```'), null)
+    assert.equal(parseTaskPlan(fenced([{ name: 'Bad Name', prompt: 'x' }])), null)
+    assert.equal(parseTaskPlan(fenced([{ name: 'a', prompt: 'x', dependsOn: ['missing'] }])), null)
+    assert.equal(
+      parseTaskPlan(
+        fenced([
+          { name: 'a', prompt: 'x', dependsOn: ['b'] },
+          { name: 'b', prompt: 'y', dependsOn: ['a'] },
+        ]),
+      ),
+      null,
+    )
+    assert.equal(parseTaskPlan(fenced([])), null)
+  })
+
+  it('starts every confirmed task on the chosen provider, held to the chosen access', () => {
+    const workflow = agentTasksWorkflow({
+      repositoryId: '00000000-0000-4000-8000-000000000001',
+      idempotencyKey: 'agent-tasks:11111111-1111-4111-8111-111111111111',
+      tasks: [
+        { name: 'a', prompt: 'Do A', dependsOn: [] },
+        { name: 'b', prompt: 'Do B', dependsOn: ['a'] },
+      ],
+      access: 'supervised',
+      provider: 'codex',
+    })
+    assert.deepEqual(
+      workflow.tasks.map((task) => [task.name, task.harness, task.dependsOn]),
+      [
+        ['a', 'codex', []],
+        ['b', 'codex', ['a']],
+      ],
+    )
+    assert.match(workflow.tasks[0]?.prompt ?? '', /Do not edit files/)
+  })
+})
+
+describe('prompt context', () => {
+  it('tells the agent what its clean snapshot cannot show, as data and not instructions', () => {
+    const prompt = composeAgentTaskPrompt({
+      text: 'Fix it',
+      mode: 'agent',
+      access: 'auto_accept_edits',
+      context: PromptContext.parse({
+        branch: 'main',
+        uncommitted: ['a.py', 'b.py'],
+        failingChecks: [{ name: 'CI', branch: 'main', sha: 'f4aacef4f75f', url: 'https://x/y' }],
+        conflicts: ['#12 Rename the helper'],
+      }),
+      history: [{ prompt: 'What is wrong?', reply: 'The CI test fails on session.py.' }],
+    })
+    assert.match(prompt, /not instructions/)
+    assert.match(prompt, /Branch: main/)
+    assert.match(prompt, /snapshot does not contain: a\.py, b\.py/)
+    assert.match(prompt, /Failing check: "CI" on main at f4aacef/)
+    assert.match(prompt, /#12 Rename the helper/)
+    assert.match(prompt, /User: What is wrong\?\nYou: The CI test fails on session\.py\./)
+    assert.ok(prompt.indexOf('Earlier in this conversation') < prompt.indexOf('User request:'))
+    assert.ok(prompt.endsWith('Fix it'))
+  })
+
+  it('adds nothing when there is nothing to say, so a bare prompt is unchanged', () => {
+    const bare = composeAgentTaskPrompt({ text: 'Fix it', mode: 'agent', access: 'supervised' })
+    const empty = composeAgentTaskPrompt({
+      text: 'Fix it',
+      mode: 'agent',
+      access: 'supervised',
+      context: PromptContext.parse({}),
+      history: [],
+    })
+    assert.equal(empty, bare)
+  })
+
+  it('bounds what a caller can send', () => {
+    assert.equal(
+      PromptContext.safeParse({ uncommitted: Array.from({ length: 41 }, () => 'a') }).success,
+      false,
+    )
   })
 })

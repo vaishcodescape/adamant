@@ -18,6 +18,8 @@ export interface PaneDescriptor {
   readonly icon: LucideIcon
   /** The long form for the tab's tooltip (a file's path), or null when the title says it all. */
   readonly detail: string | null
+  /** Holds edits that are not saved yet: the tab shows a dot where its close button sits. */
+  readonly modified?: boolean
 }
 
 /** One row of the strip's "+" menu. */

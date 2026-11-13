@@ -10,6 +10,7 @@ import { type HealProvider } from '@adamant/contract'
 import { deepModel } from '../agent/deep.ts'
 import { readTools } from '../agent/repair-tools.ts'
 import { redactText } from '../agent/recorder.ts'
+import { type ToolFactory, ToolSession } from '../agent/tool-session.ts'
 import { type AgentHarness, type TaskContext, TaskOutput } from './contract.ts'
 import { createTaskWorkspace, LocalWorkbench } from './repository.ts'
 
@@ -20,6 +21,7 @@ const Usage = z.object({
   input_token_details: z.object({ cache_read: z.number().optional() }).optional(),
   output_token_details: z.object({ reasoning: z.number().optional() }).optional(),
 })
+const TOOL_NAME = /^[a-z][a-z0-9_-]{0,63}$/
 const ALLOWED = new Set([
   'list_files',
   'read_repo_file',
@@ -47,12 +49,15 @@ export class DeepAgentsHarness implements AgentHarness {
     maxModelCalls?: number
     /** The model API it calls; absent, Codex. */
     provider?: HealProvider
+    /** Host-registered processes. The model starts, calls and closes them by name. */
+    tools?: readonly ToolFactory[]
   }
   constructor(options: {
     workspaceRoot: string
     model?: BaseChatModel
     maxModelCalls?: number
     provider?: HealProvider
+    tools?: readonly ToolFactory[]
   }) {
     this.options = options
   }
@@ -66,6 +71,14 @@ export class DeepAgentsHarness implements AgentHarness {
       context.signal,
     )
     const bench = new LocalWorkbench(workspace, context.workflow.baseSha, context.signal)
+    const session = new ToolSession(this.options.tools ?? [])
+    const managed = session.list()
+    const allowed = new Set(ALLOWED)
+    if (managed.length > 0) {
+      allowed.add('start_tool')
+      allowed.add('call_tool')
+      allowed.add('close_tool')
+    }
     let calls = 0
     const usage = { input: 0, cached: 0, output: 0, reasoning: 0 }
     const budget = this.options.maxModelCalls ?? 24
@@ -90,17 +103,18 @@ export class DeepAgentsHarness implements AgentHarness {
         return handler({
           ...request,
           tools: request.tools.filter(
-            (entry) => typeof entry.name === 'string' && ALLOWED.has(entry.name),
+            (entry) => typeof entry.name === 'string' && allowed.has(entry.name),
           ),
         })
       },
       async wrapToolCall(request, handler) {
         const startedAt = Date.now()
         const { name, id, args } = request.toolCall
-        let outcome = 'success'
+        // The app reads 'ok' as a step that worked; anything else shows as a failed step.
+        let outcome: 'ok' | 'error' = 'ok'
         try {
           context.signal.throwIfAborted()
-          if (!ALLOWED.has(name)) throw new Error(`Tool ${name} is not allowed`)
+          if (!allowed.has(name)) throw new Error(`Tool ${name} is not allowed`)
           if (JSON.stringify(args).length > 32_000) throw new Error('Tool input exceeds budget')
           const result = await handler(request)
           if (ToolMessage.isInstance(result)) {
@@ -132,12 +146,22 @@ export class DeepAgentsHarness implements AgentHarness {
         }
       },
     })
+    const systemPrompt =
+      managed.length === 0
+        ? INSTRUCTIONS
+        : `${INSTRUCTIONS}
+Registered tools, started and closed by you. Start one before calling it, and close it when finished. An unknown name is refused. This is not a shell.
+${managed.map((entry) => `${entry.name}: ${entry.description}`).join('\n')}`
     const agent = createDeepAgent({
       name: 'Adamant repository task',
+      // The task's own prompt, not the heal's: some endpoints send it as top-level instructions.
       model:
         this.options.model ??
-        deepModel(this.options.provider ? { provider: this.options.provider } : {}),
-      systemPrompt: INSTRUCTIONS,
+        (await deepModel({
+          ...(this.options.provider ? { provider: this.options.provider } : {}),
+          instructions: systemPrompt,
+        })),
+      systemPrompt,
       backend: (config) => new StateBackend(config),
       checkpointer: false,
       middleware: [boundary],
@@ -181,6 +205,32 @@ export class DeepAgentsHarness implements AgentHarness {
           description: 'Read the most recent messages addressed to this task.',
           schema: z.object({}),
         }),
+        ...(managed.length === 0
+          ? []
+          : [
+              tool(async ({ name }: { name: string }) => session.start(name, context.signal), {
+                name: 'start_tool',
+                description: 'Start a registered tool. It stays up until you close it.',
+                schema: z.object({ name: z.string().regex(TOOL_NAME) }),
+              }),
+              tool(
+                async ({ name, input }: { name: string; input: string }) =>
+                  session.call(name, input, context.signal),
+                {
+                  name: 'call_tool',
+                  description: 'Send one request to a tool you have started, and read its reply.',
+                  schema: z.object({
+                    name: z.string().regex(TOOL_NAME),
+                    input: z.string().max(24_000),
+                  }),
+                },
+              ),
+              tool(async ({ name }: { name: string }) => session.close(name), {
+                name: 'close_tool',
+                description: 'Stop a tool you started. Stopping one you did not start is refused.',
+                schema: z.object({ name: z.string().regex(TOOL_NAME) }),
+              }),
+            ]),
       ],
       responseFormat: toolStrategy(TaskOutput.meta({ title: 'task_result' })),
     })
@@ -210,6 +260,7 @@ export class DeepAgentsHarness implements AgentHarness {
       const result = await invoke()
       return TaskOutput.parse(result.structuredResponse)
     } finally {
+      await session.closeAll()
       await context.audit('agent.usage', {
         requests: Math.min(calls, budget),
         usage,

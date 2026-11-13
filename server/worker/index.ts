@@ -15,6 +15,7 @@ import {
   type HealRouteOptions,
 } from '../agent/deep.ts'
 import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
+import { SandboxUnavailableError } from '../agent/sandbox-unavailable.ts'
 import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
 import { publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
 import { type AgentState } from '../agent/state.ts'
@@ -79,7 +80,7 @@ export type GraphStepDependencies = {
   /** Back to `queued` until the limit resets. Absent: a limited heal fails like any error. */
   deferRun?: (
     runId: string,
-    deferral: { provider: string; resumeAt: Date; reason: string },
+    deferral: { provider: string | null; resumeAt: Date; reason: string },
   ) => Promise<boolean>
   /** Provider limits shared by every heal; absent, each heal learns its own. */
   limits?: ProviderLimitStore
@@ -155,7 +156,19 @@ export async function drainExpiredOAuthStates(deleteBatch: () => Promise<number>
  * verdict, and could give up before it had tried anything.
  */
 export function initialState(run: HealRun): Partial<AgentState> {
+  const previous = run.previous
   return {
+    // A resumed heal carries on from the attempt an earlier pass recorded: the agent is told what
+    // was tried and how it ended, and gets two more attempts on top of those. The candidate hash
+    // stays empty so the same diff may run again, in case it was never actually tested.
+    ...(previous
+      ? {
+          attemptNumber: previous.attemptNumber,
+          maxAttempts: previous.attemptNumber + 2,
+          candidatePatch: previous.patch,
+          lastAttemptFailure: `An earlier pass of this heal made attempt ${String(previous.attemptNumber)}, which ended as ${previous.outcome}${previous.reason ? ` (${previous.reason})` : ''}. Carry on from it instead of starting over. If it could not be tested, test it again.`,
+        }
+      : { attemptNumber: 0, candidatePatch: null, lastAttemptFailure: null }),
     runId: run.runId,
     repository: {
       owner: run.owner,
@@ -169,10 +182,7 @@ export function initialState(run: HealRun): Partial<AgentState> {
     sources: [],
     diagnostics: null,
     plan: null,
-    candidatePatch: null,
     candidateHash: null,
-    lastAttemptFailure: null,
-    attemptNumber: 0,
     sandboxResult: null,
     error: null,
     prNumber: null,
@@ -283,7 +293,7 @@ export async function graphStep(
       return
     }
     if (
-      error instanceof ProvidersLimitedError &&
+      (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) &&
       (await deferHeal(runId, payload, error, helpers, deps))
     )
       return
@@ -326,7 +336,7 @@ function deferralsOf(payload: unknown): number {
 async function deferHeal(
   runId: string,
   payload: unknown,
-  error: ProvidersLimitedError,
+  error: ProvidersLimitedError | SandboxUnavailableError,
   helpers: GraphStepHelpers,
   deps: GraphStepDependencies,
 ): Promise<boolean> {
@@ -334,7 +344,7 @@ async function deferHeal(
   if (!helpers.addJob || !deps.deferRun || deferrals >= MAX_HEAL_DEFERRALS) return false
   // The run goes back to queued first: a job that ran before that would find it running.
   const queued = await deps.deferRun(runId, {
-    provider: error.provider,
+    provider: error instanceof ProvidersLimitedError ? error.provider : null,
     resumeAt: error.resumeAt,
     reason: error.message,
   })
@@ -350,7 +360,7 @@ async function deferHeal(
   })
   helpers.logger.info('graph_step waiting for a provider limit to reset', {
     runId,
-    provider: error.provider,
+    ...(error instanceof ProvidersLimitedError ? { provider: error.provider } : {}),
     resumeAt: error.resumeAt.toISOString(),
   })
   return true

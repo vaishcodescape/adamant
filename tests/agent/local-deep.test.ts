@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { ToolMessage } from '@langchain/core/messages'
 import { type TaskContext } from '../../server/orchestrator/contract.ts'
+import { stdioTool } from '../../server/agent/tool-session.ts'
 import { DeepAgentsHarness } from '../../server/orchestrator/deep-harness.ts'
 import { createTaskWorkspace } from '../../server/orchestrator/repository.ts'
 import { ScriptedDeepModel, call } from '../helpers/deep-model.ts'
@@ -282,6 +283,56 @@ describe('local Deep Agents harness', () => {
         model.seen[0]?.map((message) => String(message.content)).join('\n') ?? ''
       assert.ok(initialPrompt.includes('LATE_PREREQUISITE_MARKER'))
       assert.ok(!initialPrompt.includes('x'.repeat(100)))
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('starts a registered tool, uses it, and closes it even if the agent forgets', async () => {
+    const f = await fixture()
+    try {
+      const script = path.join(f.root, 'echo-tool.mjs')
+      const pidFile = path.join(f.root, 'tool.pid')
+      await writeFile(
+        script,
+        `import { writeFileSync } from 'node:fs'
+writeFileSync(process.argv[2], String(process.pid))
+let buf = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  buf += chunk
+  const nl = buf.indexOf('\\n')
+  if (nl < 0) return
+  const msg = JSON.parse(buf.slice(0, nl))
+  process.stdout.write(JSON.stringify({ id: msg.id, output: String(msg.input).toUpperCase() }) + '\\n')
+})
+`,
+      )
+      const model = new ScriptedDeepModel([
+        call('execute', { command: 'cat .env' }),
+        call('start_tool', { name: 'shell' }),
+        call('start_tool', { name: 'echo' }),
+        call('call_tool', { name: 'echo', input: 'hello' }),
+        call('task_result', { summary: 'Used the echo tool.', patch: '' }),
+      ])
+      const result = await new DeepAgentsHarness({
+        workspaceRoot: f.workspaceRoot,
+        model,
+        tools: [
+          stdioTool({
+            name: 'echo',
+            description: 'Echo text',
+            command: process.execPath,
+            args: [script, pidFile],
+            cwd: f.root,
+          }),
+        ],
+      }).execute(f.context)
+      assert.equal(result.summary, 'Used the echo tool.')
+      assert.ok(toolOutput(model).some((text) => text.includes('HELLO')))
+      assert.ok(!toolOutput(model).some((text) => text.includes(SECRET)))
+      const pid = Number(await readFile(pidFile, 'utf8'))
+      assert.throws(() => process.kill(pid, 0))
     } finally {
       await f.close()
     }

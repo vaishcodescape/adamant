@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import {
+  constants as fsConstants,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -117,43 +119,68 @@ const readGit = (cwd: string, args: readonly string[]): Promise<GitResult> =>
   runGit(cwd, args, READ_TIMEOUT_MS)
 
 export type GitOutput =
-  | { ok: true; stdout: string; exitCode: number; truncated: boolean }
+  | { ok: true; stdout: string; stderr: string; exitCode: number; truncated: boolean }
   | { ok: false; kind: GitFailureKind; stderr: string }
 
 /**
  * A read for the file and diff layer (workspace-files.ts), through the same slots and the same
  * environment. It differs from `readGit` in two ways: the exit code is part of the answer
  * (`merge-base --is-ancestor` answers no with 1), and output past `maxBytes` is cut and marked
- * rather than treated as a failure, so a huge diff still shows its beginning.
+ * rather than treated as a failure, so a huge diff still shows its beginning. `input`, when
+ * given, is written to git's stdin, for the commands that read a list from there.
  */
 export function readGitOutput(
   cwd: string,
   args: readonly string[],
   maxBytes: number,
+  input?: string,
+): Promise<GitOutput> {
+  return gitOutput(cwd, args, maxBytes, READ_TIMEOUT_MS, input)
+}
+
+/**
+ * A write for the Changes panel (workspace-git.ts): staging, committing, switching branch. The
+ * same slots and environment as a read, with a write's longer time, since a commit runs the
+ * repository's hooks.
+ */
+export function writeGitOutput(
+  cwd: string,
+  args: readonly string[],
+  input?: string,
+): Promise<GitOutput> {
+  return gitOutput(cwd, args, MAX_BUFFER_BYTES, WRITE_TIMEOUT_MS, input)
+}
+
+function gitOutput(
+  cwd: string,
+  args: readonly string[],
+  maxBytes: number,
+  timeout: number,
+  input: string | undefined,
 ): Promise<GitOutput> {
   return withGitSlot(
     () =>
       new Promise<GitOutput>((resolve) => {
         const options = {
           cwd,
-          timeout: READ_TIMEOUT_MS,
+          timeout,
           maxBuffer: maxBytes,
           windowsHide: true,
           env: gitEnvironment(process.env),
         }
         try {
-          execFile('git', [...args], options, (error, stdout, stderr) => {
+          const child = execFile('git', [...args], options, (error, stdout, stderr) => {
             if (error === null) {
-              resolve({ ok: true, stdout, exitCode: 0, truncated: false })
+              resolve({ ok: true, stdout, stderr, exitCode: 0, truncated: false })
               return
             }
             // Node kills git once the buffer is full and hands back what it had read.
             if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-              resolve({ ok: true, stdout, exitCode: 0, truncated: true })
+              resolve({ ok: true, stdout, stderr, exitCode: 0, truncated: true })
               return
             }
             if (typeof error.code === 'number' && error.killed !== true) {
-              resolve({ ok: true, stdout, exitCode: error.code, truncated: false })
+              resolve({ ok: true, stdout, stderr, exitCode: error.code, truncated: false })
               return
             }
             const kind: GitFailureKind =
@@ -164,6 +191,7 @@ export function readGitOutput(
                   : 'failed'
             resolve({ ok: false, kind, stderr })
           })
+          if (input !== undefined) child.stdin?.end(input)
         } catch {
           resolve({ ok: false, kind: 'failed', stderr: '' })
         }
@@ -275,6 +303,25 @@ async function dirtyCount(entry: PorcelainWorktree): Promise<number | null> {
   return status.ok ? countStatusLines(status.stdout) : null
 }
 
+/** How many branches the new-worktree picker is offered; a repository with more is filtered by git. */
+const MAX_BRANCHES = 300
+
+/** Local branch names, sorted; empty when git cannot say, which only hides the extra choices. */
+async function localBranches(workspacePath: string): Promise<string[]> {
+  const listed = await readGit(workspacePath, [
+    'for-each-ref',
+    '--format=%(refname:short)',
+    `--count=${String(MAX_BRANCHES)}`,
+    'refs/heads/',
+  ])
+  if (!listed.ok) return []
+  return listed.stdout
+    .split('\n')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0)
+    .toSorted()
+}
+
 async function listGroup(
   workspace: Workspace,
   roots: readonly string[],
@@ -282,14 +329,17 @@ async function listGroup(
   const listed = await listEntries(workspace.path)
   if (!listed.ok) {
     const error = describeGitFailure('inspect', listed, { branch: null, baseRef: null })
-    return { workspace, worktrees: [], error }
+    return { workspace, worktrees: [], branches: [], error }
   }
-  const worktrees = await Promise.all(
-    listed.entries.map(async (entry, index) =>
-      toWorktree(entry, { isMain: index === 0, roots, dirtyCount: await dirtyCount(entry) }),
+  const [worktrees, branches] = await Promise.all([
+    Promise.all(
+      listed.entries.map(async (entry, index) =>
+        toWorktree(entry, { isMain: index === 0, roots, dirtyCount: await dirtyCount(entry) }),
+      ),
     ),
-  )
-  return { workspace, worktrees, error: null }
+    localBranches(workspace.path),
+  ])
+  return { workspace, worktrees, branches, error: null }
 }
 
 export async function listWorktrees(): Promise<WorktreeListing> {
@@ -506,13 +556,21 @@ function isReallyInsideRoot(path: string): boolean {
 
 export async function createWorktree(request: CreateWorktreeRequest): Promise<Worktree> {
   const workspacePath = registeredWorkspace(request.workspacePath)
-  const { branch, baseRef } = request
+  const { branch } = request
+  const existing = request.checkout === 'existing'
+  // An existing branch is checked out as it is, so there is no base to start from.
+  const baseRef = existing ? null : request.baseRef
+  const carry = request.carryChanges === true
   if (!isValidBranchName(branch)) throw new Error('That branch name is not valid.')
   if (isReservedBranchName(branch)) {
     throw new Error('Branches under adamant/ are reserved for Adamant’s own heal runs.')
   }
   if (baseRef !== null && !isValidBaseRef(baseRef)) {
     throw new Error('That base branch or commit is not valid.')
+  }
+  // Uncommitted changes are made against the folder's own HEAD; anywhere else they may not apply.
+  if (carry && (existing || baseRef !== null)) {
+    throw new Error('Changes can only be carried into a new branch from the current commit.')
   }
   if (!isDirectory(workspacePath)) throw new Error('That folder no longer exists.')
 
@@ -535,11 +593,26 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
   if (pathExists(target)) throw new Error('The folder for that worktree already exists.')
 
   // `-b` takes the branch as its value and `--` ends the options, so neither the path nor the
-  // base can be read as one. The base is omitted for HEAD.
-  const args = ['worktree', 'add', '-b', branch, '--', target]
+  // base can be read as one. The base is omitted for HEAD. An existing branch is the commit-ish
+  // after the path, with no `-b`, so git checks it out instead of making one.
+  const args = existing
+    ? ['worktree', 'add', '--', target, branch]
+    : ['worktree', 'add', '-b', branch, '--', target]
   if (baseRef !== null) args.push(baseRef)
   const added = await runGit(workspacePath, args, WRITE_TIMEOUT_MS)
   if (!added.ok) throw new Error(describeGitFailure('create', added, { branch, baseRef }))
+
+  if (carry) {
+    try {
+      await carryChanges(workspacePath, target)
+    } catch (error) {
+      // A worktree without the changes asked for is not what was asked for: undo it whole. The
+      // branch was made by this call a moment ago, so deleting it loses nothing.
+      await runGit(workspacePath, ['worktree', 'remove', '--force', '--', target], WRITE_TIMEOUT_MS)
+      await runGit(workspacePath, ['branch', '-D', '--', branch], WRITE_TIMEOUT_MS)
+      throw error
+    }
+  }
 
   const listed = await listEntries(workspacePath)
   const entry = listed.ok
@@ -565,6 +638,50 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
     roots: managedRoots(),
     dirtyCount: await dirtyCount(entry),
   })
+}
+
+const CARRY_FAILED = 'Your uncommitted changes could not be copied into the new worktree.'
+
+/**
+ * Copies the folder's uncommitted work into a worktree just made from the same commit, leaving
+ * the folder as it was. `stash create` writes the tracked changes as a commit without touching
+ * the working tree or the stash list; the worktree shares the object store, so it applies that
+ * commit directly. Untracked files git does not ignore are copied one by one, regular files only:
+ * a link could point anywhere.
+ */
+async function carryChanges(source: string, target: string): Promise<void> {
+  const snapshot = await runGit(source, ['stash', 'create'], WRITE_TIMEOUT_MS)
+  if (!snapshot.ok) throw new Error(CARRY_FAILED)
+  const commit = snapshot.stdout.trim()
+  if (commit !== '') {
+    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error(CARRY_FAILED)
+    const applied = await runGit(target, ['stash', 'apply', '--index', commit], WRITE_TIMEOUT_MS)
+    if (!applied.ok) throw new Error(CARRY_FAILED)
+  }
+  const untracked = await readGitOutput(
+    source,
+    ['ls-files', '--others', '--exclude-standard', '-z'],
+    MAX_BUFFER_BYTES,
+  )
+  if (!untracked.ok || untracked.exitCode !== 0 || untracked.truncated) {
+    throw new Error(CARRY_FAILED)
+  }
+  for (const name of untracked.stdout.split('\0')) {
+    if (name === '') continue
+    const from = join(source, name)
+    const to = join(target, name)
+    if (!isPathInside(source, from) || !isPathInside(target, to)) continue
+    const regular = (() => {
+      try {
+        return lstatSync(from).isFile()
+      } catch {
+        return false
+      }
+    })()
+    if (!regular) continue
+    mkdirSync(dirname(to), { recursive: true })
+    copyFileSync(from, to, fsConstants.COPYFILE_EXCL)
+  }
 }
 
 /** The listed worktree with exactly this path, and the saved workspace it belongs to. */

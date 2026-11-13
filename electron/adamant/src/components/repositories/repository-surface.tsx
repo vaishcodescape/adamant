@@ -101,6 +101,7 @@ import {
 import {
   useRepositoriesQuery,
   useRunQuery,
+  useRunResumeMutation,
   useRunsQuery,
   useRunStopMutation,
 } from '@/hooks/api/use-runs'
@@ -108,7 +109,11 @@ import { terminalsAvailable, useTerminalCreate, useTerminals } from '@/hooks/api
 import { useWorkspaceFolderQuery, useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
 import { useWorkspacesQuery } from '@/hooks/api/use-workspaces'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
-import { repositoryHealth } from '@/lib/github/repository-health'
+import {
+  failingBranches,
+  repositoryHealth,
+  type FailingBranch,
+} from '@/lib/github/repository-health'
 import { eventLabel } from '@/lib/stages'
 import { healTabIntent, navigateToTabIntent } from '@/lib/tab-navigation'
 import { cn } from '@/lib/utils'
@@ -278,6 +283,19 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
   // The clone's own chat when there is one, so the folder's workspace tab shares the draft.
   const chatKey = cloneKey ?? `repository:${repoId}`
   const cloneFolder = useWorkspaceFolderQuery(clonePath)
+  // What the agent's snapshot cannot show it: which checks are red and which pull requests conflict.
+  const promptFacts = useMemo(
+    () => ({
+      failingChecks: health.openFailures.map((check) => ({
+        name: check.name,
+        branch: check.branch,
+        sha: check.sha,
+        url: check.url,
+      })),
+      conflicts: health.conflicts.map((pr) => `#${String(pr.number)} ${pr.title}`),
+    }),
+    [health.conflicts, health.openFailures],
+  )
   const cloneStatus = useWorkspaceStatusQuery(clonePath)
   const scan = usePerformanceScanQuery(clonePath)
   const startScan = usePerformanceScanAction(clonePath, 'start')
@@ -494,6 +512,8 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
               branch={defaultBranch}
               heals={heals}
               failing={health.openFailures.length}
+              failingShas={health.openFailures.map((check) => check.sha)}
+              checksKnown={activity.data !== undefined}
               error={stopRun.error?.message ?? null}
               onOpen={open}
               onStop={stopHeal}
@@ -878,6 +898,9 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
                 workspaceKey={chatKey}
                 folderPath={clonePath}
                 onOpenChange={actions.openChanges}
+                onSent={() => actions.openPane('agent')}
+                branch={cloneFolder.data?.branch ?? defaultBranch}
+                facts={promptFacts}
               />
             </div>
           </PaneFrame>
@@ -890,6 +913,8 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
 const ACTIVE: ReadonlySet<RunSummary['status']> = new Set(['queued', 'running', 'publishing'])
 const NEEDS_YOU: ReadonlySet<RunSummary['status']> = new Set(['awaiting_hitl', 'changes_requested'])
 const STOPPABLE: ReadonlySet<RunSummary['status']> = new Set(['queued', 'running'])
+/** Heals that ended without a result and can be picked up again. */
+const RESUMABLE: ReadonlySet<RunSummary['status']> = new Set(['aborted', 'failed'])
 
 /** The heal that is taking care of a commit, newest first, when there is one. */
 function healFor(heals: readonly RunSummary[], sha: string): RunSummary | null {
@@ -907,12 +932,17 @@ function AutomaticHealingBar(props: {
   readonly branch: string | null
   readonly heals: readonly RunSummary[]
   readonly failing: number
+  /** The commits whose newest check is red. A heal for any other commit has nothing left to fix. */
+  readonly failingShas: readonly string[]
+  /** False until the checks have loaded: no failures yet is not the same as a green CI. */
+  readonly checksKnown: boolean
   readonly error: string | null
   readonly onOpen: (pane: RepoPane) => void
   readonly onStop: (runId: string) => void
 }): ReactNode {
   const policy = useRepositoryPolicy(props.repoId)
   const save = useRepositoryPolicyMutation(props.repoId)
+  const resume = useRunResumeMutation()
   const settings = policy.data
   const on = settings?.automatic === true
   const limited = settings !== undefined && on ? healLimitSummary(settings).reached : null
@@ -920,6 +950,17 @@ function AutomaticHealingBar(props: {
   const active = props.heals.filter((run) => ACTIVE.has(run.status))
   const waiting = props.heals.filter((run) => NEEDS_YOU.has(run.status))
   const current = active[0] ?? null
+  // The newest heal that ended without a result, if its commit is still red: it carries on from
+  // where it was. One whose commit has gone green has nothing left to fix and is skipped.
+  const resumable =
+    current !== null || waiting.length > 0
+      ? null
+      : (props.heals
+          .filter((run) => RESUMABLE.has(run.status) && props.failingShas.includes(run.sourceSha))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null)
+  // Nothing to heal while CI is green, unless a heal is still running or waiting on review.
+  const green =
+    props.checksKnown && props.failing === 0 && active.length === 0 && waiting.length === 0
   const branch = props.branch ?? 'the default branch'
   // The heal the details are about: the running one, else the one waiting, else the last one.
   const focus = current ?? waiting[0] ?? props.heals[0] ?? null
@@ -990,6 +1031,17 @@ function AutomaticHealingBar(props: {
                 Review
               </Button>
             ) : null}
+            {resumable !== null && on ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={resume.isPending}
+                onClick={() => resume.mutate(resumable.id)}
+              >
+                <Play />
+                {resumable.status === 'aborted' ? 'Resume heal' : 'Try again'}
+              </Button>
+            ) : null}
             {current !== null && STOPPABLE.has(current.status) ? (
               <Button size="xs" variant="ghost" onClick={() => props.onStop(current.id)}>
                 <Square />
@@ -1023,7 +1075,7 @@ function AutomaticHealingBar(props: {
               ) : null}
               {settings ? (
                 <TooltipWrapper
-                  label={`${healLimitSummary(settings).usage}. New repositories start with healing off.`}
+                  label={`${healLimitSummary(settings).usage}. New repositories start with healing on.`}
                   side="top"
                   sideOffset={4}
                   align="start"
@@ -1042,18 +1094,32 @@ function AutomaticHealingBar(props: {
             <Button
               size="sm"
               variant={on ? 'outline' : 'default'}
-              disabled={!editable}
+              disabled={!editable || green}
+              title={green ? 'CI is green, so there is nothing to heal.' : undefined}
               data-testid="repository-healing-toggle"
-              onClick={() => settings && save.mutate({ ...settings, automatic: !on })}
+              onClick={() => {
+                if (!settings) return
+                save.mutate({ ...settings, automatic: !on })
+                // Stopping pauses the heal that is running; starting picks it back up.
+                if (on && current !== null && STOPPABLE.has(current.status)) {
+                  props.onStop(current.id)
+                } else if (!on && resumable !== null) {
+                  resume.mutate(resumable.id)
+                }
+              }}
             >
               {on ? <Pause /> : <Play />}
               {on ? 'Stop healing' : 'Start healing'}
             </Button>
           </div>
         </div>
-        {save.error || props.error ? (
+        {save.error || resume.error || props.error ? (
           <p role="alert" className="px-1 text-ui-xs text-destructive">
-            {save.error ? bridgeMessage(save.error, 'The change was not saved.') : props.error}
+            {save.error
+              ? bridgeMessage(save.error, 'The change was not saved.')
+              : resume.error
+                ? bridgeMessage(resume.error, 'The heal could not be resumed.')
+                : props.error}
           </p>
         ) : null}
         <div className="flex min-w-0 items-center justify-between gap-3 px-1 text-ui-xs text-muted-foreground">
@@ -1099,6 +1165,7 @@ function Overview(props: {
   readonly performance: PerformanceScan | null
 }): ReactNode {
   const { health } = props
+  const failedBranches = failingBranches(health.openFailures, props.branch)
   const waiting = props.heals.filter((run) => NEEDS_YOU.has(run.status))
   const attention = health.openFailures.length + health.conflicts.length
   const summary = [
@@ -1190,6 +1257,20 @@ function Overview(props: {
             title={`#${String(pr.number)} ${pr.title}`}
             meta={`Merge conflict · ${pr.headBranch} → ${pr.baseBranch}`}
             onOpen={() => props.onOpen(`pull:${String(pr.number)}`)}
+            action={null}
+          />
+        ))}
+      </Section>
+
+      <Section title="Failing branches" empty={null} count={failedBranches.length} onShowAll={null}>
+        {failedBranches.map((entry) => (
+          <FeedRow
+            key={entry.branch ?? ''}
+            icon={GitBranch}
+            tone="danger"
+            title={entry.branch ?? 'Unknown branch'}
+            meta={branchFailureMeta(entry, props.branch)}
+            onOpen={() => props.onOpen(`check:${entry.checks[0]?.id ?? ''}`)}
             action={null}
           />
         ))}
@@ -1292,6 +1373,13 @@ function Overview(props: {
       </Section>
     </>
   )
+}
+
+/** What a failing branch's row says: how many checks fail and whether the worker heals it. */
+function branchFailureMeta(entry: FailingBranch, defaultBranch: string | null): string {
+  const count = `${entry.checks.length} failing ${entry.checks.length === 1 ? 'check' : 'checks'}`
+  if (defaultBranch === null || entry.branch === null) return count
+  return `${count} · ${entry.branch === defaultBranch ? 'Default branch, healed automatically' : 'Not healed, only the default branch is'}`
 }
 
 function Section(props: {
@@ -1424,6 +1512,21 @@ function HealsPanel(props: {
           title="Failing checks"
           rows={props.health.openFailures.map(checkRow)}
           empty={props.loading ? null : 'Nothing failing.'}
+        />
+        <PanelGroup
+          title="Failing branches"
+          rows={failingBranches(props.health.openFailures, props.defaultBranch).map((entry) => (
+            <ToolRow
+              key={entry.branch ?? ''}
+              title={entry.branch ?? 'Unknown branch'}
+              meta={branchFailureMeta(entry, props.defaultBranch)}
+              selected={props.activePane === `check:${entry.checks[0]?.id ?? ''}`}
+              previewTitle={entry.branch ?? 'Unknown branch'}
+              previewLines={entry.checks.slice(0, 4).map((check) => check.name)}
+              onSelect={() => props.onOpen(`check:${entry.checks[0]?.id ?? ''}`)}
+            />
+          ))}
+          empty={null}
         />
         <PanelGroup
           title="Performance checks"

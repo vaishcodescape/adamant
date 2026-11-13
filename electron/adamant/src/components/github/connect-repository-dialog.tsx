@@ -48,8 +48,8 @@ export function ConnectRepositoryDialog(): ReactNode {
         <DialogHeader>
           <DialogTitle>Which repository?</DialogTitle>
           <DialogDescription>
-            Open its workspace to see activity, failures and changes. Automatic healing starts off;
-            switch it on in the workspace or in Settings ▸ Healing.
+            Open its workspace to see activity, failures and changes. Automatic healing starts on: a
+            failed check heals itself. Switch it off in the workspace or in Settings ▸ Healing.
           </DialogDescription>
         </DialogHeader>
         {open ? <ConnectRepositoryList /> : null}

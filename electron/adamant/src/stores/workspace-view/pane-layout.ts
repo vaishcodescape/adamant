@@ -412,6 +412,27 @@ export function sanitizePaneLayout<Id extends string>(
   }
 }
 
+/**
+ * The layout with some panes renamed in place: the same tabs in the same order, the same active
+ * tab, under new ids. `rename` returns the new id, or the old one to keep it. The same layout
+ * comes back when nothing was renamed.
+ */
+export function retargetPanes<Id extends string>(
+  layout: PaneLayout<Id>,
+  rename: (pane: Id) => Id,
+): PaneLayout<Id> {
+  let changed = false
+  const group = (from: PaneGroup<Id>): PaneGroup<Id> => {
+    const tabs = from.tabs.map(rename)
+    if (tabs.every((tab, index) => tab === from.tabs[index])) return from
+    changed = true
+    return { tabs, active: rename(from.active) }
+  }
+  const primary = group(layout.primary)
+  const secondary = layout.secondary === null ? null : group(layout.secondary)
+  return changed ? { ...layout, primary, secondary } : layout
+}
+
 export interface PaneLayoutMemory<Id extends string = string> {
   readonly layouts: Readonly<Record<string, PaneLayout<Id>>>
   /** Keys from the least to the most recently arranged; the cap drops from the front. */

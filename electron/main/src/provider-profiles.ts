@@ -39,6 +39,7 @@ import {
   signInUrl,
 } from './provider-accounts.mjs'
 import { detectProviders, providerSearchDirs } from './providers-detect.mjs'
+import { launchPlan, type LaunchPlan } from '../../../server/shared/process.ts'
 
 interface ManagedRecord {
   id: string
@@ -252,10 +253,18 @@ function run(
   timeout = STATUS_TIMEOUT_MS,
 ): Promise<{ readonly code: number; readonly output: string; readonly inconclusive: boolean }> {
   return new Promise((resolve) => {
+    // On Windows the CLI is often an npm shim, which cannot be started without its script.
+    let plan: LaunchPlan
+    try {
+      plan = launchPlan(file, args)
+    } catch {
+      resolve({ code: 1, output: '', inconclusive: true })
+      return
+    }
     execFile(
-      file,
-      [...args],
-      { env, timeout, maxBuffer: 2_000_000, windowsHide: true },
+      plan.command,
+      [...plan.args],
+      { env: { ...env, ...plan.env }, timeout, maxBuffer: 2_000_000, windowsHide: true },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
         // A missing binary, a timeout or a kill says nothing about the login itself.
@@ -423,8 +432,9 @@ async function startSignIn(record: ManagedRecord): Promise<void> {
   failures.delete(record.id)
   await createOverlay(record)
   const args = record.providerId === 'claude' ? ['auth', 'login'] : ['login', '--device-auth']
-  const child = spawn(binary(record.providerId), args, {
-    env: await profileEnv(record),
+  const plan = launchPlan(binary(record.providerId), args)
+  const child = spawn(plan.command, [...plan.args], {
+    env: { ...(await profileEnv(record)), ...plan.env },
     stdio: 'pipe',
     windowsHide: true,
   })

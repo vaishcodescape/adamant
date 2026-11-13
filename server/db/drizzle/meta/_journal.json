@@ -113,6 +113,13 @@
       "when": 1794475708063,
       "tag": "0015_provider_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1794486718142,
+      "tag": "0016_heal_default_on",
+      "breakpoints": true
     }
   ]
 }

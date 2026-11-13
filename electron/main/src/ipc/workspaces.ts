@@ -42,10 +42,16 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 function createWorktreeRequest(value: unknown): CreateWorktreeRequest {
   if (!isObject(value)) throw new Error('Invalid worktree request')
+  if (value.checkout !== undefined && value.checkout !== 'new' && value.checkout !== 'existing')
+    throw new Error('Invalid worktree request')
+  if (value.carryChanges !== undefined && typeof value.carryChanges !== 'boolean')
+    throw new Error('Invalid worktree request')
   return {
     workspacePath: pathArgument(value.workspacePath),
     branch: refArgument(value.branch, 'branch name'),
     baseRef: value.baseRef === null ? null : refArgument(value.baseRef, 'base'),
+    checkout: value.checkout ?? 'new',
+    carryChanges: value.carryChanges === true,
   }
 }
 

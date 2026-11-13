@@ -4,17 +4,13 @@ import {
   type HealModelSettings,
   type HealProvider,
 } from '@adamant/contract'
-import { ChatAnthropic } from '@langchain/anthropic'
 import { type BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base'
 import { AIMessage, ToolMessage } from '@langchain/core/messages'
 import { tool } from '@langchain/core/tools'
 import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { GraphRecursionError } from '@langchain/langgraph'
-import { ChatOpenAI } from '@langchain/openai'
 import { createDeepAgent, StateBackend } from 'deepagents'
-import { modelEndpoint } from './codex-subscription.ts'
-import { DEFAULT_CLAUDE_HEAL_MODEL } from './heal-models.ts'
 import { createMiddleware, toolStrategy } from 'langchain'
 import { traceable } from 'langsmith/traceable'
 import { z } from 'zod'
@@ -25,6 +21,7 @@ import {
   type SandboxProvider,
 } from './deps.ts'
 import { compileHealGraph } from './graph.ts'
+import { findCli } from './providers/cli.ts'
 import { createCliRepair } from './providers/cli-repair.ts'
 import {
   createMemoryLimitStore,
@@ -32,8 +29,8 @@ import {
   type ProviderLimitStore,
 } from './providers/limits.ts'
 import { providerReach } from './providers/reach.ts'
+import { apiAdapter } from './providers/registry.ts'
 import { createRoutedRepair } from './providers/routing.ts'
-import { promptCacheKey } from './openai.ts'
 import { redactText, type RunRecorder } from './recorder.ts'
 import {
   readTools,
@@ -69,8 +66,11 @@ export const ALLOWED_DEEP_TOOLS = [
 
 const INSTRUCTIONS = `You are Adamant's CI repair engineer. Investigate the parsed failure, fix its cause,
 and return a minimal unified diff with an evidence-based diagnosis and plan.
+Work in this order: (1) write_todos with the steps you expect, (2) read the failing code, its callers
+and tests until you can name the root cause with file:line evidence, (3) try_patch the smallest fix,
+(4) read the test output it returns and revise, (5) finish with repair_result. Keep todos current.
 Use list_files, read_repo_file and search to inspect the real repository, including callers and tests.
-Read each file before changing it. Use write_todos for nontrivial work; keep findings in scratch files.
+Read each file before changing it. Keep longer findings in scratch files.
 The built-in filesystem is private scratch space, NOT the checkout. Writing there does not edit code.
 For an independent hypothesis or a review of a tricky fix, delegate a precise read-only task to the
 general-purpose investigator. Simple fixes do not need delegation. You can delegate at most twice.
@@ -97,79 +97,26 @@ export interface DeepRepairOptions {
 
 /** The model id a run asks for, for the audit trail as much as for the client. */
 export function deepModelId(options: DeepRepairOptions): string {
-  if (options.provider === 'claude') return options.model ?? DEFAULT_CLAUDE_HEAL_MODEL
-  return options.model ?? process.env.OPENAI_MODEL ?? 'gpt-6'
+  return apiAdapter(options.provider ?? 'codex').modelId(options.model, process.env)
 }
 
-const claudeModels = new Map<string, ChatAnthropic>()
-function claudeModel(options: DeepRepairOptions): BaseChatModel {
-  // The Claude Code login is not an API credential, so heals fail closed without a key.
-  const apiKey = process.env.ANTHROPIC_API_KEY?.trim()
-  if (!apiKey) throw new Error('Claude heals need ANTHROPIC_API_KEY in the host environment')
-  const model = deepModelId(options)
-  if (!model.startsWith('claude-')) throw new Error(`${model} is not a Claude model`)
-  const effort = options.effort ?? 'high'
-  const cacheIdentity = `${apiKey}:${model}:${effort}`
-  let client = claudeModels.get(cacheIdentity)
-  if (!client) {
-    client = new ChatAnthropic({
-      apiKey,
-      model,
-      // Thinking is always on for these models; effort is the one depth control.
-      thinking: { type: 'adaptive' },
-      outputConfig: { effort },
-      maxTokens: 64_000,
-      // Streamed so a long repair turn is not cut off by the HTTP timeout.
-      streaming: true,
-      maxRetries: 2,
-      clientOptions: { timeout: 300_000 },
-    })
-    claudeModels.set(cacheIdentity, client)
-  }
-  return client
-}
-
-const models = new Map<string, Map<string, ChatOpenAI>>()
-export function deepModel(options: DeepRepairOptions): BaseChatModel {
+/**
+ * The chat model for one agent: injected (offline tests), else the provider's model API through its
+ * adapter. A heal with no provider named runs on Codex, as it always has.
+ */
+export async function deepModel(
+  options: DeepRepairOptions & { instructions?: string },
+): Promise<BaseChatModel> {
   if (options.chatModel) return options.chatModel
-  if (options.provider === 'claude') return claudeModel(options)
-  if (options.provider === 'cursor') {
-    throw new ProviderUnavailableError(
-      'cursor',
-      'Cursor has no model API; it runs through its CLI.',
-    )
-  }
-  const endpoint = modelEndpoint(options.apiKey)
-  const model = options.model ?? process.env.OPENAI_MODEL ?? endpoint.model ?? 'gpt-6'
-  let byModel = models.get(endpoint.apiKey)
-  if (!byModel) {
-    byModel = new Map()
-    models.set(endpoint.apiKey, byModel)
-  }
-  const effort = options.effort ?? 'high'
-  const cacheIdentity = `${model}:${effort}:${endpoint.baseURL ?? 'openai'}`
-  let client = byModel.get(cacheIdentity)
-  if (!client) {
-    const configuration = {
-      ...(endpoint.baseURL ? { baseURL: endpoint.baseURL } : {}),
-      ...(endpoint.defaultHeaders ? { defaultHeaders: endpoint.defaultHeaders } : {}),
-    }
-    client = new ChatOpenAI({
-      apiKey: endpoint.apiKey,
-      model,
-      useResponsesApi: endpoint.responses !== false,
-      ...(endpoint.stream ? { streaming: true } : {}),
-      // The subscription endpoint requires non-persistent responses and top-level instructions.
-      ...(endpoint.stream ? { modelKwargs: { store: false, instructions: INSTRUCTIONS } } : {}),
-      ...(endpoint.baseURL || endpoint.defaultHeaders ? { configuration } : {}),
-      reasoning: { effort },
-      promptCacheKey: promptCacheKey(INSTRUCTIONS),
-      maxRetries: 2,
-      timeout: 120_000,
-    })
-    byModel.set(cacheIdentity, client)
-  }
-  return client
+  return apiAdapter(options.provider ?? 'codex').chatModel(
+    {
+      apiKey: options.apiKey,
+      model: options.model,
+      effort: options.effort,
+      instructions: options.instructions ?? INSTRUCTIONS,
+    },
+    process.env,
+  )
 }
 
 const bounded = (text: string, max = 24_000) => redactText(text).slice(0, max)
@@ -186,9 +133,9 @@ export function createDeepRepair(
   recorder: RunRecorder,
   options: DeepRepairOptions = {},
 ): RepairProvider {
-  const model = deepModel(options)
   return {
     async repair({ failure, sources, previousAttempt }) {
+      const model = await deepModel(options)
       let calls = 0
       let delegations = 0
       const maxCalls = options.maxModelCalls ?? 40
@@ -361,6 +308,8 @@ export function createDeepRepair(
       ]
         .filter(Boolean)
         .join('\n\n')
+      // The install runs while the agent investigates, so the first try_patch does not wait for it.
+      const prepared = sandbox.prepare?.() ?? Promise.resolve()
       try {
         // Explicitly suppress environment-enabled LangSmith tracing for customer code.
         const invoke = traceable(
@@ -386,6 +335,7 @@ export function createDeepRepair(
           throw new LlmTruncatedError('Deep Agents exhausted its graph-step budget')
         throw error
       } finally {
+        await prepared.catch(() => {})
         await recorder.audit('agent.run', {
           step: 'repair',
           provider: options.provider ?? 'codex',
@@ -441,25 +391,35 @@ export function createHealRepair(
       choice,
       create: (): RepairProvider => {
         const reach = reachOf(choice.provider)
-        if (reach.transport === 'api') {
-          return createDeepRepair(bench, sandbox, recorder, {
-            ...repairOptions,
-            provider: choice.provider,
-            ...(choice.model === undefined ? {} : { model: choice.model }),
-            ...(choice.effort === undefined ? {} : { effort: choice.effort }),
-          })
-        }
-        if (reach.transport === 'cli' && workspacePath !== undefined) {
-          return createCliRepair({
-            provider: choice.provider,
-            model: choice.model,
-            effort: choice.effort,
-            workspacePath,
-            recorder,
-            env,
-            ...(reach.binary === null ? {} : { binary: reach.binary }),
-          })
-        }
+        const api =
+          reach.transport === 'api'
+            ? (): RepairProvider =>
+                createDeepRepair(bench, sandbox, recorder, {
+                  ...repairOptions,
+                  provider: choice.provider,
+                  ...(choice.model === undefined ? {} : { model: choice.model }),
+                  ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+                })
+            : null
+        // The provider's own CLI is the agent harness: it reads and edits the run's checkout on
+        // its own, and the sandbox checks each change between its turns. It goes first wherever
+        // it is installed; the worker's API loop is the fallback when the CLI is not usable here.
+        const binary = workspacePath === undefined ? null : (find ?? findCli)(choice.provider, env)
+        const cli =
+          workspacePath === undefined || binary === null
+            ? null
+            : createCliRepair({
+                provider: choice.provider,
+                model: choice.model,
+                effort: choice.effort,
+                workspacePath,
+                recorder,
+                env,
+                binary,
+                sandbox,
+              })
+        if (cli !== null) return api === null ? cli : cliFirst(cli, api)
+        if (api !== null) return api()
         throw new ProviderUnavailableError(
           choice.provider,
           reach.transport === null ? reach.reason : 'This worker has no checkout a CLI could edit.',
@@ -467,6 +427,20 @@ export function createHealRepair(
       },
     })),
   })
+}
+
+/** Repairs with the CLI, and with the API loop only when the CLI turns out to be unusable. */
+function cliFirst(cli: RepairProvider, api: () => RepairProvider): RepairProvider {
+  return {
+    async repair(input) {
+      try {
+        return await cli.repair(input)
+      } catch (error) {
+        if (!(error instanceof ProviderUnavailableError)) throw error
+        return api().repair(input)
+      }
+    },
+  }
 }
 
 export function compileDeepHealGraph(
