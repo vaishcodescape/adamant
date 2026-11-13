@@ -315,7 +315,7 @@ function describeEvent(event: AuditEvent): string {
     case 'run.no_failure':
       return 'No failed check found at this commit'
     case 'run.sandbox_unavailable':
-      return 'The sandbox could not run, so no fix could be tested. Waiting, then trying again. Start Docker if it is not running'
+      return 'The sandbox could not run, so no fix could be tested. Starting Docker, then trying again shortly'
     case 'run.resumed':
       return 'Carrying on from where it left off'
     case 'run.gave_up':

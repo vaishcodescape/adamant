@@ -7,7 +7,7 @@ import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
 import { finalRunReason, publicToolText, RunStoppedError } from './public-errors.ts'
 import { redactText } from './recorder.ts'
-import { SANDBOX_RETRY_MS, SandboxUnavailableError } from './sandbox-unavailable.ts'
+import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
 
@@ -58,8 +58,12 @@ export const createNodes = (deps: AgentDependencies) => {
 
       // Before any model is paid: a candidate the sandbox cannot test would only be thrown away.
       const unavailable = await deps.sandbox.unavailable?.()
-      if (unavailable)
-        throw new SandboxUnavailableError(unavailable, new Date(Date.now() + SANDBOX_RETRY_MS))
+      if (unavailable) {
+        throw new SandboxUnavailableError(
+          unavailable,
+          new Date(Date.now() + sandboxResumeDelay(unavailable)),
+        )
+      }
 
       // Parsed here, once. Retries reuse it instead of re-downloading the log.
       const failure = parseFailure(logs)
@@ -285,7 +289,7 @@ export const createNodes = (deps: AgentDependencies) => {
         candidateHash: state.candidateHash,
       })
 
-      const outcome = await deps.sandbox.runValidation({
+      const validation = {
         attemptNumber: state.attemptNumber,
         candidateHash: state.candidateHash,
         // The tests named in the log run first on every attempt. A miss ends
@@ -294,15 +298,32 @@ export const createNodes = (deps: AgentDependencies) => {
         ...(state.failure && state.failure.failingTests.length > 0
           ? { focus: state.failure.failingTests }
           : {}),
-      })
+      }
+      let outcome = await deps.sandbox.runValidation(validation)
 
-      // The sandbox itself could not run (Docker is down, say). Another patch could not be tested
-      // either, so the heal waits and carries on later instead of spending attempts and tokens.
-      // The candidate goes with it, so the resumed heal tests this one instead of paying for another.
+      // `docker run` does not start the daemon. A dead engine is an infra error here, so start
+      // Docker and run this same check once more before the heal is parked.
+      let why: string | null | undefined
+      if (
+        outcome.verdict === 'error' &&
+        /docker daemon|connect to the docker/i.test(outcome.output)
+      ) {
+        why = await deps.sandbox.unavailable?.()
+        if (why == null && deps.sandbox.unavailable) {
+          outcome = await deps.sandbox.runValidation(validation)
+        }
+      }
+
+      // The sandbox itself could not run. Another patch could not be tested either, so the heal
+      // waits and carries on later instead of spending attempts and tokens. The candidate goes
+      // with it, so the resumed heal tests this one instead of paying for another.
       if (outcome.verdict === 'error') {
+        const reason =
+          why ??
+          'The sandbox could not run, so no fix could be tested. It will try again once Docker is up.'
         throw new SandboxUnavailableError(
-          'The sandbox could not run, so no fix could be tested. Start Docker and the heal carries on.',
-          new Date(Date.now() + SANDBOX_RETRY_MS),
+          reason,
+          new Date(Date.now() + sandboxResumeDelay(`${reason}\n${outcome.output}`)),
           {
             attemptNumber: state.attemptNumber,
             patch: state.candidatePatch,

@@ -227,31 +227,44 @@ function TranscriptGroup(props: {
 }
 
 /** An event's icon: its own, or a plain mark for one this build has never heard of. */
-function eventIcon(eventType: string, failed: boolean): ReactNode {
+function eventIcon(eventType: string, failed: boolean, wraps: boolean): ReactNode {
   const Icon = EVENT_ICONS.get(eventType) ?? (failed ? TriangleAlert : Dot)
   return (
     <Icon
       aria-hidden
-      className={cn('size-3.5 shrink-0', failed ? 'mt-[0.2rem]' : 'text-muted-foreground/80')}
+      className={cn(
+        'size-3.5 shrink-0',
+        !failed && 'text-muted-foreground/80',
+        wraps && 'mt-[0.2rem]',
+      )}
     />
   )
+}
+
+/**
+ * A failure's reason, and a note such as why the sandbox is waiting, is the point of the row.
+ * Those wrap. A short start or done line stays on one line.
+ */
+function rowWraps(row: HealTimelineRow): boolean {
+  return row.tone === 'destructive' || row.phase === 'note'
 }
 
 /** One audit event: icon, its name in mono, a dot, what it says, how long it took, and when. */
 function TranscriptRow(props: { readonly row: HealTimelineRow }): ReactNode {
   const { row } = props
   const failed = row.tone === 'destructive'
+  const wraps = rowWraps(row)
   return (
     <div data-event-type={row.eventType} className="group/work-row">
       <div
         data-row-header=""
         className={cn(
-          'flex min-w-0 items-center gap-2 rounded-sm px-1 py-1 text-ui-sm',
-          // A failure's reason is the point of the row, so it wraps instead of being cut.
-          failed && 'items-start text-destructive',
+          'flex min-w-0 gap-2 rounded-sm px-1 py-1 text-ui-sm',
+          wraps ? 'items-start' : 'items-center',
+          failed && 'text-destructive',
         )}
       >
-        {eventIcon(row.eventType, failed)}
+        {eventIcon(row.eventType, failed, wraps)}
         <span
           className={cn(
             'shrink-0 font-mono text-code-sm font-medium',
@@ -266,13 +279,14 @@ function TranscriptRow(props: { readonly row: HealTimelineRow }): ReactNode {
         <span
           className={cn(
             'min-w-0 flex-1 select-text',
-            failed ? 'wrap-anywhere' : 'truncate text-muted-foreground',
+            wraps ? 'break-words' : 'truncate',
+            !failed && 'text-muted-foreground',
           )}
         >
           {row.summary}
         </span>
         {/* `mt-0.5` puts the smaller time on the first line of a reason that wrapped. */}
-        <span className={cn('ml-auto flex shrink-0 items-center gap-1.5', failed && 'mt-0.5')}>
+        <span className={cn('ml-auto flex shrink-0 items-center gap-1.5', wraps && 'mt-0.5')}>
           <HealDuration durationMs={row.durationMs} />
           <HealEventTime at={row.at} />
         </span>
