@@ -3,6 +3,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PROVIDER_BINARIES, type HealEffort, type HealProvider } from '@adamant/contract'
+import { CONTROL_TOKEN_ENV } from './control-env.ts'
 import {
   DETACH_FOR_TREE_KILL,
   killTree,
@@ -76,17 +77,43 @@ const SHARED_ENV = [
 ] as const
 
 /**
+ * What a full-access turn's tools need on top of that: the SSH agent and GitHub CLI settings to
+ * push with, and the proxy and certificate settings a network behind one cannot work without.
+ */
+const FULL_ACCESS_ENV = [
+  'SSH_AUTH_SOCK',
+  'GH_CONFIG_DIR',
+  'GH_HOST',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  'NODE_EXTRA_CA_CERTS',
+  'DOCKER_HOST',
+] as const
+
+/**
  * The environment a CLI runs with: enough to find its own login, and nothing of the worker's.
  * The worker holds the database URL, the GitHub App key and model API keys, and a CLI working on
- * someone's repository reads text that may try to talk it into printing its environment.
+ * someone's repository reads text that may try to talk it into printing its environment. That
+ * holds for a full-access turn too, which gets the user's own tools and still none of those.
  * `loginEnv` is where this provider keeps its login; its adapter names it.
  */
 export function cliEnvironmentFor(
   loginEnv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
+  fullAccess = false,
 ): Record<string, string> {
   const result: Record<string, string> = {}
-  for (const name of [...SHARED_ENV, ...loginEnv]) {
+  for (const name of [
+    ...SHARED_ENV,
+    CONTROL_TOKEN_ENV,
+    ...loginEnv,
+    ...(fullAccess ? FULL_ACCESS_ENV : []),
+  ]) {
     const value = env[name]
     if (value !== undefined && value !== '') result[name] = value
   }
@@ -97,8 +124,19 @@ export function cliEnvironmentFor(
 }
 
 /**
- * The package registries a full-access turn may reach, so the agent can install what the task
- * needs. Nothing else: a tool it starts cannot post the checkout anywhere.
+ * An MCP server a turn is given besides the CLI's own. Its token travels in the CLI's
+ * environment under `tokenEnv`, so it is never an argument or a file in the checkout.
+ */
+export interface CliMcpServer {
+  readonly name: string
+  readonly url: string
+  readonly tokenEnv: string
+}
+
+/**
+ * The package registries a sandboxed turn may reach, so the agent can install what the task
+ * needs. Nothing else: a tool it starts cannot post the checkout anywhere. A full-access turn
+ * does not use this list; its network is the machine's.
  */
 export const PACKAGE_REGISTRIES = [
   'registry.npmjs.org',
@@ -113,6 +151,8 @@ export const PACKAGE_REGISTRIES = [
   'rubygems.org',
   'repo.maven.apache.org',
 ] as const
+
+export type CliNetwork = 'none' | 'packages'
 
 export interface CliInvocation {
   readonly args: string[]
@@ -131,13 +171,17 @@ export interface CliInvocationInput {
    * run the tests.
    */
   readonly commandTools?: boolean
-  /** What those tools may reach. `packages` is for a full-access turn; absent means nothing. */
+  /** What those tools may reach. `packages` is a sandboxed turn; absent means nothing. */
   readonly network?: CliNetwork | undefined
+  /**
+   * The user gave this turn full access: every tool the CLI has, outside any sandbox, with the
+   * network open and nothing waiting for an approval. It takes the place of `commandTools`.
+   */
+  readonly fullAccess?: boolean
+  readonly mcpServers?: readonly CliMcpServer[] | undefined
   /** A session this CLI reported earlier, to carry on with its context instead of starting cold. */
   readonly resume?: string | undefined
 }
-
-export type CliNetwork = 'none' | 'packages'
 
 export const trimmedModel = (input: CliInvocationInput): string | undefined =>
   input.model?.trim() ? input.model.trim() : undefined

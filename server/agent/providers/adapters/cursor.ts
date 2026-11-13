@@ -1,6 +1,12 @@
 import { HealModelIdSchema, PROVIDER_DEFINITIONS, type HealModelOption } from '@adamant/contract'
 import { type ModelContext, type ProviderAdapter } from '../adapter.ts'
-import { cliEnvironmentFor, readJsonReply, resumeOf, trimmedModel } from '../cli.ts'
+import {
+  cliEnvironmentFor,
+  readJsonReply,
+  resumeOf,
+  trimmedModel,
+  type CliMcpServer,
+} from '../cli.ts'
 import { argumentOf, contentTodo, planOf, record, toolName } from '../cli-events.ts'
 
 /**
@@ -14,6 +20,19 @@ export const CURSOR_PERMISSIONS = JSON.stringify({
 export const CURSOR_SANDBOX_PERMISSIONS = JSON.stringify({
   permissions: { allow: ['Read(**)', 'Write(**)', 'Shell(*)'] },
 })
+export const CURSOR_MCP_FILE = '.cursor/mcp.json'
+
+/** The token stays an env reference. Cursor expands `${env:NAME}` when it reads this file. */
+function mcpFile(servers: readonly CliMcpServer[]): string {
+  const mcpServers: Record<string, unknown> = {}
+  for (const server of servers) {
+    mcpServers[server.name] = {
+      url: server.url,
+      headers: { Authorization: `Bearer \${env:${server.tokenEnv}}` },
+    }
+  }
+  return JSON.stringify({ mcpServers })
+}
 
 const LOGIN_ENV = ['CURSOR_API_KEY', 'CURSOR_CONFIG_DIR']
 
@@ -92,6 +111,8 @@ export const cursor: ProviderAdapter = {
     invocation: (input) => {
       const model = trimmedModel(input)
       const resume = resumeOf(input)
+      const full = input.fullAccess === true
+      const mcp = input.mcpServers !== undefined && input.mcpServers.length > 0
       return {
         args: [
           '-p',
@@ -99,9 +120,12 @@ export const cursor: ProviderAdapter = {
           'stream-json',
           '--trust',
           '--sandbox',
-          'enabled',
+          full ? 'disabled' : 'enabled',
           ...(resume ? ['--resume', resume] : []),
-          ...(input.commandTools === true ? ['--force'] : []),
+          // --force allows commands unless the permissions file denies them. Full access pairs it
+          // with the sandbox off; a workspace turn pairs it with the sandbox on.
+          ...(full || input.commandTools === true ? ['--force'] : []),
+          ...(mcp ? ['--approve-mcps'] : []),
           ...(model ? ['--model', model] : []),
           input.prompt,
         ],
@@ -136,8 +160,12 @@ export const cursor: ProviderAdapter = {
     checkoutFiles: (input) => [
       {
         path: CURSOR_PERMISSIONS_FILE,
-        content: input.commandTools ? CURSOR_SANDBOX_PERMISSIONS : CURSOR_PERMISSIONS,
+        content:
+          input.fullAccess || input.commandTools ? CURSOR_SANDBOX_PERMISSIONS : CURSOR_PERMISSIONS,
       },
+      ...(input.mcpServers === undefined || input.mcpServers.length === 0
+        ? []
+        : [{ path: CURSOR_MCP_FILE, content: mcpFile(input.mcpServers) }]),
     ],
   },
   // Cursor has no model API a worker could call; it runs through its CLI only.

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type HealEffort, type HealProvider } from '@adamant/contract'
 import { redactText } from '../recorder.ts'
-import { runCli, type CliNetwork, type CliRunner } from './cli.ts'
+import { runCli, type CliMcpServer, type CliNetwork, type CliRunner } from './cli.ts'
 import { type CliEvent } from './cli-events.ts'
 import {
   cliEnvironment,
@@ -31,8 +31,12 @@ export interface CliRun {
   readonly runner?: CliRunner | undefined
   /** Workspace turns let the CLI start sandboxed tools. A heal leaves this unset. */
   readonly commandTools?: boolean
-  /** What those tools may reach; `packages` only for a turn the user gave full access. */
+  /** What a sandboxed turn's tools may reach. A full-access turn leaves this unset. */
   readonly network?: CliNetwork | undefined
+  /** The user gave this turn full access: the CLI runs outside its sandbox. */
+  readonly fullAccess?: boolean
+  /** App tools for this turn. The token is already on `env` under each server's `tokenEnv`. */
+  readonly mcpServers?: readonly CliMcpServer[] | undefined
   /** Continue a session this CLI reported, so a follow-up keeps what it already read. */
   readonly resume?: string | undefined
   /** Each step, plan update and session id as the CLI reports it. */
@@ -58,7 +62,11 @@ export interface CliRunResult {
 export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
   const { provider, cwd } = run
   const files = (
-    providerAdapter(provider).cli.checkoutFiles?.({ commandTools: run.commandTools === true }) ?? []
+    providerAdapter(provider).cli.checkoutFiles?.({
+      commandTools: run.commandTools === true,
+      ...(run.fullAccess === true ? { fullAccess: true } : {}),
+      ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
+    }) ?? []
   ).map((file) => ({
     path: join(cwd, file.path),
     content: file.content,
@@ -84,13 +92,15 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
       effort: run.effort,
       lastMessageFile,
       ...(run.commandTools ? { commandTools: true, network: run.network } : {}),
+      ...(run.fullAccess === true ? { fullAccess: true } : {}),
+      ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
       ...(run.resume === undefined ? {} : { resume: run.resume }),
     })
     const outcome = await (run.runner ?? runCli)({
       binary: run.binary,
       args: invocation.args,
       cwd,
-      env: cliEnvironment(provider, run.env),
+      env: cliEnvironment(provider, run.env, run.fullAccess === true),
       stdin: invocation.stdin,
       ...(run.signal ? { signal: run.signal } : {}),
       timeoutMs: run.timeoutMs,

@@ -10,6 +10,11 @@ import { readHealCatalog } from '../../server/agent/heal-models.ts'
 import { parseCursorModels } from '../../server/agent/providers/adapters/cursor.ts'
 import { type CliRunner } from '../../server/agent/providers/cli.ts'
 import {
+  CONTROL_ENV,
+  CONTROL_TOKEN_ENV,
+  controlServers,
+} from '../../server/agent/providers/control-env.ts'
+import {
   cliEnvironment,
   cliInvocation,
   PROVIDER_ADAPTERS,
@@ -410,6 +415,77 @@ describe('provider CLIs', () => {
     )
   })
 
+  it('gives a full-access turn every tool and the app server, without putting the token in the arguments', () => {
+    const servers = [
+      { name: 'adamant', url: 'http://127.0.0.1:9/mcp', tokenEnv: 'ADAMANT_MCP_TOKEN' },
+    ]
+    const claude = cliInvocation('claude', {
+      prompt: 'p',
+      lastMessageFile: '/m',
+      fullAccess: true,
+      mcpServers: servers,
+    })
+    assert.ok(claude.args.includes('--dangerously-skip-permissions'))
+    assert.ok(claude.args.includes('--strict-mcp-config'))
+    assert.ok(!claude.args.includes('--settings'))
+    assert.ok(!claude.args.includes('--allowedTools'))
+    const claudeArgs = claude.args.join('\n')
+    assert.ok(claudeArgs.includes('http://127.0.0.1:9/mcp'))
+    assert.ok(claudeArgs.includes('${ADAMANT_MCP_TOKEN}'))
+
+    const reading = cliInvocation('claude', {
+      prompt: 'p',
+      lastMessageFile: '/m',
+      mcpServers: servers,
+    })
+    assert.ok(reading.args.includes('mcp__adamant'))
+    assert.ok(reading.args.slice(reading.args.indexOf('--disallowedTools')).includes('Bash'))
+    assert.ok(!reading.args.includes('--dangerously-skip-permissions'))
+
+    const codex = cliInvocation('codex', {
+      prompt: 'p',
+      lastMessageFile: '/m',
+      fullAccess: true,
+      mcpServers: servers,
+    })
+    const codexArgs = codex.args.join('\n')
+    assert.ok(codexArgs.includes('sandbox_mode="danger-full-access"'))
+    assert.ok(codexArgs.includes('approval_policy="never"'))
+    assert.ok(codexArgs.includes('bearer_token_env_var="ADAMANT_MCP_TOKEN"'))
+    assert.ok(!codexArgs.includes('sandbox_mode="workspace-write"'))
+
+    const cursor = cliInvocation('cursor', {
+      prompt: 'p',
+      lastMessageFile: '/m',
+      fullAccess: true,
+      mcpServers: servers,
+    })
+    assert.equal(cursor.args[cursor.args.indexOf('--sandbox') + 1], 'disabled')
+    assert.ok(cursor.args.includes('--force'))
+    assert.ok(cursor.args.includes('--approve-mcps'))
+    const mcp =
+      PROVIDER_ADAPTERS.cursor.cli
+        .checkoutFiles?.({ fullAccess: true, mcpServers: servers })
+        .find((file) => file.path.endsWith('mcp.json'))?.content ?? ''
+    assert.ok(mcp.includes('${env:ADAMANT_MCP_TOKEN}'))
+    assert.ok(mcp.includes('http://127.0.0.1:9/mcp'))
+  })
+
+  it('hands a turn one loopback token, and ignores a server that is not loopback', () => {
+    const env = {
+      [CONTROL_ENV.url]: 'http://127.0.0.1:9/mcp',
+      [CONTROL_ENV.readToken]: 'read-one',
+      [CONTROL_ENV.fullToken]: 'full-one',
+    }
+    assert.equal(controlServers(env, false)?.env[CONTROL_TOKEN_ENV], 'read-one')
+    assert.equal(controlServers(env, true)?.env[CONTROL_TOKEN_ENV], 'full-one')
+    assert.equal(
+      controlServers({ ...env, [CONTROL_ENV.url]: 'https://evil.example/mcp' }, true),
+      null,
+    )
+    assert.equal(controlServers({}, true), null)
+  })
+
   it('gives a CLI its own login and nothing of the worker’s secrets', () => {
     const env = cliEnvironment('claude', {
       PATH: '/bin',
@@ -431,6 +507,21 @@ describe('provider CLIs', () => {
       'ANTHROPIC_API_KEY',
     ])
       assert.equal(env[name], undefined, name)
+    const full = cliEnvironment(
+      'claude',
+      {
+        PATH: '/bin',
+        SSH_AUTH_SOCK: '/tmp/ssh-agent',
+        DATABASE_URL: 'postgres://secret',
+        [CONTROL_ENV.fullToken]: 'full-token',
+        [CONTROL_TOKEN_ENV]: 'turn-token',
+      },
+      true,
+    )
+    assert.equal(full.SSH_AUTH_SOCK, '/tmp/ssh-agent')
+    assert.equal(full[CONTROL_TOKEN_ENV], 'turn-token')
+    assert.equal(full[CONTROL_ENV.fullToken], undefined)
+    assert.equal(full.DATABASE_URL, undefined)
   })
 
   it('reads the final message, or the error the CLI ended on', () => {

@@ -42,9 +42,9 @@ export interface CliAdapter {
   /** Its streamed events, one parsed JSON line at a time. */
   readonly readEvent: EventReader
   /** Files the CLI reads from the checkout while it runs. They are removed before the diff is taken. */
-  checkoutFiles?(input: {
-    commandTools: boolean
-  }): readonly { readonly path: string; readonly content: string }[]
+  checkoutFiles?(
+    input: Pick<CliInvocationInput, 'commandTools' | 'fullAccess' | 'mcpServers'>,
+  ): readonly { readonly path: string; readonly content: string }[]
 }
 
 export type ModelEndpoint = {
