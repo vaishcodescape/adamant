@@ -42,7 +42,7 @@ export function WorkspaceAgentPane(props: {
           choose from. Select code in a file and press {ASK_CHORD} to bring it, unsaved edits
           included, into the prompt.
         </p>
-        <AgentTranscript chatKey={props.workspaceKey} />
+        <AgentTranscript chatKey={props.workspaceKey} onOpenFile={props.onOpenFile} />
         {sent.length === 0 ? <TurnStatus turn={turn} /> : null}
         {turn?.state === 'succeeded' && turn.patch !== null ? (
           <AgentProposal

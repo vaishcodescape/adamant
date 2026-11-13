@@ -760,6 +760,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
           chatKey={chatKey}
           suggestions={suggestions}
           noClone={noClone('panel')}
+          onOpenFile={clonePath === null ? undefined : actions.openFile}
         />
       )
     }
