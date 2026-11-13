@@ -34,6 +34,27 @@ function dockerLaunches(): { command: string; args: string[] }[] {
   }
 }
 
+/**
+ * Where Docker Desktop keeps its credential helpers. A worker started from the app, not a login
+ * shell, does not have these on PATH, and `docker pull` then fails on `docker-credential-desktop`
+ * however long the heal waits.
+ */
+function dockerHelperDirs(): string[] {
+  const dirs = [path.join(os.homedir(), '.docker', 'bin')]
+  if (process.platform === 'darwin') {
+    dirs.push('/Applications/Docker.app/Contents/Resources/bin')
+  }
+  return dirs.filter(isDirectory)
+}
+
+/** The worker's environment with Docker's helpers reachable. The worker's own PATH comes first. */
+function dockerEnv(): NodeJS.ProcessEnv {
+  const current = (process.env.PATH ?? '').split(path.delimiter).filter((dir) => dir.length > 0)
+  const extra = dockerHelperDirs().filter((dir) => !current.includes(dir))
+  if (extra.length === 0) return process.env
+  return { ...process.env, PATH: [...current, ...extra].join(path.delimiter) }
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -85,7 +106,7 @@ export class DockerSandbox {
   }) {
     this.defaultImage = options?.defaultImage ?? 'node:22-bookworm-slim'
     this.defaultTimeoutMs = options?.defaultTimeoutMs ?? 60000
-    this.spawnFn = options?.spawnFn ?? ((cmd, args) => spawn(cmd, args))
+    this.spawnFn = options?.spawnFn ?? ((cmd, args) => spawn(cmd, args, { env: dockerEnv() }))
     this.daemonPollMs = options?.daemonPollMs ?? DAEMON_POLL_MS
     this.daemonWaitMs = options?.daemonWaitMs ?? DAEMON_WAIT_MS
   }

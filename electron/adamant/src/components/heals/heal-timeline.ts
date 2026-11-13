@@ -314,8 +314,15 @@ function describeEvent(event: AuditEvent): string {
       return withReason('Merge refused', textOf(payload, 'error'))
     case 'run.no_failure':
       return 'No failed check found at this commit'
-    case 'run.sandbox_unavailable':
-      return 'The sandbox could not run, so no fix could be tested. Starting Docker, then trying again shortly'
+    case 'run.sandbox_unavailable': {
+      // The reason says what is wrong: Docker down, an image that will not pull. Without it
+      // every wait reads as a slow Docker start.
+      const reason =
+        textOf(payload, 'reason')?.replace(/\.$/, '') ??
+        'The sandbox could not run, so no fix could be tested'
+      const at = textOf(payload, 'resumeAt')
+      return at === null ? reason : `${reason}; tries again ${clockWords(at)}`
+    }
     case 'run.resumed':
       return 'Carrying on from where it left off'
     case 'run.gave_up':
