@@ -300,7 +300,31 @@ export function attachView(key: BufferKey, parent: HTMLElement): EditorView | nu
   const view = new EditorView({ state: session.state, parent })
   session.view = view
   if (session.scroll !== null) view.dispatch({ effects: session.scroll })
+  const line = pendingLines.get(key)
+  if (line !== undefined) {
+    pendingLines.delete(key)
+    goToLine(view, line)
+  }
   return view
+}
+
+/** Lines asked for before their file's view was shown; taken when it attaches. */
+const pendingLines = new Map<BufferKey, number>()
+
+function goToLine(view: EditorView, line: number): void {
+  const { doc } = view.state
+  const at = doc.line(Math.min(Math.max(1, line), doc.lines)).from
+  view.dispatch({
+    selection: { anchor: at },
+    effects: EditorView.scrollIntoView(at, { y: 'center' }),
+  })
+}
+
+/** Puts the cursor on a 1-based line, now when the file is shown, or when it next is. */
+export function revealLine(key: BufferKey, line: number): void {
+  const view = sessions.get(key)?.view ?? null
+  if (view === null) pendingLines.set(key, line)
+  else goToLine(view, line)
 }
 
 export function detachView(key: BufferKey, view: EditorView): void {

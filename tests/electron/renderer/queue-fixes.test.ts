@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { beforeEach, describe, it } from 'node:test'
+import type { PerformanceFinding } from '@adamant/shared'
+import {
+  checkFixPrompt,
+  isCheckFixQueued,
+  isFixQueued,
+  queueCheckFix,
+  performanceFixPrompt,
+  queuePerformanceFixes,
+} from '../../../electron/adamant/src/lib/agent/queue-fixes.ts'
+import {
+  MAX_QUEUED_MESSAGES,
+  queueOf,
+  useMessageQueueStore,
+} from '../../../electron/adamant/src/stores/composer/message-queue-store.ts'
+
+const finding = (overrides: Partial<PerformanceFinding> = {}): PerformanceFinding => ({
+  title: 'N+1 query in listUsers',
+  impact: 'medium',
+  category: 'perf-io',
+  file: 'src/users.ts',
+  line: 42,
+  evidence: 'One query per user inside the loop.',
+  fix: 'Load the users in one query.',
+  effort: 'small',
+  ...overrides,
+})
+
+const queued = (chatKey: string) => queueOf(useMessageQueueStore.getState().queues, chatKey)
+
+describe('agent fix queue', () => {
+  beforeEach(() => {
+    useMessageQueueStore.setState({ queues: {}, paused: {}, pauseReasons: {} })
+  })
+
+  it('writes a prompt that names the finding, its place, evidence and fix', () => {
+    const prompt = performanceFixPrompt(finding(), 'abcdef1234')
+    assert.match(
+      prompt,
+      /^Fix the performance issue "N\+1 query in listUsers" in src\/users\.ts:42\./,
+    )
+    assert.match(prompt, /found at abcdef1/)
+    assert.match(prompt, /Why it is slow: One query per user/)
+    assert.match(prompt, /Suggested fix: Load the users/)
+  })
+
+  it('leaves out a missing line, evidence and fix', () => {
+    const prompt = performanceFixPrompt(finding({ line: null, evidence: '', fix: '' }), null)
+    assert.match(prompt, /in src\/users\.ts\./)
+    assert.doesNotMatch(prompt, /Why it is slow|Suggested fix|found at/)
+  })
+
+  it('queues agent-mode fixes worst impact first', () => {
+    const added = queuePerformanceFixes(
+      'repo',
+      [
+        finding({ title: 'low one', impact: 'low' }),
+        finding({ title: 'critical one', impact: 'critical' }),
+      ],
+      null,
+    )
+    assert.equal(added, 2)
+    assert.deepEqual(
+      queued('repo').map((message) => [message.mode, message.text.split('"')[1]]),
+      [
+        ['agent', 'critical one'],
+        ['agent', 'low one'],
+      ],
+    )
+  })
+
+  it('does not queue a fix that is already waiting, even from a newer scan', () => {
+    assert.equal(queuePerformanceFixes('repo', [finding()], 'aaaaaaa'), 1)
+    assert.ok(isFixQueued('repo', finding()))
+    assert.equal(queuePerformanceFixes('repo', [finding()], 'bbbbbbb'), 0)
+    assert.equal(queued('repo').length, 1)
+    assert.equal(isFixQueued('other', finding()), false)
+  })
+
+  it('stops when the queue is full', () => {
+    const many = Array.from({ length: MAX_QUEUED_MESSAGES + 5 }, (_, index) =>
+      finding({ title: `finding ${String(index)}` }),
+    )
+    assert.equal(queuePerformanceFixes('repo', many, null), MAX_QUEUED_MESSAGES)
+  })
+
+  it('queues one fix per failing check, naming it and its log', () => {
+    const check = {
+      id: 'c1',
+      name: 'test (node 22)',
+      sha: '0123456789abcdef',
+      branch: 'main',
+      status: 'completed',
+      conclusion: 'failure',
+      url: 'https://github.com/o/r/actions/runs/1',
+      updatedAt: '2026-11-13T00:00:00Z',
+    }
+    assert.match(
+      checkFixPrompt(check),
+      /^Fix the failing CI check "test \(node 22\)" on main \(0123456\)\./,
+    )
+    assert.match(checkFixPrompt(check), /actions\/runs\/1/)
+    assert.equal(queueCheckFix('repo', check), true)
+    assert.equal(isCheckFixQueued('repo', check), true)
+    assert.equal(queueCheckFix('repo', check), false)
+    assert.equal(queued('repo').length, 1)
+    assert.equal(queued('repo')[0]?.mode, 'agent')
+  })
+})
