@@ -56,6 +56,11 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'failed', error }
       }
 
+      // Before any model is paid: a candidate the sandbox cannot test would only be thrown away.
+      const unavailable = await deps.sandbox.unavailable?.()
+      if (unavailable)
+        throw new SandboxUnavailableError(unavailable, new Date(Date.now() + SANDBOX_RETRY_MS))
+
       // Parsed here, once. Retries reuse it instead of re-downloading the log.
       const failure = parseFailure(logs)
       const sources = await readSources((path) => git.readFile(path), failure)
@@ -146,15 +151,25 @@ export const createNodes = (deps: AgentDependencies) => {
       })
 
       let reply: string
-      let findings: Partial<AgentState> = {}
+      // Cleared by every outcome below: the untested candidate is tested once, then repairs resume.
+      let findings: Partial<AgentState> = { untestedCandidate: null }
+      const untested = state.untestedCandidate
       try {
-        if (deps.repair) {
+        if (untested) {
+          await deps.recorder.audit('run.candidate_resumed', { attempt: attemptNumber })
+          findings = {
+            untestedCandidate: null,
+            diagnostics: untested.diagnosis,
+            plan: untested.plan,
+          }
+          reply = untested.patch
+        } else if (deps.repair) {
           const result = await deps.repair.repair({
             failure: state.failure,
             sources: state.sources,
             previousAttempt: previousAttempt(state),
           })
-          findings = { diagnostics: result.diagnosis, plan: result.plan }
+          findings = { ...findings, diagnostics: result.diagnosis, plan: result.plan }
           reply = result.patch
         } else {
           reply = await deps.llm.patch({
@@ -204,6 +219,7 @@ export const createNodes = (deps: AgentDependencies) => {
         })
 
         return {
+          untestedCandidate: null,
           attemptNumber,
           lastAttemptFailure: `${state.lastAttemptFailure}\n\nCandidate ${attemptNumber} repeated this diff byte for byte and was not run.`,
           sandboxResult: null,
@@ -225,6 +241,7 @@ export const createNodes = (deps: AgentDependencies) => {
         })
 
         return {
+          untestedCandidate: null,
           attemptNumber,
           candidatePatch: patch,
           candidateHash: hash,
@@ -281,10 +298,17 @@ export const createNodes = (deps: AgentDependencies) => {
 
       // The sandbox itself could not run (Docker is down, say). Another patch could not be tested
       // either, so the heal waits and carries on later instead of spending attempts and tokens.
+      // The candidate goes with it, so the resumed heal tests this one instead of paying for another.
       if (outcome.verdict === 'error') {
         throw new SandboxUnavailableError(
           'The sandbox could not run, so no fix could be tested. Start Docker and the heal carries on.',
           new Date(Date.now() + SANDBOX_RETRY_MS),
+          {
+            attemptNumber: state.attemptNumber,
+            patch: state.candidatePatch,
+            diagnosis: state.diagnostics,
+            plan: state.plan,
+          },
         )
       }
 

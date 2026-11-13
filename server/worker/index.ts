@@ -15,9 +15,13 @@ import {
   type HealRouteOptions,
 } from '../agent/deep.ts'
 import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
-import { SandboxUnavailableError } from '../agent/sandbox-unavailable.ts'
+import {
+  SandboxUnavailableError,
+  UntestedCandidateSchema,
+  type UntestedCandidate,
+} from '../agent/sandbox-unavailable.ts'
 import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
-import { publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
+import { finalRunReason, publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -155,7 +159,7 @@ export async function drainExpiredOAuthStates(deleteBatch: () => Promise<number>
  * retried run began at the dead run's attempt count, holding its candidate and
  * verdict, and could give up before it had tried anything.
  */
-export function initialState(run: HealRun): Partial<AgentState> {
+export function initialState(run: HealRun, untested?: UntestedCandidate): Partial<AgentState> {
   const previous = run.previous
   return {
     // A resumed heal carries on from the attempt an earlier pass recorded: the agent is told what
@@ -169,6 +173,10 @@ export function initialState(run: HealRun): Partial<AgentState> {
           lastAttemptFailure: `An earlier pass of this heal made attempt ${String(previous.attemptNumber)}, which ended as ${previous.outcome}${previous.reason ? ` (${previous.reason})` : ''}. Carry on from it instead of starting over. If it could not be tested, test it again.`,
         }
       : { attemptNumber: 0, candidatePatch: null, lastAttemptFailure: null }),
+    // A pass deferred for the sandbox left a candidate it never tested. It is tested as the same
+    // attempt it was made in, so the wait spends no attempt and no repair.
+    ...(untested ? { attemptNumber: untested.attemptNumber - 1 } : {}),
+    untestedCandidate: untested ?? null,
     runId: run.runId,
     repository: {
       owner: run.owner,
@@ -276,7 +284,7 @@ export async function graphStep(
         ...(checkpointer ? { checkpointer } : {}),
       },
     )
-    const finalState = await graph.invoke(initialState(executionRun), {
+    const finalState = await graph.invoke(initialState(executionRun, untestedOf(payload)), {
       configurable: { thread_id: runId },
     })
     const status: FinishedStatus =
@@ -292,11 +300,14 @@ export async function graphStep(
       helpers.logger.info('graph_step stopped by the user', { runId })
       return
     }
-    if (
-      (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) &&
-      (await deferHeal(runId, payload, error, helpers, deps))
-    )
+    if (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) {
+      if (await deferHeal(runId, payload, error, helpers, deps)) return
+      // Done waiting, or nowhere to wait. A queue retry would meet the same limit or the same
+      // missing sandbox a minute later, after paying for another repair, so the run ends here.
+      helpers.logger.info('graph_step stopped waiting and failed the run', { runId })
+      await deps.markFinished(runId, 'failed', finalRunReason(error))
       return
+    }
     // The timeline shows this; the queue logs the error itself when it is rethrown below.
     const reason = publicRunReason(error)
     if (isLastAttempt(helpers)) {
@@ -328,6 +339,15 @@ function deferralsOf(payload: unknown): number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
 }
 
+/** The candidate a deferred pass could not test, if the job carries a well-formed one. */
+function untestedOf(payload: unknown): UntestedCandidate | undefined {
+  const value =
+    typeof payload === 'object' && payload !== null && 'untested' in payload
+      ? payload.untested
+      : undefined
+  return UntestedCandidateSchema.safeParse(value).data
+}
+
 /**
  * Queues the heal again for when its providers' limits reset, as a fresh job so the wait spends
  * none of its attempts. False when it cannot wait (no queue to wait in, waited too often), and
@@ -352,7 +372,14 @@ async function deferHeal(
     helpers.logger.info('graph_step limited run was stopped meanwhile', { runId })
     return true
   }
-  const next = { ...(payload as Record<string, unknown>), deferrals: deferrals + 1 }
+  // A candidate made before the sandbox failed is kept; a check before any repair keeps the one
+  // an earlier deferral carried, if any.
+  const candidate = error instanceof SandboxUnavailableError ? error.candidate : undefined
+  const next = {
+    ...(payload as Record<string, unknown>),
+    deferrals: deferrals + 1,
+    ...(candidate ? { untested: candidate } : {}),
+  }
   await helpers.addJob('graph_step', next, {
     runAt: error.resumeAt,
     jobKey: runId,

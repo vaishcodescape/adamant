@@ -457,6 +457,7 @@ describe('SecureGitClient Tool Boundary', () => {
         lastAttemptFailure: null,
         attemptNumber: 1,
         maxAttempts: 3,
+        untestedCandidate: null,
         sandboxResult: { verdict: 'fail', commands: [] },
         error: null,
         prNumber: null,
