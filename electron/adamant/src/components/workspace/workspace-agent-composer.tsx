@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { GitBranch } from 'lucide-react'
 import { type DiffScope } from '@adamant/shared'
+import { ComposerCheckoutSwitcher } from '@/components/home/composer/composer-checkout-switcher'
 import { ComposerEditor, queueSteerPlaceholder } from '@/components/home/composer/composer-editor'
 import { ComposerFocusContext } from '@/components/home/composer/composer-focus-context'
 import { ComposerSendButton } from '@/components/home/composer/composer-send-button'
@@ -152,30 +152,9 @@ export function WorkspaceAgentComposer(props: {
               {chat.sendError}
             </p>
           ) : null}
-          <ComposerContextLine folderPath={props.folderPath} branch={props.branch ?? null} />
+          <ComposerCheckoutSwitcher folderPath={props.folderPath} branch={props.branch ?? null} />
         </div>
       </div>
     </ComposerFocusContext>
-  )
-}
-
-/** Folder and branch under the box. Only what this view actually knows. */
-function ComposerContextLine(props: {
-  readonly folderPath: string | null
-  readonly branch: string | null
-}): ReactNode {
-  if (props.folderPath === null && props.branch === null) return null
-  const name =
-    props.folderPath === null ? null : (props.folderPath.split(/[/\\]/).at(-1) ?? props.folderPath)
-  return (
-    <p className="mt-1.5 flex min-w-0 items-center gap-3 px-1 text-ui-xs text-muted-foreground">
-      {name === null ? null : <span className="truncate">{name}</span>}
-      {props.branch === null ? null : (
-        <span className="flex min-w-0 items-center gap-1">
-          <GitBranch aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">{props.branch}</span>
-        </span>
-      )}
-    </p>
   )
 }
