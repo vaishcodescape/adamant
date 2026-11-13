@@ -80,6 +80,11 @@ export interface SandboxProvider {
    * when no focused command can be built for this runner; the full validation still decides.
    */
   check?(focus: readonly string[]): Promise<SandboxOutcome | null>
+  /**
+   * Why the sandbox cannot run anything now (Docker is down, its image will not pull), or null
+   * when it can. Asked before a repair, so a heal waits instead of paying for an untestable fix.
+   */
+  unavailable?(): Promise<string | null>
 }
 
 export interface PreviousAttempt {

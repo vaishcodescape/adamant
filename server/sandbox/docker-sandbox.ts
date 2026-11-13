@@ -27,6 +27,13 @@ const FORBIDDEN_SECRET_KEYS = [
 const DAEMON_UNREACHABLE =
   /failed to connect to the docker api|cannot connect to the docker daemon|is the docker daemon running/i
 
+/**
+ * What the docker CLI prints when the image could not be had: a credential helper missing from
+ * PATH, a registry refusing or rate limiting the pull. The container never started.
+ */
+const IMAGE_UNAVAILABLE =
+  /error getting credentials|docker-credential-[\w.-]+[^\n]*(?:not found|no such file)|pull access denied|manifest unknown|toomanyrequests|error response from daemon/i
+
 function isDirectory(target: string): boolean {
   try {
     return fs.statSync(target).isDirectory()
@@ -74,35 +81,57 @@ export class DockerSandbox {
     return pulled.ok
   }
 
-  /** A short docker CLI call. `ok` is false, with empty output, when it fails or hangs. */
+  /**
+   * Why no container could run `image` now, or null when one can: the daemon answers and the
+   * image is on disk or pulls. Asked before a heal spends a repair on a candidate nothing could
+   * test. Never throws.
+   */
+  async unavailable(image = this.defaultImage): Promise<string | null> {
+    const daemon = await this.docker(['version', '--format', '{{.Server.Version}}'])
+    if (!daemon.ok) return 'Docker is not running, so no fix could be tested.'
+    if ((await this.docker(['image', 'inspect', '--format', '{{.Id}}', image])).ok) return null
+    const pulled = await this.docker(['pull', '--quiet', image], PULL_TIMEOUT_MS)
+    if (pulled.ok) return null
+    const helper = /docker-credential-[\w.-]+/.exec(pulled.stderr)?.[0]
+    return helper
+      ? `Docker could not pull ${image}: ${helper} is not on the worker's PATH.`
+      : `Docker could not pull ${image}, so no fix could be tested.`
+  }
+
+  /** A short docker CLI call. `ok` is false, with empty stdout, when it fails or hangs. */
   private docker(
     args: string[],
     timeoutMs = CLI_TIMEOUT_MS,
-  ): Promise<{ ok: boolean; stdout: string }> {
-    const failed = { ok: false, stdout: '' }
+  ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       let proc: ChildProcess
+      let stderr = ''
+      const failed = () => ({ ok: false, stdout: '', stderr })
       try {
         proc = this.spawnFn('docker', args)
       } catch {
-        return resolve(failed)
+        return resolve(failed())
       }
       let stdout = ''
       const timer = setTimeout(() => {
         proc.kill('SIGKILL')
-        resolve(failed)
+        resolve(failed())
       }, timeoutMs)
       proc.stdout?.setEncoding('utf8')
       proc.stdout?.on('data', (chunk: string) => {
         stdout += chunk
       })
+      proc.stderr?.setEncoding('utf8')
+      proc.stderr?.on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-4_000)
+      })
       proc.on('error', () => {
         clearTimeout(timer)
-        resolve(failed)
+        resolve(failed())
       })
       proc.on('close', (code: number | null) => {
         clearTimeout(timer)
-        resolve(code === 0 ? { ok: true, stdout } : failed)
+        resolve(code === 0 ? { ok: true, stdout, stderr } : failed())
       })
     })
   }
@@ -388,6 +417,21 @@ export class DockerSandbox {
             durationMs: Date.now() - startTime,
             reason: 'INFRA_FAILURE',
             error: 'the docker daemon is not running',
+          })
+          return
+        }
+        // A pull that failed exits 125 or, with a missing credential helper, 127, before the
+        // container printed anything. That is no verdict on the candidate either.
+        if (code !== 0 && stdout.trim() === '' && IMAGE_UNAVAILABLE.test(stderr)) {
+          resolve({
+            success: false,
+            exitCode: code,
+            stdout,
+            stderr: stderr + '\n[sandbox infra failure] docker could not get the sandbox image',
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INFRA_FAILURE',
+            error: 'docker could not get the sandbox image',
           })
           return
         }

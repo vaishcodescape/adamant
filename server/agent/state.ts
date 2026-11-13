@@ -1,5 +1,6 @@
 import { Annotation } from '@langchain/langgraph'
 import { type SourceExcerpt } from './deps.ts'
+import { type UntestedCandidate } from './sandbox-unavailable.ts'
 import { type FailureContext } from './triage.ts'
 
 export interface RepositoryInfo {
@@ -52,6 +53,8 @@ export const AgentStateAnnotation = Annotation.Root({
   lastAttemptFailure: Annotation<string | null>({ reducer: last, default: () => null }),
   attemptNumber: Annotation<number>({ reducer: last, default: () => 0 }),
   maxAttempts: Annotation<number>({ reducer: last, default: () => 2 }),
+  /** A candidate a deferred pass made but could not test; the next patch step tests it as is. */
+  untestedCandidate: Annotation<UntestedCandidate | null>({ reducer: last, default: () => null }),
   sandboxResult: Annotation<SandboxResult | null>({ reducer: last, default: () => null }),
   error: Annotation<string | null>({ reducer: last, default: () => null }),
   prNumber: Annotation<number | null>({ reducer: last, default: () => null }),
