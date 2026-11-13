@@ -6,7 +6,7 @@ import {
 } from '@/components/home/composer/composer-narrow'
 
 interface ComposerShellProps {
-  /** Slot over the editor, on the same card: changed files and queued prompts. */
+  /** The queue and changed files, in their own card above the editor. */
   readonly strip: ReactNode
   /** Slot for the editor surface. */
   readonly editor: ReactNode
@@ -20,12 +20,12 @@ export function ComposerShell(props: ComposerShellProps): ReactNode {
   const focusEditor = useFocusComposerEditor()
   return (
     <ComposerNarrowContext value={isNarrow}>
-      <div ref={narrowRef} className="@container">
+      <div ref={narrowRef} className="@container flex flex-col gap-2">
+        {props.strip}
         <div
           data-composer-shell=""
           className="group/composer-shell relative rounded-lg bg-foreground/3 ring-1 ring-border ring-inset focus-within:ring-ring/30"
         >
-          {props.strip}
           <div
             data-composer-editor-frame=""
             className="px-4 pt-4"

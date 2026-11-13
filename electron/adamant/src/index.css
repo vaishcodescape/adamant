@@ -720,6 +720,22 @@
   opacity: 0.3;
 }
 
+/* A step row arriving. One shot, then it sits still: not an always-on indicator. */
+@keyframes agent-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.agent-arrive {
+  animation: agent-arrive 220ms ease-out both;
+}
+
 /* Under reduced motion the clock never writes, so these are the whole look. */
 @media (prefers-reduced-motion: reduce) {
   .working-text-shimmer {
@@ -731,6 +747,10 @@
 
   .working-dots > span {
     opacity: 0.6;
+  }
+
+  .agent-arrive {
+    animation: none;
   }
 }
 

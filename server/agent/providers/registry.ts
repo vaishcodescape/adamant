@@ -48,8 +48,9 @@ export function readCliReply(
 export function cliEnvironment(
   provider: HealProvider,
   env: NodeJS.ProcessEnv = process.env,
+  fullAccess = false,
 ): Record<string, string> {
-  return cliEnvironmentFor(PROVIDER_ADAPTERS[provider].cli.loginEnv, env)
+  return cliEnvironmentFor(PROVIDER_ADAPTERS[provider].cli.loginEnv, env, fullAccess)
 }
 
 /** A line reader for one run of this provider's CLI in `cwd`. */

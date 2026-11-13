@@ -38,7 +38,7 @@ describe('agent prompt workflow', () => {
     }
   })
 
-  it('gives a full-access agent sandboxed tools, and keeps edit-only turns off the shell', () => {
+  it('gives a full-access agent command tools, and keeps edit-only turns off the shell', () => {
     assert.equal(
       sandboxCommands(
         composeAgentTaskPrompt({ text: 'Fix it', mode: 'agent', access: 'full_access' }),
@@ -168,6 +168,32 @@ describe('prompt context', () => {
       history: [],
     })
     assert.equal(empty, bare)
+  })
+
+  it("gives the failing jobs' log ends to the agent, inside the task prompt limit", () => {
+    const prompt = composeAgentTaskPrompt({
+      text: 'Why is CI red?',
+      mode: 'debug',
+      access: 'supervised',
+      failureLogs: `${'noise\n'.repeat(5000)}Error: expected 2, got 3`,
+    })
+    assert.match(prompt, /instead of asking the user to paste the error/)
+    assert.match(prompt, /Error: expected 2, got 3/)
+    assert.ok(prompt.indexOf('failing CI jobs') < prompt.indexOf('User request:'))
+    assert.ok(prompt.endsWith('Why is CI red?'))
+    assert.ok(prompt.length <= 16_000)
+
+    const full = composeAgentTaskPrompt({
+      text: 'x'.repeat(12_000),
+      mode: 'debug',
+      access: 'supervised',
+      history: Array.from({ length: 4 }, () => ({
+        prompt: 'p'.repeat(500),
+        reply: 'r'.repeat(1000),
+      })),
+      failureLogs: 'Error: never fits',
+    })
+    assert.doesNotMatch(full, /never fits/)
   })
 
   it('bounds what a caller can send', () => {

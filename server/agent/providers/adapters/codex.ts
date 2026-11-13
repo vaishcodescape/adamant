@@ -10,7 +10,7 @@ import {
   type HealModelOption,
 } from '@adamant/contract'
 import { type ModelContext, type ProviderAdapter } from '../adapter.ts'
-import { readLastMessageReply, resumeOf, trimmedModel } from '../cli.ts'
+import { readLastMessageReply, resumeOf, trimmedModel, type CliMcpServer } from '../cli.ts'
 import { planOf, record, text, toolName, type CliEvent, type EventContext } from '../cli-events.ts'
 import { codexHome, modelEndpoint, openAiSource } from './codex-endpoint.ts'
 
@@ -130,6 +130,22 @@ function readEvent(event: Record<string, unknown>, context: EventContext): CliEv
   return []
 }
 
+/**
+ * Codex takes the server on the command line and reads the bearer token from the environment.
+ * `approve` is what lets a headless turn call the tools; without it, each call waits for a person.
+ */
+function mcpArgs(servers: readonly CliMcpServer[] | undefined): string[] {
+  if (servers === undefined || servers.length === 0) return []
+  return servers.flatMap((server) => [
+    '-c',
+    `mcp_servers.${server.name}.url="${server.url}"`,
+    '-c',
+    `mcp_servers.${server.name}.bearer_token_env_var="${server.tokenEnv}"`,
+    '-c',
+    `mcp_servers.${server.name}.default_tools_approval_mode="approve"`,
+  ])
+}
+
 const clients = new Map<string, BaseChatModel>()
 
 export const codex: ProviderAdapter = {
@@ -143,16 +159,21 @@ export const codex: ProviderAdapter = {
     invocation: (input) => {
       const model = trimmedModel(input)
       const resume = resumeOf(input)
+      const full = input.fullAccess === true
       return {
         args: [
           'exec',
           ...(resume ? ['resume', resume] : []),
           '--json',
+          // `exec resume` takes no --sandbox flag, so the mode is config, which both forms accept.
+          // Full access is unsandboxed and approves nothing; a heal stays workspace-write.
           '-c',
-          'sandbox_mode="workspace-write"',
-          ...(input.commandTools && input.network === 'packages'
+          full ? 'sandbox_mode="danger-full-access"' : 'sandbox_mode="workspace-write"',
+          ...(full ? ['-c', 'approval_policy="never"'] : []),
+          ...(input.commandTools === true && !full && input.network === 'packages'
             ? ['-c', 'sandbox_workspace_write.network_access=true']
             : []),
+          ...mcpArgs(input.mcpServers),
           '--skip-git-repo-check',
           '--output-last-message',
           input.lastMessageFile,

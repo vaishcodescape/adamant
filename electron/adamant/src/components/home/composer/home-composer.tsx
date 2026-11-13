@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { AutomaticHealing } from '@/components/home/automatic-healing'
-import { ComposerEditor } from '@/components/home/composer/composer-editor'
+import { ComposerEditor, queueSteerPlaceholder } from '@/components/home/composer/composer-editor'
 import { ComposerFocusContext } from '@/components/home/composer/composer-focus-context'
 import { ComposerModeSwitcher } from '@/components/home/composer/composer-mode-switcher'
 import { ComposerSendButton } from '@/components/home/composer/composer-send-button'
@@ -94,6 +94,18 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
     // The prompt waits in the queue; it runs once the worktree exists and is chosen.
     if (worktreeOnSend.pending) worktreeOnSend.create()
   }
+  const steer = (): void => {
+    if (worktreeOnSend.reason !== null) {
+      revealReason()
+      return
+    }
+    if (!chat.steer(agentDraft, agentMode, () => setDraft('agent', ''))) {
+      revealReason()
+      return
+    }
+    hideReason()
+    if (worktreeOnSend.pending) worktreeOnSend.create()
+  }
 
   return (
     <ComposerFocusContext value={focusEditor}>
@@ -132,7 +144,11 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                 <ComposerEditor
                   ref={editorRef}
                   value={agentDraft}
-                  placeholder={findAgentModeOption(agentMode).placeholder}
+                  placeholder={
+                    chat.pending
+                      ? queueSteerPlaceholder()
+                      : findAgentModeOption(agentMode).placeholder
+                  }
                   readOnly={false}
                   spellCheck
                   onChange={(text) => {
@@ -140,6 +156,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                     setDraft('agent', text)
                   }}
                   onSubmit={submit}
+                  onSteer={chat.pending ? steer : null}
                   // A worktree still to be made has no skills of its own yet: the folder's are listed.
                   slash={{
                     folderPath: agentFolder ?? chosenFolder,
@@ -151,20 +168,22 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                 <ComposerToolbar
                   chips={
                     <>
-                      <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
-                      <HarnessModelPicker disabled={false} />
                       <PermissionsPicker value={access} disabled={false} onChange={setAccess} />
+                      <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
                     </>
                   }
                   send={
-                    <ComposerSendButton
-                      blockedReason={blockedReason}
-                      pending={chat.pending}
-                      onStop={chat.pending && agentDraft.trim() === '' ? chat.stop : null}
-                      reasonRevealed={reasonRevealed}
-                      onReasonDismiss={hideReason}
-                      onSubmit={submit}
-                    />
+                    <>
+                      <HarnessModelPicker disabled={false} />
+                      <ComposerSendButton
+                        blockedReason={blockedReason}
+                        pending={chat.pending}
+                        onStop={chat.pending ? chat.stop : null}
+                        reasonRevealed={reasonRevealed}
+                        onReasonDismiss={hideReason}
+                        onSubmit={submit}
+                      />
+                    </>
                   }
                 />
               }

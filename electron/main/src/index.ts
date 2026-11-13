@@ -15,6 +15,8 @@ import {
 import { installPowerMonitor, releaseSleepBlockers } from './system-power'
 import { createTray, disposeTray } from './tray'
 import { createMainWindow } from './window'
+import { desktopControlActions } from './agent-control-actions.mjs'
+import { startAgentControl, type AgentControl } from './agent-control.mjs'
 import { LocalHostClient } from './local-host-client'
 import { stopProviderSignIns } from './provider-profiles'
 
@@ -48,14 +50,25 @@ if (!app.requestSingleInstanceLock()) {
     guardNavigation(contents, (href) => shell.openExternal(href))
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     installLogFile()
     configureAppUserModelId()
     configureCodeCache()
     installPowerMonitor()
     startRendererMemorySampler()
     denyPermissions(session.defaultSession)
-    const host = new LocalHostClient(app.getPath('userData'))
+    // The agent's CLI calls back here for heals and settings. If it cannot listen, the app still
+    // opens and the turns run without those tools.
+    let control: AgentControl | null = null
+    try {
+      control = await startAgentControl(desktopControlActions())
+    } catch (error) {
+      console.error(
+        'Adamant tools for the agent CLI did not start',
+        error instanceof Error ? error.message : error,
+      )
+    }
+    const host = new LocalHostClient(app.getPath('userData'), control?.env ?? {})
     registerIpcHandlers(host)
     let quitting = false
     app.on('before-quit', (event) => {
@@ -66,7 +79,10 @@ if (!app.requestSingleInstanceLock()) {
       if (quitting) return
       event.preventDefault()
       quitting = true
-      void host.stop().finally(() => app.quit())
+      void host
+        .stop()
+        .finally(() => control?.close() ?? Promise.resolve())
+        .finally(() => app.quit())
     })
     createMainWindow()
     createTray(mainWindow)

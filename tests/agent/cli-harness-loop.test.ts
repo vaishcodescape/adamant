@@ -6,6 +6,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { type SandboxOutcome } from '../../server/agent/deps.ts'
 import { PACKAGE_REGISTRIES, runCli, type CliRunner } from '../../server/agent/providers/cli.ts'
+import { CONTROL_ENV, CONTROL_TOKEN_ENV } from '../../server/agent/providers/control-env.ts'
 import { cliInvocation } from '../../server/agent/providers/registry.ts'
 import { createCliRepair } from '../../server/agent/providers/cli-repair.ts'
 import { runProviderCli } from '../../server/agent/providers/cli-run.ts'
@@ -358,7 +359,7 @@ describe('the CLI heal loop', () => {
 })
 
 describe('the workspace CLI harness', () => {
-  it('gives itself a CLI-sized budget, streams its steps and opens registries on full access', async () => {
+  it('gives itself a CLI-sized budget, streams its steps and runs unsandboxed on full access', async () => {
     const repo = await checkout()
     const root = await mkdtemp(path.join(tmpdir(), 'adamant-tasks-'))
     try {
@@ -366,12 +367,20 @@ describe('the workspace CLI harness', () => {
       const audits: { type: string; payload: Record<string, unknown> }[] = []
       let args: readonly string[] = []
       let prompt = ''
+      let seenEnv: Record<string, string> = {}
       const harness = new CliAgentHarness('claude', {
         workspaceRoot: root,
         binary: '/bin/claude',
+        env: {
+          [CONTROL_ENV.url]: 'http://127.0.0.1:9/mcp',
+          [CONTROL_ENV.readToken]: 'read-token-value',
+          [CONTROL_ENV.fullToken]: 'full-token-value',
+          DATABASE_URL: 'postgres://secret',
+        },
         runner: async (input) => {
           args = input.args
           prompt = input.stdin ?? ''
+          seenEnv = input.env
           return emit(input, stream('Changed sum.'))
         },
       })
@@ -401,10 +410,19 @@ describe('the workspace CLI harness', () => {
       } as unknown as TaskContext
       const output = await harness.execute(context)
       assert.equal(output.summary, 'Changed sum.')
-      assert.match(args[args.indexOf('--settings') + 1] ?? '', /registry\.npmjs\.org/)
+      const joined = args.join('\n')
+      assert.ok(args.includes('--dangerously-skip-permissions'))
+      assert.ok(!args.includes('--settings'))
+      assert.ok(joined.includes('http://127.0.0.1:9/mcp'))
+      assert.ok(!joined.includes('full-token-value'))
+      assert.ok(!joined.includes('read-token-value'))
+      assert.equal(seenEnv[CONTROL_TOKEN_ENV], 'full-token-value')
+      assert.equal(seenEnv.DATABASE_URL, undefined)
+      assert.equal(seenEnv[CONTROL_ENV.fullToken], undefined)
       assert.match(prompt, /todo list/)
       assert.match(prompt, /stop every process you started/)
-      assert.match(prompt, /Package registries are reachable/)
+      assert.match(prompt, /full access/)
+      assert.match(prompt, /Adamant's own actions/)
       assert.deepEqual(
         audits.filter((a) => a.type === 'agent.tool').map((a) => a.payload),
         [{ name: 'edit_file', detail: 'app.ts', outcome: 'ok' }],

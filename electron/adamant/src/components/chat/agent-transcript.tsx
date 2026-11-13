@@ -1,5 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
+  Box,
+  ChevronDown,
   FileDiff,
   FilePen,
   FilePlus,
@@ -10,6 +12,7 @@ import {
   Package,
   Search,
   SquareTerminal,
+  Wrench,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -18,14 +21,19 @@ import { AgentPlanCard } from '@/components/chat/agent-plan-card'
 import { MarkdownText } from '@/components/chat/markdown-text'
 import { ProviderIcon } from '@/components/providers/provider-icon'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
+import { WorkingShimmerText } from '@/components/ui/working-shimmer-text'
 import {
   formatElapsed,
   groupSteps,
   STEP_VERB,
-  workingVerb,
+  thoughtSummary,
   type StepFamily,
   type StepGroup,
 } from '@/lib/composer/agent-steps'
+import {
+  STATUS_ANIMATION_SMOOTH_CADENCE_MS,
+  useStatusAnimation,
+} from '@/lib/animation/status-animation-clock'
 import { cn } from '@/lib/utils'
 import { sentOf, useAgentRunStore, type SentPrompt } from '@/stores/composer/agent-run-store'
 import { PromptText } from '@/components/chat/prompt-text'
@@ -61,12 +69,17 @@ export function AgentTranscript(props: { readonly chatKey: string }): ReactNode 
   const sent = useAgentRunStore((state) => sentOf(state.sent, props.chatKey))
   if (sent.length === 0) return null
   return (
-    <ol data-testid="agent-transcript" className="flex flex-col gap-4">
+    <ol data-testid="agent-transcript" className="flex flex-col gap-6">
       {sent.map((entry: SentPrompt) => (
-        <li key={entry.id} className="flex flex-col gap-2">
-          <p className="w-fit max-w-[85%] self-end rounded-lg bg-muted px-3 py-2 text-ui-sm break-words whitespace-pre-wrap">
-            <PromptText text={entry.text} folderPath={entry.folder} />
-          </p>
+        <li key={entry.id} className="flex flex-col gap-3">
+          <div className="flex flex-col items-end gap-1">
+            <p className="text-[0.65rem] tracking-wide text-muted-foreground uppercase">
+              You · {formatSentAt(entry.startedAt)}
+            </p>
+            <p className="max-w-[85%] text-right text-ui-sm break-words whitespace-pre-wrap">
+              <PromptText text={entry.text} folderPath={entry.folder} />
+            </p>
+          </div>
           <AgentReply turn={entry.turn} provider={entry.provider} startedAt={entry.startedAt} />
           {entry.turn.state === 'succeeded' &&
           entry.turn.plan !== null &&
@@ -84,36 +97,41 @@ export function AgentTranscript(props: { readonly chatKey: string }): ReactNode 
 }
 
 /**
- * One run of like steps: a heading such as "Edited 3 files", and under it, when there is more than
- * one, a line per step naming what it touched. A step that failed is marked on its own line.
+ * One run of like steps: a heading such as "Ran a command", and under it a line for what it
+ * touched. A step that failed is marked on its own line.
  */
+const LINE_VERB: Readonly<Record<StepFamily, string>> = {
+  ...STEP_VERB,
+  run: 'Bash',
+}
+
 function StepGroupRow(props: { readonly group: StepGroup }) {
   const { group } = props
-  const Icon = FAMILY_ICON[group.family]
-  const single = group.steps.length === 1 ? group.steps[0] : undefined
+  const LineIcon = group.family === 'run' ? Wrench : FAMILY_ICON[group.family]
+  const lines = group.steps.filter((step) => step.detail !== null || step.outcome === 'error')
   return (
-    <li className="flex flex-col gap-1 text-ui-xs text-muted-foreground">
+    <li className="agent-arrive flex flex-col gap-1 text-ui-sm text-muted-foreground">
       <span className="flex min-w-0 items-center gap-2">
-        <Icon aria-hidden className="size-3.5 shrink-0" />
+        <Box aria-hidden className="size-3.5 shrink-0" />
         <span className="shrink-0">{group.title}</span>
-        {single?.detail ? (
-          <span className="truncate font-mono text-foreground/70">{single.detail}</span>
-        ) : null}
         {group.failed ? (
           <X aria-label="failed" className="size-3 shrink-0 text-destructive" />
         ) : null}
       </span>
-      {single === undefined ? (
-        <ol className="ml-[7px] flex flex-col gap-1 border-l border-border pl-3.5">
-          {group.steps.map((step) => (
+      {lines.length > 0 ? (
+        <ol className="ml-[7px] flex flex-col gap-1 border-l border-border py-0.5 pl-3">
+          {lines.map((step) => (
             <li key={step.id} className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0">{STEP_VERB[group.family]}</span>
+              <LineIcon aria-hidden className="size-3.5 shrink-0" />
+              <span className="shrink-0 font-medium text-foreground">
+                {LINE_VERB[group.family]}
+              </span>
               {step.detail ? (
                 <>
                   <span aria-hidden className="shrink-0 text-muted-foreground/50">
                     ·
                   </span>
-                  <span className="truncate font-mono text-foreground/70" title={step.detail}>
+                  <span className="truncate font-mono text-foreground/80" title={step.detail}>
                     {step.detail}
                   </span>
                 </>
@@ -129,6 +147,10 @@ function StepGroupRow(props: { readonly group: StepGroup }) {
   )
 }
 
+function formatSentAt(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
 /** Seconds since `since`, ticking once a second while shown. */
 function Elapsed(props: { readonly since: number }) {
   const [now, setNow] = useState(() => Date.now())
@@ -140,56 +162,78 @@ function Elapsed(props: { readonly since: number }) {
 }
 
 /**
- * The line under the steps while the agent works: the mark of the CLI it runs on, moving, then
- * what it is doing and for how long, e.g. "Editing … (2m 0s)".
+ * The line under the steps while the agent works: the mark of the CLI it runs on, turning,
+ * then "Channeling" and how long the turn has been going.
  */
-function WorkingLine(props: {
-  readonly provider: ProviderId
-  readonly steps: AgentPromptTurn['steps']
-  readonly startedAt: number
-}) {
+function WorkingLine(props: { readonly provider: ProviderId; readonly startedAt: number }) {
   return (
     <p
       role="status"
       data-testid="agent-working-line"
-      className="flex items-center gap-2 text-ui-sm text-muted-foreground"
+      className="agent-arrive flex items-center gap-2 text-ui-sm text-muted-foreground"
     >
-      <ProviderIcon
-        providerId={props.provider}
-        className={cn(
-          'size-4',
-          // Claude's asterisk turns, as it does in its own CLI; the other marks breathe.
-          props.provider === 'claude'
-            ? 'motion-safe:animate-[spin_3s_linear_infinite]'
-            : 'text-foreground motion-safe:animate-pulse',
-        )}
-      />
-      <span>{workingVerb(props.steps)}</span>
+      <SpinningMark providerId={props.provider} />
+      <WorkingShimmerText className={undefined}>Channeling</WorkingShimmerText>
       <AgentSpinningDots className={undefined} testId={undefined} variant="typing" tone="muted" />
       <Elapsed since={props.startedAt} />
     </p>
   )
 }
 
+const SPIN_MS = 2400
+
+/** The provider's mark, turned by the status clock rather than a CSS animation. */
+function SpinningMark(props: { readonly providerId: ProviderId }) {
+  const write = useCallback((element: HTMLSpanElement, elapsedMs: number) => {
+    element.style.transform = `rotate(${((elapsedMs / SPIN_MS) % 1) * 360}deg)`
+  }, [])
+  const clear = useCallback((element: HTMLSpanElement) => {
+    element.style.transform = ''
+  }, [])
+  const ref = useStatusAnimation(write, clear, STATUS_ANIMATION_SMOOTH_CADENCE_MS)
+  return (
+    <span ref={ref} className="inline-flex">
+      <ProviderIcon providerId={props.providerId} className="size-4 text-foreground" />
+    </span>
+  )
+}
+
+/** A finished turn's steps, folded into one line that opens onto the same rows. */
+function ThoughtFold(props: {
+  readonly steps: AgentPromptTurn['steps']
+  readonly startedAt: number
+}) {
+  const [open, setOpen] = useState(false)
+  const [elapsed] = useState(() => Date.now() - props.startedAt)
+  if (props.steps.length === 0) return null
+  return (
+    <div className="text-ui-sm text-muted-foreground">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-fit items-center gap-2 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Box aria-hidden className="size-3.5 shrink-0" />
+        <span>{thoughtSummary(props.steps, elapsed)}</span>
+        <ChevronDown
+          aria-hidden
+          className={cn('size-3.5 transition-transform', open && 'rotate-180')}
+        />
+      </button>
+      {open ? <div className="pt-2">{stepList(props.steps)}</div> : null}
+    </div>
+  )
+}
+
 /** What the agent did, grouped: the live trail while it works, a fold-out once it is done. */
-function Steps(props: { readonly steps: AgentPromptTurn['steps']; readonly live: boolean }) {
-  const { steps, live } = props
-  if (steps.length === 0) return null
-  const list = (
-    <ol className="flex flex-col gap-1.5" data-testid="agent-steps">
+function stepList(steps: AgentPromptTurn['steps']): ReactNode {
+  return (
+    <ol className="flex flex-col gap-2" data-testid="agent-steps">
       {groupSteps(steps).map((group) => (
         <StepGroupRow key={group.id} group={group} />
       ))}
     </ol>
-  )
-  if (live) return list
-  return (
-    <details className="group text-ui-xs text-muted-foreground">
-      <summary className="w-fit cursor-pointer list-none outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        Worked through {steps.length} {steps.length === 1 ? 'step' : 'steps'}
-      </summary>
-      <div className="pt-1.5">{list}</div>
-    </details>
   )
 }
 
@@ -202,15 +246,15 @@ function AgentReply(props: {
   if (turn.state === 'running' || turn.state === 'none') {
     return (
       <div className="flex flex-col gap-2" data-testid="agent-reply-working">
-        <Steps steps={turn.steps} live />
-        <WorkingLine provider={props.provider} steps={turn.steps} startedAt={props.startedAt} />
+        {turn.steps.length > 0 ? stepList(turn.steps) : null}
+        <WorkingLine provider={props.provider} startedAt={props.startedAt} />
       </div>
     )
   }
   if (turn.state === 'failed' || turn.state === 'cancelled') {
     return (
       <div className="flex flex-col gap-2">
-        <Steps steps={turn.steps} live={false} />
+        <ThoughtFold steps={turn.steps} startedAt={props.startedAt} />
         <p role="alert" className="text-ui-sm text-pretty text-destructive">
           {turn.error ??
             (turn.state === 'cancelled' ? 'The turn was stopped.' : 'The turn failed.')}
@@ -221,7 +265,7 @@ function AgentReply(props: {
   const files = turn.patch === null ? 0 : filesIn(turn.patch)
   return (
     <div className="flex flex-col gap-2" data-testid="agent-reply">
-      <Steps steps={turn.steps} live={false} />
+      <ThoughtFold steps={turn.steps} startedAt={props.startedAt} />
       {turn.summary === null ? (
         <p className="text-ui-sm text-muted-foreground">
           The agent finished this turn without a written answer.

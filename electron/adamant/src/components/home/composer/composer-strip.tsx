@@ -107,16 +107,15 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
   }, [status.data])
   if (changes.length === 0 && queue.length === 0 && props.workingLabel === null) return null
   return (
-    <div
-      data-composer-strip=""
-      data-testid="composer-strip"
-      className="flex flex-col divide-y divide-border overflow-hidden rounded-t-lg border-b border-border"
-    >
+    <div data-composer-strip="" data-testid="composer-strip" className="flex flex-col gap-2">
       {props.workingLabel !== null ? (
         <div
           role="status"
           data-testid="composer-strip-working"
-          className={cn(ROW_CLASS, 'justify-between py-1.5')}
+          className={cn(
+            ROW_CLASS,
+            'justify-between rounded-lg bg-foreground/3 px-2 py-1.5 ring-1 ring-border ring-inset',
+          )}
         >
           <span className="flex min-w-0 items-center gap-2 text-ui-sm">
             <MutedAgentSpinner />
@@ -159,7 +158,12 @@ function ChangedFilesSection(props: {
   const count = new Set(changes.map((entry) => entry.file.path)).size
   const { added, removed } = totals(changes.map((entry) => entry.file))
   return (
-    <Collapsible variant="panel" open={open} onOpenChange={setOpen}>
+    <Collapsible
+      variant="panel"
+      open={open}
+      onOpenChange={setOpen}
+      className="rounded-lg bg-foreground/3 ring-1 ring-border ring-inset"
+    >
       <div className="flex items-center gap-2 pr-2">
         <CollapsibleTrigger
           variant="panel"
@@ -276,6 +280,7 @@ function MessageQueueSection(props: {
       onOpenChange={setOpen}
       data-testid="composer-strip-queue"
       data-paused={paused || undefined}
+      className="rounded-lg bg-foreground/3 ring-1 ring-border ring-inset"
     >
       <div className="flex items-center gap-2 pr-2">
         <CollapsibleTrigger

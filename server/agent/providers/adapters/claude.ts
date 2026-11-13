@@ -6,6 +6,7 @@ import {
   readJsonReply,
   resumeOf,
   trimmedModel,
+  type CliMcpServer,
   type CliNetwork,
 } from '../cli.ts'
 import { argumentOf, contentTodo, planOf, record, toolName, type CliEvent } from '../cli-events.ts'
@@ -37,6 +38,23 @@ const sandboxSettings = (network: CliNetwork) =>
       network: { allowedDomains: network === 'packages' ? [...PACKAGE_REGISTRIES] : [] },
     },
   })
+
+/**
+ * The app's tools, and no other MCP server. The header names the env var; the token itself stays
+ * in the environment, where `--mcp-config` expands `${NAME}` and an argument list would show it.
+ */
+function mcpArgs(servers: readonly CliMcpServer[] | undefined): string[] {
+  if (servers === undefined || servers.length === 0) return []
+  const mcpServers: Record<string, unknown> = {}
+  for (const server of servers) {
+    mcpServers[server.name] = {
+      type: 'http',
+      url: server.url,
+      headers: { Authorization: `Bearer \${${server.tokenEnv}}` },
+    }
+  }
+  return ['--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers })]
+}
 
 /** Claude Code's tool names in the app's words. */
 const TOOL_NAMES: Readonly<Record<string, string>> = {
@@ -76,7 +94,11 @@ export const claude: ProviderAdapter = {
     invocation: (input) => {
       const model = trimmedModel(input)
       const resume = resumeOf(input)
-      const commandTools = input.commandTools === true
+      const full = input.fullAccess === true
+      // Full access is the CLI's own bypass: every tool, no sandbox. A sandboxed turn still
+      // gets Bash only inside Claude's sandbox, and a heal gets neither.
+      const commandTools = input.commandTools === true && !full
+      const mcpTools = (input.mcpServers ?? []).map((server) => `mcp__${server.name}`)
       return {
         args: [
           '-p',
@@ -84,18 +106,23 @@ export const claude: ProviderAdapter = {
           'stream-json',
           '--verbose',
           ...(resume ? ['--resume', resume] : []),
-          '--permission-mode',
-          'acceptEdits',
-          // Nobody is there to answer a prompt, so anything that would ask is refused.
+          ...(full ? ['--dangerously-skip-permissions'] : ['--permission-mode', 'acceptEdits']),
+          // Nobody is there to answer a prompt, so anything the bypass did not cover is refused.
           '--permission-prompts',
           'none',
           ...(commandTools ? ['--settings', sandboxSettings(input.network ?? 'none')] : []),
           ...(model ? ['--model', model] : []),
           ...(input.effort ? ['--effort', input.effort] : []),
-          '--allowedTools',
-          ...(commandTools ? [...TOOLS, 'Bash'] : TOOLS),
-          '--disallowedTools',
-          ...(commandTools ? DENIED.filter((name) => name !== 'Bash') : DENIED),
+          ...(full
+            ? []
+            : [
+                '--allowedTools',
+                ...(commandTools ? [...TOOLS, 'Bash'] : TOOLS),
+                ...mcpTools,
+                '--disallowedTools',
+                ...(commandTools ? DENIED.filter((name) => name !== 'Bash') : DENIED),
+              ]),
+          ...mcpArgs(input.mcpServers),
         ],
         stdin: input.prompt,
       }

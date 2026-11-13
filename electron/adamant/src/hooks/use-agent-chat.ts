@@ -243,15 +243,27 @@ export function useAgentChat(
     })()
   }
 
+  /**
+   * Queues the draft and runs it next, stopping the turn in progress. Enter still waits its
+   * turn; this is the other key, for when the running turn should make way.
+   */
+  const steer = (draft: string, mode: AgentMode, onSent: () => void): boolean => {
+    if (!submit(draft, mode, onSent)) return false
+    const last = queueOf(useMessageQueueStore.getState().queues, chatKey).at(-1)
+    if (last !== undefined) sendNow(last.id)
+    return true
+  }
+
   return {
     blockedReason,
     pending: turn?.state === 'running',
     /** What the agent is on right now, for the line over the composer. */
-    workingLabel: turn?.state === 'running' ? (turn.steps.at(-1)?.label ?? 'Thinking') : null,
+    workingLabel: turn?.state === 'running' ? 'Channeling' : null,
     runningId: turn?.state === 'running' ? (turn.messageId ?? startingId) : startingId,
     sendError,
     turn,
     submit,
+    steer,
     sendNow,
     stop,
     resume,

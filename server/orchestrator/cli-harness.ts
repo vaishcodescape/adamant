@@ -1,5 +1,6 @@
 import { type HealProvider } from '@adamant/contract'
 import { findCli, type CliRunner } from '../agent/providers/cli.ts'
+import { controlServers } from '../agent/providers/control-env.ts'
 import { redacted, runProviderCli } from '../agent/providers/cli-run.ts'
 import {
   PROVIDER_LABEL,
@@ -31,7 +32,14 @@ const TOOL_RULES = `4. Use whatever tool a step needs inside this sandbox: comma
 If a step needs a login or a credential you do not have, stop and say exactly what to sign in to. Do not work around it.
 A command here is not a publication check.`
 
-const PACKAGE_RULES = `Package registries are reachable on this turn. Install a missing dependency only when the task needs it, with the project's own package manager, and say what you added.`
+const FULL_RULES = `4. This turn has full access: the shell, the network and the project's own tools, with nothing waiting for an approval. Install a missing dependency only when the task needs it, with the project's own package manager, and say what you added.
+5. Adamant's own actions are tools on this turn: heals, repositories, and healing and merge settings. Use them instead of telling the user to click something in the app.
+6. Verify with the narrowest command that proves the change (one test file, a typecheck), not the whole suite unless asked.
+7. Before you finish, stop every process you started and delete temporary files that are not part of the change.
+Edits in this checkout come back as a proposed diff. Do not push, open a pull request, or merge from the checkout. Start, stop, retry and merge heals with the Adamant tools.
+If a step needs a login or a credential you do not have, stop and say exactly what to sign in to. Do not work around it.`
+
+const READ_CONTROL = `Adamant's state is readable on this turn: heals, repositories and settings. Use those tools instead of asking the user to paste it. Starting, stopping or changing them needs Full access.`
 
 const EDIT_RULES = `You cannot run commands on this turn; say which command would verify the change.`
 
@@ -40,7 +48,7 @@ export function sandboxCommands(prompt: string): boolean {
   return !prompt.includes(ACCESS_LINES.readOnly) && !prompt.includes(ACCESS_LINES.edit)
 }
 
-/** Only a turn the user gave full access may reach package registries. */
+/** The access line a full-access turn carries. Plan and supervised turns do not, so they stay limited. */
 export function packageInstalls(prompt: string): boolean {
   return prompt.includes(ACCESS_LINES.full)
 }
@@ -49,7 +57,7 @@ export function packageInstalls(prompt: string): boolean {
 const IDLE_TIMEOUT_MS = 10 * 60_000
 const TURN_TIMEOUT_MS = 30 * 60_000
 
-function taskPrompt(context: TaskContext): string {
+function taskPrompt(context: TaskContext, control: 'full' | 'read' | null): string {
   const dependencies = context.dependencies.map(
     (dependency) =>
       `Findings of ${dependency.name}:\n${redactText(dependency.output.summary).slice(0, 8000)}${
@@ -60,12 +68,13 @@ function taskPrompt(context: TaskContext): string {
   )
   const prompt = context.task.prompt
   const commands = sandboxCommands(prompt)
+  const full = commands && packageInstalls(prompt)
   const edits = !prompt.includes(ACCESS_LINES.readOnly)
   return [
     RULES,
     WORK_LOOP,
-    ...(commands ? [TOOL_RULES] : edits ? [EDIT_RULES] : []),
-    ...(commands && packageInstalls(prompt) ? [PACKAGE_RULES] : []),
+    ...(full ? [FULL_RULES] : commands ? [TOOL_RULES] : edits ? [EDIT_RULES] : []),
+    ...(control === 'read' ? [READ_CONTROL] : []),
     `Task (${context.task.name}): ${prompt}`,
     ...dependencies,
   ].join('\n\n')
@@ -154,19 +163,23 @@ export class CliAgentHarness implements AgentHarness {
     const startedAt = Date.now()
     const feed = taskFeed(context)
     const commandTools = sandboxCommands(context.task.prompt)
+    const fullAccess = commandTools && packageInstalls(context.task.prompt)
+    // Read turns get the read token; a full-access turn gets the one that can change things.
+    const control = controlServers(env, fullAccess)
     try {
       const result = await runProviderCli({
         provider,
         binary,
         cwd: workspace,
-        prompt: taskPrompt(context),
+        prompt: taskPrompt(context, control === null ? null : fullAccess ? 'full' : 'read'),
         base: sha,
         model: this.options.model,
-        env,
+        env: control === null ? env : { ...env, ...control.env },
         timeoutMs: TURN_TIMEOUT_MS,
         idleTimeoutMs: IDLE_TIMEOUT_MS,
         commandTools,
-        ...(commandTools && packageInstalls(context.task.prompt) ? { network: 'packages' } : {}),
+        ...(fullAccess ? { fullAccess: true } : {}),
+        ...(control === null ? {} : { mcpServers: control.servers }),
         signal: context.signal,
         runner: this.options.runner,
         onEvent: feed.onEvent,

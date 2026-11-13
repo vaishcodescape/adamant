@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { GitBranch } from 'lucide-react'
 import { type DiffScope } from '@adamant/shared'
-import { ComposerEditor } from '@/components/home/composer/composer-editor'
+import { ComposerEditor, queueSteerPlaceholder } from '@/components/home/composer/composer-editor'
 import { ComposerFocusContext } from '@/components/home/composer/composer-focus-context'
 import { ComposerSendButton } from '@/components/home/composer/composer-send-button'
 import { ComposerShell } from '@/components/home/composer/composer-shell'
@@ -96,7 +97,9 @@ export function WorkspaceAgentComposer(props: {
                 placeholder={
                   props.folderPath === null
                     ? 'Add a folder before asking the agent'
-                    : findAgentModeOption(agentMode).placeholder
+                    : chat.pending
+                      ? queueSteerPlaceholder()
+                      : findAgentModeOption(agentMode).placeholder
                 }
                 readOnly={false}
                 spellCheck
@@ -105,6 +108,18 @@ export function WorkspaceAgentComposer(props: {
                   setAgentDraft(workspaceKey, text)
                 }}
                 onSubmit={submit}
+                onSteer={
+                  chat.pending
+                    ? () => {
+                        if (!chat.steer(draft, agentMode, () => setAgentDraft(workspaceKey, ''))) {
+                          setReasonRevealed(true)
+                          return
+                        }
+                        setReasonRevealed(false)
+                        props.onSent()
+                      }
+                    : null
+                }
                 slash={{ folderPath: props.folderPath, onLocalCommand: setAgentMode }}
               />
             }
@@ -112,20 +127,22 @@ export function WorkspaceAgentComposer(props: {
               <ComposerToolbar
                 chips={
                   <>
-                    <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
-                    <HarnessModelPicker disabled={false} />
                     <PermissionsPicker value={access} disabled={false} onChange={setAccess} />
+                    <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
                   </>
                 }
                 send={
-                  <ComposerSendButton
-                    blockedReason={blockedReason}
-                    pending={chat.pending}
-                    onStop={chat.pending && draft.trim() === '' ? chat.stop : null}
-                    reasonRevealed={reasonRevealed}
-                    onReasonDismiss={() => setReasonRevealed(false)}
-                    onSubmit={submit}
-                  />
+                  <>
+                    <HarnessModelPicker disabled={false} />
+                    <ComposerSendButton
+                      blockedReason={blockedReason}
+                      pending={chat.pending}
+                      onStop={chat.pending ? chat.stop : null}
+                      reasonRevealed={reasonRevealed}
+                      onReasonDismiss={() => setReasonRevealed(false)}
+                      onSubmit={submit}
+                    />
+                  </>
                 }
               />
             }
@@ -135,8 +152,30 @@ export function WorkspaceAgentComposer(props: {
               {chat.sendError}
             </p>
           ) : null}
+          <ComposerContextLine folderPath={props.folderPath} branch={props.branch ?? null} />
         </div>
       </div>
     </ComposerFocusContext>
+  )
+}
+
+/** Folder and branch under the box. Only what this view actually knows. */
+function ComposerContextLine(props: {
+  readonly folderPath: string | null
+  readonly branch: string | null
+}): ReactNode {
+  if (props.folderPath === null && props.branch === null) return null
+  const name =
+    props.folderPath === null ? null : (props.folderPath.split(/[/\\]/).at(-1) ?? props.folderPath)
+  return (
+    <p className="mt-1.5 flex min-w-0 items-center gap-3 px-1 text-ui-xs text-muted-foreground">
+      {name === null ? null : <span className="truncate">{name}</span>}
+      {props.branch === null ? null : (
+        <span className="flex min-w-0 items-center gap-1">
+          <GitBranch aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">{props.branch}</span>
+        </span>
+      )}
+    </p>
   )
 }

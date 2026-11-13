@@ -3,6 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { runInBackground } from '../../../server/shared/process.ts'
 
+/** A fork replaces the environment, so the child keeps the app's and gains the tool server. */
+function hostEnvironment(extra: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [name, value] of Object.entries(process.env)) {
+    if (typeof value === 'string') env[name] = value
+  }
+  return { ...env, ...extra }
+}
+
 /** The UI process never executes model calls or opens the database. */
 export class LocalHostClient {
   private child: UtilityProcess | undefined
@@ -19,7 +28,10 @@ export class LocalHostClient {
   private restarts = 0
   private restartTimer: ReturnType<typeof setTimeout> | undefined
 
-  constructor(private directory: string) {
+  constructor(
+    private directory: string,
+    private controlEnv: Record<string, string> = {},
+  ) {
     this.launch()
   }
 
@@ -28,6 +40,7 @@ export class LocalHostClient {
       const child = utilityProcess.fork(path.join(__dirname, 'local-host.js'), [this.directory], {
         serviceName: 'Adamant Repository Host',
         stdio: 'ignore',
+        env: hostEnvironment(this.controlEnv),
       })
       this.child = child
       // Agent work, not the window: below normal priority, which the CLIs it starts inherit.
