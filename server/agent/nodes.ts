@@ -271,9 +271,12 @@ export const createNodes = (deps: AgentDependencies) => {
       const outcome = await deps.sandbox.runValidation({
         attemptNumber: state.attemptNumber,
         candidateHash: state.candidateHash,
-        // The first candidate runs the whole suite. A retry runs the failing
-        // tests first; most retries die there, in seconds instead of minutes.
-        ...(state.attemptNumber > 1 && state.failure ? { focus: state.failure.failingTests } : {}),
+        // The tests named in the log run first on every attempt. A miss ends
+        // there, in seconds. Only a pass continues to the full suite, and only
+        // that full run can say pass, so the merge gate is unchanged.
+        ...(state.failure && state.failure.failingTests.length > 0
+          ? { focus: state.failure.failingTests }
+          : {}),
       })
 
       // The sandbox itself could not run (Docker is down, say). Another patch could not be tested

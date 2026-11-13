@@ -2,7 +2,8 @@ import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PROVIDER_DEFINITIONS } from '@adamant/contract'
-import { neonGatewayOptions } from '../neon/gateway.ts'
+import { neonGatewayOptions } from '../../../neon/gateway.ts'
+import { type ModelEndpoint } from '../adapter.ts'
 
 /**
  * Codex runs on the CLI's own ChatGPT login (the terminal account), with no
@@ -13,17 +14,6 @@ const CODEX_RESPONSES_BASE = 'https://chatgpt.com/backend-api/codex'
 const MAX_AUTH_BYTES = 65_536
 const MAX_CONFIG_BYTES = 1_000_000
 const EXPIRY_SKEW_MS = 60_000
-
-export type ModelEndpoint = {
-  apiKey: string
-  baseURL?: string
-  defaultHeaders?: Record<string, string>
-  model?: string
-  /** Neon gateway speaks chat completions. Codex and OpenAI speak the Responses API. */
-  responses?: boolean
-  /** The ChatGPT subscription backend rejects a response that is not streamed. */
-  stream?: boolean
-}
 
 export function codexHome(env: NodeJS.ProcessEnv): string {
   const configured = env.CODEX_HOME

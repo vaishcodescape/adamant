@@ -51,6 +51,7 @@ import {
   type PauseReason,
   type QueuedMessage,
 } from '@/stores/composer/message-queue-store'
+import { PromptText } from '@/components/chat/prompt-text'
 
 const PAUSED_LABEL: Readonly<Record<PauseReason, string>> = {
   manual: 'Paused',
@@ -139,6 +140,7 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
       {queue.length > 0 ? (
         <MessageQueueSection
           chatKey={props.chatKey}
+          folderPath={props.folderPath}
           queue={queue}
           onSendNow={props.onSendNow}
           onResume={props.onResume}
@@ -247,6 +249,7 @@ function ChangedFilesSection(props: {
 
 function MessageQueueSection(props: {
   readonly chatKey: string
+  readonly folderPath: string | null
   readonly queue: ReadonlyArray<QueuedMessage>
   readonly onSendNow: (id: string) => void
   readonly onResume: () => void
@@ -321,6 +324,7 @@ function MessageQueueSection(props: {
                 <QueuedMessageRow
                   key={message.id}
                   chatKey={chatKey}
+                  folderPath={props.folderPath}
                   message={message}
                   position={index + 1}
                   paused={paused}
@@ -338,6 +342,7 @@ function MessageQueueSection(props: {
 
 function QueuedMessageRow(props: {
   readonly chatKey: string
+  readonly folderPath: string | null
   readonly message: QueuedMessage
   readonly position: number
   readonly paused: boolean
@@ -382,7 +387,7 @@ function QueuedMessageRow(props: {
       </button>
       {editing === null ? (
         <p className="min-w-0 flex-1 py-0.5 text-ui-sm break-words whitespace-pre-wrap">
-          {message.text}
+          <PromptText text={message.text} folderPath={props.folderPath} />
         </p>
       ) : (
         <Textarea

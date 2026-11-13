@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { utilityProcess, type UtilityProcess } from 'electron'
+import { runInBackground } from '../../../server/shared/process.ts'
 
 /** The UI process never executes model calls or opens the database. */
 export class LocalHostClient {
@@ -29,6 +30,8 @@ export class LocalHostClient {
         stdio: 'ignore',
       })
       this.child = child
+      // Agent work, not the window: below normal priority, which the CLIs it starts inherit.
+      child.once('spawn', () => runInBackground(child))
       const bootTimer = setTimeout(() => {
         reject(new Error('Repository host startup timed out'))
         child.kill()

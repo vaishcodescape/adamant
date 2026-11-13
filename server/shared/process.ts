@@ -1,0 +1,129 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { constants as osConstants, setPriority } from 'node:os'
+// Shims exist only on Windows, so their paths follow Windows rules wherever this is tested.
+import { win32 } from 'node:path'
+
+/**
+ * Starting, prioritising and stopping the coding-agent CLIs the same way on macOS, Windows and
+ * Linux. Shared by the worker, the local host and Electron's main process, so a fix to how a
+ * child is run reaches every place that runs one.
+ */
+
+/** What to spawn for a CLI on this platform. */
+export interface LaunchPlan {
+  readonly command: string
+  readonly args: readonly string[]
+  /** Set when the CLI's script runs under Electron's own binary, which must act as Node. */
+  readonly env: Readonly<Record<string, string>>
+}
+
+const SHIM = /\.(?:cmd|bat)$/i
+
+/**
+ * The script an npm or pnpm Windows shim (`codex.cmd`, `claude.cmd`) runs, or null when the file
+ * is not one. The shims end in a line like `"%_prog%" "%dp0%\node_modules\…\cli.js" %*`; the last
+ * quoted path under the shim's own folder on the line that passes `%*` along is the target.
+ */
+export function shimTarget(shimPath: string, text: string): string | null {
+  const folder = win32.dirname(shimPath)
+  for (const line of text.split(/\r?\n/).reverse()) {
+    if (!line.includes('%*')) continue
+    const quoted = [...line.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? '')
+    const target = quoted
+      .filter((token) => /%~?dp0%?/i.test(token) && !/node\.exe$/i.test(token))
+      .at(-1)
+    if (target === undefined) continue
+    const relative = target.replace(/%~?dp0%?[\\/]?/i, '').replace(/[\\/]/g, '\\')
+    return win32.normalize(win32.join(folder, relative))
+  }
+  return null
+}
+
+/**
+ * How to run `binary` with `args`. Everywhere but Windows that is the binary itself. On Windows an
+ * npm shim cannot be spawned without a shell (Node refuses `.cmd` with EINVAL since 20.12), and
+ * through `cmd.exe` an argument such as a prompt could be read as shell syntax, so the script the
+ * shim wraps is run with Node directly, with the arguments passed exactly as given.
+ */
+export function launchPlan(
+  binary: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  read: (path: string) => string = (path) => readFileSync(path, 'utf8'),
+  exists: (path: string) => boolean = existsSync,
+): LaunchPlan {
+  if (platform !== 'win32' || !SHIM.test(binary)) return { command: binary, args, env: {} }
+  let text: string
+  try {
+    text = read(binary)
+  } catch {
+    throw new Error(`${binary} could not be read to start it.`)
+  }
+  const target = shimTarget(binary, text)
+  if (target === null) {
+    throw new Error(`${binary} is not a script Adamant knows how to start; reinstall the CLI.`)
+  }
+  // A native binary behind the shim runs as itself.
+  if (win32.extname(target).toLowerCase() === '.exe') return { command: target, args, env: {} }
+  // The shim prefers a node.exe beside it; so does this. Otherwise this process's own runtime:
+  // Electron's binary acts as Node when told to, and plain Node ignores the variable.
+  const beside = win32.join(win32.dirname(binary), 'node.exe')
+  if (exists(beside)) return { command: beside, args: [target, ...args], env: {} }
+  return {
+    command: process.execPath,
+    args: [target, ...args],
+    env: process.versions.electron === undefined ? {} : { ELECTRON_RUN_AS_NODE: '1' },
+  }
+}
+
+/**
+ * Background work (agent CLIs, the tools they start, usage reads) runs below normal priority, so
+ * the window, the editor and the person's own terminals stay responsive while it runs. Children
+ * inherit it: `nice` on macOS and Linux, the priority class on Windows. Best-effort: a process
+ * that already exited, or a platform that refuses, simply keeps its priority.
+ */
+export function runInBackground(child: Pick<ChildProcess, 'pid'>): void {
+  if (child.pid === undefined) return
+  try {
+    setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL)
+  } catch {
+    // Already gone, or not ours to change.
+  }
+}
+
+/**
+ * Ends a child and everything it started. On macOS and Linux the child leads its own process
+ * group (spawn it `detached`), so the group gets the signal. Windows has no groups and no signals:
+ * `taskkill /T /F` ends the tree, and an agent CLI's shells, test runners and dev servers with it.
+ */
+export function killTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
+  const pid = child.pid
+  if (pid === undefined) return
+  if (process.platform === 'win32') {
+    try {
+      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+      killer.on('error', () => child.kill())
+      killer.unref()
+    } catch {
+      child.kill()
+    }
+    return
+  }
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    // Not a group leader, or already gone; the direct signal below still applies.
+  }
+  try {
+    child.kill(signal)
+  } catch {
+    // Already gone.
+  }
+}
+
+/** Whether a POSIX child should lead its own group, so `killTree` can reach its descendants. */
+export const DETACH_FOR_TREE_KILL = process.platform !== 'win32'

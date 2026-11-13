@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { modelEndpoint, readCodexSubscription } from '../../server/agent/codex-subscription.ts'
+import {
+  modelEndpoint,
+  readCodexSubscription,
+} from '../../server/agent/providers/adapters/codex-endpoint.ts'
 
 function jwt(exp: number): string {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')

@@ -3,15 +3,16 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type HealEffort, type HealProvider } from '@adamant/contract'
 import { redactText } from '../recorder.ts'
+import { runCli, type CliNetwork, type CliRunner } from './cli.ts'
+import { type CliEvent } from './cli-events.ts'
 import {
-  CLI_ADAPTERS,
   cliEnvironment,
   cliInvocation,
+  createCliEventReader,
+  providerAdapter,
   readCliReply,
-  runCli,
-  type CliRunner,
-} from './cli.ts'
-import { classifyProviderError } from './limits.ts'
+} from './registry.ts'
+import { classifyProviderError, ProviderUnavailableError } from './limits.ts'
 
 export interface CliRun {
   readonly provider: HealProvider
@@ -24,12 +25,29 @@ export interface CliRun {
   readonly effort?: HealEffort | undefined
   readonly env: NodeJS.ProcessEnv
   readonly timeoutMs: number
+  /** Stopped sooner when the CLI prints nothing for this long. */
+  readonly idleTimeoutMs?: number | undefined
   readonly signal?: AbortSignal | undefined
   readonly runner?: CliRunner | undefined
+  /** Workspace turns let the CLI start sandboxed tools. A heal leaves this unset. */
+  readonly commandTools?: boolean
+  /** What those tools may reach; `packages` only for a turn the user gave full access. */
+  readonly network?: CliNetwork | undefined
+  /** Continue a session this CLI reported, so a follow-up keeps what it already read. */
+  readonly resume?: string | undefined
+  /** Each step, plan update and session id as the CLI reports it. */
+  readonly onEvent?: ((event: CliEvent) => void) | undefined
   /** Git in `cwd`, with whatever hardening and cancellation the caller wants. */
   readonly git: (args: readonly string[]) => Promise<string>
   /** What a failure this provider's error table does not know becomes. */
   readonly unrecognised: (message: string) => Error
+}
+
+export interface CliRunResult {
+  readonly text: string
+  readonly patch: string
+  /** The session to resume for a follow-up, when the CLI reported one. */
+  readonly sessionId: string | null
 }
 
 /**
@@ -37,9 +55,11 @@ export interface CliRun {
  * reading, error classification and diff for a heal's repair and for an agent task. The caller
  * brings the checkout, the prompt and what to do with the answer.
  */
-export async function runProviderCli(run: CliRun): Promise<{ text: string; patch: string }> {
+export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
   const { provider, cwd } = run
-  const files = (CLI_ADAPTERS[provider].checkoutFiles ?? []).map((file) => ({
+  const files = (
+    providerAdapter(provider).cli.checkoutFiles?.({ commandTools: run.commandTools === true }) ?? []
+  ).map((file) => ({
     path: join(cwd, file.path),
     content: file.content,
   }))
@@ -49,12 +69,22 @@ export async function runProviderCli(run: CliRun): Promise<{ text: string; patch
   }
   const scratch = await mkdtemp(join(tmpdir(), 'adamant-cli-'))
   const lastMessageFile = join(scratch, 'last-message.txt')
+  let sessionId: string | null = null
+  const read = createCliEventReader(provider, cwd)
+  const onLine = (line: string): void => {
+    for (const event of read(line)) {
+      if (event.kind === 'session') sessionId = event.id
+      run.onEvent?.(event)
+    }
+  }
   try {
     const invocation = cliInvocation(provider, {
       prompt: run.prompt,
       model: run.model,
       effort: run.effort,
       lastMessageFile,
+      ...(run.commandTools ? { commandTools: true, network: run.network } : {}),
+      ...(run.resume === undefined ? {} : { resume: run.resume }),
     })
     const outcome = await (run.runner ?? runCli)({
       binary: run.binary,
@@ -64,20 +94,33 @@ export async function runProviderCli(run: CliRun): Promise<{ text: string; patch
       stdin: invocation.stdin,
       ...(run.signal ? { signal: run.signal } : {}),
       timeoutMs: run.timeoutMs,
+      ...(run.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: run.idleTimeoutMs }),
+      onLine,
     })
+    // Removed whatever happened, so a failed run leaves nothing of the harness in the checkout.
+    for (const file of files) await rm(file.path, { force: true })
     const reply = readCliReply(
       provider,
       outcome,
       await readFile(lastMessageFile, 'utf8').catch(() => null),
     )
     if (reply.error !== null) {
-      throw classifyProviderError(provider, new Error(reply.error)) ?? run.unrecognised(reply.error)
+      const known = classifyProviderError(provider, new Error(reply.error))
+      // A missing login is something only the person can fix; say how, in their terms.
+      if (known instanceof ProviderUnavailableError)
+        throw new ProviderUnavailableError(
+          provider,
+          `${known.message} ${providerAdapter(provider).cli.signIn}`,
+          { cause: known },
+        )
+      throw known ?? run.unrecognised(reply.error)
     }
-    for (const file of files) await rm(file.path, { force: true })
     await run.git(['add', '-A'])
     const patch = await run.git(['diff', '--cached', '--no-color', '--no-ext-diff', run.base])
-    return { text: reply.text, patch }
+    return { text: reply.text, patch, sessionId }
   } finally {
+    // Also on an abort, which never reaches the removal above.
+    for (const file of files) await rm(file.path, { force: true })
     await rm(scratch, { recursive: true, force: true })
   }
 }

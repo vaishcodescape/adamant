@@ -26,6 +26,8 @@ export const workspacesApi: Pick<
       workspacePath: request.workspacePath,
       branch: request.branch,
       baseRef: request.baseRef,
+      ...(request.checkout === undefined ? {} : { checkout: request.checkout }),
+      ...(request.carryChanges === undefined ? {} : { carryChanges: request.carryChanges }),
     }) as Promise<Worktree>,
   removeWorktree: (path) => ipcRenderer.invoke(IpcChannel.WorktreesRemove, path) as Promise<void>,
   revealPath: (path) => ipcRenderer.invoke(IpcChannel.RevealPath, path) as Promise<void>,

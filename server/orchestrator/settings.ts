@@ -4,11 +4,26 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
+/**
+ * How many agents run at once when nothing says otherwise. Each is a CLI that edits, installs and
+ * runs tests: about a gigabyte and several cores at its peak. One per four cores and per eight
+ * gigabytes, whichever allows fewer, between one and four: an 8 GB laptop runs one, a 16 GB
+ * eight-core machine two, a large workstation four.
+ */
+export function defaultMaxAgents(
+  cores: number = os.availableParallelism(),
+  memoryBytes: number = os.totalmem(),
+): number {
+  const byCores = Math.floor(cores / 4)
+  const byMemory = Math.floor(memoryBytes / (8 * 1024 ** 3))
+  return Math.min(4, Math.max(1, Math.min(byCores, byMemory)))
+}
+
 const Settings = z.object({
   databaseUrl: z.url(),
   directUrl: z.url(),
   hostId: z.uuid(),
-  maxAgents: z.coerce.number().int().min(1).max(32).default(4),
+  maxAgents: z.coerce.number().int().min(1).max(32).default(defaultMaxAgents),
   taskTimeoutMs: z.coerce.number().int().min(1).max(3_600_000).default(300_000),
   userId: z.uuid().optional(),
 })

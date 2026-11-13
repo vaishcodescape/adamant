@@ -7,10 +7,27 @@ import { Input } from '@/components/ui/input'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useWorktreeCreateMutation } from '@/hooks/api/use-workspaces'
 import { cn } from '@/lib/utils'
 import { managedWorktreeDir } from '@/lib/worktree/managed-worktree-dir'
 import { proposeWorktreeBranch, worktreeBranchNameError } from '@/lib/worktree/worktree-branch-name'
+import {
+  availableSource,
+  worktreeBranchFor,
+  worktreeRequest,
+  worktreeSourceId,
+  worktreeSourceOptions,
+  type WorktreeSourceOption,
+} from '@/lib/worktree/worktree-source'
 import { useSettingsStore } from '@/stores/settings/settings-store'
 import { useWorkspaceSelectionStore } from '@/stores/workspaces/workspace-selection-store'
 
@@ -23,26 +40,41 @@ export interface NewWorktreeFormProps {
   readonly root: string
   /** This folder's worktrees, to catch a branch that is already checked out before asking git. */
   readonly worktrees: ReadonlyArray<Worktree>
+  /** The folder's local branches, from the same listing, to start from or check out. */
+  readonly branches: ReadonlyArray<string>
+  /** What happens once it exists. Absent: the workspace chip chooses it for the next prompt. */
+  readonly onCreated?: (worktree: Worktree) => void
 }
 
 /**
- * The new-branch form: a name (prefilled from the branch prefix setting and a friendly slug),
- * the branch it starts from, the folder it will be made in, and Create. The name lives in the
- * selection store, so the chip outside the popover reads the same draft.
+ * The new-worktree form: where it starts (the current branch, with or without its uncommitted
+ * work, another branch, or an existing branch as it is), the new branch's name (prefilled from
+ * the branch prefix setting and a friendly slug), the folder it will be made in, and Create. The
+ * name and the start live in the selection store, so the chip and the send path read the same.
  */
 export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
   const { workspace, root, worktrees } = props
   const draft = useWorkspaceSelectionStore((state) => state.draftBranch)
   const setDraftBranch = useWorkspaceSelectionStore((state) => state.setDraftBranch)
   const selectWorktree = useWorkspaceSelectionStore((state) => state.selectWorktree)
+  const savedSource = useWorkspaceSelectionStore((state) => state.draftSource)
+  const setDraftSource = useWorkspaceSelectionStore((state) => state.setDraftSource)
   const prefix = useSettingsStore((state) => state.worktreeBranchPrefix)
   const create = useWorktreeCreateMutation()
   const inputId = useId()
   const statusId = useId()
 
-  const name = draft.trim()
+  const options = worktreeSourceOptions({
+    currentBranch: workspace.branch,
+    dirtyCount: worktrees.find((worktree) => worktree.isMain)?.dirtyCount ?? null,
+    branches: props.branches,
+    checkedOut: new Set(worktrees.flatMap((worktree) => worktree.branch ?? [])),
+  })
+  const source = availableSource(savedSource, options)
+  const existing = source.kind === 'existing'
+  const name = worktreeBranchFor(source, draft)
   const ruleError = worktreeBranchNameError(name)
-  const taken = worktrees.some((worktree) => worktree.branch === name)
+  const taken = !existing && worktrees.some((worktree) => worktree.branch === name)
   const invalid = ruleError ?? (taken ? `${name} is already checked out in a worktree.` : null)
   // What main said about the last attempt, until the name changes.
   const failure = invalid === null && create.isError ? create.error.message : null
@@ -68,18 +100,16 @@ export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
     if (invalid !== null || create.isPending) return
     // The promise rather than `mutate`'s callbacks: those are dropped if the popover closes while
     // git is still checking out, and the new worktree should be chosen either way.
-    create
-      // `baseRef: null` is the folder's current HEAD, whatever its branch is called.
-      .mutateAsync({ workspacePath: workspace.path, branch: name, baseRef: null })
-      .then(
-        (worktree) => {
-          selectWorktree(worktree.path)
-          // The next worktree gets a fresh name rather than this one again.
-          setDraftBranch('')
-        },
-        // The failure is shown from the mutation's own state, under the input.
-        () => undefined,
-      )
+    create.mutateAsync(worktreeRequest(workspace.path, draft, source)).then(
+      (worktree) => {
+        if (props.onCreated) props.onCreated(worktree)
+        else selectWorktree(worktree.path)
+        // The next worktree gets a fresh name rather than this one again.
+        setDraftBranch('')
+      },
+      // The failure is shown from the mutation's own state, under the input.
+      () => undefined,
+    )
   }
 
   return (
@@ -91,42 +121,59 @@ export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
         submit()
       }}
     >
-      <div className="flex flex-col gap-1">
-        <Label htmlFor={inputId} variant="muted" size="xs" className="pl-1">
-          New branch name
-        </Label>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Input
-            id={inputId}
-            value={draft}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder="New branch name (required)"
-            aria-invalid={invalid !== null}
-            aria-describedby={statusId}
-            className="h-8"
-            data-testid="new-worktree-branch-name"
-            onChange={(event) => changeName(event.target.value)}
-            font="mono"
-            size="sm"
-          />
-          <TooltipWrapper label={SUGGEST_LABEL} side="top" sideOffset={undefined} align={undefined}>
-            <Button
-              type="button"
-              variant="muted"
-              size="icon-sm"
-              aria-label={SUGGEST_LABEL}
-              data-testid="new-worktree-suggest-name"
-              onClick={() => changeName(proposeWorktreeBranch(prefix))}
+      <WorktreeSourceSelect
+        options={options}
+        value={worktreeSourceId(source)}
+        onChange={(option) => {
+          setDraftSource(option.source)
+          if (create.isError) create.reset()
+        }}
+      />
+      {existing ? (
+        <p className="pl-1 text-ui-xs text-muted-foreground" data-testid="new-worktree-existing">
+          Checks out <span className="font-mono text-foreground/85">{name}</span> as it is, with no
+          new branch.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={inputId} variant="muted" size="xs" className="pl-1">
+            New branch name
+          </Label>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Input
+              id={inputId}
+              value={draft}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="New branch name (required)"
+              aria-invalid={invalid !== null}
+              aria-describedby={statusId}
+              className="h-8"
+              data-testid="new-worktree-branch-name"
+              onChange={(event) => changeName(event.target.value)}
+              font="mono"
+              size="sm"
+            />
+            <TooltipWrapper
+              label={SUGGEST_LABEL}
+              side="top"
+              sideOffset={undefined}
+              align={undefined}
             >
-              <Dices className="size-4" aria-hidden />
-            </Button>
-          </TooltipWrapper>
+              <Button
+                type="button"
+                variant="muted"
+                size="icon-sm"
+                aria-label={SUGGEST_LABEL}
+                data-testid="new-worktree-suggest-name"
+                onClick={() => changeName(proposeWorktreeBranch(prefix))}
+              >
+                <Dices className="size-4" aria-hidden />
+              </Button>
+            </TooltipWrapper>
+          </div>
         </div>
-        <span className="pl-1 text-ui-xs text-muted-foreground" data-testid="new-worktree-base">
-          {workspace.branch === null ? 'from the current commit' : `from ${workspace.branch}`}
-        </span>
-      </div>
+      )}
       {target === null ? null : (
         <div className="flex min-w-0 flex-col gap-1">
           <span className="pl-1 text-ui-xs font-medium text-muted-foreground">Folder</span>
@@ -167,5 +214,59 @@ export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
         </Button>
       </div>
     </form>
+  )
+}
+
+/** Where the worktree starts, grouped: new branches, then existing ones checked out as they are. */
+function WorktreeSourceSelect(props: {
+  readonly options: ReadonlyArray<WorktreeSourceOption>
+  readonly value: string
+  readonly onChange: (option: WorktreeSourceOption) => void
+}): ReactNode {
+  const labelId = useId()
+  const fresh = props.options.filter((option) => option.group === 'new')
+  const existing = props.options.filter((option) => option.group === 'existing')
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span id={labelId} className="pl-1 text-ui-xs font-medium text-muted-foreground">
+        Start from
+      </span>
+      <Select
+        value={props.value}
+        onValueChange={(id) => {
+          const option = props.options.find((candidate) => candidate.id === id)
+          if (option !== undefined) props.onChange(option)
+        }}
+      >
+        <SelectTrigger
+          aria-labelledby={labelId}
+          size="sm"
+          className="w-full min-w-0"
+          data-testid="new-worktree-source"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectLabel>New branch from</SelectLabel>
+            {fresh.map((option) => (
+              <SelectItem key={option.id} value={option.id}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+          {existing.length === 0 ? null : (
+            <SelectGroup>
+              <SelectLabel>Check out an existing branch</SelectLabel>
+              {existing.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          )}
+        </SelectContent>
+      </Select>
+    </div>
   )
 }

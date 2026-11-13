@@ -13,6 +13,14 @@ import {
   type CursorLineGroup,
   type CursorScoredCommit,
 } from './provider-usage.mjs'
+import { powerMonitor } from 'electron'
+import {
+  BATTERY_COOLDOWN_MS,
+  COOLDOWN_MS,
+  liveLimits,
+  type LiveLimits,
+  type LiveLimitsProvider,
+} from './provider-limits.mjs'
 
 /**
  * The filesystem side of the usage reading. It opens three kinds of file and no others: Codex's
@@ -25,6 +33,8 @@ import {
 
 // The status bar polls, and the popover asks again when it opens; one reading serves them all.
 const CACHE_MS = 15_000
+/** How long a poll waits for a live read in flight before showing what is cached. */
+const LIVE_WAIT_MS = 8_000
 
 const CODEX_TAIL_BYTES = 256 * 1024
 const CODEX_MAX_FILES = 5
@@ -64,7 +74,18 @@ function withoutReading(
   state: Exclude<ProviderUsage['state'], 'ready'>,
   reason: string,
 ): ProviderUsage {
-  return { id, state, reason, windows: [], models: [], daily: [], activity: null, capturedAt: null }
+  return {
+    id,
+    state,
+    reason,
+    windows: [],
+    models: [],
+    daily: [],
+    activity: null,
+    capturedAt: null,
+    live: false,
+    plan: null,
+  }
 }
 
 function unreadable(id: ProviderId): string {
@@ -215,6 +236,8 @@ async function codexUsage(env: NodeJS.ProcessEnv, home: string): Promise<Provide
     daily: [],
     activity: null,
     capturedAt: newest.capturedAt,
+    live: false,
+    plan: null,
   }
 }
 
@@ -256,6 +279,8 @@ async function claudeUsage(env: NodeJS.ProcessEnv, home: string): Promise<Provid
     daily: reading.daily,
     activity: null,
     capturedAt: file.mtimeMs,
+    live: false,
+    plan: null,
   }
 }
 
@@ -307,13 +332,66 @@ async function cursorUsage(home: string, installed: boolean): Promise<ProviderUs
       daily: [],
       activity,
       capturedAt: modifiedMs,
+      live: false,
+      plan: null,
     }
   } finally {
     db.close()
   }
 }
 
+/**
+ * The account's live limits in place of the windows the CLI last wrote to disk, which go stale
+ * the moment it stops running. Token counts and activity stay the local reading's.
+ */
+function withLive(local: ProviderUsage, live: LiveLimits | null): ProviderUsage {
+  if (live === null) return local
+  return {
+    ...local,
+    state: 'ready',
+    reason: null,
+    windows: live.windows,
+    capturedAt: live.capturedAt,
+    live: true,
+    plan: live.plan,
+  }
+}
+
+function isLiveProvider(id: ProviderId): id is LiveLimitsProvider {
+  return id === 'claude' || id === 'codex'
+}
+
 async function providerUsage(
+  id: ProviderId,
+  binary: string | null,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  live: { force: boolean; path: string },
+): Promise<ProviderUsage> {
+  const installed = binary !== null
+  if (isLiveProvider(id) && binary !== null) {
+    const [local, limits] = await Promise.all([
+      localUsage(id, installed, env, home),
+      // A manual refresh waits for the answer; a poll takes what is cached after a moment.
+      liveLimits(
+        id,
+        binary,
+        env,
+        live.path,
+        live.force
+          ? { force: true }
+          : {
+              waitMs: LIVE_WAIT_MS,
+              cooldownMs: powerMonitor.isOnBatteryPower() ? BATTERY_COOLDOWN_MS : COOLDOWN_MS,
+            },
+      ).catch(() => null),
+    ])
+    return withLive(local, limits)
+  }
+  return localUsage(id, installed, env, home)
+}
+
+async function localUsage(
   id: ProviderId,
   installed: boolean,
   env: NodeJS.ProcessEnv,
@@ -341,36 +419,37 @@ async function providerUsage(
   }
 }
 
-async function collectProviderUsage(): Promise<ProviderUsage[]> {
+async function collectProviderUsage(force: boolean): Promise<ProviderUsage[]> {
   const home = homedir()
+  const dirs = providerSearchDirs(process.env, home, process.platform)
   // Looks for the binaries only; nothing is spawned.
-  const detected = detectProviders(
-    PROVIDER_IDS,
-    providerSearchDirs(process.env, home, process.platform),
-    process.platform,
-    isExecutable,
-  )
+  const detected = detectProviders(PROVIDER_IDS, dirs, process.platform, isExecutable)
+  // The CLIs and the runtimes they start live in these, which a Finder-launched PATH leaves out.
+  const path = dirs.join(process.platform === 'win32' ? ';' : ':')
   return Promise.all(
     PROVIDER_IDS.map((id) =>
       providerUsage(
         id,
-        detected.some((provider) => provider.id === id && provider.installed),
+        detected.find((provider) => provider.id === id && provider.installed)?.path ?? null,
         process.env,
         home,
+        { force, path },
       ),
     ),
   )
 }
 
 /**
- * What each coding-agent CLI recorded about its own usage, in `PROVIDER_IDS` order. Always
- * resolves: a file that is missing, unreadable or malformed is a `no-data` reading, never a
- * rejected call. The answer is reused for `CACHE_MS`.
+ * Each coding-agent CLI's usage, in `PROVIDER_IDS` order: the account's live limits where the
+ * CLI can report them, and what it recorded on disk. Always resolves: a file that is missing,
+ * unreadable or malformed, or a CLI that cannot answer, is a `no-data` reading, never a rejected
+ * call. The answer is reused for `CACHE_MS` unless `force` asks for a new one.
  */
-export function readProviderUsage(): Promise<ProviderUsage[]> {
+export function readProviderUsage(options: { force?: boolean } = {}): Promise<ProviderUsage[]> {
   const now = Date.now()
-  if (cached !== null && now - cached.at < CACHE_MS) return cached.reading
-  const reading = collectProviderUsage().catch(() =>
+  const force = options.force === true
+  if (!force && cached !== null && now - cached.at < CACHE_MS) return cached.reading
+  const reading = collectProviderUsage(force).catch(() =>
     PROVIDER_IDS.map((id) => withoutReading(id, 'no-data', unreadable(id))),
   )
   cached = { at: now, reading }

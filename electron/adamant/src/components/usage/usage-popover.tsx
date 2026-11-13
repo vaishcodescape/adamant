@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { WorkingShimmerText } from '@/components/ui/working-shimmer-text'
-import { useProviderUsageQuery } from '@/hooks/api/use-provider-usage'
+import { useProviderUsageQuery, useRefreshProviderUsage } from '@/hooks/api/use-provider-usage'
 import { registerDynamicActionHandler } from '@/lib/keybindings/dispatch'
 import { isProviderEnabled } from '@/lib/providers/provider-enablement'
 import { PROVIDER_META } from '@/lib/providers/provider-meta'
@@ -159,7 +159,7 @@ function UsagePopoverBody(props: { readonly onClose: () => void }): ReactNode {
   const activeTab = useUsageStore((state) => state.activeTab)
   const setActiveTab = useUsageStore((state) => state.setActiveTab)
   const [refreshing, setRefreshing] = useState(false)
-  const refetch = query.refetch
+  const refetch = useRefreshProviderUsage()
   const refresh = (): void => {
     if (refreshing) return
     setRefreshing(true)
@@ -220,7 +220,8 @@ function UsagePopoverBody(props: { readonly onClose: () => void }): ReactNode {
       )}
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border/60 px-3 py-2">
         <p className="min-w-0 text-ui-xs text-muted-foreground">
-          Reads the usage each CLI recorded on this computer. No credentials are read.
+          Live limits come from each CLI's own usage command; the rest is what it recorded on this
+          computer. No credentials are read.
         </p>
         {usages.length === 0 ? null : (
           <Button
@@ -390,7 +391,15 @@ function UsageProviderBlock(props: {
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <ProviderIcon providerId={usage.id} className="size-4" />
           <span className="text-ui-sm font-medium text-foreground">{meta.label}</span>
-          <span className="text-ui-xs text-muted-foreground">{usageStateWord(usage.state)}</span>
+          {usage.plan === null ? null : (
+            <span
+              data-testid={`usage-plan-${usage.id}`}
+              className="rounded border border-border/60 px-1 text-ui-xs text-muted-foreground"
+            >
+              {usage.plan}
+            </span>
+          )}
+          <span className="text-ui-xs text-muted-foreground">{usageStateWord(usage)}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {/* Overview says it once, on the rail's refresh; three shimmering labels is noise. */}

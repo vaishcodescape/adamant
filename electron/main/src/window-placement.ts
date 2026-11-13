@@ -1,4 +1,4 @@
-// Traycer's first window fills the work area. The restored size underneath is
+// The first window fills the work area. The restored size underneath is
 // 1280×800, and the window will not shrink below 960×600. A later launch puts
 // the window back where it was, unless that place is no longer on a display.
 

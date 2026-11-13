@@ -606,3 +606,101 @@ describe('sandbox install reuse across candidates', () => {
     }
   })
 })
+
+describe('sandbox checks inside a repair', () => {
+  async function checkout(testScript: string) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'adamant-check-test-'))
+    await fs.writeFile(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ scripts: { test: testScript } }),
+    )
+    await fs.mkdir(path.join(dir, 'src'))
+    await fs.writeFile(path.join(dir, 'src', 'sum.test.ts'), '')
+    return dir
+  }
+  const focus = ['src/sum.test.ts > sum > adds two numbers']
+  const focused = "npm test -- 'src/sum.test.ts' -t 'adds two numbers'"
+
+  /** An install that leaves node_modules behind, as a real one does, so it can be reused. */
+  function installingDocker(dir: string, release?: Promise<void>) {
+    const seen: string[] = []
+    const sandbox = {
+      run: async (options: SandboxExecutionOptions) => {
+        seen.push(options.command)
+        if (options.command === 'npm ci') {
+          await release
+          await fs.mkdir(path.join(dir, 'node_modules'), { recursive: true })
+        }
+        return ok
+      },
+    }
+    return { seen, sandbox }
+  }
+
+  it('installs once early, checks only the failing tests, and lets validation reuse the install', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+      await provider.prepare?.()
+      const check = await provider.check?.(focus)
+      assert.equal(check?.verdict, 'pass')
+      assert.deepEqual(check?.commands, ['npm ci', focused])
+      const outcome = await provider.runValidation({ attemptNumber: 1, candidateHash: 'a', focus })
+      assert.equal(outcome.verdict, 'pass')
+      assert.deepEqual(seen, ['npm ci', focused, focused, 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('never runs a second install over one already in progress', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const { seen, sandbox } = installingDocker(dir, gate)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+      const prepared = provider.prepare?.()
+      const validated = provider.runValidation({ attemptNumber: 1, candidateHash: 'a' })
+      release()
+      await prepared
+      await validated
+      assert.deepEqual(seen, ['npm ci', 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('has no check to offer for an unknown runner, and installs nothing for it', async () => {
+    const dir = await checkout('make test')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+      assert.equal(await provider.check?.(focus), null)
+      assert.deepEqual(seen, [])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+})

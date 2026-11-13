@@ -103,6 +103,7 @@ export const IpcChannel = {
   RevealLogFile: 'app:reveal-log-file',
   ProvidersDetect: 'providers:detect',
   ProvidersUsage: 'providers:get-usage',
+  SlashCommandsList: 'agent:list-commands',
   ProvidersModels: 'providers:list-models',
   ProviderProfilesList: 'providers:list-profiles',
   ProviderProfilesChanged: 'providers:profiles-changed',
@@ -628,6 +629,18 @@ export interface ProviderUsage {
   activity: ProviderActivity | null
   /** When the CLI wrote the reading (epoch milliseconds), or null when unknown. */
   capturedAt: number | null
+  /**
+   * The windows were read from the account just now, through the CLI's own usage command,
+   * rather than from what the CLI last wrote to disk. False for a local reading.
+   */
+  live: boolean
+  /** The subscription the account is on, as the provider names it (`Plus`, `Pro`), or null. */
+  plan: string | null
+}
+
+/** `force`: read the account's limits again now rather than within the cooldown. */
+export interface ProviderUsageOptions {
+  force?: boolean
 }
 
 /** A local git repository the user added, which worktrees are created from. */
@@ -662,6 +675,8 @@ export interface Worktree {
 export interface WorkspaceWorktrees {
   workspace: Workspace
   worktrees: Worktree[]
+  /** Its local branches, sorted, for a new worktree to start from or check out. */
+  branches: string[]
   /** Safe to show; set when git could not list this workspace. */
   error: string | null
 }
@@ -675,11 +690,23 @@ export interface WorktreeListing {
 export interface CreateWorktreeRequest {
   /** A workspace from `listWorkspaces`. */
   workspacePath: string
-  /** The new branch, e.g. `adamant-local/brave-otter`. */
+  /** The new branch, e.g. `adamant-local/brave-otter`, or with `existing` the branch to check out. */
   branch: string
-  /** Branch or commit to start from; null for the workspace's current HEAD. */
+  /** Branch or commit to start from; null for the workspace's current HEAD. Unused with `existing`. */
   baseRef: string | null
+  /**
+   * `new` (the default) makes `branch` from `baseRef`. `existing` checks out a branch that is
+   * already there, as it is, with no new branch.
+   */
+  checkout?: WorktreeCheckout
+  /**
+   * Copy the folder's uncommitted and untracked changes into the new worktree, leaving them in
+   * the folder too. Only for a new branch from the current HEAD, where they apply cleanly.
+   */
+  carryChanges?: boolean
 }
+
+export type WorktreeCheckout = 'new' | 'existing'
 
 /** A heal in the menu-bar menu. */
 export interface TrayHeal {
@@ -1190,8 +1217,16 @@ export interface AdamantApi {
   getLogTail(): Promise<LogTail>
   revealLogFile(): Promise<void>
   detectProviders(): Promise<DetectedProvider[]>
-  /** Usage each coding-agent CLI recorded locally. Reads state files only, never credentials. */
-  getProviderUsage(): Promise<ProviderUsage[]>
+  /**
+   * Each coding-agent CLI's usage: its account's live limits through the CLI's own usage command,
+   * and what it recorded locally. Never reads a credential.
+   */
+  getProviderUsage(options?: ProviderUsageOptions): Promise<ProviderUsage[]>
+  /**
+   * The skills and custom commands a prompt can start with `/`, for this provider in this folder
+   * (null: only the user's own). Read from the CLIs' skill and command folders; never a credential.
+   */
+  listSlashCommands(request: SlashCommandsRequest): Promise<SlashCommand[]>
   /** The models a provider's CLI offers the given account (null for the Terminal account). */
   listProviderModels(providerId: ProviderId, profileId: string | null): Promise<ProviderModelList>
   listProviderProfiles(): Promise<ProviderProfilesSnapshot>
@@ -1459,6 +1494,27 @@ export interface AgentPromptHistoryTurn {
 }
 
 /** One Agent composer turn, run as a local-host workflow on a coding-agent CLI. */
+/** A skill (a folder with a SKILL.md) or a custom command (one markdown file). */
+export type SlashCommandKind = 'skill' | 'command'
+/** The repository's own (`project`) or the user's, from their home or CLI config folder. */
+export type SlashCommandSource = 'project' | 'user'
+
+/** One entry of the `/` menu. Its file stays in main; sending `/name` is how it is used. */
+export interface SlashCommand {
+  name: string
+  description: string
+  /** What it takes after its name, e.g. `[issue number]`, or null. */
+  argumentHint: string | null
+  kind: SlashCommandKind
+  source: SlashCommandSource
+}
+
+export interface SlashCommandsRequest {
+  /** A folder `getWorkspaceFolder` accepts, or null for the user's own commands only. */
+  folderPath: string | null
+  provider: ProviderId
+}
+
 export interface AgentPromptRequest {
   folderPath: string
   /** Stable id of the queued message; reused as the workflow idempotency key. */

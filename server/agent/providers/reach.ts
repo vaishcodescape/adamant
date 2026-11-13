@@ -1,6 +1,6 @@
-import { PROVIDER_DEFINITIONS, type HealProvider, type HealTransport } from '@adamant/contract'
-import { API_ADAPTERS } from './api.ts'
+import { type HealProvider, type HealTransport } from '@adamant/contract'
 import { findCli } from './cli.ts'
+import { PROVIDER_ADAPTERS } from './registry.ts'
 
 /** How the worker can run a provider here, if it can. `via` and `reason` are safe to show. */
 export type ProviderReach =
@@ -13,32 +13,16 @@ export type ProviderReach =
  * found here is assumed signed in; one that is not fails its first repair, which the route treats
  * as an unavailable provider and moves past.
  */
-/** What reaching a provider through its CLI is called, and what to do when the CLI is not there. */
-const CLI_ACCESS: Readonly<Record<HealProvider, { via: string; missing: string }>> = {
-  codex: {
-    via: 'Codex CLI',
-    missing: `Sign in with the Codex CLI, or set ${PROVIDER_DEFINITIONS.codex.apiKeyEnv ?? 'an API key'}, to heal with Codex.`,
-  },
-  claude: {
-    via: 'Claude Code login',
-    missing: `Install Claude Code and sign in, or set ${PROVIDER_DEFINITIONS.claude.apiKeyEnv ?? 'an API key'}, to heal with Claude.`,
-  },
-  cursor: {
-    via: 'Cursor CLI login',
-    missing: `Install the Cursor CLI (${PROVIDER_DEFINITIONS.cursor.binary}) and sign in to heal with Cursor.`,
-  },
-}
-
 export function providerReach(
   provider: HealProvider,
   env: NodeJS.ProcessEnv = process.env,
   find: (provider: HealProvider, env: NodeJS.ProcessEnv) => string | null = findCli,
 ): ProviderReach {
-  const api = API_ADAPTERS[provider]?.via(env) ?? null
+  const adapter = PROVIDER_ADAPTERS[provider]
+  const api = adapter.api?.via(env) ?? null
   if (api !== null) return { transport: 'api', via: api, binary: null }
   const binary = find(provider, env)
-  const access = CLI_ACCESS[provider]
   return binary === null
-    ? { transport: null, reason: access.missing }
-    : { transport: 'cli', via: access.via, binary }
+    ? { transport: null, reason: adapter.cliAccess.missing }
+    : { transport: 'cli', via: adapter.cliAccess.via, binary }
 }

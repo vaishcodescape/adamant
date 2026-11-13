@@ -23,7 +23,8 @@ export function providerSearchDirs(
 
 export function providerBinaryNames(id: ProviderId, platform: string): string[] {
   const base = PROVIDER_BINARIES[id]
-  return platform === 'win32' ? [`${base}.cmd`, `${base}.exe`, base] : [base]
+  // A native binary first: it starts directly, where an npm shim has to be resolved to its script.
+  return platform === 'win32' ? [`${base}.exe`, `${base}.cmd`, base] : [base]
 }
 
 /** Finds each provider's binary with the given existence check; spawns nothing. */

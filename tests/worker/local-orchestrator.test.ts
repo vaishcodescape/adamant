@@ -62,6 +62,7 @@ describe('async PostgreSQL repository orchestration', { skip: !testDatabaseUrl }
     try {
       const repo = await f.store.registerRepository('/tmp/adamant-fanout')
       const seen = new Map<string, string[]>()
+      const order: string[] = []
       const runtime = new RepositoryOrchestrator(
         f.store,
         new Map([
@@ -69,6 +70,7 @@ describe('async PostgreSQL repository orchestration', { skip: !testDatabaseUrl }
             'fake',
             {
               async execute(context: TaskContext) {
+                order.push(context.task.name)
                 seen.set(
                   context.task.name,
                   context.dependencies.map(({ name }) => name),
@@ -86,6 +88,9 @@ describe('async PostgreSQL repository orchestration', { skip: !testDatabaseUrl }
       )
       await waitFor(async () => (await f.store.workflow(workflow.id)).status === 'succeeded')
       assert.deepEqual(seen.get('join'), ['left', 'right'])
+      assert.ok(order.indexOf('left') < order.indexOf('join'))
+      assert.ok(order.indexOf('right') < order.indexOf('join'))
+      assert.equal(order.at(-1), 'join')
       assert.deepEqual(
         (await f.store.tasks(workflow.id)).map(({ status }) => status),
         ['succeeded', 'succeeded', 'succeeded'],

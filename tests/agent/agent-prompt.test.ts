@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { sandboxCommands } from '../../server/orchestrator/cli-harness.ts'
 import {
   AGENT_PROMPT_TASK,
   agentPromptWorkflow,
@@ -33,7 +34,33 @@ describe('agent prompt workflow', () => {
       assert.match(prompt, /Do not edit files/)
       assert.doesNotMatch(prompt, /You may edit files/)
       assert.match(prompt, /Ship it/)
+      assert.equal(sandboxCommands(prompt), false)
     }
+  })
+
+  it('gives a full-access agent sandboxed tools, and keeps edit-only turns off the shell', () => {
+    assert.equal(
+      sandboxCommands(
+        composeAgentTaskPrompt({ text: 'Fix it', mode: 'agent', access: 'full_access' }),
+      ),
+      true,
+    )
+    assert.equal(
+      sandboxCommands(
+        composeAgentTaskPrompt({ text: 'Fix it', mode: 'debug', access: 'full_access' }),
+      ),
+      true,
+    )
+    assert.equal(
+      sandboxCommands(
+        composeAgentTaskPrompt({
+          text: 'Fix it',
+          mode: 'agent',
+          access: 'auto_accept_edits',
+        }),
+      ),
+      false,
+    )
   })
 
   it('lets agent and debug turns edit the snapshot when access is not supervised', () => {

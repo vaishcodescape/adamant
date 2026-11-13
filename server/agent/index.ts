@@ -1,11 +1,5 @@
 export { compileDeepHealGraph, createDeepRepair, type DeepRepairOptions } from './deep.ts'
 export { compileHealGraph } from './graph.ts'
-export {
-  compileOpenAiHealGraph,
-  createOpenAiLlm,
-  type OpenAiHealGraphOptions,
-  type OpenAiLlmOptions,
-} from './openai.ts'
 export { type AgentState, AgentStateAnnotation, type RepositoryInfo } from './state.ts'
 export {
   type AgentDependencies,
