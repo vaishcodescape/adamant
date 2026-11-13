@@ -155,6 +155,19 @@ export const IpcChannel = {
   WorkspaceDirectoryList: 'files:list-directory',
   WorkspaceFilesSearch: 'files:search-files',
   WorkspaceFileRead: 'files:read-file',
+  WorkspaceFileWrite: 'files:write-file',
+  WorkspaceWatch: 'files:watch',
+  WorkspaceUnwatch: 'files:unwatch',
+  WorkspaceFilesChanged: 'files:changed',
+  WorkspaceDirectoryCreate: 'files:create-directory',
+  WorkspacePathMove: 'files:move-path',
+  WorkspacePathTrash: 'files:trash-path',
+  GitStage: 'git:stage',
+  GitUnstage: 'git:unstage',
+  GitHunk: 'git:hunk',
+  GitCommit: 'git:commit',
+  GitBranches: 'git:branches',
+  GitSwitchBranch: 'git:switch-branch',
   WorkspaceFileReveal: 'files:reveal-file',
   WorktreeSweepGet: 'files:get-worktree-sweep',
   GithubInstallGet: 'github:get-install',
@@ -930,13 +943,107 @@ export interface FileSearchResult {
 /** Largest text file main reads for the file pane. */
 export const WORKSPACE_FILE_MAX_BYTES = 512 * 1024
 
-/** A file for the read-only file pane. Only `text` carries the content. */
+/** Largest text main writes for one save: an edited file may outgrow what it was read at. */
+export const WORKSPACE_FILE_WRITE_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * A file for the file pane. Only `text` carries the content. `revision` is the SHA-256 of the
+ * bytes on disk, the version a save must name so it never overwrites a change it has not seen.
+ * `editable` is false when the bytes are not valid UTF-8: saving the decoded text would change
+ * bytes nobody edited.
+ */
 export type WorkspaceFileContent =
-  | { state: 'text'; text: string; size: number; absolutePath: string }
+  | {
+      state: 'text'
+      text: string
+      size: number
+      absolutePath: string
+      revision: string
+      editable: boolean
+    }
   | { state: 'too-large'; size: number; absolutePath: string }
   | { state: 'binary'; size: number; absolutePath: string }
   /** Listed by git but not on disk: deleted and not yet committed. */
   | { state: 'missing' }
+
+/**
+ * One save. `expectedRevision` is the revision the text was edited from; null creates a file
+ * that must not exist yet. Main writes only while the disk still holds that revision.
+ */
+export interface WorkspaceFileWrite {
+  folder: string
+  path: string
+  text: string
+  expectedRevision: string | null
+}
+
+/**
+ * `conflict` means the file changed (or appeared, or went) since `expectedRevision`: nothing was
+ * written, and `currentRevision` is what is there now (null: no file). A save whose text is
+ * already on disk is `saved`, so a retried save is harmless.
+ */
+export type WorkspaceFileWriteResult =
+  | { status: 'saved'; revision: string; size: number }
+  | { status: 'conflict'; currentRevision: string | null }
+
+/**
+ * What changed on disk in a watched folder since the last batch. `paths` are relative, with `/`
+ * between names, and may name files or directories, created, changed or removed alike: the
+ * renderer reads each again rather than trusting what kind of change it was. `git` is set when
+ * the repository's own state moved (index, HEAD, refs). `overflow` means too much changed to
+ * list, or the watcher could not say what: read the whole folder again.
+ */
+export interface WorkspaceFilesChange {
+  folder: string
+  paths: string[]
+  git: boolean
+  overflow: boolean
+}
+
+/** One hunk of a file's diff, as the diff pane parsed it, to stage or unstage on its own. */
+export interface GitHunk {
+  oldStart: number
+  newStart: number
+  lines: Array<{ kind: 'context' | 'add' | 'del' | 'meta'; text: string }>
+}
+
+/**
+ * Stage a hunk of the unstaged diff (`unstaged`), or take a hunk of the staged diff back out of
+ * the index (`staged`). Only the index changes; the file on disk is never touched.
+ */
+export interface GitHunkRequest {
+  folder: string
+  path: string
+  scope: DiffScope
+  hunk: GitHunk
+}
+
+export interface GitCommitResult {
+  /** The new commit's short id. */
+  commit: string
+  /** Its first line. */
+  summary: string
+}
+
+export interface GitBranch {
+  name: string
+  current: boolean
+  /** The branch it tracks, like `origin/main`, or null. */
+  upstream: string | null
+  ahead: number
+  behind: number
+}
+
+export interface GitBranches {
+  /** The checked-out branch, or null on a detached HEAD. */
+  current: string | null
+  branches: GitBranch[]
+}
+
+/** Whether main is watching the folder; false means it could not, and the renderer polls. */
+export interface WorkspaceWatchResult {
+  watching: boolean
+}
 
 /** One linked worktree in a sweep, with whether it is safe to remove and the evidence. */
 export interface SweepEntry {
@@ -1189,6 +1296,38 @@ export interface AdamantApi {
   searchWorkspaceFiles(folder: string, query: string): Promise<FileSearchResult>
   /** Reads a file git lists in the folder. Rejects a path that leaves it, links included. */
   readWorkspaceFile(folder: string, path: string): Promise<WorkspaceFileContent>
+  /**
+   * Saves text into the folder only while the disk still holds the revision it was edited from.
+   * Writes through a temporary file and a rename, so a reader never sees half a file.
+   */
+  writeWorkspaceFile(request: WorkspaceFileWrite): Promise<WorkspaceFileWriteResult>
+  /** Starts telling this window about changes on disk in a folder. Counted: one call, one unwatch. */
+  watchWorkspaceFolder(folder: string): Promise<WorkspaceWatchResult>
+  unwatchWorkspaceFolder(folder: string): void
+  onWorkspaceFilesChanged(callback: (change: WorkspaceFilesChange) => void): () => void
+  /** Makes a directory in the folder, with any missing parents. Refuses one that exists. */
+  createWorkspaceDirectory(folder: string, path: string): Promise<void>
+  /**
+   * Renames or moves a file or directory inside the folder. Refuses a target that exists, a
+   * path git ignores, and moving a directory into itself.
+   */
+  moveWorkspacePath(folder: string, from: string, to: string): Promise<void>
+  /** Moves a file or directory to the system Trash, where it can be restored. */
+  trashWorkspacePath(folder: string, path: string): Promise<void>
+  /** Stages files as they are on disk, deletions included. A conflicted file is marked resolved. */
+  stageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Takes files back out of the index. Their content on disk is untouched. */
+  unstageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Stages or unstages one hunk of a file. Only the index changes. */
+  applyWorkspaceHunk(request: GitHunkRequest): Promise<void>
+  /** Commits what is staged, running the repository's hooks. Refuses when nothing is staged. */
+  commitWorkspace(folder: string, message: string): Promise<GitCommitResult>
+  listWorkspaceBranches(folder: string): Promise<GitBranches>
+  /**
+   * Switches to a local branch, or makes a new one from HEAD and switches to it. Git refuses a
+   * switch that would overwrite uncommitted changes, and that refusal is passed on.
+   */
+  switchWorkspaceBranch(folder: string, branch: string, create: boolean): Promise<void>
   /** Shows a file git lists in the folder in the file manager. */
   revealWorkspaceFile(folder: string, path: string): Promise<void>
   /** Which worktrees a sweep may remove, and why the others are kept. Removes nothing. */

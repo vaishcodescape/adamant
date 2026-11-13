@@ -14,7 +14,8 @@ import { Button } from '@/components/ui/button'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useWorkspaceDiffQuery, useWorkspaceFilesRefresh } from '@/hooks/api/use-workspace-files'
-import { parseUnifiedDiff } from '@/lib/diff/parse-unified-diff'
+import { useApplyHunk } from '@/hooks/api/use-workspace-git'
+import { parseUnifiedDiff, type DiffFile, type DiffHunk } from '@/lib/diff/parse-unified-diff'
 import { useChangesView, useWorkspaceViewStore } from '@/stores/workspace-view/workspace-view-store'
 
 const SCOPE_OPTIONS = [
@@ -24,7 +25,8 @@ const SCOPE_OPTIONS = [
 
 /**
  * The folder's diff: every changed file or one, on the unstaged side (untracked files
- * included) or the staged side. Read-only, and read again on Refresh rather than polled.
+ * included) or the staged side. Each hunk of a modified file can be staged from the unstaged
+ * side or unstaged from the staged side, one at a time; only the index changes.
  */
 export function WorkspaceChangesPane(props: {
   readonly workspaceKey: string
@@ -43,6 +45,36 @@ export function WorkspaceChangesPane(props: {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const text = diff.data?.diff ?? ''
   const files = useMemo(() => parseUnifiedDiff(text), [text])
+  const applyHunk = useApplyHunk(folderPath)
+  // A hunk can move alone only in a file git already tracks on both sides: a new, deleted,
+  // renamed or binary file is staged whole from Changes.
+  const hunkAction = (file: DiffFile) =>
+    file.status !== 'modified' || file.binary || file.path === ''
+      ? undefined
+      : (hunk: DiffHunk, index: number) => (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="workspace-hunk-stage"
+            disabled={applyHunk.isPending}
+            aria-label={`${view.scope === 'staged' ? 'Unstage' : 'Stage'} change ${String(index + 1)} in ${file.path}`}
+            onClick={() =>
+              applyHunk.mutate({
+                path: file.path,
+                scope: view.scope,
+                hunk: {
+                  oldStart: hunk.oldStart,
+                  newStart: hunk.newStart,
+                  lines: hunk.lines.map((line) => ({ kind: line.kind, text: line.text })),
+                },
+              })
+            }
+            className="h-5 px-1.5 text-micro"
+          >
+            {view.scope === 'staged' ? 'Unstage' : 'Stage'}
+          </Button>
+        )
 
   useEffect(() => {
     if (reveal === null || reveal.scope !== workspaceKey || reveal.pane !== 'changes') return
@@ -146,6 +178,7 @@ export function WorkspaceChangesPane(props: {
                   file={file}
                   additions={file.additions}
                   deletions={file.deletions}
+                  hunkAction={hunkAction(file)}
                 />
               ))
             )}

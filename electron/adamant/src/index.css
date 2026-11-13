@@ -874,6 +874,10 @@
   --adamant-font-pixel: 'Geist Pixel Square', 'Geist Mono', var(--adamant-font-heading);
   --adamant-font-mono:
     'SFMono-Regular', 'SF Mono', 'Cascadia Code', 'Roboto Mono', ui-monospace, monospace;
+  /* The code editor's face: VS Code's default on each platform (Menlo on macOS, Consolas on
+     Windows, Droid Sans Mono on Linux), each name missing elsewhere so one stack serves all.
+     A code font chosen in Settings replaces it (theme-provider.tsx). */
+  --adamant-font-editor: Menlo, Monaco, Consolas, 'Droid Sans Mono', 'Courier New', monospace;
 
   --app-background: var(--background);
   /* Reflect at black so AMOLED also has a distinct ground. */

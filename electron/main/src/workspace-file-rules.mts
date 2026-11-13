@@ -260,6 +260,31 @@ export function directoryChildren(
     : { entries, truncated: false }
 }
 
+/**
+ * A listing with the directories git cannot list added: git names files only, so a directory
+ * that holds nothing yet (one just made in the explorer) would never show. `names` are the
+ * directory's own subdirectories found on disk, already checked not to be ignored.
+ */
+export function withUnlistedDirectories(
+  entries: readonly DirectoryEntry[],
+  names: readonly string[],
+  directory: string,
+): DirectoryEntry[] {
+  const prefix = directory === '' ? '' : `${directory}/`
+  const known = new Set(entries.filter((entry) => entry.kind === 'directory').map((e) => e.name))
+  const added = names.filter((name) => !known.has(name) && name !== '.git')
+  if (added.length === 0) return [...entries]
+  const folders = [...known, ...added].sort(compareNames)
+  return [
+    ...folders.map((name): DirectoryEntry => ({
+      name,
+      path: `${prefix}${name}`,
+      kind: 'directory',
+    })),
+    ...entries.filter((entry) => entry.kind === 'file'),
+  ]
+}
+
 function baseName(path: string): string {
   const slash = path.lastIndexOf('/')
   return slash === -1 ? path : path.slice(slash + 1)

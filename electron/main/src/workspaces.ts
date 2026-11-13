@@ -117,43 +117,68 @@ const readGit = (cwd: string, args: readonly string[]): Promise<GitResult> =>
   runGit(cwd, args, READ_TIMEOUT_MS)
 
 export type GitOutput =
-  | { ok: true; stdout: string; exitCode: number; truncated: boolean }
+  | { ok: true; stdout: string; stderr: string; exitCode: number; truncated: boolean }
   | { ok: false; kind: GitFailureKind; stderr: string }
 
 /**
  * A read for the file and diff layer (workspace-files.ts), through the same slots and the same
  * environment. It differs from `readGit` in two ways: the exit code is part of the answer
  * (`merge-base --is-ancestor` answers no with 1), and output past `maxBytes` is cut and marked
- * rather than treated as a failure, so a huge diff still shows its beginning.
+ * rather than treated as a failure, so a huge diff still shows its beginning. `input`, when
+ * given, is written to git's stdin, for the commands that read a list from there.
  */
 export function readGitOutput(
   cwd: string,
   args: readonly string[],
   maxBytes: number,
+  input?: string,
+): Promise<GitOutput> {
+  return gitOutput(cwd, args, maxBytes, READ_TIMEOUT_MS, input)
+}
+
+/**
+ * A write for the Changes panel (workspace-git.ts): staging, committing, switching branch. The
+ * same slots and environment as a read, with a write's longer time, since a commit runs the
+ * repository's hooks.
+ */
+export function writeGitOutput(
+  cwd: string,
+  args: readonly string[],
+  input?: string,
+): Promise<GitOutput> {
+  return gitOutput(cwd, args, MAX_BUFFER_BYTES, WRITE_TIMEOUT_MS, input)
+}
+
+function gitOutput(
+  cwd: string,
+  args: readonly string[],
+  maxBytes: number,
+  timeout: number,
+  input: string | undefined,
 ): Promise<GitOutput> {
   return withGitSlot(
     () =>
       new Promise<GitOutput>((resolve) => {
         const options = {
           cwd,
-          timeout: READ_TIMEOUT_MS,
+          timeout,
           maxBuffer: maxBytes,
           windowsHide: true,
           env: gitEnvironment(process.env),
         }
         try {
-          execFile('git', [...args], options, (error, stdout, stderr) => {
+          const child = execFile('git', [...args], options, (error, stdout, stderr) => {
             if (error === null) {
-              resolve({ ok: true, stdout, exitCode: 0, truncated: false })
+              resolve({ ok: true, stdout, stderr, exitCode: 0, truncated: false })
               return
             }
             // Node kills git once the buffer is full and hands back what it had read.
             if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-              resolve({ ok: true, stdout, exitCode: 0, truncated: true })
+              resolve({ ok: true, stdout, stderr, exitCode: 0, truncated: true })
               return
             }
             if (typeof error.code === 'number' && error.killed !== true) {
-              resolve({ ok: true, stdout, exitCode: error.code, truncated: false })
+              resolve({ ok: true, stdout, stderr, exitCode: error.code, truncated: false })
               return
             }
             const kind: GitFailureKind =
@@ -164,6 +189,7 @@ export function readGitOutput(
                   : 'failed'
             resolve({ ok: false, kind, stderr })
           })
+          if (input !== undefined) child.stdin?.end(input)
         } catch {
           resolve({ ok: false, kind: 'failed', stderr: '' })
         }

@@ -1,7 +1,7 @@
 // A local folder or worktree on the workspace shell: the rail of its panels, a sidebar (Changes
 // and Files together, or one other panel), and a canvas of tabbed panes (the agent prompt,
 // terminals, browser tabs, the diff and files).
-import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { FileDiff, FolderOpen, FolderTree, Globe, Share2, SquareTerminal } from 'lucide-react'
 import { type BrowserTab, type TerminalInfo, type WorkspaceFolder } from '@adamant/shared'
@@ -30,7 +30,10 @@ import {
   describeWorkspacePane,
   type PaneNameSources,
 } from '@/components/workspace/workspace-panels'
-import { WorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
+import {
+  WorkspaceAgentComposer,
+  focusWorkspaceAgentComposer,
+} from '@/components/workspace/workspace-agent-composer'
 import { WorkspaceNavigator } from '@/components/workspace/workspace-navigator'
 import { WorkspaceSharingPanel } from '@/components/workspace/workspace-sharing'
 import { PaneCanvas } from '@/components/workspace-shell/pane-canvas'
@@ -45,6 +48,7 @@ import {
 } from '@/components/workspace-shell/shell-types'
 import { useShellKeybindings } from '@/components/workspace-shell/use-shell-keybindings'
 import { Badge } from '@/components/ui/badge'
+import { ConfirmDestructiveDialog } from '@/components/ui/confirm-destructive-dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
@@ -52,10 +56,13 @@ import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useBrowserTabOpened, useBrowserTabs } from '@/hooks/api/use-browser-tabs'
 import { useTerminals } from '@/hooks/api/use-terminals'
 import { useWorkspaceFolderQuery, useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
+import { useWorkspaceWatch } from '@/hooks/api/use-workspace-watch'
 import { useRevealPath, useWorkspacesQuery } from '@/hooks/api/use-workspaces'
 import { desktopBridge } from '@/lib/api/data-client'
+import { discardBuffer, setEditorAskHandler } from '@/lib/editor/editor-session'
 import { navigateToTabIntent, prepareTabIntent, workspaceTabIntent } from '@/lib/tab-navigation'
 import { cn } from '@/lib/utils'
+import { bufferKey, dirtyPathsIn, useEditorBuffers } from '@/stores/editor/editor-buffers'
 import { useKeybindingStore } from '@/stores/settings/keybinding-store'
 import { useTabsStore } from '@/stores/tabs/store'
 import { type PaneGroupId } from '@/stores/workspace-view/pane-layout'
@@ -215,13 +222,28 @@ function WorkspaceHeader(props: {
   )
 }
 
-/** The store's layout actions for one folder, in the shape the shell's canvas calls. */
-function useWorkspaceCanvasController(workspaceKey: string): PaneCanvasController<WorkspacePaneId> {
+/**
+ * The store's layout actions for one folder, in the shape the shell's canvas calls. Closing a
+ * file tab whose buffer holds unsaved edits asks first, through `confirmClose`.
+ */
+function useWorkspaceCanvasController(
+  workspaceKey: string,
+  folderPath: string | null,
+  confirmClose: (pane: WorkspacePaneId) => void,
+): PaneCanvasController<WorkspacePaneId> {
   return useMemo(() => {
     const store = useWorkspaceViewStore.getState
+    const unsaved = (pane: WorkspacePaneId): boolean =>
+      folderPath !== null &&
+      workspacePaneKind(pane) === 'file' &&
+      useEditorBuffers.getState().buffers[bufferKey(folderPath, workspacePaneTarget(pane))]
+        ?.dirty === true
     return {
       select: (group, pane) => store().selectPane(workspaceKey, group, pane),
-      close: (pane) => store().closePane(workspaceKey, pane),
+      close: (pane) => {
+        if (unsaved(pane)) confirmClose(pane)
+        else store().closePane(workspaceKey, pane)
+      },
       closeOthers: (group, pane) => store().closeOtherPanes(workspaceKey, group, pane),
       closeToRight: (group, pane) => store().closePanesToRight(workspaceKey, group, pane),
       split: (pane, direction) => store().splitPane(workspaceKey, pane, direction),
@@ -231,7 +253,7 @@ function useWorkspaceCanvasController(workspaceKey: string): PaneCanvasControlle
       closeSecondaryGroup: () => store().closeSecondaryGroup(workspaceKey),
       setSplitRatio: (ratio) => store().setSplitRatio(workspaceKey, ratio),
     }
-  }, [workspaceKey])
+  }, [workspaceKey, folderPath, confirmClose])
 }
 
 function WorkspaceBody(props: {
@@ -249,7 +271,13 @@ function WorkspaceBody(props: {
   const togglePanel = useWorkspaceViewStore((state) => state.togglePanel)
   const layout = useWorkspaceLayout(workspaceKey)
   const actions = useWorkspaceActions(workspaceKey, folderPath)
-  const controller = useWorkspaceCanvasController(workspaceKey)
+  const [closing, setClosing] = useState<WorkspacePaneId | null>(null)
+  const controller = useWorkspaceCanvasController(workspaceKey, folderPath, setClosing)
+  const dirtyPaths = useEditorBuffers((state) =>
+    folderPath === null ? NO_PATHS : dirtyPathsKey(dirtyPathsIn(state.buffers, folderPath)),
+  )
+  useEditorAskHandler(workspaceKey)
+  useWorkspaceWatch(folderPath)
   const terminals = useTerminals()
   const browserTabs = useBrowserTabs()
   const status = useWorkspaceStatusQuery(folderPath)
@@ -308,7 +336,13 @@ function WorkspaceBody(props: {
     const target = workspacePaneTarget(pane)
     switch (workspacePaneKind(pane)) {
       case 'agent':
-        return <WorkspaceAgentPane workspaceKey={workspaceKey} folder={folder} />
+        return (
+          <WorkspaceAgentPane
+            workspaceKey={workspaceKey}
+            folder={folder}
+            onOpenFile={actions.openFile}
+          />
+        )
       case 'changes':
         return (
           <WorkspaceChangesPane
@@ -380,7 +414,13 @@ function WorkspaceBody(props: {
               testId="workspace"
               layout={layout}
               policy={WORKSPACE_PANE_POLICY}
-              describe={(pane) => describeWorkspacePane(pane, sources)}
+              describe={(pane) => {
+                const described = describeWorkspacePane(pane, sources)
+                return workspacePaneKind(pane) === 'file' &&
+                  dirtyPaths.split('\n').includes(workspacePaneTarget(pane))
+                  ? { ...described, modified: true }
+                  : described
+              }}
               renderPane={renderPane}
               controller={controller}
               opener={opener}
@@ -396,8 +436,53 @@ function WorkspaceBody(props: {
           />
         </div>
       </PaneFrame>
+      <ConfirmDestructiveDialog
+        open={closing !== null}
+        onOpenChange={(open) => {
+          if (!open) setClosing(null)
+        }}
+        title="Discard unsaved changes?"
+        description={`${closing === null ? 'This file' : workspacePaneTarget(closing)} has edits that are not saved. Closing the tab throws them away.`}
+        cascadeSummary={null}
+        actionLabel="Discard and close"
+        isPending={false}
+        blockedReason={null}
+        onConfirm={() => {
+          if (closing !== null && folderPath !== null) {
+            discardBuffer(bufferKey(folderPath, workspacePaneTarget(closing)))
+            useWorkspaceViewStore.getState().closePane(workspaceKey, closing)
+          }
+          setClosing(null)
+        }}
+      />
     </div>
   )
+}
+
+const NO_PATHS = ''
+
+/** The set as one string, so the store selector returns an equal value until it changes. */
+function dirtyPathsKey(paths: ReadonlySet<string>): string {
+  return [...paths].sort().join('\n')
+}
+
+/**
+ * "Ask Adamant" in an editor of this workspace: the selection, as the buffer holds it, goes into
+ * the workspace's agent prompt after whatever is drafted there, and the prompt takes focus.
+ */
+function useEditorAskHandler(workspaceKey: string): void {
+  useEffect(() => {
+    setEditorAskHandler((prompt) => {
+      const store = useWorkspaceViewStore.getState()
+      const draft = Object.hasOwn(store.agentDrafts, workspaceKey)
+        ? (store.agentDrafts[workspaceKey] ?? '')
+        : ''
+      const joined = draft.trim().length === 0 ? prompt : `${draft.trimEnd()}\n\n${prompt}`
+      store.setAgentDraft(workspaceKey, joined)
+      requestAnimationFrame(focusWorkspaceAgentComposer)
+    })
+    return () => setEditorAskHandler(null)
+  }, [workspaceKey])
 }
 
 function activePaneOf(layout: ReturnType<typeof workspaceLayoutOf>): WorkspacePaneId {

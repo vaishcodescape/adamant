@@ -85,6 +85,8 @@ export function DiffFileSection(props: {
   readonly file: DiffFile
   readonly additions: number
   readonly deletions: number
+  /** A control for one hunk, drawn at the end of its header line: stage or unstage it. */
+  readonly hunkAction?: ((hunk: DiffHunk, index: number) => ReactNode) | undefined
 }): ReactNode {
   const { file } = props
   // Wide enough for the longest line number in the file, so every hunk's gutter lines up.
@@ -118,7 +120,12 @@ export function DiffFileSection(props: {
         <div className="overflow-x-auto">
           <div className="w-max min-w-full font-mono text-code-xs leading-5">
             {file.hunks.map((hunk, index) => (
-              <DiffHunkRows key={`${String(index)}:${hunk.header}`} hunk={hunk} gutter={gutter} />
+              <DiffHunkRows
+                key={`${String(index)}:${hunk.header}`}
+                hunk={hunk}
+                gutter={gutter}
+                action={props.hunkAction?.(hunk, index) ?? null}
+              />
             ))}
           </div>
         </div>
@@ -127,15 +134,23 @@ export function DiffFileSection(props: {
   )
 }
 
-function DiffHunkRows(props: {
+export function DiffHunkRows(props: {
   readonly hunk: DiffHunk
   readonly gutter: CSSProperties
+  readonly action?: ReactNode
 }): ReactNode {
   const { hunk, gutter } = props
   return (
     <>
-      <div data-diff-hunk="" className="bg-foreground/3 px-3 py-0.5 text-muted-foreground">
-        {hunk.header}
+      <div
+        data-diff-hunk=""
+        className="flex items-center gap-2 bg-foreground/3 px-3 py-0.5 text-muted-foreground"
+      >
+        <span className="min-w-0 flex-1">{hunk.header}</span>
+        {props.action === undefined || props.action === null ? null : (
+          // Kept in view while the hunk scrolls sideways.
+          <span className="sticky right-2 shrink-0 font-sans">{props.action}</span>
+        )}
       </div>
       {hunk.lines.map((line, index) => (
         <div

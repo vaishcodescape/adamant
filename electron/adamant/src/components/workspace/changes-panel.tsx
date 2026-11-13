@@ -1,6 +1,16 @@
 import { useState, type ReactNode } from 'react'
-import { FileDiff, MoreHorizontal, RefreshCw, SquareTerminal, Trash2 } from 'lucide-react'
+import {
+  CheckCheck,
+  FileDiff,
+  Minus,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  SquareTerminal,
+  Trash2,
+} from 'lucide-react'
 import { type ChangeStatus, type ChangedFile, type DiffScope } from '@adamant/shared'
+import { GitCommitBox } from '@/components/workspace/git-commit-box'
 import { type WorkspaceActions } from '@/components/workspace/use-workspace-actions'
 import { PANEL_NOTE_CLASS } from '@/components/workspace/workspace-empty'
 import { SweepWorktreesDialog } from '@/components/worktree/sweep-worktrees-dialog'
@@ -16,7 +26,12 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
-import { useWorkspaceFilesRefresh, useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
+import {
+  useWorkspaceFilesRefresh,
+  useWorkspaceFolderQuery,
+  useWorkspaceStatusQuery,
+} from '@/hooks/api/use-workspace-files'
+import { useStageFiles } from '@/hooks/api/use-workspace-git'
 import { cn } from '@/lib/utils'
 
 export const STATUS_WORD: Readonly<Record<ChangeStatus, string>> = {
@@ -153,16 +168,19 @@ export function ChangesPanelSummary(props: { readonly folderPath: string }): Rea
 }
 
 /**
- * The folder's uncommitted changes in three groups, as git reports them. A row opens that
- * file's diff, on the side of the index the group is. Read-only: nothing here stages, discards
- * or commits.
+ * The folder's uncommitted changes in three groups, as git reports them, under a box that
+ * commits what is staged. A row opens that file's diff, on the side of the index the group is;
+ * its button stages or unstages it, and each group's header does the same for all of it.
+ * Nothing here discards a change: staging and unstaging only move it in or out of the index.
  */
 export function ChangesPanel(props: {
   readonly folderPath: string
   readonly actions: WorkspaceActions
 }): ReactNode {
   const status = useWorkspaceStatusQuery(props.folderPath)
+  const folder = useWorkspaceFolderQuery(props.folderPath)
   const refresh = useWorkspaceFilesRefresh()
+  const stage = useStageFiles(props.folderPath)
   if (status.isPending) {
     return (
       <div aria-hidden className="flex flex-col gap-0.5 pt-1">
@@ -188,32 +206,64 @@ export function ChangesPanel(props: {
     )
   }
   const { staged, changed, untracked, truncated } = status.data
+  const commitBox = (
+    <GitCommitBox
+      folderPath={props.folderPath}
+      branch={folder.data?.branch ?? null}
+      stagedCount={staged.length}
+    />
+  )
   if (staged.length + changed.length + untracked.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-2 py-6">
-        <p className={cn(PANEL_NOTE_CLASS, 'py-0')}>No changes</p>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          disabled={status.isFetching}
-          onClick={() => refresh(props.folderPath)}
-        >
-          {status.isFetching ? (
-            <AgentSpinningDots className={undefined} testId={undefined} variant="dots" />
-          ) : (
-            <RefreshCw data-icon="inline-start" />
-          )}
-          Refresh
-        </Button>
+      <div className="flex flex-col gap-2 pt-1">
+        {commitBox}
+        <div className="flex flex-col items-center gap-2 py-4">
+          <p className={cn(PANEL_NOTE_CLASS, 'py-0')}>No changes</p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={status.isFetching}
+            onClick={() => refresh(props.folderPath)}
+          >
+            {status.isFetching ? (
+              <AgentSpinningDots className={undefined} testId={undefined} variant="dots" />
+            ) : (
+              <RefreshCw data-icon="inline-start" />
+            )}
+            Refresh
+          </Button>
+        </div>
       </div>
     )
   }
   return (
     <div data-testid="workspace-changes-panel" className="flex flex-col gap-2 pt-1">
-      <ChangeGroup title="Staged" scope="staged" files={staged} actions={props.actions} />
-      <ChangeGroup title="Changed" scope="unstaged" files={changed} actions={props.actions} />
-      <ChangeGroup title="Untracked" scope="unstaged" files={untracked} actions={props.actions} />
+      {commitBox}
+      <ChangeGroup
+        title="Staged"
+        scope="staged"
+        files={staged}
+        actions={props.actions}
+        pending={stage.isPending}
+        onStage={(paths) => stage.mutate({ paths, stage: false })}
+      />
+      <ChangeGroup
+        title="Changed"
+        scope="unstaged"
+        files={changed}
+        actions={props.actions}
+        pending={stage.isPending}
+        onStage={(paths) => stage.mutate({ paths, stage: true })}
+      />
+      <ChangeGroup
+        title="Untracked"
+        scope="unstaged"
+        files={untracked}
+        actions={props.actions}
+        pending={stage.isPending}
+        onStage={(paths) => stage.mutate({ paths, stage: true })}
+      />
       {truncated ? (
         <p className="px-2 text-ui-xs text-muted-foreground">
           There are more changed files than this list shows.
@@ -223,14 +273,28 @@ export function ChangesPanel(props: {
   )
 }
 
+/** The paths a stage or unstage of these files must name: a rename's old path goes too. */
+function pathsOf(files: ReadonlyArray<ChangedFile>): string[] {
+  return files.flatMap((file) =>
+    file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+  )
+}
+
 function ChangeGroup(props: {
   readonly title: string
   readonly scope: DiffScope
   readonly files: ReadonlyArray<ChangedFile>
   readonly actions: WorkspaceActions
+  readonly pending: boolean
+  /** Stage the paths (Changed, Untracked) or unstage them (Staged). */
+  readonly onStage: (paths: string[]) => void
 }): ReactNode {
   const { files, scope, actions } = props
   if (files.length === 0) return null
+  const staging = scope === 'unstaged'
+  const groupLabel = staging
+    ? `Stage every ${props.title.toLowerCase()} file`
+    : 'Unstage everything'
   return (
     <section aria-label={props.title} className="flex flex-col">
       <div className="flex h-7 items-center gap-1 pr-1 pl-2">
@@ -255,17 +319,31 @@ function ChangeGroup(props: {
             <FileDiff className="size-3.5" />
           </Button>
         </TooltipWrapper>
+        <TooltipWrapper label={groupLabel} side="top" sideOffset={4} align="end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={groupLabel}
+            data-testid={`workspace-changes-${staging ? 'stage' : 'unstage'}-all`}
+            className="size-6"
+            disabled={props.pending}
+            onClick={() => props.onStage(pathsOf(files))}
+          >
+            {staging ? <Plus className="size-3.5" /> : <Minus className="size-3.5" />}
+          </Button>
+        </TooltipWrapper>
       </div>
       <ul className="flex flex-col">
         {files.map((file) => (
-          <li key={`${file.status}:${file.path}`}>
+          <li key={`${file.status}:${file.path}`} className="group/change flex items-center">
             <button
               type="button"
               data-testid="workspace-change-row"
               data-status={file.status}
               aria-label={`${file.path}, ${STATUS_WORD[file.status]}`}
               onClick={() => actions.openChanges(scope, file.path)}
-              className={ROW_CLASS}
+              className={cn(ROW_CLASS, 'min-w-0 flex-1 pr-8')}
             >
               <TooltipWrapper
                 label={STATUS_WORD[file.status]}
@@ -293,9 +371,55 @@ function ChangeGroup(props: {
                 <span className={cn(STAT_CLASS, 'text-destructive')}>−{file.deletions}</span>
               )}
             </button>
+            <RowStageButton
+              file={file}
+              staging={staging}
+              disabled={props.pending}
+              onClick={() => props.onStage(pathsOf([file]))}
+            />
           </li>
         ))}
       </ul>
     </section>
+  )
+}
+
+/**
+ * A row's stage or unstage button, laid over the row's end and shown on hover or keyboard focus.
+ * A conflicted file is staged as "Mark resolved", which is what staging it tells git.
+ */
+function RowStageButton(props: {
+  readonly file: ChangedFile
+  readonly staging: boolean
+  readonly disabled: boolean
+  readonly onClick: () => void
+}): ReactNode {
+  const { file, staging } = props
+  const conflict = file.status === 'U'
+  const label =
+    conflict && staging
+      ? `Mark ${file.path} resolved`
+      : `${staging ? 'Stage' : 'Unstage'} ${file.path}`
+  const Icon = conflict && staging ? CheckCheck : staging ? Plus : Minus
+  return (
+    <TooltipWrapper
+      label={conflict && staging ? 'Mark resolved' : staging ? 'Stage' : 'Unstage'}
+      side="top"
+      sideOffset={4}
+      align="end"
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        data-testid="workspace-change-stage"
+        disabled={props.disabled}
+        onClick={props.onClick}
+        className="-ml-7 size-6 shrink-0 bg-sidebar opacity-0 group-focus-within/change:opacity-100 group-hover/change:opacity-100 focus-visible:opacity-100"
+      >
+        <Icon className="size-3.5" />
+      </Button>
+    </TooltipWrapper>
   )
 }
