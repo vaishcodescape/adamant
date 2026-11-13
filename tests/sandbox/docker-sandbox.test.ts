@@ -337,7 +337,7 @@ describe('DockerSandbox', () => {
     })
     assert.strictEqual(await started.unavailable('node:22'), null)
     assert.ok(calls.some((call) => call === 'docker desktop start'))
-    assert.equal(calls.filter((call) => !call.startsWith('docker ')).length, 0)
+    // The app launcher runs beside desktop start, so a hung plugin does not delay the boot.
     assert.equal(calls.filter((call) => call.startsWith('docker version')).length, 2)
 
     // The desktop plugin is missing: the platform launcher starts Docker, then the image check runs.
@@ -377,6 +377,33 @@ describe('DockerSandbox', () => {
       ]),
     })
     assert.match((await stuck.unavailable('node:22')) ?? '', /Docker is not running/)
+
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+      let engine = false
+      const openedAt = Date.now()
+      const hung = new DockerSandbox({
+        daemonPollMs: 5,
+        daemonWaitMs: 1_000,
+        spawnFn: (command, args) => {
+          const proc = createMockProcess()
+          const line = [command, ...args].join(' ')
+          if (line === 'docker desktop start') {
+            // Still starting long after the app launch has brought the engine up.
+            setTimeout(() => proc.emit('close', 1), 400)
+          } else if (line.startsWith('docker version')) {
+            process.nextTick(() => proc.emit('close', engine ? 0 : 1))
+          } else if (command !== 'docker') {
+            engine = true
+            process.nextTick(() => proc.emit('close', 0))
+          } else {
+            process.nextTick(() => proc.emit('close', 0))
+          }
+          return proc as unknown as ChildProcess
+        },
+      })
+      assert.strictEqual(await hung.unavailable('node:22'), null)
+      assert.ok(Date.now() - openedAt < 300)
+    }
 
     const present = new DockerSandbox({ spawnFn: scripted([['image inspect', 0]]) })
     assert.strictEqual(await present.unavailable('node:22'), null)

@@ -4,6 +4,19 @@ import { z } from 'zod'
 export const SANDBOX_RETRY_MS = 2 * 60_000
 
 /**
+ * Docker was asked to start and is usually listening well inside this. A missing image or
+ * credential helper will not fix itself in the same window, so those keep the long wait.
+ */
+export const SANDBOX_BOOT_RETRY_MS = 15_000
+
+/** Picks how soon to resume from the reason the sandbox gave. */
+export function sandboxResumeDelay(reason: string): number {
+  return /docker is not running|docker daemon|connect to the docker/i.test(reason)
+    ? SANDBOX_BOOT_RETRY_MS
+    : SANDBOX_RETRY_MS
+}
+
+/**
  * A candidate the sandbox could not test. It rides along with the deferred heal, which tests it
  * when it resumes instead of paying the model for a new one.
  */

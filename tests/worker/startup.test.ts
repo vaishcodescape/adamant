@@ -485,7 +485,10 @@ describe('worker', () => {
     assert.deepEqual(finished, [])
     assert.equal(deferred[0]?.provider, null)
     assert.equal(added[0]?.identifier, 'graph_step')
-    assert.ok((added[0]?.runAt.getTime() ?? 0) > Date.now())
+    // A dead daemon is resumed in seconds. A missing image still waits out the long delay.
+    const resumeAt = added[0]?.runAt.getTime() ?? 0
+    assert.ok(resumeAt > Date.now())
+    assert.ok(resumeAt < Date.now() + 20_000)
   })
 
   it('fails a heal that has waited for provider limits too often, without a queue retry', async () => {
@@ -538,7 +541,7 @@ describe('worker', () => {
   it('waits for a sandbox that cannot run before paying for any repair', async () => {
     const { client, calls } = recordingClient()
     const added: unknown[] = []
-    const deferred: { provider: string | null }[] = []
+    const deferred: { provider: string | null; resumeAt: Date }[] = []
 
     await graphStep(
       { runId: 'run-1' },
@@ -567,6 +570,7 @@ describe('worker', () => {
 
     assert.equal(calls.length, 0)
     assert.equal(deferred[0]?.provider, null)
+    assert.ok((deferred[0]?.resumeAt.getTime() ?? 0) > Date.now() + 60_000)
     assert.deepEqual(added, [{ runId: 'run-1', deferrals: 1 }])
   })
 

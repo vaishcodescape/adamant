@@ -133,12 +133,23 @@ export class DockerSandbox {
       : `Docker could not pull ${image}, so no fix could be tested.`
   }
 
-  /** True when the daemon answers. Starts it once when it does not, then waits for it. */
+  /**
+   * True when the daemon answers. Starts it when it does not. Launchers run beside the poll:
+   * `docker desktop start` can sit for its whole timeout when the engine is down, and that must
+   * not postpone opening the app.
+   */
   private async ensureDaemon(): Promise<boolean> {
     if (await this.daemonUp()) return true
-    if (!(await this.launchDocker())) return false
+    const launched = this.launchDocker()
+    let settled: boolean | null = null
+    void launched.then((ok) => {
+      settled = ok
+    })
     const deadline = Date.now() + this.daemonWaitMs
     for (;;) {
+      // After the launchers close. A miss here must not sit out the boot window.
+      await delay(0)
+      if (settled === false) return false
       if (await this.daemonUp()) return true
       if (Date.now() >= deadline) return false
       await delay(this.daemonPollMs)
@@ -150,15 +161,33 @@ export class DockerSandbox {
   }
 
   /**
-   * `docker desktop start` brings Docker Desktop's engine up and returns when it is listening.
-   * Where that plugin is missing, the platform launcher is the same thing a person would click.
+   * Resolves on the first launcher that starts, without waiting for the others. `docker desktop
+   * start` returns when the engine is listening; opening the app returns at once.
    */
-  private async launchDocker(): Promise<boolean> {
-    if ((await this.docker(['desktop', 'start'], DESKTOP_START_TIMEOUT_MS)).ok) return true
-    for (const fallback of dockerLaunches()) {
-      if ((await this.cli(fallback.command, fallback.args)).ok) return true
-    }
-    return false
+  private launchDocker(): Promise<boolean> {
+    const attempts = [
+      this.docker(['desktop', 'start'], DESKTOP_START_TIMEOUT_MS).then((result) => result.ok),
+      ...dockerLaunches().map((launch) =>
+        this.cli(launch.command, launch.args).then((result) => result.ok),
+      ),
+    ]
+    return new Promise((resolve) => {
+      if (attempts.length === 0) {
+        resolve(false)
+        return
+      }
+      let pending = attempts.length
+      for (const attempt of attempts) {
+        void attempt.then((ok) => {
+          if (ok) {
+            resolve(true)
+            return
+          }
+          pending -= 1
+          if (pending === 0) resolve(false)
+        })
+      }
+    })
   }
 
   /** A short docker CLI call. `ok` is false, with empty stdout, when it fails or hangs. */
