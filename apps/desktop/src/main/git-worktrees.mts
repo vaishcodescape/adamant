@@ -307,6 +307,24 @@ export function toWorktree(
 }
 
 /**
+ * Arguments for `git worktree add`. A new branch is `--no-track`: with the default
+ * `branch.autoSetupMerge`, starting from a remote-tracking branch would set that remote as
+ * upstream, and a later plain `git push` would target it.
+ */
+export function worktreeAddArgs(input: {
+  readonly target: string
+  readonly branch: string
+  readonly existing: boolean
+  readonly baseRef: string | null
+}): string[] {
+  const args = input.existing
+    ? ['worktree', 'add', '--', input.target, input.branch]
+    : ['worktree', 'add', '--no-track', '-b', input.branch, '--', input.target]
+  if (!input.existing && input.baseRef !== null) args.push(input.baseRef)
+  return args
+}
+
+/**
  * Why a worktree may not be removed, or null when it may. A worktree whose directory is already
  * gone has nothing left to lose, so it can go without a change count; every other one needs a
  * count of exactly zero.

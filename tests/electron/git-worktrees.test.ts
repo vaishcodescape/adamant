@@ -14,6 +14,7 @@ import {
   parseWorktreePorcelain,
   remoteSlug,
   toWorktree,
+  worktreeAddArgs,
   worktreeRemovalRefusal,
 } from '../../apps/desktop/src/main/git-worktrees.mts'
 
@@ -49,6 +50,36 @@ const PORCELAIN = [
   'prunable gitdir file points to non-existent location',
   '',
 ].join('\n')
+
+describe('git worktree add', () => {
+  it('starts a new branch without tracking the base, including a remote one', () => {
+    assert.deepEqual(
+      worktreeAddArgs({
+        target: '/wt/new-d',
+        branch: 'new-d',
+        existing: false,
+        baseRef: 'origin/release',
+      }),
+      ['worktree', 'add', '--no-track', '-b', 'new-d', '--', '/wt/new-d', 'origin/release'],
+    )
+    assert.deepEqual(
+      worktreeAddArgs({ target: '/wt/new-a', branch: 'new-a', existing: false, baseRef: null }),
+      ['worktree', 'add', '--no-track', '-b', 'new-a', '--', '/wt/new-a'],
+    )
+  })
+
+  it('checks out an existing branch as it is', () => {
+    assert.deepEqual(
+      worktreeAddArgs({
+        target: '/wt/feature',
+        branch: 'feature/login',
+        existing: true,
+        baseRef: null,
+      }),
+      ['worktree', 'add', '--', '/wt/feature', 'feature/login'],
+    )
+  })
+})
 
 describe('git worktree list --porcelain', () => {
   const entries = parseWorktreePorcelain(PORCELAIN)
