@@ -16,6 +16,7 @@ describe('worktree sources', () => {
       currentBranch: 'main',
       dirtyCount: 3,
       branches,
+      remoteBranches: [],
       checkedOut: new Set(['main']),
     })
     assert.deepEqual(
@@ -33,6 +34,7 @@ describe('worktree sources', () => {
       currentBranch: 'main',
       dirtyCount: 0,
       branches,
+      remoteBranches: [],
       checkedOut: new Set(['main']),
     })
     assert.ok(!clean.some((option) => option.id === 'carry:'))
@@ -43,11 +45,36 @@ describe('worktree sources', () => {
       currentBranch: 'main',
       dirtyCount: null,
       branches,
+      remoteBranches: [],
       checkedOut: new Set(['main', 'fix/typo']),
     })
     assert.ok(!options.some((option) => option.id === 'existing:fix/typo'))
     // It can still be forked from.
     assert.ok(options.some((option) => option.id === 'branch:fix/typo'))
+  })
+
+  it('offers remote branches to fork from, after the local ones', () => {
+    const options = worktreeSourceOptions({
+      currentBranch: 'main',
+      dirtyCount: 0,
+      branches,
+      // `fix/typo` is also a local branch, so it is not offered a second time.
+      remoteBranches: ['origin/main', 'origin/feature/login', 'origin/release', 'fix/typo'],
+      checkedOut: new Set(['main']),
+    })
+    assert.deepEqual(
+      options.map((option) => [option.id, option.label, option.group]),
+      [
+        ['current:', 'main', 'new'],
+        ['branch:feature/login', 'feature/login', 'new'],
+        ['branch:fix/typo', 'fix/typo', 'new'],
+        ['branch:origin/main', 'origin/main (remote)', 'new'],
+        ['branch:origin/feature/login', 'origin/feature/login (remote)', 'new'],
+        ['branch:origin/release', 'origin/release (remote)', 'new'],
+        ['existing:feature/login', 'Check out feature/login', 'existing'],
+        ['existing:fix/typo', 'Check out fix/typo', 'existing'],
+      ],
+    )
   })
 
   it('turns each source into the request main expects', () => {
@@ -80,11 +107,21 @@ describe('worktree sources', () => {
     assert.equal(worktreeBranchFor({ kind: 'existing', name: 'x' }, 'typed'), 'x')
   })
 
+  it('starts a new local branch from a remote branch', () => {
+    assert.deepEqual(worktreeRequest('/r', 'new-d', { kind: 'branch', name: 'origin/release' }), {
+      workspacePath: '/r',
+      branch: 'new-d',
+      baseRef: 'origin/release',
+      checkout: 'new',
+    })
+  })
+
   it('falls back to the current branch when a saved choice no longer fits', () => {
     const options = worktreeSourceOptions({
       currentBranch: 'main',
       dirtyCount: 0,
       branches,
+      remoteBranches: ['origin/release'],
       checkedOut: new Set(['main']),
     })
     assert.deepEqual(availableSource({ kind: 'carry' }, options), { kind: 'current' })
@@ -94,6 +131,11 @@ describe('worktree sources', () => {
     assert.deepEqual(availableSource({ kind: 'branch', name: 'fix/typo' }, options), {
       kind: 'branch',
       name: 'fix/typo',
+    })
+    // A saved remote choice stays while that remote branch is still listed.
+    assert.deepEqual(availableSource({ kind: 'branch', name: 'origin/release' }, options), {
+      kind: 'branch',
+      name: 'origin/release',
     })
   })
 

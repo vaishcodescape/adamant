@@ -322,6 +322,25 @@ async function localBranches(workspacePath: string): Promise<string[]> {
     .toSorted()
 }
 
+/** Remote-tracking branch names such as `origin/main`, sorted; empty when git cannot say. */
+async function remoteBranchNames(workspacePath: string): Promise<string[]> {
+  const listed = await readGit(workspacePath, [
+    'for-each-ref',
+    '--format=%(refname)',
+    `--count=${String(MAX_BRANCHES)}`,
+    'refs/remotes/',
+  ])
+  if (!listed.ok) return []
+  return (
+    listed.stdout
+      .split('\n')
+      .map((ref) => ref.trim().replace(/^refs\/remotes\//, ''))
+      // `origin/HEAD` points at the default branch; it is not a branch of its own.
+      .filter((name) => name.length > 0 && !name.endsWith('/HEAD'))
+      .toSorted()
+  )
+}
+
 async function listGroup(
   workspace: Workspace,
   roots: readonly string[],
@@ -329,17 +348,18 @@ async function listGroup(
   const listed = await listEntries(workspace.path)
   if (!listed.ok) {
     const error = describeGitFailure('inspect', listed, { branch: null, baseRef: null })
-    return { workspace, worktrees: [], branches: [], error }
+    return { workspace, worktrees: [], branches: [], remoteBranches: [], error }
   }
-  const [worktrees, branches] = await Promise.all([
+  const [worktrees, branches, remoteBranches] = await Promise.all([
     Promise.all(
       listed.entries.map(async (entry, index) =>
         toWorktree(entry, { isMain: index === 0, roots, dirtyCount: await dirtyCount(entry) }),
       ),
     ),
     localBranches(workspace.path),
+    remoteBranchNames(workspace.path),
   ])
-  return { workspace, worktrees, branches, error: null }
+  return { workspace, worktrees, branches, remoteBranches, error: null }
 }
 
 export async function listWorktrees(): Promise<WorktreeListing> {
