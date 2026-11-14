@@ -116,6 +116,7 @@ export function WorktreeSwitcher(props: { readonly folder: WorkspaceFolder }): R
                 root={listing.data?.root ?? ''}
                 worktrees={worktrees}
                 branches={group?.branches ?? []}
+                remoteBranches={group?.remoteBranches ?? []}
                 onCreated={(worktree) => openFolder(worktree.path)}
               />
             </div>

@@ -42,6 +42,8 @@ export interface NewWorktreeFormProps {
   readonly worktrees: ReadonlyArray<Worktree>
   /** The folder's local branches, from the same listing, to start from or check out. */
   readonly branches: ReadonlyArray<string>
+  /** The folder's remote-tracking branches, from the same listing, to start a new branch from. */
+  readonly remoteBranches: ReadonlyArray<string>
   /** What happens once it exists. Absent: the workspace chip chooses it for the next prompt. */
   readonly onCreated?: (worktree: Worktree) => void
 }
@@ -68,6 +70,7 @@ export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
     currentBranch: workspace.branch,
     dirtyCount: worktrees.find((worktree) => worktree.isMain)?.dirtyCount ?? null,
     branches: props.branches,
+    remoteBranches: props.remoteBranches,
     checkedOut: new Set(worktrees.flatMap((worktree) => worktree.branch ?? [])),
   })
   const source = availableSource(savedSource, options)

@@ -437,6 +437,7 @@ function WorkspaceModeSection(props: {
           root={props.root}
           worktrees={worktrees}
           branches={group?.branches ?? NO_BRANCHES}
+          remoteBranches={group?.remoteBranches ?? NO_BRANCHES}
         />
       ) : null}
       {mode === 'existing-worktree' ? (

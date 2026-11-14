@@ -55,6 +55,7 @@ export function worktreeSourceOptions(input: {
   readonly dirtyCount: number | null
   /** The folder's local branch names. */
   readonly branches: ReadonlyArray<string>
+  readonly remoteBranches: ReadonlyArray<string>
   readonly checkedOut: ReadonlySet<string>
 }): WorktreeSourceOption[] {
   const here = input.currentBranch ?? 'the current commit'
@@ -78,6 +79,20 @@ export function worktreeSourceOptions(input: {
       source: { kind: 'branch', name },
     })
   }
+
+  // A remote branch is only a place to start from: the new branch is made locally from it. A
+  // remote ref named like a local branch is skipped, so the ids stay unique.
+  const local = new Set(input.branches)
+  for (const name of input.remoteBranches) {
+    if (local.has(name)) continue
+    options.push({
+      id: `branch:${name}`,
+      label: `${name} (remote)`,
+      group: 'new',
+      source: { kind: 'branch', name },
+    })
+  }
+
   for (const name of others) {
     if (input.checkedOut.has(name)) continue
     options.push({

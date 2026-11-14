@@ -677,6 +677,8 @@ export interface WorkspaceWorktrees {
   worktrees: Worktree[]
   /** Its local branches, sorted, for a new worktree to start from or check out. */
   branches: string[]
+  /** Its remote-tracking branches, e.g. `origin/main`, sorted, to start a new branch from. */
+  remoteBranches: string[]
   /** Safe to show; set when git could not list this workspace. */
   error: string | null
 }
