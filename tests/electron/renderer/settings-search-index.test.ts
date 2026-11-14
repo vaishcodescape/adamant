@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { SETTINGS_SECTIONS, isSettingsSectionId } = await import(`${SRC}/lib/settings-sections.ts`)
 const { SETTINGS_SEARCH_COLLECTIONS, SETTINGS_SEARCH_ENTRIES } = await import(
   `${SRC}/lib/settings-search/settings-search-entries.ts`

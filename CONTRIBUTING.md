@@ -2,12 +2,20 @@
 
 ## Setup
 
-Node.js 22.12+ and pnpm 10+.
+Node.js 22.16+, pnpm 10+ and Postgres.
 
 ```bash
 pnpm install
+cp .env.example .env                        # DATABASE_URL, then the GitHub App and OAuth values
+pnpm --filter @adamant/server db:migrate
 pnpm dev
 ```
+
+`pnpm dev` runs everything: the API on `localhost:8787` and the worker (each restarted when its code
+changes), the renderer with hot reload, and Electron, which opens once the API answers. Their output
+is prefixed `[api]` and `[worker]`. An API already running on that port is used as it is, and
+`ADAMANT_API_URL` pointing at another machine leaves the server out. `ADAMANT_DEV_WORKER=off` keeps
+the worker out.
 
 The task list is [docs/tasks.md](docs/tasks.md). Layout and
 security: [AGENTS.md](.agents/skills/AGENTS.md) (applies to people as well as agents).
@@ -27,6 +35,12 @@ security: [AGENTS.md](.agents/skills/AGENTS.md) (applies to people as well as ag
 5. **Open a PR** using the template. Keep it short and only claim what you verified; the
    [`write-pull-request`](.agents/skills/write-pull-request/SKILL.md) skill has the rules and an
    example.
+
+## Polishing the product
+
+Use [the polishing workflow](docs/polishing.md) for evidence-based UX, reliability, provider,
+performance and packaging passes. It includes a journey matrix, severity rules, completion gates
+and a ready-to-use agent instruction.
 
 ## Review and merge
 

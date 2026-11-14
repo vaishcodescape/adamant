@@ -5,7 +5,7 @@ import {
   isSameRepository,
   parseRepairTarget,
   repairBlockedReason,
-} from '../../../electron/adamant/src/lib/composer/repair-target.ts'
+} from '../../../apps/desktop/src/renderer/lib/composer/repair-target.ts'
 
 const SHA = '3f2a9c1d4e5b6a7088990a1b2c3d4e5f60718293'
 const OTHER_SHA = 'a'.repeat(40)

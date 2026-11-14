@@ -9,11 +9,13 @@ import {
   type SandboxOutcome,
   type SandboxProvider,
 } from '../../server/agent/deps.ts'
+import { createMemoryLimitStore } from '../../server/agent/providers/limits.ts'
 import { createMemoryRecorder } from '../../server/agent/recorder.ts'
 import { ScriptedDeepModel, finalRepair } from '../helpers/deep-model.ts'
 import {
   drainExpiredOAuthStates,
   graphStep,
+  MAX_HEAL_DEFERRALS,
   readConcurrency,
   readSandboxCacheMaxAgeMs,
   readSandboxCacheRoot,
@@ -97,7 +99,8 @@ describe('worker', () => {
     assert.equal(finished, 'succeeded')
     assert.deepEqual(seen, ['running'])
     assert.equal(calls.length, 1)
-    assert.ok(checkpointer.storage['run-1'])
+    // Checkpoints hold source excerpts and nothing resumes from them, so they go with the attempt.
+    assert.equal(checkpointer.storage['run-1'], undefined)
   })
 
   it('does not call the model when the run is missing', async () => {
@@ -383,6 +386,8 @@ describe('worker', () => {
             { runId: 'run-1' },
             { logger: { info: () => {} } },
             deps({
+              // No provider CLI counts, whatever this machine has installed.
+              repairOptions: { find: () => null },
               createTools: () => ({
                 git,
                 sandbox,
@@ -391,7 +396,7 @@ describe('worker', () => {
               }),
             }),
           ),
-        /Sign in with the Codex CLI on this machine/,
+        /Sign in with the Codex CLI, or set OPENAI_API_KEY/,
       )
     } finally {
       if (previousKey === undefined) delete process.env.OPENAI_API_KEY
@@ -401,6 +406,231 @@ describe('worker', () => {
     }
 
     assert.deepEqual(disposed, ['configuration failed'])
+  })
+
+  it('queues a limited heal again for the reset, spending none of its attempts', async () => {
+    const limits = createMemoryLimitStore()
+    const resetsAt = new Date(Date.now() + 3_600_000)
+    await limits.record('codex', resetsAt, 'Codex reached its usage limit.')
+    const deferred: { provider: string | null; resumeAt: Date }[] = []
+    const added: { identifier: string; payload: unknown; runAt: Date; jobKey: string }[] = []
+    const finished: string[] = []
+
+    await graphStep(
+      { runId: 'run-1', modelSettings: { provider: 'codex', onLimit: 'wait' } },
+      {
+        logger: { info: () => {} },
+        job: { attempts: 1, max_attempts: 3 },
+        addJob: async (identifier, payload, spec) => {
+          added.push({ identifier, payload, runAt: spec.runAt, jobKey: spec.jobKey })
+        },
+      },
+      deps({
+        limits,
+        repairOptions: { find: () => null },
+        deferRun: async (_runId, deferral) => {
+          deferred.push(deferral)
+          return true
+        },
+        markFinished: async (_runId, status) => void finished.push(status),
+      }),
+    )
+
+    assert.deepEqual(finished, [])
+    assert.equal(deferred[0]?.provider, 'codex')
+    assert.equal(deferred[0]?.resumeAt.toISOString(), resetsAt.toISOString())
+    assert.equal(added[0]?.identifier, 'graph_step')
+    assert.equal(added[0]?.jobKey, 'run-1')
+    assert.equal(added[0]?.runAt.toISOString(), resetsAt.toISOString())
+    assert.deepEqual(added[0]?.payload, {
+      runId: 'run-1',
+      modelSettings: { provider: 'codex', onLimit: 'wait' },
+      deferrals: 1,
+    })
+  })
+
+  it('queues a heal again when the sandbox could not run, spending none of its attempts', async () => {
+    const { client } = recordingClient()
+    const deferred: { provider: string | null; resumeAt: Date }[] = []
+    const added: { identifier: string; runAt: Date }[] = []
+    const finished: string[] = []
+    const down = {
+      runValidation: async () => ({
+        verdict: 'error' as const,
+        commands: ['test'],
+        output: 'failed to connect to the docker API',
+      }),
+    }
+
+    await graphStep(
+      { runId: 'run-1' },
+      {
+        logger: { info: () => {} },
+        job: { attempts: 1, max_attempts: 3 },
+        addJob: async (identifier, _payload, spec) => {
+          added.push({ identifier, runAt: spec.runAt })
+        },
+      },
+      deps({
+        repairOptions: { chatModel: client, model: 'gpt-6' },
+        createTools: () => ({ git, sandbox: down, recorder: createMemoryRecorder() }),
+        deferRun: async (_runId, deferral) => {
+          deferred.push(deferral)
+          return true
+        },
+        markFinished: async (_runId, status) => void finished.push(status),
+      }),
+    )
+
+    assert.deepEqual(finished, [])
+    assert.equal(deferred[0]?.provider, null)
+    assert.equal(added[0]?.identifier, 'graph_step')
+    // A dead daemon is resumed in seconds. A missing image still waits out the long delay.
+    const resumeAt = added[0]?.runAt.getTime() ?? 0
+    assert.ok(resumeAt > Date.now())
+    assert.ok(resumeAt < Date.now() + 20_000)
+  })
+
+  it('fails a heal that has waited for provider limits too often, without a queue retry', async () => {
+    const limits = createMemoryLimitStore()
+    await limits.record('codex', new Date(Date.now() + 3_600_000), 'limited')
+    const finished: [string, string | undefined][] = []
+
+    // Resolves: a rethrow would have the queue run the heal again into the same limit.
+    await graphStep(
+      {
+        runId: 'run-1',
+        modelSettings: { provider: 'codex', onLimit: 'wait' },
+        deferrals: MAX_HEAL_DEFERRALS,
+      },
+      { logger: { info: () => {} }, job: { attempts: 1, max_attempts: 3 }, addJob: async () => {} },
+      deps({
+        limits,
+        repairOptions: { find: () => null },
+        deferRun: async () => true,
+        markFinished: async (_runId, status, reason) => void finished.push([status, reason]),
+      }),
+    )
+    assert.equal(finished[0]?.[0], 'failed')
+    assert.match(finished[0]?.[1] ?? '', /Codex is limited until/)
+  })
+
+  it('fails a heal whose sandbox stayed down through every wait, without a queue retry', async () => {
+    const finished: [string, string | undefined][] = []
+    const attemptFailures: number[] = []
+
+    await graphStep(
+      { runId: 'run-1', deferrals: MAX_HEAL_DEFERRALS },
+      { logger: { info: () => {} }, job: { attempts: 1, max_attempts: 3 }, addJob: async () => {} },
+      deps({
+        createTools: () => ({
+          git,
+          sandbox: { ...sandbox, unavailable: async () => 'Docker is not running.' },
+          recorder: createMemoryRecorder(),
+        }),
+        deferRun: async () => true,
+        recordAttemptFailure: async (_runId, attempt) => void attemptFailures.push(attempt),
+        markFinished: async (_runId, status, reason) => void finished.push([status, reason]),
+      }),
+    )
+
+    assert.deepEqual(finished, [['failed', 'Docker is not running.']])
+    assert.deepEqual(attemptFailures, [])
+  })
+
+  it('waits for a sandbox that cannot run before paying for any repair', async () => {
+    const { client, calls } = recordingClient()
+    const added: unknown[] = []
+    const deferred: { provider: string | null; resumeAt: Date }[] = []
+
+    await graphStep(
+      { runId: 'run-1' },
+      {
+        logger: { info: () => {} },
+        job: { attempts: 1, max_attempts: 3 },
+        addJob: async (_identifier, payload) => void added.push(payload),
+      },
+      deps({
+        repairOptions: { chatModel: client, model: 'gpt-6' },
+        createTools: () => ({
+          git,
+          sandbox: {
+            ...sandbox,
+            unavailable: async () =>
+              "Docker could not pull python:3.14-slim: docker-credential-desktop is not on the worker's PATH.",
+          },
+          recorder: createMemoryRecorder(),
+        }),
+        deferRun: async (_runId, deferral) => {
+          deferred.push(deferral)
+          return true
+        },
+      }),
+    )
+
+    assert.equal(calls.length, 0)
+    assert.equal(deferred[0]?.provider, null)
+    assert.ok((deferred[0]?.resumeAt.getTime() ?? 0) > Date.now() + 60_000)
+    assert.deepEqual(added, [{ runId: 'run-1', deferrals: 1 }])
+  })
+
+  it('carries an untested candidate into the deferred job and tests it on resume without a repair', async () => {
+    const first = recordingClient()
+    const added: Record<string, unknown>[] = []
+    const down = {
+      runValidation: async () => ({
+        verdict: 'error' as const,
+        commands: ['test'],
+        output: 'docker could not get the sandbox image',
+      }),
+    }
+
+    await graphStep(
+      { runId: 'run-1' },
+      {
+        logger: { info: () => {} },
+        job: { attempts: 1, max_attempts: 3 },
+        addJob: async (_identifier, payload) => void added.push(payload as Record<string, unknown>),
+      },
+      deps({
+        repairOptions: { chatModel: first.client, model: 'gpt-6' },
+        createTools: () => ({ git, sandbox: down, recorder: createMemoryRecorder() }),
+        deferRun: async () => true,
+      }),
+    )
+
+    const untested = added[0]?.untested as { attemptNumber: number; patch: string } | undefined
+    assert.equal(untested?.attemptNumber, 1)
+    assert.match(untested?.patch ?? '', /test patch/)
+
+    // The sandbox is back: the resumed heal tests that same diff and asks no model for another.
+    const second = recordingClient()
+    const tested: number[] = []
+    const recorder = createMemoryRecorder()
+    const finished: string[] = []
+    await graphStep(
+      added[0],
+      { logger: { info: () => {} }, job: { attempts: 1, max_attempts: 3 } },
+      deps({
+        repairOptions: { chatModel: second.client, model: 'gpt-6' },
+        createTools: () => ({
+          git,
+          sandbox: {
+            runValidation: async (input: { attemptNumber: number }) => {
+              tested.push(input.attemptNumber)
+              return { verdict: 'pass' as const, commands: ['test'], output: '' }
+            },
+          },
+          recorder,
+        }),
+        markFinished: async (_runId, status) => void finished.push(status),
+      }),
+    )
+
+    assert.equal(second.calls.length, 0)
+    assert.deepEqual(tested, [1])
+    assert.ok(recorder.audits.some((row) => row.eventType === 'run.candidate_resumed'))
+    assert.deepEqual(finished, ['succeeded'])
   })
 
   it('marks the run failed when the run tools cannot be built on the last attempt', async () => {
@@ -423,6 +653,30 @@ describe('worker', () => {
 
     // The reason is what `adamant run` shows; the stack stays in the worker log.
     assert.deepEqual(finished, [['failed', 'workspace root is not writable']])
+  })
+
+  it('records why a run failed without the addresses its error named', async () => {
+    const finished: (string | undefined)[][] = []
+
+    await assert.rejects(
+      () =>
+        graphStep(
+          { runId: 'run-1' },
+          { logger: { info: () => {} }, job: { attempts: 3, max_attempts: 3 } },
+          deps({
+            createTools: () => {
+              throw new Error(
+                'Clone failed: https://x-access-token@github.com/acme/demo.git into /var/adamant/run-1/src',
+              )
+            },
+            markFinished: async (_runId, status, reason) => void finished.push([status, reason]),
+          }),
+        ),
+      // The queue still gets the error as it was, for the worker log.
+      /x-access-token@github\.com/,
+    )
+
+    assert.deepEqual(finished, [['failed', 'Clone failed: a service into a path']])
   })
 
   it('builds the run tools from the loaded run, not from the payload', async () => {

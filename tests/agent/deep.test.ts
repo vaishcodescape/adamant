@@ -295,10 +295,15 @@ describe('Deep Agents repair', () => {
     await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
   })
 
-  it('reuses the model client with a stable prompt cache key', () => {
+  it('reuses the model client with a stable prompt cache key', async () => {
     assert.equal(
-      deepModel({ apiKey: 'test', model: 'gpt-6' }),
-      deepModel({ apiKey: 'test', model: 'gpt-6' }),
+      await deepModel({ apiKey: 'test', model: 'gpt-6' }),
+      await deepModel({ apiKey: 'test', model: 'gpt-6' }),
+    )
+    // An agent with other instructions gets its own client, so its prompt is not sent as the heal's.
+    assert.notEqual(
+      await deepModel({ apiKey: 'test', model: 'gpt-6' }),
+      await deepModel({ apiKey: 'test', model: 'gpt-6', instructions: 'A workspace task.' }),
     )
   })
 })

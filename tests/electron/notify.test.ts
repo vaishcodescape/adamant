@@ -7,7 +7,7 @@ import {
   admitNotification,
   notificationSettingsUrl,
   parseDesktopNotification,
-} from '../../electron/main/src/notify.mts'
+} from '../../apps/desktop/src/main/notify.mts'
 
 describe('parseDesktopNotification', () => {
   it('keeps a well-formed request as it is', () => {

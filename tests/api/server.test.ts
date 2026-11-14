@@ -30,6 +30,7 @@ const store = {
   hitlDecision: async () => {
     throw new Error('not implemented')
   },
+  resume: async () => null,
 } satisfies RunApiStore
 
 function authenticatedApp(runStore?: RunApiStore, options: ServerOptions = {}) {

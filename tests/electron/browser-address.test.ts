@@ -9,7 +9,7 @@ import {
   loadFailureMessage,
   reportedTitle,
   reportedUrl,
-} from '../../electron/main/src/browser/address.mts'
+} from '../../apps/desktop/src/main/browser/address.mts'
 
 describe('address field: what a tab loads', () => {
   it('keeps a full web address as it is', () => {

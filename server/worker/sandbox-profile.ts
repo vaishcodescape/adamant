@@ -283,6 +283,12 @@ export function createDetectingSandbox(
     async runValidation(input): Promise<SandboxOutcome> {
       return (await sandbox()).runValidation(input)
     },
+    // Asked before any candidate exists, so it detects for itself and fixes nothing: the
+    // sandbox the validations use is still decided at the first of them.
+    async unavailable() {
+      const settings = await detectSandboxSettings(workspacePath, configured, env)
+      return (await create(settings).unavailable?.()) ?? null
+    },
     async dispose() {
       if (inner) await (await inner).dispose()
     },

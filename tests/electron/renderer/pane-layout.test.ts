@@ -18,7 +18,7 @@ import {
   startsKindRun,
   type PaneLayout,
   type PanePolicy,
-} from '../../../electron/adamant/src/stores/workspace-view/pane-layout.ts'
+} from '../../../apps/desktop/src/renderer/stores/workspace-view/pane-layout.ts'
 import {
   browserPaneId,
   filePaneId,
@@ -31,7 +31,7 @@ import {
   workspacePaneTarget,
   workspacePathFromKey,
   type WorkspacePaneId,
-} from '../../../electron/adamant/src/stores/workspace-view/workspace-panes.ts'
+} from '../../../apps/desktop/src/renderer/stores/workspace-view/workspace-panes.ts'
 
 // A workspace's panes: `agent` is the anchor, and the letter before the digit is the kind.
 const POLICY: PanePolicy = { anchor: 'agent', kindOf: (pane) => pane.replace(/\d+$/, '') }

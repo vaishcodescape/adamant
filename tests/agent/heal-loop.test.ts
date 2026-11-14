@@ -433,7 +433,7 @@ describe('autonomous heal loop', () => {
     assert.ok(recorder.tools.every((row) => row.args.runId === 'run-82'))
   })
 
-  it('runs the failing tests first on a retry, never on the first candidate', async () => {
+  it('runs the failing tests first on every candidate, including the first', async () => {
     const inputs: { attemptNumber: number; focus?: readonly string[] }[] = []
     const sandbox = {
       runValidation: async (input: { attemptNumber: number; focus?: readonly string[] }) => {
@@ -454,7 +454,7 @@ describe('autonomous heal loop', () => {
     assert.deepEqual(
       inputs.map((input) => [input.attemptNumber, input.focus]),
       [
-        [1, undefined],
+        [1, ['sum adds two numbers']],
         [2, ['sum adds two numbers']],
       ],
     )

@@ -6,6 +6,7 @@ import {
   auditEvents,
   createDb,
   githubInstallations,
+  patchAttempts,
   prPublications,
   repositories,
   runs,
@@ -26,6 +27,8 @@ export type HealRun = {
   defaultBranch: string
   installationId: string
   conflictRepair?: ConflictRepair
+  /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
+  previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
 }
 
 export type FinishedStatus = 'succeeded' | 'failed' | 'awaiting_hitl'
@@ -37,6 +40,14 @@ export type RunStore = {
   markFinished: (runId: string, status: FinishedStatus, reason?: string) => Promise<void>
   /** An attempt that threw and will be retried by the queue. The status does not change. */
   recordAttemptFailure: (runId: string, attempt: number, reason: string) => Promise<void>
+  /**
+   * Every provider the heal may use is at a limit: back to `queued` until `resumeAt`, when the
+   * queue runs it again. False when the run was stopped meanwhile and must not be queued.
+   */
+  deferRun: (
+    runId: string,
+    deferral: { provider: string | null; resumeAt: Date; reason: string },
+  ) => Promise<boolean>
   /**
    * Whether this run may merge its own PR. The terminal's approval mode decides: the
    * mode of whoever started the run with /trigger, else of the Adamant user signed in
@@ -50,6 +61,41 @@ export type RunStore = {
 
 // Enough to say what broke; the worker log has the stack.
 const MAX_REASON_LENGTH = 500
+
+/** The longest a heal can plausibly be `running`: its tools time out in minutes, not hours. */
+export const ABANDONED_RUN_AGE_MS = 8 * 60 * 60_000
+
+const ABANDONED_REASON = 'The worker stopped before this heal finished. Start it again to retry.'
+
+/**
+ * Fails runs left `running` by a worker that died: a crash on the queue's last attempt never
+ * reaches the catch that would mark the run, and the queue does not pick that job up again.
+ * Returns how many it ended.
+ */
+export async function failAbandonedRuns(
+  db: Db,
+  maxAgeMs = ABANDONED_RUN_AGE_MS,
+  now = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - maxAgeMs)
+  return db.transaction(async (tx) => {
+    const ended = await tx
+      .update(runs)
+      .set({ status: 'failed', updatedAt: now, version: sql`${runs.version} + 1` })
+      .where(and(eq(runs.status, 'running'), lt(runs.updatedAt, cutoff)))
+      .returning({ id: runs.id })
+    if (ended.length > 0) {
+      await tx.insert(auditEvents).values(
+        ended.map((run) => ({
+          runId: run.id,
+          eventType: 'run.failed',
+          payload: { reason: ABANDONED_REASON },
+        })),
+      )
+    }
+    return ended.length
+  })
+}
 
 export function createRunStore(db: Db): RunStore {
   return {
@@ -73,7 +119,20 @@ export function createRunStore(db: Db): RunStore {
       const row = rows[0]
       if (!row) return null
 
+      const [last] = await db
+        .select({
+          attemptNumber: patchAttempts.attemptNumber,
+          patch: patchAttempts.patchDiff,
+          outcome: patchAttempts.outcome,
+          reason: patchAttempts.failureReason,
+        })
+        .from(patchAttempts)
+        .where(eq(patchAttempts.runId, runId))
+        .orderBy(desc(patchAttempts.attemptNumber))
+        .limit(1)
+
       return {
+        ...(last ? { previous: last } : {}),
         runId: row.runId,
         baseSha: row.baseSha,
         repositoryId: row.repositoryId,
@@ -117,6 +176,28 @@ export function createRunStore(db: Db): RunStore {
           // Error text can quote a token; it is redacted like any audit payload.
           payload: reason ? { reason: redactText(reason).slice(0, MAX_REASON_LENGTH) } : {},
         })
+      })
+    },
+
+    deferRun(runId, deferral) {
+      return db.transaction(async (tx) => {
+        const rows = await tx
+          .update(runs)
+          .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+          .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
+          .returning({ id: runs.id })
+        if (rows.length !== 1) return false
+        await tx.insert(auditEvents).values({
+          runId,
+          // No provider means the sandbox could not run, not that a model hit a limit.
+          eventType: deferral.provider === null ? 'run.sandbox_unavailable' : 'run.limited',
+          payload: {
+            ...(deferral.provider === null ? {} : { provider: deferral.provider }),
+            resumeAt: deferral.resumeAt.toISOString(),
+            reason: redactText(deferral.reason).slice(0, MAX_REASON_LENGTH),
+          },
+        })
+        return true
       })
     },
 
@@ -196,7 +277,15 @@ async function setStatus(
       updatedAt: new Date(),
       version: sql`${runs.version} + 1`,
     })
-    .where(and(eq(runs.id, runId), ne(runs.status, 'aborted')))
+    // A stopped run stays stopped. A merged one (the webhook may win the race) is not
+    // turned into a failure by the worker's late result, only re-confirmed as succeeded.
+    .where(
+      and(
+        eq(runs.id, runId),
+        ne(runs.status, 'aborted'),
+        status === 'succeeded' ? undefined : ne(runs.status, 'succeeded'),
+      ),
+    )
     .returning({ id: runs.id })
   return rows.length === 1
 }

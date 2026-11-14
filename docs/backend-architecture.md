@@ -274,7 +274,7 @@ the ancestry; the original PR is never merged by this run. Forks, drafts, binary
 rename and delete conflicts stay for review. Repository model/automatic-healing
 policy is persisted in `repository_heal_settings` and frozen into each queue job.
 
-Automatic healing is opt-in per repository and capped per day, so many repositories sharing one
+Automatic healing is on by default per repository, can be switched off, and is capped per day, so many repositories sharing one
 model provider cannot spend its tokens unattended. `webhookStore.createQueuedRun` is the only
 gate: the GitHub webhook, the one-minute sync and conflict repairs all queue through it. Inside
 one transaction it locks the repository's settings row (`FOR UPDATE`, so the webhook and the

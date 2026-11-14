@@ -5,7 +5,7 @@ import {
   guardNavigation,
   type GuardedContents,
   type GuardedSession,
-} from '../../electron/main/src/harden.mts'
+} from '../../apps/desktop/src/main/harden.mts'
 
 type Listener = (...args: never[]) => void
 

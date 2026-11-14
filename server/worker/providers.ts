@@ -58,6 +58,8 @@ export interface RunProviders {
   readonly git: GitProvider
   readonly sandbox: SandboxProvider
   readonly recorder: RunRecorder
+  /** The run's checkout, for a provider that repairs through its CLI. Absent without GitHub. */
+  readonly workspacePath?: string
   /** Removes the run's containers, worktree and askpass helper. Always call it. */
   readonly dispose: () => Promise<void>
 }
@@ -160,6 +162,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
           }
           return validation.runValidation(input)
         },
+        unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
     : validation
 
@@ -171,6 +174,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         name: run.name,
         installationId: run.installationId,
         baseSha: run.baseSha,
+        defaultBranch: run.defaultBranch,
         ...(run.conflictRepair ? { conflictRepair: run.conflictRepair } : {}),
       },
       workspace,
@@ -178,6 +182,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     ),
     sandbox,
     recorder,
+    workspacePath,
     // Containers first: one still running holds the worktree open.
     dispose: async () => {
       await validation.dispose()

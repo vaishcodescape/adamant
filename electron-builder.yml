@@ -13,9 +13,9 @@ directories:
 # the app's node_modules.
 files:
   - package.json
-  - electron/main/dist/**/*
-  - electron/preload/dist/**/*
-  - electron/adamant/dist/**/*
+  - apps/desktop/dist/main/**/*
+  - apps/desktop/dist/preload/**/*
+  - apps/desktop/dist/renderer/**/*
 
 # The PTY binary is loaded, and its spawn helper is run, as real files on disk, so both of its
 # packages stay outside the archive.
@@ -23,11 +23,11 @@ asarUnpack:
   - node_modules/@lydell/node-pty*/**
 
 # The menu-bar icons and the alternate app icons are read from disk by main
-# (electron/main/src/tray.ts, app-icon.ts), so they ship beside the archive rather than inside it.
+# (apps/desktop/src/main/tray.ts, app-icon.ts), so they ship beside the archive rather than inside it.
 extraResources:
-  - from: electron/main/resources/tray
+  - from: apps/desktop/resources/tray
     to: tray
-  - from: electron/main/resources/app-icons
+  - from: apps/desktop/resources/app-icons
     to: app-icons
 
 asar: true

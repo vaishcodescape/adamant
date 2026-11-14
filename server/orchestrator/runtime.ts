@@ -1,5 +1,6 @@
 import { type AgentHarness, type Task, WorkflowInput, TaskOutput } from './contract.ts'
 import { type OrchestratorStore, type ClaimedTask } from './store.ts'
+import { ProvidersLimitedError } from '../agent/providers/limits.ts'
 
 /** Durable scheduling belongs to Adamant; a harness executes one bounded task. */
 export class RepositoryOrchestrator {
@@ -118,9 +119,17 @@ export class RepositoryOrchestrator {
   }
   private launch(task: ClaimedTask) {
     const controller = new AbortController()
-    const timeout = setTimeout(
-      () => controller.abort(new Error('Agent task timed out')),
+    // A CLI harness edits, installs and runs tests; the host default is sized for a model loop.
+    const budget = Math.max(
       this.options.taskTimeoutMs ?? 300_000,
+      this.harnesses.get(task.harness)?.timeoutMs ?? 0,
+    )
+    const timeout = setTimeout(
+      () =>
+        controller.abort(
+          new Error(`Agent task timed out after ${String(Math.round(budget / 60_000))} minutes`),
+        ),
+      budget,
     )
     const done = this.execute(task, controller.signal).finally(async () => {
       clearTimeout(timeout)
@@ -159,6 +168,8 @@ export class RepositoryOrchestrator {
       await this.store.finish(task, TaskOutput.parse(output))
     } catch (error) {
       if (this.stopped) await this.store.interrupt(task)
+      else if (error instanceof ProvidersLimitedError)
+        await this.store.fail(task, error, Date.now(), error.resumeAt.getTime())
       else await this.store.fail(task, error)
     } finally {
       await this.store.audit(task.runId, task.id, 'agent.duration', {

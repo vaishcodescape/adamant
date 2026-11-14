@@ -1,0 +1,1 @@
+ALTER TABLE "repository_heal_settings" ALTER COLUMN "automatic" SET DEFAULT true;

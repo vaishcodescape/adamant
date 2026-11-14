@@ -6,7 +6,7 @@ import {
   moveQueued,
   queueOf,
   useMessageQueueStore,
-} from '../../../electron/adamant/src/stores/composer/message-queue-store.ts'
+} from '../../../apps/desktop/src/renderer/stores/composer/message-queue-store.ts'
 
 const texts = (chatKey: string): string[] =>
   queueOf(useMessageQueueStore.getState().queues, chatKey).map((message) => message.text)
@@ -70,6 +70,19 @@ describe('message queue store', () => {
         ['split this', 'multi-task'],
       ],
     )
+  })
+
+  it('promotes a waiting prompt to the front', () => {
+    const store = useMessageQueueStore.getState()
+    store.enqueue(HOME_CHAT_KEY, 'a', 'agent')
+    store.enqueue(HOME_CHAT_KEY, 'b', 'agent')
+    store.enqueue(HOME_CHAT_KEY, 'c', 'agent')
+    const [, b] = queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY)
+    assert.ok(b !== undefined)
+    store.promote(HOME_CHAT_KEY, b.id)
+    assert.deepEqual(texts(HOME_CHAT_KEY), ['b', 'a', 'c'])
+    store.promote(HOME_CHAT_KEY, b.id)
+    assert.deepEqual(texts(HOME_CHAT_KEY), ['b', 'a', 'c'])
   })
 
   it('pauses and resumes one chat', () => {

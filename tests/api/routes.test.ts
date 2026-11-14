@@ -45,6 +45,7 @@ describe('CLI run routes', () => {
       hitlDecision: async () => {
         throw new Error('not implemented')
       },
+      resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
     assert.equal((await route.request('/')).status, 401)
@@ -84,6 +85,7 @@ describe('CLI run routes', () => {
       hitlDecision: async () => {
         throw new Error('not implemented')
       },
+      resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
 
@@ -115,6 +117,7 @@ describe('CLI run routes', () => {
       hitlDecision: async () => {
         throw new Error('not implemented')
       },
+      resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
     const headers = {
@@ -153,6 +156,7 @@ describe('CLI run routes', () => {
       hitlDecision: async () => {
         throw new Error('not implemented')
       },
+      resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
     const valid = { repositoryId: 'repo-1', sourceSha: 'a'.repeat(40) }
@@ -192,6 +196,7 @@ describe('CLI run routes', () => {
       hitlDecision: async () => {
         throw new Error('not implemented')
       },
+      resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
 
@@ -221,6 +226,7 @@ describe('CLI run routes', () => {
       hitlDecision: async () => {
         throw new Error('not implemented')
       },
+      resume: async () => null,
     } satisfies RunApiStore
     const sessions: Record<string, string> = {
       alice: '00000000-0000-0000-0000-00000000000a',

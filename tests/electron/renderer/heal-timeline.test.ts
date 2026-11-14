@@ -3,11 +3,9 @@ import { describe, it } from 'node:test'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { buildHealTimeline, describeHealEvent, formatHealDuration, pullRequestStateLabel } =
   await import(`${SRC}/components/heals/heal-timeline.ts`)
-const { demoDetail, demoRuns } = await import(`${SRC}/services/demo.ts`)
-const { parseUnifiedDiff } = await import(`${SRC}/lib/diff/parse-unified-diff.ts`)
 
 interface Group {
   key: string
@@ -356,6 +354,43 @@ describe('heal timeline: words', () => {
     assert.equal(say('run.gave_up', { attempts: 1 }), 'Gave up after 1 attempt')
   })
 
+  it('says which provider hit a limit, what the heal switched to and when it resumes', () => {
+    const say = (type: string, payload: Record<string, unknown>) =>
+      describeHealEvent(ev(type, payload, 0))
+    assert.equal(
+      say('run.provider_switched', { from: 'claude', to: 'cursor', model: 'gpt-5' }),
+      'Switched to Cursor (gpt-5)',
+    )
+    assert.equal(
+      say('run.provider_limited', { provider: 'codex', quota: true }),
+      'Codex has no quota left on this account',
+    )
+    assert.match(
+      say('run.provider_limited', { provider: 'claude', limitedUntil: new Date().toISOString() }),
+      /^Claude hit its usage limit, until \d/,
+    )
+    assert.match(
+      say('run.limited', { provider: 'claude', resumeAt: new Date().toISOString() }),
+      /^Waiting for the usage limit to reset; resumes \d/,
+    )
+    assert.match(
+      say('run.sandbox_unavailable', {
+        reason:
+          "Docker could not pull python:3.12-slim: docker-credential-desktop is not on the worker's PATH.",
+        resumeAt: new Date().toISOString(),
+      }),
+      /^Docker could not pull python:3\.12-slim: docker-credential-desktop is not on the worker's PATH; tries again \d/,
+    )
+    assert.equal(
+      say('run.sandbox_unavailable', {}),
+      'The sandbox could not run, so no fix could be tested',
+    )
+    assert.equal(
+      say('run.provider_unavailable', { provider: 'cursor', reason: 'Install the Cursor CLI.' }),
+      'Cursor could not run: Install the Cursor CLI.',
+    )
+  })
+
   it('formats durations the way the transcript prints them', () => {
     assert.equal(formatHealDuration(400), '<1s')
     assert.equal(formatHealDuration(41_200), '41s')
@@ -370,74 +405,126 @@ describe('heal timeline: words', () => {
   })
 })
 
-describe('demo session: every heal view pane has something to show', () => {
-  const details = demoRuns.map((run: { id: string }) => demoDetail(run.id))
-
-  it('builds a timeline for every sample run without losing an event', () => {
-    for (const detail of details) {
-      const timeline = build(detail.run.status, detail.auditEvents)
-      const rows = timeline.groups.flatMap((g: Group) => g.rows)
-      assert.equal(rows.length, detail.auditEvents.length, detail.run.id)
-    }
-  })
-
-  it('counts each patched file the way its diff reads', () => {
-    const patched = details.filter((d: { latestPatch: unknown }) => d.latestPatch !== null)
-    assert.ok(patched.length > 0)
-    assert.ok(
-      patched.some((d: { latestPatch: { files: unknown[] } }) => d.latestPatch.files.length > 1),
+describe('historical heal error presentation', () => {
+  it('abstracts stored provider limits without claiming a retry is scheduled', () => {
+    const event = ev(
+      'run.attempt_failed',
+      {
+        attempt: 1,
+        reason:
+          '429 The usage limit has been reached\n\nTroubleshooting URL: https://docs.langchain.com/oss/javascript/langchain/errors/MODEL_RATE_LIMIT/',
+      },
+      1,
     )
-    for (const detail of patched) {
-      assert.deepEqual(
-        detail.latestPatch.files,
-        parseUnifiedDiff(detail.latestPatch.diff).map(
-          (f: { path: string; additions: number; deletions: number }) => ({
-            path: f.path,
-            additions: f.additions,
-            deletions: f.deletions,
-          }),
-        ),
-      )
-      for (const file of detail.latestPatch.files) assert.ok(file.additions + file.deletions > 0)
-    }
+    const summary = describeHealEvent(event)
+    assert.equal(
+      summary,
+      'Attempt 1 failed: The coding provider reached its usage limit. Check provider usage before retrying.',
+    )
+    assert.equal(
+      build('failed', [event]).closing.text,
+      'Failed: The coding provider reached its usage limit. Check provider usage before retrying.',
+    )
+    assert.doesNotMatch(summary, /will retry|retry automatically|retrying automatically/i)
   })
 
-  it('only shows a patch that passed the sandbox, and a pull request only once it was opened', () => {
-    for (const detail of details) {
-      const passed = detail.sandboxResults.some((r: { verdict: string }) => r.verdict === 'pass')
-      assert.equal(detail.latestPatch !== null, passed, detail.run.id)
-      const opened = detail.auditEvents.some(
-        (e: { eventType: string }) => e.eventType === 'run.pr_opened',
-      )
-      assert.equal(detail.prPublication !== null, opened, detail.run.id)
-      if (detail.prPublication !== null) {
-        assert.match(detail.prPublication.url, /^https:\/\/github\.com\/.+\/pull\/\d+$/)
-        assert.ok(detail.prPublication.body.length > 0)
-      }
-    }
+  it('does not rewrite sandbox output that only quotes a provider usage limit', () => {
+    const lastFailure =
+      'Assertion failed: 429 The usage limit has been reached\n    at src/billing.ts:42:9'
+    const event = ev('run.gave_up', { attempts: 2, lastFailure }, 1)
+    const summary = describeHealEvent(event)
+    assert.equal(
+      summary,
+      'Gave up after 2 attempts: Assertion failed: 429 The usage limit has been reached\n    at src/billing.ts:42:9',
+    )
+    assert.match(summary, /src\/billing\.ts:42:9/)
+    assert.doesNotMatch(summary, /The coding provider reached its usage limit/)
+    assert.equal(build('failed', [event]).closing.text, summary)
   })
 
-  it('has a sandbox row for every sandbox verdict in the audit trail', () => {
-    for (const detail of details) {
-      const verdicts = detail.auditEvents
-        .filter((e: { eventType: string }) => e.eventType === 'run.sandboxed')
-        .map((e: { payload: { verdict: string } }) => e.payload.verdict)
-      assert.deepEqual(
-        detail.sandboxResults.map((r: { verdict: string }) => r.verdict),
-        verdicts,
-        detail.run.id,
-      )
-    }
-    const all = details.flatMap((d: { sandboxResults: { verdict: string }[] }) => d.sandboxResults)
-    assert.ok(all.some((r: { verdict: string }) => r.verdict === 'pass'))
-    assert.ok(all.some((r: { verdict: string }) => r.verdict === 'fail'))
+  it('keeps GitHub and network rate-limit errors distinct from coding-provider limits', () => {
+    const github = ev(
+      'run.publish_failed',
+      { error: 'GitHub API rate limit exceeded for this installation (HTTP 429).' },
+      1,
+    )
+    const network = ev(
+      'run.failed',
+      { reason: 'HTTP 429 from the proxy: request rate limit exceeded.' },
+      2,
+    )
+
+    assert.equal(
+      describeHealEvent(github),
+      'Could not open the pull request: GitHub API rate limit exceeded for this installation (HTTP 429).',
+    )
+    assert.equal(
+      describeHealEvent(network),
+      'Run failed: HTTP 429 from the proxy: request rate limit exceeded.',
+    )
+    assert.equal(
+      build('failed', [github]).closing.text,
+      'Failed: GitHub API rate limit exceeded for this installation (HTTP 429).',
+    )
   })
 
-  it('the failed sample run reads as two attempts that end in giving up', () => {
-    const failed = details.find((d: { run: { status: string } }) => d.run.status === 'failed')
-    const timeline = build(failed.run.status, failed.auditEvents)
-    assert.equal(timeline.attempts, 2)
-    assert.equal(timeline.closing.text, 'Gave up after 2 attempts: tests still fail')
-    assert.equal(timeline.stages[3].state, 'failed')
+  it('preserves useful success and non-error summaries', () => {
+    assert.equal(describeHealEvent(ev('run.succeeded', {}, 1)), 'Run finished')
+    assert.equal(
+      describeHealEvent(ev('run.pr_opened', { prNumber: 97 }, 2)),
+      'Opened pull request #97',
+    )
+    assert.equal(
+      describeHealEvent(ev('agent.diagnostic', { message: 'Tests passed in 12s' }, 3)),
+      'Agent diagnostic: message Tests passed in 12s',
+    )
+  })
+
+  it('scrubs stored failure endpoints and worker paths in rows and closing lines', () => {
+    for (const type of [
+      'run.failed',
+      'run.aborted',
+      'run.gave_up',
+      'run.publish_failed',
+      'run.merge_failed',
+    ]) {
+      const reason =
+        'GET /repos/acme/private failed at http://localhost:8787 from /srv/adamant/work/run-1; src/app.ts:42 is invalid'
+      const event = ev(type, { reason, error: reason, lastFailure: reason }, 1)
+      const shown =
+        describeHealEvent(event) +
+        ' ' +
+        build(type === 'run.aborted' ? 'aborted' : 'failed', [event]).closing.text
+      assert.doesNotMatch(shown, /localhost|8787|\/repos\/|\/srv\/adamant|http:/)
+      assert.match(shown, /src\/app\.ts:42/)
+    }
+
+    const gaveUp = ev(
+      'run.gave_up',
+      {
+        attempts: 2,
+        lastFailure:
+          'Tests failed at http://localhost:8787 from /srv/adamant/work/run-1; src/app.ts:42 is invalid',
+      },
+      2,
+    )
+    const closing = build('failed', [gaveUp]).closing.text
+    assert.doesNotMatch(closing, /localhost|8787|\/srv\/adamant|http:/)
+    assert.match(closing, /src\/app\.ts:42/)
+  })
+
+  it('scrubs unknown event fields before shortening them and leaves the source untouched', () => {
+    const event = ev(
+      'agent.diagnostic',
+      {
+        message: 'x'.repeat(65) + ' https://internal.example.test/very/long/request/path',
+        file: 'src/app.ts:42',
+      },
+      1,
+    )
+    const original = structuredClone(event)
+    assert.doesNotMatch(describeHealEvent(event), /https:|internal\.example/)
+    assert.match(describeHealEvent(event), /src\/app\.ts:42/)
+    assert.deepEqual(event, original)
   })
 })

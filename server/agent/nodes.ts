@@ -5,7 +5,9 @@ import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from 
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
+import { finalRunReason, publicToolText, RunStoppedError } from './public-errors.ts'
 import { redactText } from './recorder.ts'
+import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
 
@@ -43,6 +45,25 @@ export const createNodes = (deps: AgentDependencies) => {
         git.fetch(state.repository).then(() => git.checkout(state.baseSha)),
         git.getFailureLogs(),
       ])
+
+      // No failed job at this commit (a re-run went green, or the checks that failed are not
+      // Actions runs). The sandbox could not reproduce anything, so any patch would pass
+      // untested: end the run before a model is asked to invent a fix.
+      if (logs.trim() === '') {
+        const error =
+          'No failed check was found at this commit, so there is nothing to fix. It may have passed on a re-run.'
+        await deps.recorder.audit('run.no_failure', { stage: 'retrieve', baseSha: state.baseSha })
+        return { status: 'failed', error }
+      }
+
+      // Before any model is paid: a candidate the sandbox cannot test would only be thrown away.
+      const unavailable = await deps.sandbox.unavailable?.()
+      if (unavailable) {
+        throw new SandboxUnavailableError(
+          unavailable,
+          new Date(Date.now() + sandboxResumeDelay(unavailable)),
+        )
+      }
 
       // Parsed here, once. Retries reuse it instead of re-downloading the log.
       const failure = parseFailure(logs)
@@ -134,15 +155,25 @@ export const createNodes = (deps: AgentDependencies) => {
       })
 
       let reply: string
-      let findings: Partial<AgentState> = {}
+      // Cleared by every outcome below: the untested candidate is tested once, then repairs resume.
+      let findings: Partial<AgentState> = { untestedCandidate: null }
+      const untested = state.untestedCandidate
       try {
-        if (deps.repair) {
+        if (untested) {
+          await deps.recorder.audit('run.candidate_resumed', { attempt: attemptNumber })
+          findings = {
+            untestedCandidate: null,
+            diagnostics: untested.diagnosis,
+            plan: untested.plan,
+          }
+          reply = untested.patch
+        } else if (deps.repair) {
           const result = await deps.repair.repair({
             failure: state.failure,
             sources: state.sources,
             previousAttempt: previousAttempt(state),
           })
-          findings = { diagnostics: result.diagnosis, plan: result.plan }
+          findings = { ...findings, diagnostics: result.diagnosis, plan: result.plan }
           reply = result.patch
         } else {
           reply = await deps.llm.patch({
@@ -192,6 +223,7 @@ export const createNodes = (deps: AgentDependencies) => {
         })
 
         return {
+          untestedCandidate: null,
           attemptNumber,
           lastAttemptFailure: `${state.lastAttemptFailure}\n\nCandidate ${attemptNumber} repeated this diff byte for byte and was not run.`,
           sandboxResult: null,
@@ -208,10 +240,12 @@ export const createNodes = (deps: AgentDependencies) => {
           candidateHash: hash,
           patchDiff: patch,
           outcome: 'generation_error',
-          failureReason,
+          // The model reads git's own words below; the timeline gets them without worker paths.
+          failureReason: publicToolText(failureReason),
         })
 
         return {
+          untestedCandidate: null,
           attemptNumber,
           candidatePatch: patch,
           candidateHash: hash,
@@ -255,13 +289,49 @@ export const createNodes = (deps: AgentDependencies) => {
         candidateHash: state.candidateHash,
       })
 
-      const outcome = await deps.sandbox.runValidation({
+      const validation = {
         attemptNumber: state.attemptNumber,
         candidateHash: state.candidateHash,
-        // The first candidate runs the whole suite. A retry runs the failing
-        // tests first; most retries die there, in seconds instead of minutes.
-        ...(state.attemptNumber > 1 && state.failure ? { focus: state.failure.failingTests } : {}),
-      })
+        // The tests named in the log run first on every attempt. A miss ends
+        // there, in seconds. Only a pass continues to the full suite, and only
+        // that full run can say pass, so the merge gate is unchanged.
+        ...(state.failure && state.failure.failingTests.length > 0
+          ? { focus: state.failure.failingTests }
+          : {}),
+      }
+      let outcome = await deps.sandbox.runValidation(validation)
+
+      // `docker run` does not start the daemon. A dead engine is an infra error here, so start
+      // Docker and run this same check once more before the heal is parked.
+      let why: string | null | undefined
+      if (
+        outcome.verdict === 'error' &&
+        /docker daemon|connect to the docker/i.test(outcome.output)
+      ) {
+        why = await deps.sandbox.unavailable?.()
+        if (why == null && deps.sandbox.unavailable) {
+          outcome = await deps.sandbox.runValidation(validation)
+        }
+      }
+
+      // The sandbox itself could not run. Another patch could not be tested either, so the heal
+      // waits and carries on later instead of spending attempts and tokens. The candidate goes
+      // with it, so the resumed heal tests this one instead of paying for another.
+      if (outcome.verdict === 'error') {
+        const reason =
+          why ??
+          'The sandbox could not run, so no fix could be tested. It will try again once Docker is up.'
+        throw new SandboxUnavailableError(
+          reason,
+          new Date(Date.now() + sandboxResumeDelay(`${reason}\n${outcome.output}`)),
+          {
+            attemptNumber: state.attemptNumber,
+            patch: state.candidatePatch,
+            diagnosis: state.diagnostics,
+            plan: state.plan,
+          },
+        )
+      }
 
       // The merge gate reads this row back, so it is written before any push.
       await deps.recorder.sandboxResult({
@@ -367,7 +437,10 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { prNumber: pr.number, prUrl: pr.url, status: 'publishing' }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        // A stop is not a publishing failure; the worker ends the run as stopped.
+        if (error instanceof RunStoppedError) throw error
+        console.error('[heal] opening the pull request failed:', error)
+        const message = finalRunReason(error)
         await deps.recorder.audit('run.publish_failed', { error: message })
         return { error: message, status: 'failed' }
       }
@@ -388,6 +461,18 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'awaiting_hitl' }
       }
 
+      // The sandbox passed this patch on `baseSha`. If the branch has moved since, merging by
+      // itself would land a combination nothing tested, so a person decides instead.
+      const head = await deps.git.baseBranchHead?.().catch(() => null)
+      if (head && head !== state.baseSha) {
+        await deps.recorder.audit('run.awaiting_review', {
+          prNumber: state.prNumber,
+          prUrl: state.prUrl,
+          reason: 'base_moved',
+        })
+        return { status: 'awaiting_hitl' }
+      }
+
       try {
         // The expected number comes from the persisted publication, not from
         // graph state, so passing state to both sides cannot make the gateway's
@@ -398,7 +483,9 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { status: 'completed' }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        if (error instanceof RunStoppedError) throw error
+        console.error('[heal] merging the pull request failed:', error)
+        const message = finalRunReason(error)
         await deps.recorder.audit('run.merge_failed', { prNumber: state.prNumber, error: message })
 
         return { error: message, status: 'failed' }

@@ -238,6 +238,195 @@ describe('DockerSandbox', () => {
     assert.strictEqual(result.reason, 'INFRA_FAILURE')
   })
 
+  it('reports an unreachable docker daemon as an infra failure, not a failed candidate', async () => {
+    const mockSpawn: SpawnFunction = () => {
+      const proc = createMockProcess()
+      process.nextTick(() => {
+        proc.stderr.emit(
+          'data',
+          'failed to connect to the docker API at unix:///x/docker.sock; check if the daemon is running',
+        )
+        proc.emit('close', 1)
+      })
+      return proc as unknown as ChildProcess
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    const result = await sandbox.run({ workspacePath: process.cwd(), command: 'test' })
+
+    assert.strictEqual(result.success, false)
+    assert.strictEqual(result.reason, 'INFRA_FAILURE')
+  })
+
+  it('reports an image that could not be pulled as an infra failure, not a failed candidate', async () => {
+    const mockSpawn: SpawnFunction = () => {
+      const proc = createMockProcess()
+      process.nextTick(() => {
+        proc.stderr.emit(
+          'data',
+          'Unable to find image \'python:3.14-slim\' locally\ndocker: error getting credentials - err: exec: "docker-credential-desktop": executable file not found in $PATH, out: ``',
+        )
+        proc.emit('close', 127)
+      })
+      return proc as unknown as ChildProcess
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    const result = await sandbox.run({ workspacePath: process.cwd(), command: 'pytest' })
+
+    assert.strictEqual(result.success, false)
+    assert.strictEqual(result.reason, 'INFRA_FAILURE')
+  })
+
+  it('keeps a failing test that printed output a completed failure, whatever its stderr says', async () => {
+    const mockSpawn: SpawnFunction = () => {
+      const proc = createMockProcess()
+      process.nextTick(() => {
+        proc.stdout.emit('data', '1 failed\n')
+        proc.stderr.emit('data', 'Error response from daemon: quoted by a test fixture\n')
+        proc.emit('close', 1)
+      })
+      return proc as unknown as ChildProcess
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    const result = await sandbox.run({ workspacePath: process.cwd(), command: 'pytest' })
+
+    assert.strictEqual(result.reason, 'COMPLETED')
+  })
+
+  it('says why no container can run before a heal pays for a repair', async () => {
+    // Each call is answered by the first rule matching its arguments.
+    const scripted =
+      (rules: [string, number, string?][]): SpawnFunction =>
+      (_cmd, args) => {
+        const proc = createMockProcess()
+        const [, code, stderr] = rules.find(([prefix]) => args.join(' ').startsWith(prefix)) ?? [
+          '',
+          0,
+        ]
+        process.nextTick(() => {
+          if (stderr) proc.stderr.emit('data', stderr)
+          proc.emit('close', code)
+        })
+        return proc as unknown as ChildProcess
+      }
+
+    const down = new DockerSandbox({
+      spawnFn: scripted([
+        ['version', 1],
+        ['desktop start', 1],
+        // The platform launcher (`open`, `systemctl`) is not docker, so it matches nothing above.
+        ['', 1],
+      ]),
+    })
+    assert.match((await down.unavailable('node:22')) ?? '', /Docker is not running/)
+
+    const calls: string[] = []
+    let versions = 0
+    const started = new DockerSandbox({
+      spawnFn: (command, args) => {
+        calls.push([command, ...args].join(' '))
+        const proc = createMockProcess()
+        const line = args.join(' ')
+        let code = 0
+        if (line.startsWith('version')) {
+          versions += 1
+          code = versions === 1 ? 1 : 0
+        }
+        process.nextTick(() => proc.emit('close', code))
+        return proc as unknown as ChildProcess
+      },
+    })
+    assert.strictEqual(await started.unavailable('node:22'), null)
+    assert.ok(calls.some((call) => call === 'docker desktop start'))
+    // The app launcher runs beside desktop start, so a hung plugin does not delay the boot.
+    assert.equal(calls.filter((call) => call.startsWith('docker version')).length, 2)
+
+    // The desktop plugin is missing: the platform launcher starts Docker, then the image check runs.
+    const launched: string[] = []
+    let seenVersion = 0
+    const viaLauncher = new DockerSandbox({
+      spawnFn: (command, args) => {
+        launched.push([command, ...args].join(' '))
+        const proc = createMockProcess()
+        const line = [command, ...args].join(' ')
+        let code = 0
+        if (line.startsWith('docker version')) {
+          seenVersion += 1
+          code = seenVersion === 1 ? 1 : 0
+        } else if (line === 'docker desktop start') {
+          code = 1
+        }
+        process.nextTick(() => proc.emit('close', code))
+        return proc as unknown as ChildProcess
+      },
+    })
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+      assert.strictEqual(await viaLauncher.unavailable('node:22'), null)
+      const opener =
+        process.platform === 'darwin' ? 'open -a Docker' : 'systemctl --user start docker-desktop'
+      assert.ok(launched.includes(opener))
+    } else {
+      assert.match((await viaLauncher.unavailable('node:22')) ?? '', /Docker is not running/)
+    }
+
+    const stuck = new DockerSandbox({
+      daemonPollMs: 5,
+      daemonWaitMs: 40,
+      spawnFn: scripted([
+        ['version', 1],
+        ['desktop start', 0],
+      ]),
+    })
+    assert.match((await stuck.unavailable('node:22')) ?? '', /Docker is not running/)
+
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+      let engine = false
+      const openedAt = Date.now()
+      const hung = new DockerSandbox({
+        daemonPollMs: 5,
+        daemonWaitMs: 1_000,
+        spawnFn: (command, args) => {
+          const proc = createMockProcess()
+          const line = [command, ...args].join(' ')
+          if (line === 'docker desktop start') {
+            // Still starting long after the app launch has brought the engine up.
+            setTimeout(() => proc.emit('close', 1), 400)
+          } else if (line.startsWith('docker version')) {
+            process.nextTick(() => proc.emit('close', engine ? 0 : 1))
+          } else if (command !== 'docker') {
+            engine = true
+            process.nextTick(() => proc.emit('close', 0))
+          } else {
+            process.nextTick(() => proc.emit('close', 0))
+          }
+          return proc as unknown as ChildProcess
+        },
+      })
+      assert.strictEqual(await hung.unavailable('node:22'), null)
+      assert.ok(Date.now() - openedAt < 300)
+    }
+
+    const present = new DockerSandbox({ spawnFn: scripted([['image inspect', 0]]) })
+    assert.strictEqual(await present.unavailable('node:22'), null)
+
+    const pulls = new DockerSandbox({ spawnFn: scripted([['image inspect', 1]]) })
+    assert.strictEqual(await pulls.unavailable('node:22'), null)
+
+    const helper = new DockerSandbox({
+      spawnFn: scripted([
+        ['image inspect', 1],
+        [
+          'pull',
+          1,
+          'error getting credentials - err: exec: "docker-credential-desktop": executable file not found in $PATH',
+        ],
+      ]),
+    })
+    assert.match(
+      (await helper.unavailable('python:3.14-slim')) ?? '',
+      /python:3\.14-slim: docker-credential-desktop is not on the worker's PATH/,
+    )
+  })
+
   it('reports a non-zero exit as a completed test failure', async () => {
     const mockSpawn: SpawnFunction = () => closeSoon(createMockProcess(), 2)
     const sandbox = new DockerSandbox({ spawnFn: mockSpawn })

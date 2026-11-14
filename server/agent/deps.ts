@@ -21,6 +21,11 @@ export interface GitProvider {
   openPr(branch: string, base: string, title: string, body: string): Promise<PullRequestRef>
   /** Merges only while the PR's head is still `headSha`, the commit the sandbox passed. */
   mergePr(prNumber: number, headSha: string): Promise<void>
+  /**
+   * The newest commit on the default branch now, or null when it cannot be told. Absent where a
+   * run does not target the default branch.
+   */
+  baseBranchHead?(): Promise<string | null>
   /** Logs of the failed jobs only, never the whole workflow run. */
   getFailureLogs(): Promise<string>
   /**
@@ -64,6 +69,22 @@ export interface SandboxProvider {
     candidateHash: string
     focus?: readonly string[]
   }): Promise<SandboxOutcome>
+  /**
+   * Installs dependencies now, if they are not already, so a repair can start it beside the
+   * agent's first turn instead of waiting for it later. Never throws: a failed install is
+   * reported again by the next check.
+   */
+  prepare?(): Promise<void>
+  /**
+   * Runs only the named failing tests on the workspace as it is, for the agent's own loop. Null
+   * when no focused command can be built for this runner; the full validation still decides.
+   */
+  check?(focus: readonly string[]): Promise<SandboxOutcome | null>
+  /**
+   * Why the sandbox cannot run anything now (Docker is down, its image will not pull), or null
+   * when it can. Asked before a repair, so a heal waits instead of paying for an untestable fix.
+   */
+  unavailable?(): Promise<string | null>
 }
 
 export interface PreviousAttempt {

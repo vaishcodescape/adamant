@@ -7,8 +7,21 @@ import { pathToFileURL } from 'node:url'
 import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import { run } from 'graphile-worker'
+import { LEFTOVER_MAX_AGE_MS, removeStaleDirs } from './leftovers.ts'
 import { evictStaleCaches, warmSandboxImage } from './sandbox-provider.ts'
-import { compileDeepHealGraph, type DeepRepairOptions } from '../agent/deep.ts'
+import {
+  compileDeepHealGraph,
+  type DeepRepairOptions,
+  type HealRouteOptions,
+} from '../agent/deep.ts'
+import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
+import {
+  SandboxUnavailableError,
+  UntestedCandidateSchema,
+  type UntestedCandidate,
+} from '../agent/sandbox-unavailable.ts'
+import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
+import { finalRunReason, publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -21,6 +34,7 @@ import {
   claimForMerge,
   createRunStore,
   createWorkerDb,
+  failAbandonedRuns,
   recoverPublishingRun,
   revertClaim,
   settleHitlMerge,
@@ -46,12 +60,20 @@ import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } 
 export type GraphStepHelpers = {
   logger: { info: (message: string, meta?: Record<string, unknown>) => void }
   job?: { attempts: number; max_attempts: number }
+  /** graphile-worker's; queues the heal again when every provider it may use is limited. */
+  addJob?: (
+    identifier: string,
+    payload: unknown,
+    spec: { runAt: Date; jobKey: string; maxAttempts: number },
+  ) => Promise<unknown>
 }
 
 export type RunTools = {
   git: GitProvider
   sandbox: SandboxProvider
   recorder: RunRecorder
+  /** The run's checkout, which a CLI provider repairs in a worktree of. */
+  workspacePath?: string
   dispose?: () => Promise<void>
 }
 
@@ -65,9 +87,16 @@ export type GraphStepDependencies = {
   autoMerge?: (runId: string) => Promise<boolean>
   /** Whether the run was stopped from the app. Absent in tests that never stop one. */
   isStopped?: (runId: string) => Promise<boolean>
+  /** Back to `queued` until the limit resets. Absent: a limited heal fails like any error. */
+  deferRun?: (
+    runId: string,
+    deferral: { provider: string | null; resumeAt: Date; reason: string },
+  ) => Promise<boolean>
+  /** Provider limits shared by every heal; absent, each heal learns its own. */
+  limits?: ProviderLimitStore
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
-  repairOptions?: DeepRepairOptions
+  repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find' | 'env'>
   checkpointer?: BaseCheckpointSaver
 }
 
@@ -136,8 +165,24 @@ export async function drainExpiredOAuthStates(deleteBatch: () => Promise<number>
  * retried run began at the dead run's attempt count, holding its candidate and
  * verdict, and could give up before it had tried anything.
  */
-export function initialState(run: HealRun): Partial<AgentState> {
+export function initialState(run: HealRun, untested?: UntestedCandidate): Partial<AgentState> {
+  const previous = run.previous
   return {
+    // A resumed heal carries on from the attempt an earlier pass recorded: the agent is told what
+    // was tried and how it ended, and gets two more attempts on top of those. The candidate hash
+    // stays empty so the same diff may run again, in case it was never actually tested.
+    ...(previous
+      ? {
+          attemptNumber: previous.attemptNumber,
+          maxAttempts: previous.attemptNumber + 2,
+          candidatePatch: previous.patch,
+          lastAttemptFailure: `An earlier pass of this heal made attempt ${String(previous.attemptNumber)}, which ended as ${previous.outcome}${previous.reason ? ` (${previous.reason})` : ''}. Carry on from it instead of starting over. If it could not be tested, test it again.`,
+        }
+      : { attemptNumber: 0, candidatePatch: null, lastAttemptFailure: null }),
+    // A pass deferred for the sandbox left a candidate it never tested. It is tested as the same
+    // attempt it was made in, so the wait spends no attempt and no repair.
+    ...(untested ? { attemptNumber: untested.attemptNumber - 1 } : {}),
+    untestedCandidate: untested ?? null,
     runId: run.runId,
     repository: {
       owner: run.owner,
@@ -151,10 +196,7 @@ export function initialState(run: HealRun): Partial<AgentState> {
     sources: [],
     diagnostics: null,
     plan: null,
-    candidatePatch: null,
     candidateHash: null,
-    lastAttemptFailure: null,
-    attemptNumber: 0,
     sandboxResult: null,
     error: null,
     prNumber: null,
@@ -162,12 +204,7 @@ export function initialState(run: HealRun): Partial<AgentState> {
   }
 }
 
-/** Thrown at the next publishing step of a run that was stopped from the app. */
-export class RunStoppedError extends Error {
-  constructor() {
-    super('The heal was stopped')
-  }
-}
+export { RunStoppedError }
 
 /**
  * Checks the run is still wanted before each step that leaves the machine: a push, a PR, a
@@ -247,13 +284,13 @@ export async function graphStep(
       { runId, ...runTools },
       {
         ...deps.repairOptions,
-        ...(chosen.provider === undefined ? {} : { provider: chosen.provider }),
-        ...(chosen.model === undefined ? {} : { model: chosen.model }),
-        ...(chosen.effort === undefined ? {} : { effort: chosen.effort }),
+        settings: chosen,
+        ...(deps.limits ? { limits: deps.limits } : {}),
+        ...(tools.workspacePath ? { workspacePath: tools.workspacePath } : {}),
         ...(checkpointer ? { checkpointer } : {}),
       },
     )
-    const finalState = await graph.invoke(initialState(executionRun), {
+    const finalState = await graph.invoke(initialState(executionRun, untestedOf(payload)), {
       configurable: { thread_id: runId },
     })
     const status: FinishedStatus =
@@ -269,7 +306,16 @@ export async function graphStep(
       helpers.logger.info('graph_step stopped by the user', { runId })
       return
     }
-    const reason = error instanceof Error ? error.message : 'graph_step failed'
+    if (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) {
+      if (await deferHeal(runId, payload, error, helpers, deps)) return
+      // Done waiting, or nowhere to wait. A queue retry would meet the same limit or the same
+      // missing sandbox a minute later, after paying for another repair, so the run ends here.
+      helpers.logger.info('graph_step stopped waiting and failed the run', { runId })
+      await deps.markFinished(runId, 'failed', finalRunReason(error))
+      return
+    }
+    // The timeline shows this; the queue logs the error itself when it is rethrown below.
+    const reason = publicRunReason(error)
     if (isLastAttempt(helpers)) {
       await deps.markFinished(runId, 'failed', reason)
     } else {
@@ -282,7 +328,75 @@ export async function graphStep(
     // The worktree holds a checkout of someone's repository. It goes away
     // whether the run merged, gave up, or threw.
     await tools?.dispose?.().catch(() => {})
+    // The checkpoints hold source excerpts and candidate patches. Nothing resumes from them: a
+    // retry starts the graph from its initial state, so they are dropped with the attempt.
+    await deps.checkpointer?.deleteThread(runId).catch(() => {})
   }
+}
+
+/** A heal queued again for a limit this many times has waited long enough; it fails instead. */
+export const MAX_HEAL_DEFERRALS = 6
+
+function deferralsOf(payload: unknown): number {
+  const value =
+    typeof payload === 'object' && payload !== null && 'deferrals' in payload
+      ? payload.deferrals
+      : 0
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+}
+
+/** The candidate a deferred pass could not test, if the job carries a well-formed one. */
+function untestedOf(payload: unknown): UntestedCandidate | undefined {
+  const value =
+    typeof payload === 'object' && payload !== null && 'untested' in payload
+      ? payload.untested
+      : undefined
+  return UntestedCandidateSchema.safeParse(value).data
+}
+
+/**
+ * Queues the heal again for when its providers' limits reset, as a fresh job so the wait spends
+ * none of its attempts. False when it cannot wait (no queue to wait in, waited too often), and
+ * the caller fails it with the limit as the reason.
+ */
+async function deferHeal(
+  runId: string,
+  payload: unknown,
+  error: ProvidersLimitedError | SandboxUnavailableError,
+  helpers: GraphStepHelpers,
+  deps: GraphStepDependencies,
+): Promise<boolean> {
+  const deferrals = deferralsOf(payload)
+  if (!helpers.addJob || !deps.deferRun || deferrals >= MAX_HEAL_DEFERRALS) return false
+  // The run goes back to queued first: a job that ran before that would find it running.
+  const queued = await deps.deferRun(runId, {
+    provider: error instanceof ProvidersLimitedError ? error.provider : null,
+    resumeAt: error.resumeAt,
+    reason: error.message,
+  })
+  if (!queued) {
+    helpers.logger.info('graph_step limited run was stopped meanwhile', { runId })
+    return true
+  }
+  // A candidate made before the sandbox failed is kept; a check before any repair keeps the one
+  // an earlier deferral carried, if any.
+  const candidate = error instanceof SandboxUnavailableError ? error.candidate : undefined
+  const next = {
+    ...(payload as Record<string, unknown>),
+    deferrals: deferrals + 1,
+    ...(candidate ? { untested: candidate } : {}),
+  }
+  await helpers.addJob('graph_step', next, {
+    runAt: error.resumeAt,
+    jobKey: runId,
+    maxAttempts: 3,
+  })
+  helpers.logger.info('graph_step waiting for a provider limit to reset', {
+    runId,
+    ...(error instanceof ProvidersLimitedError ? { provider: error.provider } : {}),
+    resumeAt: error.resumeAt.toISOString(),
+  })
+  return true
 }
 
 /**
@@ -567,6 +681,19 @@ async function main() {
       })
       .catch(() => {})
   }
+  // Checkouts and scratch folders a crashed worker left behind. Not awaited, like the caches.
+  for (const [root, options] of [
+    [workspaceRoot, { skip: ['.cache'] }],
+    [os.tmpdir(), { prefix: 'adamant-cli-' }],
+    [os.tmpdir(), { prefix: 'adamant-askpass-' }],
+  ] as const) {
+    removeStaleDirs(root, { maxAgeMs: LEFTOVER_MAX_AGE_MS, ...options })
+      .then((removed) => {
+        if (removed.length > 0)
+          console.log(`@adamant/worker removed ${removed.length} abandoned folder(s)`)
+      })
+      .catch(() => {})
+  }
   // Fail at boot, not on the first heal, when the worktree root is unusable.
   await fs.mkdir(workspaceRoot, { recursive: true })
   await fs.access(workspaceRoot, fsConstants.W_OK)
@@ -610,6 +737,7 @@ async function main() {
         ...(github ? { github } : {}),
       }),
     checkpointer,
+    limits: createPostgresLimitStore(db),
   }
   const syncStore = createPostgresSyncStore(db, createPostgresWebhookStore(db))
 
@@ -618,6 +746,7 @@ async function main() {
     concurrency,
     crontab: [
       '0 * * * * cleanup_oauth_states',
+      '*/15 * * * * reap_abandoned_runs',
       // Catches what webhooks missed: unbound installs and red builds.
       '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
       // A claim older than ten minutes belongs to a worker that is gone.
@@ -630,6 +759,10 @@ async function main() {
       cleanup_oauth_states: async (_payload, helpers) => {
         const deleted = await drainExpiredOAuthStates(() => deleteExpiredOAuthStates(db))
         helpers.logger.info('expired OAuth states deleted', { deleted })
+      },
+      reap_abandoned_runs: async (_payload, helpers) => {
+        const ended = await failAbandonedRuns(db)
+        if (ended > 0) helpers.logger.info('abandoned runs failed', { ended })
       },
       sync_github: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })

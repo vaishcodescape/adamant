@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from 'node:test'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { seedLocalSettings, localSettingsStorage } = await import(
   `${SRC}/lib/persist/local-settings-storage.ts`
 )

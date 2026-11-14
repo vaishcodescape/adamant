@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { type AppInfo } from '../../electron/shared/src/index.ts'
-import { loadAppInfo } from '../../electron/adamant/src/bridge.ts'
+import { type AppInfo } from '../../packages/desktop-contract/src/index.ts'
+import { loadAppInfo } from '../../apps/desktop/src/renderer/bridge.ts'
 
 const info: AppInfo = {
   name: 'Adamant',

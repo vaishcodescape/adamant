@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { Worktree } from '@adamant/shared'
+import type { Worktree } from '@adamant/desktop-contract'
 import {
   countLines,
   cutAtLineEnd,
@@ -19,7 +19,7 @@ import {
   sweepVerdict,
   untrackedFileDiff,
   withLineCounts,
-} from '../../electron/main/src/workspace-file-rules.mts'
+} from '../../apps/desktop/src/main/workspace-file-rules.mts'
 
 const SHA = '1234abc1234abc1234abc1234abc1234abc1234a'
 

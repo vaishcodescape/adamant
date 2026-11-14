@@ -11,7 +11,7 @@ The implementation plan and dependent tickets are in this task's
 
 ## First implementation slice
 
-`contract/src/workspace-sessions.ts` contains portable session-reference, settings,
+`packages/contract/src/workspace-sessions.ts` contains portable session-reference, settings,
 approval and event contracts. Host-only interfaces live in
 `server/orchestrator/session-harness.ts`. `SessionHarnessRegistry` dispatches only
 to registered adapters and rejects unsupported resume, editing or approval modes.
@@ -34,7 +34,7 @@ this slice; Task/Agent/Turn persistence is the next dependency.
 
 The composer's Mode pill chooses how a prompt asks the agent to work. The mode is
 remembered with the composer and stored on each queued prompt; Send still only
-queues, so no mode runs yet. `contract/src/workspace-sessions.ts` defines them:
+queues, so no mode runs yet. `packages/contract/src/workspace-sessions.ts` defines them:
 
 | Mode       | Sandbox         | What the turn is asked to do                                     |
 | ---------- | --------------- | ---------------------------------------------------------------- |

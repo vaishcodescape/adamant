@@ -3,16 +3,16 @@ import { describe, it } from 'node:test'
 import {
   splitArguments,
   terminalShellSettings,
-} from '../../../electron/adamant/src/lib/terminal/shell-settings.ts'
+} from '../../../apps/desktop/src/renderer/lib/terminal/shell-settings.ts'
 import {
   terminalDirectoryName,
   terminalExitSummary,
   terminalTitle,
-} from '../../../electron/adamant/src/lib/terminal/terminal-title.ts'
+} from '../../../apps/desktop/src/renderer/lib/terminal/terminal-title.ts'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { seedLocalSettings } = await import(`${SRC}/lib/persist/local-settings-storage.ts`)
 // Seeded before the store module loads, as main.tsx does; the writer never touches disk.
 seedLocalSettings({}, { setLocalSetting: async () => {} })

@@ -49,6 +49,9 @@ function makeStore(
     async stop() {
       return null
     },
+    async resume() {
+      return null
+    },
     hitlDecision,
   }
 }

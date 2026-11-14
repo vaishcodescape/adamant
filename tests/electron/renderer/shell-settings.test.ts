@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { installBrowserStubs } from '../../helpers/renderer-env.ts'
 
 installBrowserStubs()
-const SRC = '../../../electron/adamant/src'
+const SRC = '../../../apps/desktop/src/renderer'
 const { seedLocalSettings } = await import(`${SRC}/lib/persist/local-settings-storage.ts`)
 // Seeded with a saved file a person could have edited by hand, before the store reads it.
 seedLocalSettings(

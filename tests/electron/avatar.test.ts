@@ -6,7 +6,7 @@ import {
   githubAvatarUrl,
   githubLogin,
   isAvatarHost,
-} from '../../electron/main/src/avatar.mts'
+} from '../../apps/desktop/src/main/avatar.mts'
 
 describe('githubAvatarUrl', () => {
   it('builds the public avatar URL of a login', () => {

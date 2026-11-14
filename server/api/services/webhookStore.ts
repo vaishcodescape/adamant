@@ -5,7 +5,7 @@ import {
   healAllowance,
   type ConflictRepair,
 } from '@adamant/contract'
-import { and, eq, gt, sql } from 'drizzle-orm'
+import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import {
   auditEvents,
   githubInstallations,
@@ -211,7 +211,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
 
     async createQueuedRun(input) {
       return db.transaction(async (tx) => {
-        // A repository without settings gets them now, as the opt-in default, so there is always a
+        // A repository without settings gets them now, with healing on, so there is always a
         // row to lock: a webhook and the sync racing on one repository then count the same runs.
         await tx
           .insert(repositoryHealSettings)
@@ -307,7 +307,8 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
           updatedAt: new Date(),
           version: sql`${runs.version} + 1`,
         })
-        .where(eq(runs.id, runId))
+        // A run stopped from the app stays stopped, whatever happens to its PR.
+        .where(and(eq(runs.id, runId), ne(runs.status, 'aborted')))
     },
 
     async recordAudit(runId, eventType, payload) {

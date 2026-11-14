@@ -18,14 +18,21 @@ const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 60 * 60 * 1
 const on = { automatic: true, maxHealsPerDay: 3 }
 
 describe('healAllowance', () => {
-  it('starts new repositories with healing off', () => {
-    assert.equal(DEFAULT_REPOSITORY_HEAL_SETTINGS.automatic, false)
-    assert.deepEqual(healAllowance(DEFAULT_REPOSITORY_HEAL_SETTINGS, [], now), {
-      allowed: false,
-      reason: 'stopped',
-      used: 0,
-      nextHealAt: null,
-    })
+  it('starts new repositories with healing on', () => {
+    assert.equal(DEFAULT_REPOSITORY_HEAL_SETTINGS.automatic, true)
+    assert.equal(healAllowance(DEFAULT_REPOSITORY_HEAL_SETTINGS, [], now).allowed, true)
+  })
+
+  it('refuses a heal while healing is switched off', () => {
+    assert.deepEqual(
+      healAllowance({ ...DEFAULT_REPOSITORY_HEAL_SETTINGS, automatic: false }, [], now),
+      {
+        allowed: false,
+        reason: 'stopped',
+        used: 0,
+        nextHealAt: null,
+      },
+    )
   })
 
   it('allows heals under the limit', () => {

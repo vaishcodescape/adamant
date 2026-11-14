@@ -45,6 +45,21 @@ describe('createMemoryRunApiStore', () => {
     assert.ok(detail?.auditEvents.some((event) => event.eventType === 'run.stopped'))
   })
 
+  it('resumes a stopped heal as the same run, and leaves one that is not stopped alone', async () => {
+    const store = createMemoryRunApiStore()
+    const { run } = await store.create(makeInput())
+
+    assert.equal((await store.resume('user-1', run.id))?.resumed, false)
+    await store.stop('user-1', run.id)
+    assert.equal(await store.resume('user-2', run.id), null)
+    const resumed = await store.resume('user-1', run.id)
+    assert.equal(resumed?.resumed, true)
+    assert.equal(resumed?.run.id, run.id)
+    assert.equal(resumed?.run.status, 'queued')
+    const detail = await store.detail('user-1', run.id)
+    assert.ok(detail?.auditEvents.some((event) => event.eventType === 'run.resumed'))
+  })
+
   // 1. First creation returns { run, created: true }
   it('returns a run summary and created: true on first create', async () => {
     const store = createMemoryRunApiStore()

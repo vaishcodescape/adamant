@@ -4,7 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { type HarnessEvent, type SessionSettings } from '../../contract/src/workspace-sessions.ts'
+import {
+  type HarnessEvent,
+  type SessionSettings,
+} from '../../packages/contract/src/workspace-sessions.ts'
 import { CodexSessionHarness } from '../../server/orchestrator/codex-session.ts'
 import { SessionTextRedactor } from '../../server/orchestrator/session-redactor.ts'
 

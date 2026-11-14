@@ -481,13 +481,14 @@ One row per repository; a repository without a row reads as the defaults.
 | Column              | Type        | Constraints                                 |
 | ------------------- | ----------- | ------------------------------------------- |
 | `repository_id`     | uuid        | PK, FK → `repositories.id` cascade          |
-| `automatic`         | boolean     | not null, default `false`                   |
+| `automatic`         | boolean     | not null, default `true`                    |
 | `model_settings`    | jsonb       | not null, default `{}`                      |
 | `max_heals_per_day` | integer     | not null, default 3, check between 1 and 20 |
 | `updated_at`        | timestamptz | not null, default now()                     |
 
-New repositories start with healing off. Migration `0014` gave every repository that existed
-before it a row with `automatic = true`, so upgrading did not switch healing off anywhere.
+New repositories start with healing on, so a failed default-branch check starts a heal. Migration
+`0014` made the default off and gave every repository that existed before it a row with
+`automatic = true`; migration `0016` makes the default on again and leaves saved rows as they are.
 `max_heals_per_day` counts every run of the repository started in the last rolling 24 hours,
 conflict repairs included.
 

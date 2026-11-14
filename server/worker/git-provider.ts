@@ -14,6 +14,8 @@ export interface GitProviderContext {
   readonly name: string
   readonly installationId: string
   readonly baseSha: string
+  /** The branch the heal's pull request targets; without it the base is not re-checked. */
+  readonly defaultBranch?: string
   readonly conflictRepair?: ConflictRepair
 }
 
@@ -71,6 +73,12 @@ export function createGitHubGitProvider(
         ...(context.conflictRepair ? { preserveMergeHistory: true } : {}),
         commitTitle: `Adamant run ${context.runId} (#${prNumber})`,
       })
+    },
+
+    async baseBranchHead() {
+      // A conflict repair is based on the pull request's own branch, not the default branch.
+      if (context.conflictRepair || !context.defaultBranch) return null
+      return github.branchHead({ ...repo, branch: context.defaultBranch })
     },
 
     async readFile(fromLog) {

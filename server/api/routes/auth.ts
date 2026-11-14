@@ -114,7 +114,7 @@ const PAGE_STYLE =
   '.primary{background:#f8f7f2;color:#09090b;border:0}' +
   '.quiet{background:transparent;color:rgb(248 247 242 / .72);border:0}'
 
-// The six blades from electron/adamant/src/lib/brand/adamant-mark.ts. Inlined:
+// The six blades from apps/desktop/src/renderer/lib/brand/adamant-mark.ts. Inlined:
 // this page may not request an image.
 const PAGE_MARK =
   '<svg class="mark" viewBox="0 0 240 185" fill="currentColor" aria-hidden="true" focusable="false">' +

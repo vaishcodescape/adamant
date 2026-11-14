@@ -12,6 +12,52 @@ export const CACHE_MOUNT = '/adamant-cache'
 const CLI_TIMEOUT_MS = 30_000
 /** A cold pull is tens of megabytes; a slow or private registry takes longer. */
 const PULL_TIMEOUT_MS = 10 * 60_000
+/** `docker desktop start` blocks until the engine is up, or this long. */
+const DESKTOP_START_TIMEOUT_MS = 90_000
+/** How long to wait after a launch before giving a heal up. Docker Desktop is often 20–40s. */
+const DAEMON_WAIT_MS = 90_000
+const DAEMON_POLL_MS = 500
+
+/** What a person launches when `docker desktop start` is not there. Empty where we have no launcher. */
+function dockerLaunches(): { command: string; args: string[] }[] {
+  switch (process.platform) {
+    case 'darwin':
+      return [{ command: 'open', args: ['-a', 'Docker'] }]
+    case 'linux':
+      // Docker Desktop first, then the engine. Neither is asked for a password.
+      return [
+        { command: 'systemctl', args: ['--user', 'start', 'docker-desktop'] },
+        { command: 'systemctl', args: ['start', 'docker'] },
+      ]
+    default:
+      return []
+  }
+}
+
+/**
+ * Where Docker Desktop keeps its credential helpers. A worker started from the app, not a login
+ * shell, does not have these on PATH, and `docker pull` then fails on `docker-credential-desktop`
+ * however long the heal waits.
+ */
+function dockerHelperDirs(): string[] {
+  const dirs = [path.join(os.homedir(), '.docker', 'bin')]
+  if (process.platform === 'darwin') {
+    dirs.push('/Applications/Docker.app/Contents/Resources/bin')
+  }
+  return dirs.filter(isDirectory)
+}
+
+/** The worker's environment with Docker's helpers reachable. The worker's own PATH comes first. */
+function dockerEnv(): NodeJS.ProcessEnv {
+  const current = (process.env.PATH ?? '').split(path.delimiter).filter((dir) => dir.length > 0)
+  const extra = dockerHelperDirs().filter((dir) => !current.includes(dir))
+  if (extra.length === 0) return process.env
+  return { ...process.env, PATH: [...current, ...extra].join(path.delimiter) }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 const FORBIDDEN_SECRET_KEYS = [
   'TOKEN',
   'SECRET',
@@ -22,6 +68,17 @@ const FORBIDDEN_SECRET_KEYS = [
   'CREDENTIAL',
   'COOKIE',
 ]
+
+/** What the docker CLI prints when no daemon answers: the command never ran. */
+const DAEMON_UNREACHABLE =
+  /failed to connect to the docker api|cannot connect to the docker daemon|is the docker daemon running/i
+
+/**
+ * What the docker CLI prints when the image could not be had: a credential helper missing from
+ * PATH, a registry refusing or rate limiting the pull. The container never started.
+ */
+const IMAGE_UNAVAILABLE =
+  /error getting credentials|docker-credential-[\w.-]+[^\n]*(?:not found|no such file)|pull access denied|manifest unknown|toomanyrequests|error response from daemon/i
 
 function isDirectory(target: string): boolean {
   try {
@@ -35,15 +92,23 @@ export class DockerSandbox {
   private defaultImage: string
   private defaultTimeoutMs: number
   private spawnFn: SpawnFunction
+  private daemonPollMs: number
+  private daemonWaitMs: number
 
   constructor(options?: {
     defaultImage?: string
     defaultTimeoutMs?: number
     spawnFn?: SpawnFunction
+    /** How often to ask a daemon that was just started. Tests shrink this. */
+    daemonPollMs?: number
+    /** How long a just-started daemon may take to answer. Tests shrink this. */
+    daemonWaitMs?: number
   }) {
     this.defaultImage = options?.defaultImage ?? 'node:22-bookworm-slim'
     this.defaultTimeoutMs = options?.defaultTimeoutMs ?? 60000
-    this.spawnFn = options?.spawnFn ?? ((cmd, args) => spawn(cmd, args))
+    this.spawnFn = options?.spawnFn ?? ((cmd, args) => spawn(cmd, args, { env: dockerEnv() }))
+    this.daemonPollMs = options?.daemonPollMs ?? DAEMON_POLL_MS
+    this.daemonWaitMs = options?.daemonWaitMs ?? DAEMON_WAIT_MS
   }
 
   /**
@@ -70,35 +135,125 @@ export class DockerSandbox {
     return pulled.ok
   }
 
-  /** A short docker CLI call. `ok` is false, with empty output, when it fails or hangs. */
+  /**
+   * Why no container could run `image` now, or null when one can: the daemon answers and the
+   * image is on disk or pulls. Asked before a heal spends a repair on a candidate nothing could
+   * test. A daemon that is installed but stopped is started first; a heal should not wait out
+   * a retry just because Docker Desktop was quit. Never throws.
+   */
+  async unavailable(image = this.defaultImage): Promise<string | null> {
+    if (!(await this.ensureDaemon())) {
+      return 'Docker is not running, so no fix could be tested.'
+    }
+    if ((await this.docker(['image', 'inspect', '--format', '{{.Id}}', image])).ok) return null
+    const pulled = await this.docker(['pull', '--quiet', image], PULL_TIMEOUT_MS)
+    if (pulled.ok) return null
+    const helper = /docker-credential-[\w.-]+/.exec(pulled.stderr)?.[0]
+    return helper
+      ? `Docker could not pull ${image}: ${helper} is not on the worker's PATH.`
+      : `Docker could not pull ${image}, so no fix could be tested.`
+  }
+
+  /**
+   * True when the daemon answers. Starts it when it does not. Launchers run beside the poll:
+   * `docker desktop start` can sit for its whole timeout when the engine is down, and that must
+   * not postpone opening the app.
+   */
+  private async ensureDaemon(): Promise<boolean> {
+    if (await this.daemonUp()) return true
+    const launched = this.launchDocker()
+    let settled: boolean | null = null
+    void launched.then((ok) => {
+      settled = ok
+    })
+    const deadline = Date.now() + this.daemonWaitMs
+    for (;;) {
+      // After the launchers close. A miss here must not sit out the boot window.
+      await delay(0)
+      if (settled === false) return false
+      if (await this.daemonUp()) return true
+      if (Date.now() >= deadline) return false
+      await delay(this.daemonPollMs)
+    }
+  }
+
+  private daemonUp(): Promise<boolean> {
+    return this.docker(['version', '--format', '{{.Server.Version}}']).then((result) => result.ok)
+  }
+
+  /**
+   * Resolves on the first launcher that starts, without waiting for the others. `docker desktop
+   * start` returns when the engine is listening; opening the app returns at once.
+   */
+  private launchDocker(): Promise<boolean> {
+    const attempts = [
+      this.docker(['desktop', 'start'], DESKTOP_START_TIMEOUT_MS).then((result) => result.ok),
+      ...dockerLaunches().map((launch) =>
+        this.cli(launch.command, launch.args).then((result) => result.ok),
+      ),
+    ]
+    return new Promise((resolve) => {
+      if (attempts.length === 0) {
+        resolve(false)
+        return
+      }
+      let pending = attempts.length
+      for (const attempt of attempts) {
+        void attempt.then((ok) => {
+          if (ok) {
+            resolve(true)
+            return
+          }
+          pending -= 1
+          if (pending === 0) resolve(false)
+        })
+      }
+    })
+  }
+
+  /** A short docker CLI call. `ok` is false, with empty stdout, when it fails or hangs. */
   private docker(
     args: string[],
     timeoutMs = CLI_TIMEOUT_MS,
-  ): Promise<{ ok: boolean; stdout: string }> {
-    const failed = { ok: false, stdout: '' }
+  ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+    return this.cli('docker', args, timeoutMs)
+  }
+
+  /** A short CLI call. `ok` is false, with empty stdout, when it fails or hangs. */
+  private cli(
+    command: string,
+    args: string[],
+    timeoutMs = CLI_TIMEOUT_MS,
+  ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       let proc: ChildProcess
+      let stderr = ''
+      const failed = () => ({ ok: false, stdout: '', stderr })
       try {
-        proc = this.spawnFn('docker', args)
+        proc = this.spawnFn(command, args)
       } catch {
-        return resolve(failed)
+        return resolve(failed())
       }
       let stdout = ''
       const timer = setTimeout(() => {
         proc.kill('SIGKILL')
-        resolve(failed)
+        resolve(failed())
       }, timeoutMs)
       proc.stdout?.setEncoding('utf8')
       proc.stdout?.on('data', (chunk: string) => {
         stdout += chunk
       })
+      proc.stderr?.setEncoding('utf8')
+      proc.stderr?.on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-4_000)
+      })
       proc.on('error', () => {
         clearTimeout(timer)
-        resolve(failed)
+        resolve(failed())
       })
       proc.on('close', (code: number | null) => {
         clearTimeout(timer)
-        resolve(code === 0 ? { ok: true, stdout } : failed)
+        resolve(code === 0 ? { ok: true, stdout, stderr } : failed())
       })
     })
   }
@@ -357,6 +512,51 @@ export class DockerSandbox {
         if (timedOut) return
         clearTimeout(timer)
         cleanupEnv()
+        // `docker run` exits 125 when the daemon itself failed; the command never ran, so the
+        // candidate is not at fault and must not spend a repair attempt.
+        if (code === 125) {
+          resolve({
+            success: false,
+            exitCode: code,
+            stdout,
+            stderr: stderr + '\n[sandbox infra failure] docker could not start the container',
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INFRA_FAILURE',
+            error: 'docker could not start the container',
+          })
+          return
+        }
+        // The CLI exits 1, not 125, when it cannot reach the daemon at all (Docker Desktop is not
+        // running). Nothing ran, so this is not a verdict on the candidate.
+        if (code !== 0 && DAEMON_UNREACHABLE.test(stderr)) {
+          resolve({
+            success: false,
+            exitCode: code,
+            stdout,
+            stderr: stderr + '\n[sandbox infra failure] the docker daemon is not running',
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INFRA_FAILURE',
+            error: 'the docker daemon is not running',
+          })
+          return
+        }
+        // A pull that failed exits 125 or, with a missing credential helper, 127, before the
+        // container printed anything. That is no verdict on the candidate either.
+        if (code !== 0 && stdout.trim() === '' && IMAGE_UNAVAILABLE.test(stderr)) {
+          resolve({
+            success: false,
+            exitCode: code,
+            stdout,
+            stderr: stderr + '\n[sandbox infra failure] docker could not get the sandbox image',
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INFRA_FAILURE',
+            error: 'docker could not get the sandbox image',
+          })
+          return
+        }
         resolve({
           success: code === 0,
           exitCode: code,

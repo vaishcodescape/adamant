@@ -7,7 +7,7 @@ import {
   localSettingEntry,
   parseLocalSettings,
   withStoreValue,
-} from '../../electron/main/src/local-settings.mts'
+} from '../../apps/desktop/src/main/local-settings.mts'
 
 const KEYS = ['adamant:settings', 'adamant:tabs']
 const MAX = 32

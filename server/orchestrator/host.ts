@@ -1,4 +1,4 @@
-import { DeepAgentsHarness } from './deep-harness.ts'
+import { defaultTaskHarnesses } from './harnesses.ts'
 import { repairWorkflow, HostRequest, type AgentHarness } from './contract.ts'
 import { repositoryHead, repositoryRoot } from './repository.ts'
 import { RepositoryOrchestrator } from './runtime.ts'
@@ -23,8 +23,7 @@ export async function createLocalHost(options: LocalHostOptions) {
   try {
     runtime = new RepositoryOrchestrator(
       store,
-      options.harnesses ??
-        new Map([['deepagents', new DeepAgentsHarness({ workspaceRoot: options.workspaceRoot })]]),
+      options.harnesses ?? defaultTaskHarnesses(options.workspaceRoot),
       {
         ...(options.onError ? { onError: options.onError } : {}),
         ...(options.maxAgents === undefined ? {} : { maxAgents: options.maxAgents }),
