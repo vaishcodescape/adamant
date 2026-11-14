@@ -8,6 +8,7 @@ import {
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { activeProviderId } from '@/lib/providers/provider-enablement'
 import { useAgentContextStore } from '@/stores/composer/agent-context-store'
+import { draftAttachmentsOf, useComposerAttachmentStore } from '@/stores/composer/attachment-store'
 import { sentOf, useAgentRunStore } from '@/stores/composer/agent-run-store'
 import { drainAgentQueue } from '@/stores/composer/drain-agent-queue'
 import {
@@ -25,6 +26,8 @@ const NO_FOLDER = 'Add a folder before asking the agent.'
 const START_FAILED = 'The agent could not start this prompt.'
 const STOP_FAILED = 'The agent could not be stopped.'
 
+// One drain per chat, not per mounted composer: a queue keeps going while its chat is out of view,
+// and a composer mounting again finds the loop already running instead of starting a second.
 const draining = new Map<string, Promise<void>>()
 
 function contextOf(chatKey: string): { context?: AgentPromptContext } {
@@ -44,6 +47,16 @@ function recentHistory(chatKey: string, exceptId: string): AgentPromptHistoryTur
       prompt: entry.text.slice(0, 2000),
       reply: (entry.turn.summary ?? '').slice(0, 4000),
     }))
+}
+
+/** The head of the queue when the agent already ran it and that turn ended without succeeding. */
+function finishedHead(chatKey: string): { id: string; state: AgentPromptTurn['state'] } | null {
+  const head = queueOf(useMessageQueueStore.getState().queues, chatKey)[0]
+  const last = useAgentRunStore.getState().turns[chatKey]
+  if (head === undefined || last?.messageId !== head.id) return null
+  return last.state === 'running' || last.state === 'succeeded'
+    ? null
+    : { id: head.id, state: last.state }
 }
 
 function delay(ms: number): Promise<void> {
@@ -81,7 +94,6 @@ export function useAgentChat(
   // The message handed to the agent whose first answer has not come back yet.
   const [startingId, setStartingId] = useState<string | null>(null)
   const folderRef = useRef(folderPath)
-  const cancelled = useRef(false)
 
   useEffect(() => {
     folderRef.current = folderPath
@@ -92,11 +104,13 @@ export function useAgentChat(
     const bridge = desktopBridge()
     if (folder === null || bridge === null) return
     if (draining.has(chatKey)) return
-    cancelled.current = false
     const work = drainAgentQueue({
       getQueue: () => queueOf(useMessageQueueStore.getState().queues, chatKey),
       isPaused: () => useMessageQueueStore.getState().paused[chatKey] ?? false,
       remove: (id) => useMessageQueueStore.getState().remove(chatKey, id),
+      // A failed or stopped turn holds the queue: what waits behind it should not run until the
+      // person has seen how it ended and chosen to carry on.
+      hold: (reason) => setPaused(chatKey, true, reason),
       start: async (message: QueuedMessage) => {
         setStartingId(message.id)
         let started: AgentPromptTurn
@@ -110,6 +124,10 @@ export function useAgentChat(
             access,
             ...contextOf(chatKey),
             history: recentHistory(chatKey, message.id),
+            // Ids only: main keeps the files and decides what each id is.
+            ...(message.attachments.length === 0
+              ? {}
+              : { attachments: message.attachments.map((attachment) => attachment.id) }),
           })
         } catch (error) {
           started = {
@@ -148,26 +166,15 @@ export function useAgentChat(
       onTurn: (next) => {
         setStartingId(null)
         setTurn(chatKey, next)
-        // A failed turn holds the queue, as a stopped one does: what waits behind it should not
-        // run until the person has seen the failure and chosen to carry on.
-        if (next.state === 'failed') setPaused(chatKey, true, 'error')
         if (next.error !== null) setSendError(next.error)
         else setSendError(null)
       },
       delay,
-      isCancelled: () => cancelled.current,
     }).finally(() => {
       if (draining.get(chatKey) === work) draining.delete(chatKey)
     })
     draining.set(chatKey, work)
   }, [access, chatKey, provider, recordSent, setPaused, setTurn, settleSent])
-
-  useEffect(() => {
-    cancelled.current = false
-    return () => {
-      cancelled.current = true
-    }
-  }, [chatKey])
 
   useEffect(() => {
     if (queueLength > 0 && !paused && folderPath !== null) runDrain()
@@ -180,10 +187,37 @@ export function useAgentChat(
     return null
   }
 
+  /**
+   * A new prompt is the person carrying on, so it lifts a hold the agent put on the queue (a
+   * failed or stopped turn), never one put on by hand. A failed prompt goes again first; a stopped
+   * one is already in the transcript as stopped and is not run again.
+   */
+  const releaseHold = (followLoop = true): void => {
+    const { paused, pauseReasons } = useMessageQueueStore.getState()
+    const reason = pauseReasons[chatKey]
+    if (paused[chatKey] !== true || reason === 'manual') return
+    const head = finishedHead(chatKey)
+    if (head?.state === 'cancelled') useMessageQueueStore.getState().remove(chatKey, head.id)
+    else if (head !== null) renew(chatKey, head.id)
+    setPaused(chatKey, false)
+    // Stopped a moment ago: the loop following that turn may not have seen it end yet, and holds
+    // the queue again when it does. Lift that hold too once it has.
+    const following = reason === 'stopped' && followLoop ? draining.get(chatKey) : undefined
+    void following?.then(() => {
+      if (useMessageQueueStore.getState().pauseReasons[chatKey] !== 'stopped') return
+      releaseHold(false)
+      runDrain()
+    })
+  }
+
   const submit = (draft: string, mode: AgentMode, onSent: () => void): boolean => {
     const reason = blockedReason(draft)
     if (reason !== null) return false
-    if (!enqueue(chatKey, draft, mode)) return false
+    // The files on the draft go with the prompt, and the draft starts again without them.
+    const attachments = draftAttachmentsOf(useComposerAttachmentStore.getState().drafts, chatKey)
+    if (!enqueue(chatKey, draft, mode, attachments)) return false
+    useComposerAttachmentStore.getState().clear(chatKey)
+    releaseHold()
     setSendError(null)
     onSent()
     runDrain()
@@ -212,15 +246,8 @@ export function useAgentChat(
 
   /** Carries on: a prompt that failed or was stopped goes again under a new id, then the rest. */
   const resume = (): void => {
-    const head = queueOf(useMessageQueueStore.getState().queues, chatKey)[0]
-    const last = useAgentRunStore.getState().turns[chatKey]
-    if (
-      head !== undefined &&
-      last?.messageId === head.id &&
-      (last.state === 'failed' || last.state === 'cancelled')
-    ) {
-      renew(chatKey, head.id)
-    }
+    const head = finishedHead(chatKey)
+    if (head !== null) renew(chatKey, head.id)
     setSendError(null)
     setPaused(chatKey, false)
     runDrain()
@@ -228,13 +255,16 @@ export function useAgentChat(
 
   /** Runs one waiting prompt next, stopping the running turn first when there is one. */
   const sendNow = (id: string): void => {
-    const interrupted = turn?.state === 'running'
+    const interrupted = turn?.state === 'running' ? turn.messageId : null
     void (async () => {
-      if (interrupted) {
+      if (interrupted !== null) {
         await interrupt()
         // The loop that was following the stopped turn ends on its next look; wait for it, or the
         // new one would be turned away as already running.
         await draining.get(chatKey)
+        // The stopped prompt stays in the transcript as stopped. Left at the head of the queue it
+        // would block everything behind it: its id is tied to the stopped run.
+        if (interrupted !== id) useMessageQueueStore.getState().remove(chatKey, interrupted)
       }
       promote(chatKey, id)
       setPaused(chatKey, false)

@@ -36,6 +36,7 @@ import {
   parseWorktreePorcelain,
   remoteSlug,
   toWorktree,
+  worktreeAddArgs,
   worktreeRemovalRefusal,
   type GitFailureKind,
   type PorcelainWorktree,
@@ -615,11 +616,11 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
   // `-b` takes the branch as its value and `--` ends the options, so neither the path nor the
   // base can be read as one. The base is omitted for HEAD. An existing branch is the commit-ish
   // after the path, with no `-b`, so git checks it out instead of making one.
-  const args = existing
-    ? ['worktree', 'add', '--', target, branch]
-    : ['worktree', 'add', '-b', branch, '--', target]
-  if (baseRef !== null) args.push(baseRef)
-  const added = await runGit(workspacePath, args, WRITE_TIMEOUT_MS)
+  const added = await runGit(
+    workspacePath,
+    worktreeAddArgs({ target, branch, existing, baseRef }),
+    WRITE_TIMEOUT_MS,
+  )
   if (!added.ok) throw new Error(describeGitFailure('create', added, { branch, baseRef }))
 
   if (carry) {

@@ -1,6 +1,6 @@
 import { accessSync, constants } from 'node:fs'
 import { cpus, freemem, homedir, totalmem } from 'node:os'
-import { app, shell } from 'electron'
+import { app, Menu, shell } from 'electron'
 import { handle } from './handle'
 import {
   IpcChannel,
@@ -79,6 +79,14 @@ export function registerAppIpc(): void {
   handle(IpcChannel.AppIconGet, () => savedAppIcon())
   // The renderer is untrusted: only an id from the fixed list reaches the file system.
   handle(IpcChannel.AppIconSet, (_event, id: unknown) => setAppIcon(requireAppIconId(id)))
+
+  // The same action as Edit → Start Dictation: the system types into whatever field has the
+  // caret. Only macOS has an action to send; elsewhere the answer is no and nothing happens.
+  handle(IpcChannel.StartDictation, (): boolean => {
+    if (process.platform !== 'darwin') return false
+    Menu.sendActionToFirstResponder('startDictation:')
+    return true
+  })
 
   handle(IpcChannel.GetLogTail, () => readLogTail())
   handle(IpcChannel.RevealLogFile, () => {

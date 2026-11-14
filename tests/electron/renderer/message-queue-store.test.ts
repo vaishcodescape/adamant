@@ -95,8 +95,8 @@ describe('message queue store', () => {
 
   it('leaves the list alone for unknown or identical ids', () => {
     const queue = [
-      { id: '1', text: 'one', mode: 'agent' as const },
-      { id: '2', text: 'two', mode: 'agent' as const },
+      { id: '1', text: 'one', mode: 'agent' as const, attachments: [] },
+      { id: '2', text: 'two', mode: 'agent' as const, attachments: [] },
     ]
     assert.equal(moveQueued(queue, '1', '1'), queue)
     assert.equal(moveQueued(queue, 'missing', '1'), queue)

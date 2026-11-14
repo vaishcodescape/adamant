@@ -1,11 +1,18 @@
 import { create } from 'zustand'
-import { type AgentMode, type AgentPromptTurn, type ProviderId } from '@adamant/desktop-contract'
+import {
+  type AgentAttachment,
+  type AgentMode,
+  type AgentPromptTurn,
+  type ProviderId,
+} from '@adamant/desktop-contract'
 
 /** A prompt the agent has taken, with the turn it started: the chat's transcript. */
 export interface SentPrompt {
   readonly id: string
   readonly text: string
   readonly mode: AgentMode
+  /** The files it was sent with. */
+  readonly attachments: ReadonlyArray<AgentAttachment>
   /** The folder it ran in, which a confirmed plan's tasks run in too. */
   readonly folder: string
   /** The coding CLI it ran on, whose mark leads the reply. */
@@ -30,6 +37,7 @@ interface AgentRunState {
       readonly id: string
       readonly text: string
       readonly mode: AgentMode
+      readonly attachments: ReadonlyArray<AgentAttachment>
       readonly provider: ProviderId
     },
     turn: AgentPromptTurn,
@@ -69,6 +77,7 @@ export const useAgentRunStore = create<AgentRunState>((set) => ({
         id: message.id,
         text: message.text,
         mode: message.mode,
+        attachments: message.attachments,
         folder,
         provider: message.provider,
         startedAt: known?.startedAt ?? Date.now(),

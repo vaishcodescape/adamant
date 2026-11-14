@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { AutomaticHealing } from '@/components/home/automatic-healing'
+import {
+  ComposerAttachButton,
+  ComposerAttachmentTray,
+} from '@/components/home/composer/composer-attachments'
+import { ComposerDictateButton } from '@/components/home/composer/composer-dictate-button'
 import { ComposerEditor, queueSteerPlaceholder } from '@/components/home/composer/composer-editor'
 import { ComposerFocusContext } from '@/components/home/composer/composer-focus-context'
 import { ComposerModeSwitcher } from '@/components/home/composer/composer-mode-switcher'
@@ -16,6 +21,8 @@ import { AgentTranscript } from '@/components/chat/agent-transcript'
 import { toast } from 'sonner'
 import { useWorktreeCreateMutation } from '@/hooks/api/use-workspaces'
 import { useAgentChat } from '@/hooks/use-agent-chat'
+import { useComposerAttachments } from '@/hooks/use-composer-attachments'
+import { attachingBlock } from '@/lib/composer/attachments'
 import { worktreeBranchNameError } from '@/lib/worktree/worktree-branch-name'
 import { worktreeBranchFor, worktreeRequest } from '@/lib/worktree/worktree-source'
 import { useComposerDraftStore, useComposerStore } from '@/stores/composer/composer-store'
@@ -50,6 +57,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
   const chat = useAgentChat(HOME_CHAT_KEY, agentFolder, {
     folderPending: worktreeOnSend.pending,
   })
+  const attached = useComposerAttachments(HOME_CHAT_KEY)
 
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const focusEditor = useCallback((): boolean => {
@@ -80,9 +88,10 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
     },
     [],
   )
-  const blockedReason = worktreeOnSend.reason ?? chat.blockedReason(agentDraft)
+  const blockedReason =
+    attachingBlock(attached.adding) ?? worktreeOnSend.reason ?? chat.blockedReason(agentDraft)
   const submit = (): void => {
-    if (worktreeOnSend.reason !== null) {
+    if (attachingBlock(attached.adding) !== null || worktreeOnSend.reason !== null) {
       revealReason()
       return
     }
@@ -95,7 +104,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
     if (worktreeOnSend.pending) worktreeOnSend.create()
   }
   const steer = (): void => {
-    if (worktreeOnSend.reason !== null) {
+    if (attachingBlock(attached.adding) !== null || worktreeOnSend.reason !== null) {
       revealReason()
       return
     }
@@ -140,6 +149,14 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   workingLabel={chat.workingLabel}
                 />
               }
+              attachments={
+                <ComposerAttachmentTray
+                  attachments={attached.attachments}
+                  adding={attached.adding}
+                  onRemove={attached.remove}
+                />
+              }
+              onDropFiles={attached.addFiles}
               editor={
                 <ComposerEditor
                   ref={editorRef}
@@ -157,6 +174,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   }}
                   onSubmit={submit}
                   onSteer={chat.pending ? steer : null}
+                  onPasteFiles={attached.addFiles}
                   // A worktree still to be made has no skills of its own yet: the folder's are listed.
                   slash={{
                     folderPath: agentFolder ?? chosenFolder,
@@ -168,6 +186,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                 <ComposerToolbar
                   chips={
                     <>
+                      <ComposerAttachButton onPick={attached.pick} />
                       <PermissionsPicker value={access} disabled={false} onChange={setAccess} />
                       <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
                     </>
@@ -175,6 +194,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                   send={
                     <>
                       <HarnessModelPicker disabled={false} />
+                      <ComposerDictateButton />
                       <ComposerSendButton
                         blockedReason={blockedReason}
                         pending={chat.pending}

@@ -1,6 +1,11 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { type DiffScope } from '@adamant/desktop-contract'
 import { ComposerCheckoutSwitcher } from '@/components/home/composer/composer-checkout-switcher'
+import {
+  ComposerAttachButton,
+  ComposerAttachmentTray,
+} from '@/components/home/composer/composer-attachments'
+import { ComposerDictateButton } from '@/components/home/composer/composer-dictate-button'
 import { ComposerEditor, queueSteerPlaceholder } from '@/components/home/composer/composer-editor'
 import { ComposerFocusContext } from '@/components/home/composer/composer-focus-context'
 import { ComposerSendButton } from '@/components/home/composer/composer-send-button'
@@ -12,7 +17,9 @@ import { HarnessModelPicker } from '@/components/home/pickers/harness-model-pick
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
 import { useAgentChat } from '@/hooks/use-agent-chat'
+import { useComposerAttachments } from '@/hooks/use-composer-attachments'
 import { useAgentContextPublisher, type RepositoryFacts } from '@/hooks/use-agent-context-publisher'
+import { attachingBlock } from '@/lib/composer/attachments'
 import { useComposerStore } from '@/stores/composer/composer-store'
 import { useWorkspaceViewStore } from '@/stores/workspace-view/workspace-view-store'
 
@@ -50,6 +57,7 @@ export function WorkspaceAgentComposer(props: {
   const agentMode = useComposerStore((state) => state.agentMode)
   const setAgentMode = useComposerStore((state) => state.setAgentMode)
   const chat = useAgentChat(workspaceKey, props.folderPath)
+  const attached = useComposerAttachments(workspaceKey)
   const [reasonRevealed, setReasonRevealed] = useState(false)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const focusEditor = useCallback((): boolean => {
@@ -59,8 +67,12 @@ export function WorkspaceAgentComposer(props: {
     return true
   }, [])
 
-  const blockedReason = chat.blockedReason(draft)
+  const blockedReason = attachingBlock(attached.adding) ?? chat.blockedReason(draft)
   const submit = (): void => {
+    if (attachingBlock(attached.adding) !== null) {
+      setReasonRevealed(true)
+      return
+    }
     if (!chat.submit(draft, agentMode, () => setAgentDraft(workspaceKey, ''))) {
       setReasonRevealed(true)
       return
@@ -90,6 +102,14 @@ export function WorkspaceAgentComposer(props: {
                 workingLabel={chat.workingLabel}
               />
             }
+            attachments={
+              <ComposerAttachmentTray
+                attachments={attached.attachments}
+                adding={attached.adding}
+                onRemove={attached.remove}
+              />
+            }
+            onDropFiles={attached.addFiles}
             editor={
               <ComposerEditor
                 ref={editorRef}
@@ -111,6 +131,10 @@ export function WorkspaceAgentComposer(props: {
                 onSteer={
                   chat.pending
                     ? () => {
+                        if (attachingBlock(attached.adding) !== null) {
+                          setReasonRevealed(true)
+                          return
+                        }
                         if (!chat.steer(draft, agentMode, () => setAgentDraft(workspaceKey, ''))) {
                           setReasonRevealed(true)
                           return
@@ -121,12 +145,14 @@ export function WorkspaceAgentComposer(props: {
                     : null
                 }
                 slash={{ folderPath: props.folderPath, onLocalCommand: setAgentMode }}
+                onPasteFiles={attached.addFiles}
               />
             }
             toolbar={
               <ComposerToolbar
                 chips={
                   <>
+                    <ComposerAttachButton onPick={attached.pick} />
                     <PermissionsPicker value={access} disabled={false} onChange={setAccess} />
                     <AgentModePicker value={agentMode} disabled={false} onChange={setAgentMode} />
                   </>
@@ -134,6 +160,7 @@ export function WorkspaceAgentComposer(props: {
                 send={
                   <>
                     <HarnessModelPicker disabled={false} />
+                    <ComposerDictateButton />
                     <ComposerSendButton
                       blockedReason={blockedReason}
                       pending={chat.pending}

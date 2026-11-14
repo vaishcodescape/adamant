@@ -29,6 +29,8 @@ import {
   PromptHistory,
   type PlanTask,
 } from '../../../../server/orchestrator/contract.ts'
+import { type PromptAttachment } from '../../../../server/orchestrator/attachments.ts'
+import { resolveAgentAttachments } from './agent-attachments'
 import { type LocalHostClient } from './local-host-client'
 import { getWorkspaceFolder } from './workspace-files'
 import { loadFailedJobLogs } from './repository-activity.mjs'
@@ -125,6 +127,8 @@ const planByMessage = new Map<string, PlanTask[]>()
 const tasksByMessage = new Map<string, { folder: string; runId: string }>()
 /** The repository facts each prompt was sent with, which its confirmed plan's tasks get too. */
 const contextByMessage = new Map<string, PromptContext>()
+/** The files each prompt was sent with, which its confirmed plan's tasks get too. */
+const attachmentsByMessage = new Map<string, PromptAttachment[]>()
 
 function call(host: Host, request: unknown): Promise<unknown> {
   return host.request(HostRequest.parse(request))
@@ -290,10 +294,13 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   const history = PromptHistory.safeParse(request.history)
   if (context.success) contextByMessage.set(messageId, context.data)
   // `/skill args` becomes the skill's instructions and the request, the same on every provider.
-  const [expanded, failureLogs] = await Promise.all([
+  const [expanded, failureLogs, attachments] = await Promise.all([
     expandPrompt(text, folder, provider),
     context.success ? readFailureLogs(folder, context.data) : Promise.resolve(''),
+    // Ids only: which file each one is, and where it is kept, is main's to say.
+    resolveAgentAttachments(request.attachments),
   ])
+  if (attachments.length > 0) attachmentsByMessage.set(messageId, attachments)
   const prompt = composeAgentTaskPrompt({
     text: expanded.text,
     mode,
@@ -301,6 +308,7 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
     context: context.success ? context.data : undefined,
     history: history.success ? history.data : undefined,
     failureLogs,
+    attachments,
   })
   let started: z.infer<typeof Workflow>
   try {
@@ -392,6 +400,7 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
           access: request.access,
           provider: request.provider,
           context: contextByMessage.get(messageId),
+          attachments: attachmentsByMessage.get(messageId),
           review: request.review === true,
         }),
       }),

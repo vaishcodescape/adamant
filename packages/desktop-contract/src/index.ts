@@ -195,6 +195,10 @@ export const IpcChannel = {
   AgentTasksStart: 'agent:start-tasks',
   AgentTasksGet: 'agent:get-tasks',
   AgentTasksCancel: 'agent:cancel-tasks',
+  AgentAttachmentsPick: 'agent:pick-attachments',
+  AgentAttachmentAdd: 'agent:add-attachment',
+  AgentAttachmentRemove: 'agent:remove-attachment',
+  StartDictation: 'app:start-dictation',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -1410,6 +1414,22 @@ export interface AdamantApi {
   startAgentTasks(request: AgentTasksRequest): Promise<AgentTaskRun>
   getAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
   cancelAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
+
+  /**
+   * Opens the system file picker and keeps the chosen files for the next prompt. `room` is how
+   * many more the prompt can take. Nothing chosen gives an empty batch.
+   */
+  pickAgentAttachments(room: number): Promise<AgentAttachmentBatch>
+  /** Keeps a file the renderer already holds (pasted or dropped) for the next prompt. */
+  addAgentAttachment(name: string, bytes: Uint8Array): Promise<AgentAttachment>
+  /** Forgets an attachment that was taken off the prompt before it was sent. */
+  removeAgentAttachment(id: string): Promise<void>
+
+  /**
+   * Starts the system's dictation in whatever text field has the caret. False where the system
+   * offers no way to start it (anything but macOS).
+   */
+  startDictation(): Promise<boolean>
 }
 
 declare global {
@@ -1527,6 +1547,28 @@ export interface AgentPromptRequest {
   access: AgentAccessMode
   context?: AgentPromptContext
   history?: AgentPromptHistoryTurn[]
+  /** Ids of files main is keeping for this prompt; the agent reads them in its checkout. */
+  attachments?: string[]
+}
+
+/** How many files one prompt can carry, and how large each may be. Main enforces both. */
+export const AGENT_ATTACHMENT_MAX_COUNT = 8
+export const AGENT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+
+/** A file main is keeping for a prompt. The renderer holds the id, never a path. */
+export interface AgentAttachment {
+  id: string
+  name: string
+  kind: 'image' | 'file'
+  size: number
+  /** A small `data:` thumbnail of an image; null for other files and unreadable images. */
+  preview: string | null
+}
+
+export interface AgentAttachmentBatch {
+  attachments: AgentAttachment[]
+  /** One sentence per chosen file that was not kept, safe to show. */
+  rejected: string[]
 }
 
 /** One thing the agent did during a turn, as the host recorded it. */

@@ -10,6 +10,7 @@ import {
 import { runRoute } from '../agent/providers/routing.ts'
 import { type CliEvent } from '../agent/providers/cli-events.ts'
 import { redactText } from '../agent/recorder.ts'
+import { attachmentsIn } from './attachments.ts'
 import { ACCESS_LINES, type AgentHarness, type TaskContext, TaskOutput } from './contract.ts'
 import { createTaskWorkspace, localGit } from './repository.ts'
 
@@ -124,6 +125,7 @@ export class CliAgentHarness implements AgentHarness {
     env?: NodeJS.ProcessEnv
     runner?: CliRunner
     binary?: string
+    attachmentStore?: string
   }
   constructor(
     provider: HealProvider,
@@ -133,6 +135,8 @@ export class CliAgentHarness implements AgentHarness {
       env?: NodeJS.ProcessEnv
       runner?: CliRunner
       binary?: string
+      /** Where the app keeps files attached to a prompt; unset, a task gets none. */
+      attachmentStore?: string
     },
   ) {
     this.provider = provider
@@ -180,6 +184,15 @@ export class CliAgentHarness implements AgentHarness {
         commandTools,
         ...(fullAccess ? { fullAccess: true } : {}),
         ...(control === null ? {} : { mcpServers: control.servers }),
+        // Read from the task's own prompt, which the app composed, never from what other tasks said.
+        ...(this.options.attachmentStore === undefined
+          ? {}
+          : {
+              attachments: {
+                store: this.options.attachmentStore,
+                files: attachmentsIn(context.task.prompt),
+              },
+            }),
         signal: context.signal,
         runner: this.options.runner,
         onEvent: feed.onEvent,
