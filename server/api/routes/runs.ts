@@ -7,6 +7,7 @@ import { createAuthMiddleware, type AuthVariables } from '../middleware/auth.ts'
 import { createRateLimit } from '../middleware/rateLimit.ts'
 import {
   createDefaultRunApiStore,
+  RunDecisionForbiddenError,
   RunNotAwaitingHitlError,
   RunNotFoundError,
   UnknownRepositoryError,
@@ -113,6 +114,9 @@ export function createRunsRoute(
       return c.json(result)
     } catch (error) {
       if (error instanceof RunNotFoundError) return c.json({ error: 'Run not found' }, 404)
+      if (error instanceof RunDecisionForbiddenError) {
+        return c.json({ error: error.message }, 403)
+      }
       if (error instanceof RunNotAwaitingHitlError) {
         return c.json({ error: 'Run is not awaiting HITL', status: error.currentStatus }, 409)
       }

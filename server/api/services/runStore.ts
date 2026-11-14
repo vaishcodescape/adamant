@@ -22,17 +22,21 @@ import {
   approvals,
   auditEvents,
   createDb,
+  githubInstallations,
   hitlDecisions,
   patchAttempts,
   prPublications,
+  repositories,
   runs,
   repositoryHealSettings,
   sandboxResults,
+  userIdentities,
   type Db,
 } from '../../db/client.ts'
 import { summarizePatch } from '../../shared/diff.ts'
 import { redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
+import { mayDecideHitl } from './hitl-access.ts'
 import { enqueueGraphStep, enqueueHitlMerge } from './jobs.ts'
 
 export type CreateRunInput = {
@@ -72,6 +76,16 @@ export class RunNotAwaitingHitlError extends Error {
   }
 }
 
+/** The run exists, but this user may not approve, request changes, or abort it. */
+export class RunDecisionForbiddenError extends Error {
+  constructor() {
+    super(
+      'Only the person who started this run, or the GitHub installation owner or installer, can decide it.',
+    )
+    this.name = 'RunDecisionForbiddenError'
+  }
+}
+
 /** Newest first. The CLI pages nothing yet, so the list is bounded here. */
 export const RUN_LIST_LIMIT = 100
 
@@ -106,8 +120,9 @@ export interface RunApiStore {
   /**
    * Records a human HITL decision (approve / request_changes / abort) for a run
    * that is currently in `awaiting_hitl`. Throws `RunNotFoundError` when the run
-   * is not visible to the user, and `RunNotAwaitingHitlError` when it exists but
-   * is not in an eligible state.
+   * does not exist, `RunDecisionForbiddenError` when this user neither started it
+   * nor owns or installed its GitHub App, and `RunNotAwaitingHitlError` when it
+   * exists but is not in an eligible state.
    *
    * - approve: creates/activates an approval row and enqueues `hitl_merge` in the
    *   same transaction. The run stays in `awaiting_hitl` until the worker settles it.
@@ -448,14 +463,41 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         // reading in a parallel transaction.
         await tx.execute(sql`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`)
 
-        // 1. Verify the run exists and is visible to this user.
+        // 1. The run must exist. Listing still uses `visibleTo`, which treats a
+        //    missing creator as visible to every session. A decision does not:
+        //    webhook heals have no creator, and seeing one is not permission to merge it.
         const runRows = await tx
-          .select({ id: runs.id, status: runs.status, version: runs.version })
+          .select({
+            id: runs.id,
+            status: runs.status,
+            version: runs.version,
+            createdByUserId: runs.createdByUserId,
+            accountGithubId: githubInstallations.accountGithubId,
+            installedByGithubId: githubInstallations.installedByGithubId,
+          })
           .from(runs)
-          .where(and(eq(runs.id, runId), visibleTo(userId)))
+          .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
+          .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+          .where(eq(runs.id, runId))
           .limit(1)
         const run = runRows[0]
         if (!run) throw new RunNotFoundError()
+
+        const identityRows = await tx
+          .select({ providerUserId: userIdentities.providerUserId })
+          .from(userIdentities)
+          .where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, 'github')))
+        if (
+          !mayDecideHitl({
+            userId,
+            createdByUserId: run.createdByUserId,
+            accountGithubId: run.accountGithubId,
+            installedByGithubId: run.installedByGithubId,
+            githubUserIds: identityRows.map((row) => row.providerUserId),
+          })
+        ) {
+          throw new RunDecisionForbiddenError()
+        }
 
         // 2. The run must be in awaiting_hitl. publishing means a merge is already
         //    in progress (the hitl_merge worker claimed it) — answer 409.

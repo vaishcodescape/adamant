@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import { Hono } from 'hono'
 import { type HitlDecisionBody, type HitlDecisionResponse } from '@adamant/contract'
 import {
+  RunDecisionForbiddenError,
   RunNotAwaitingHitlError,
   RunNotFoundError,
   type RunApiStore,
@@ -111,6 +112,15 @@ describe('POST /runs/:id/hitl', () => {
   })
 
   // 3. approve on run not visible to user → 404
+  it('returns 403 when the user may not decide the run', async () => {
+    const store = makeStore(async () => {
+      throw new RunDecisionForbiddenError()
+    })
+    const app = buildApp(store)
+    const res = await post(app, RUN_ID, { action: 'approve' })
+    assert.equal(res.status, 403)
+  })
+
   it('returns 404 when the run is not visible to the user', async () => {
     const store = makeStore(async () => {
       throw new RunNotFoundError()
