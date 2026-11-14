@@ -2,6 +2,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type HealEffort, type HealProvider } from '@adamant/contract'
+import {
+  clearAttachments,
+  placeAttachments,
+  type TurnAttachments,
+} from '../../orchestrator/attachments.ts'
 import { redactText } from '../recorder.ts'
 import { runCli, type CliMcpServer, type CliNetwork, type CliRunner } from './cli.ts'
 import { type CliEvent } from './cli-events.ts'
@@ -39,6 +44,11 @@ export interface CliRun {
   readonly mcpServers?: readonly CliMcpServer[] | undefined
   /** Continue a session this CLI reported, so a follow-up keeps what it already read. */
   readonly resume?: string | undefined
+  /**
+   * Files the person attached to the prompt. They are copied into `cwd` for the run and taken out
+   * before the diff is read. A heal leaves this unset.
+   */
+  readonly attachments?: TurnAttachments | undefined
   /** Each step, plan update and session id as the CLI reports it. */
   readonly onEvent?: ((event: CliEvent) => void) | undefined
   /** Git in `cwd`, with whatever hardening and cancellation the caller wants. */
@@ -75,6 +85,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
     await mkdir(dirname(file.path), { recursive: true })
     await writeFile(file.path, file.content)
   }
+  const attached = run.attachments === undefined ? 0 : await placeAttachments(run.attachments, cwd)
   const scratch = await mkdtemp(join(tmpdir(), 'adamant-cli-'))
   const lastMessageFile = join(scratch, 'last-message.txt')
   let sessionId: string | null = null
@@ -109,6 +120,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
     })
     // Removed whatever happened, so a failed run leaves nothing of the harness in the checkout.
     for (const file of files) await rm(file.path, { force: true })
+    if (attached > 0) await clearAttachments(cwd)
     const reply = readCliReply(
       provider,
       outcome,
@@ -131,6 +143,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
   } finally {
     // Also on an abort, which never reaches the removal above.
     for (const file of files) await rm(file.path, { force: true })
+    if (attached > 0) await clearAttachments(cwd)
     await rm(scratch, { recursive: true, force: true })
   }
 }

@@ -11,13 +11,13 @@ const POLL_MS = 1500
 /** Why the drain held the queue: the head's turn failed, or it was stopped. */
 export type DrainHold = 'error' | 'stopped'
 
-export interface DrainAgentQueueDeps {
-  getQueue: () => ReadonlyArray<DrainQueuedMessage>
+export interface DrainAgentQueueDeps<Message extends DrainQueuedMessage = DrainQueuedMessage> {
+  getQueue: () => ReadonlyArray<Message>
   isPaused: () => boolean
   remove: (id: string) => void
   /** Holds the queue after the head ended without succeeding, so it shows Resume. */
   hold: (reason: DrainHold) => void
-  start: (message: DrainQueuedMessage) => Promise<AgentPromptTurn>
+  start: (message: Message) => Promise<AgentPromptTurn>
   get: (messageId: string) => Promise<AgentPromptTurn>
   onTurn: (turn: AgentPromptTurn) => void
   delay: (ms: number) => Promise<void>
@@ -29,7 +29,9 @@ export interface DrainAgentQueueDeps {
  * to sit unsent: its id is tied to that finished run, so sending it again as it is would only be
  * answered with the same ending.
  */
-export async function drainAgentQueue(deps: DrainAgentQueueDeps): Promise<void> {
+export async function drainAgentQueue<Message extends DrainQueuedMessage>(
+  deps: DrainAgentQueueDeps<Message>,
+): Promise<void> {
   for (;;) {
     if (deps.isPaused()) return
     const head = deps.getQueue()[0]

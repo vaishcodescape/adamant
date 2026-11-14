@@ -1,8 +1,13 @@
-import { dialog } from 'electron'
+import { BrowserWindow, dialog } from 'electron'
 import { handle } from './handle'
 import { IpcChannel } from '@adamant/desktop-contract'
 import { HostRequest } from '../../../../../server/orchestrator/contract.ts'
 import { type LocalHostClient } from '../local-host-client'
+import {
+  addAgentAttachment,
+  pickAgentAttachments,
+  removeAgentAttachment,
+} from '../agent-attachments'
 import {
   cancelAgentPrompt,
   cancelAgentTasks,
@@ -63,4 +68,12 @@ export function registerLocalHostIpc(host: Pick<LocalHostClient, 'request'>): vo
   handle(IpcChannel.AgentTasksCancel, (_event, folder: unknown, messageId: unknown) =>
     cancelAgentTasks(host, folder, messageId),
   )
+  // The renderer names no path: it asks for the picker, or sends bytes it already holds.
+  handle(IpcChannel.AgentAttachmentsPick, (event, room: unknown) =>
+    pickAgentAttachments(BrowserWindow.fromWebContents(event.sender), room),
+  )
+  handle(IpcChannel.AgentAttachmentAdd, (_event, name: unknown, bytes: unknown) =>
+    addAgentAttachment(name, bytes),
+  )
+  handle(IpcChannel.AgentAttachmentRemove, (_event, id: unknown) => removeAgentAttachment(id))
 }

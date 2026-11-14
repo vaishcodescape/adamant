@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { type AgentMode } from '@adamant/desktop-contract'
+import { type AgentAttachment, type AgentMode } from '@adamant/desktop-contract'
 
 /** The chat key for Home's prompt; a workspace's chat is keyed by its workspace key. */
 export const HOME_CHAT_KEY = 'home'
@@ -12,6 +12,8 @@ export interface QueuedMessage {
   readonly text: string
   /** The mode it was sent in; changing the composer's mode later does not change it. */
   readonly mode: AgentMode
+  /** The files attached when it was sent. Editing the text keeps them. */
+  readonly attachments: ReadonlyArray<AgentAttachment>
 }
 
 type Queues = Readonly<Record<string, ReadonlyArray<QueuedMessage>>>
@@ -30,7 +32,12 @@ interface MessageQueueState {
   /** The reason each held queue is held; absent for a queue that is not paused. */
   readonly pauseReasons: Readonly<Record<string, PauseReason>>
   /** Adds a prompt at the end. False when it is blank or the queue is full. */
-  readonly enqueue: (chatKey: string, text: string, mode: AgentMode) => boolean
+  readonly enqueue: (
+    chatKey: string,
+    text: string,
+    mode: AgentMode,
+    attachments?: ReadonlyArray<AgentAttachment>,
+  ) => boolean
   readonly update: (chatKey: string, id: string, text: string) => void
   readonly remove: (chatKey: string, id: string) => void
   /** Moves one prompt to where another is, as a drag drops it. */
@@ -82,11 +89,11 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
   queues: {},
   paused: {},
   pauseReasons: {},
-  enqueue: (chatKey, text, mode) => {
+  enqueue: (chatKey, text, mode, attachments = []) => {
     const trimmed = text.trim()
     const queue = queueOf(get().queues, chatKey)
     if (trimmed.length === 0 || queue.length >= MAX_QUEUED_MESSAGES) return false
-    const message: QueuedMessage = { id: crypto.randomUUID(), text: trimmed, mode }
+    const message: QueuedMessage = { id: crypto.randomUUID(), text: trimmed, mode, attachments }
     set((state) => ({ queues: withQueue(state.queues, chatKey, [...queue, message]) }))
     return true
   },

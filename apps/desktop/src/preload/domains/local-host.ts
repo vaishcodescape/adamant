@@ -2,6 +2,8 @@ import { ipcRenderer } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
+  type AgentAttachment,
+  type AgentAttachmentBatch,
   type AgentPromptTurn,
   type AgentTaskRun,
   type LocalRepository,
@@ -27,6 +29,9 @@ export const localHostApi: Pick<
   | 'startAgentTasks'
   | 'getAgentTasks'
   | 'cancelAgentTasks'
+  | 'pickAgentAttachments'
+  | 'addAgentAttachment'
+  | 'removeAgentAttachment'
 > = {
   chooseRepository: () =>
     ipcRenderer.invoke(IpcChannel.ChooseRepository) as Promise<LocalRepository | null>,
@@ -67,4 +72,10 @@ export const localHostApi: Pick<
     ipcRenderer.invoke(IpcChannel.AgentTasksGet, folderPath, messageId) as Promise<AgentTaskRun>,
   cancelAgentTasks: (folderPath, messageId) =>
     ipcRenderer.invoke(IpcChannel.AgentTasksCancel, folderPath, messageId) as Promise<AgentTaskRun>,
+  pickAgentAttachments: (room) =>
+    ipcRenderer.invoke(IpcChannel.AgentAttachmentsPick, room) as Promise<AgentAttachmentBatch>,
+  addAgentAttachment: (name, bytes) =>
+    ipcRenderer.invoke(IpcChannel.AgentAttachmentAdd, name, bytes) as Promise<AgentAttachment>,
+  removeAgentAttachment: (id) =>
+    ipcRenderer.invoke(IpcChannel.AgentAttachmentRemove, id) as Promise<void>,
 }

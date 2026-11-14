@@ -51,6 +51,8 @@ import {
   type PauseReason,
   type QueuedMessage,
 } from '@/stores/composer/message-queue-store'
+import { AttachmentList } from '@/components/home/composer/composer-attachments'
+import { discardAttachments } from '@/hooks/use-composer-attachments'
 import { PromptText } from '@/components/chat/prompt-text'
 
 const PAUSED_LABEL: Readonly<Record<PauseReason, string>> = {
@@ -391,9 +393,12 @@ function QueuedMessageRow(props: {
         <GripVertical className="size-3.5" />
       </button>
       {editing === null ? (
-        <p className="min-w-0 flex-1 py-0.5 text-ui-sm break-words whitespace-pre-wrap">
-          <PromptText text={message.text} folderPath={props.folderPath} />
-        </p>
+        <div className="flex min-w-0 flex-1 flex-col gap-1 py-0.5">
+          <p className="text-ui-sm break-words whitespace-pre-wrap">
+            <PromptText text={message.text} folderPath={props.folderPath} />
+          </p>
+          <AttachmentList attachments={message.attachments} />
+        </div>
       ) : (
         <Textarea
           autoFocus
@@ -427,7 +432,13 @@ function QueuedMessageRow(props: {
             <Check className="size-3.5" />
           </IconAction>
         )}
-        <IconAction label="Delete message" onClick={() => remove(chatKey, message.id)}>
+        <IconAction
+          label="Delete message"
+          onClick={() => {
+            remove(chatKey, message.id)
+            discardAttachments(message.attachments)
+          }}
+        >
           <Trash2 className="size-3.5" />
         </IconAction>
         {editing === null ? (

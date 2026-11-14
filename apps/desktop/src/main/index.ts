@@ -17,6 +17,7 @@ import { createTray, disposeTray } from './tray'
 import { createMainWindow } from './window'
 import { desktopControlActions } from './agent-control-actions.mjs'
 import { startAgentControl, type AgentControl } from './agent-control.mjs'
+import { pruneAgentAttachments } from './agent-attachments'
 import { LocalHostClient } from './local-host-client'
 import { stopProviderSignIns } from './provider-profiles'
 
@@ -70,6 +71,8 @@ if (!app.requestSingleInstanceLock()) {
     }
     const host = new LocalHostClient(app.getPath('userData'), control?.env ?? {})
     registerIpcHandlers(host)
+    // Attachments of prompts that were never sent, or sent long ago, do not pile up.
+    void pruneAgentAttachments().catch(() => undefined)
     let quitting = false
     app.on('before-quit', (event) => {
       flushLocalSettings()

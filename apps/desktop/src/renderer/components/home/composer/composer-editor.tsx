@@ -39,6 +39,8 @@ interface ComposerEditorProps {
   /** ⌘Enter while a turn is running: run this draft next, ahead of the queue. */
   readonly onSteer?: (() => void) | null
   readonly slash?: ComposerSlashOptions | null
+  /** Files pasted into the prompt (a screenshot, a copied file). Absent: a paste is only text. */
+  readonly onPasteFiles?: ((files: File[]) => void) | undefined
 }
 
 const NO_ITEMS: SlashMenuItem[] = []
@@ -58,6 +60,7 @@ export function ComposerEditor({
   onSubmit,
   onSteer = null,
   slash = null,
+  onPasteFiles,
 }: ComposerEditorProps): ReactNode {
   const local = useRef<HTMLTextAreaElement | null>(null)
   const setRef = useCallback(
@@ -169,6 +172,15 @@ export function ComposerEditor({
             setActive(0)
           }}
           onSelect={syncCaret}
+          onPaste={(event) => {
+            if (onPasteFiles === undefined || readOnly) return
+            const files = Array.from(event.clipboardData.files)
+            // Text copied from a document often carries a picture of itself too; the text is
+            // what was meant, so only a paste with no text becomes an attachment.
+            if (files.length === 0 || event.clipboardData.getData('text/plain').length > 0) return
+            event.preventDefault()
+            onPasteFiles(files)
+          }}
           onKeyDown={(event) => {
             if (open && items.length > 0) {
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

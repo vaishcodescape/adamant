@@ -8,6 +8,7 @@ import {
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { activeProviderId } from '@/lib/providers/provider-enablement'
 import { useAgentContextStore } from '@/stores/composer/agent-context-store'
+import { draftAttachmentsOf, useComposerAttachmentStore } from '@/stores/composer/attachment-store'
 import { sentOf, useAgentRunStore } from '@/stores/composer/agent-run-store'
 import { drainAgentQueue } from '@/stores/composer/drain-agent-queue'
 import {
@@ -123,6 +124,10 @@ export function useAgentChat(
             access,
             ...contextOf(chatKey),
             history: recentHistory(chatKey, message.id),
+            // Ids only: main keeps the files and decides what each id is.
+            ...(message.attachments.length === 0
+              ? {}
+              : { attachments: message.attachments.map((attachment) => attachment.id) }),
           })
         } catch (error) {
           started = {
@@ -208,7 +213,10 @@ export function useAgentChat(
   const submit = (draft: string, mode: AgentMode, onSent: () => void): boolean => {
     const reason = blockedReason(draft)
     if (reason !== null) return false
-    if (!enqueue(chatKey, draft, mode)) return false
+    // The files on the draft go with the prompt, and the draft starts again without them.
+    const attachments = draftAttachmentsOf(useComposerAttachmentStore.getState().drafts, chatKey)
+    if (!enqueue(chatKey, draft, mode, attachments)) return false
+    useComposerAttachmentStore.getState().clear(chatKey)
     releaseHold()
     setSendError(null)
     onSent()

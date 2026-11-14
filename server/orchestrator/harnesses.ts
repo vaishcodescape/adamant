@@ -1,7 +1,9 @@
+import { dirname } from 'node:path'
 import { HEAL_PROVIDERS, type HealProvider } from '@adamant/contract'
 import { findCli } from '../agent/providers/cli.ts'
 import { createMemoryLimitStore } from '../agent/providers/limits.ts'
 import { providerReach } from '../agent/providers/reach.ts'
+import { attachmentStore } from './attachments.ts'
 import { CliAgentHarness, RoutedAgentHarness } from './cli-harness.ts'
 import { type AgentHarness } from './contract.ts'
 import { DeepAgentsHarness } from './deep-harness.ts'
@@ -29,7 +31,13 @@ export function defaultTaskHarnesses(
     const runner =
       binary === null
         ? viaApi.get(provider)
-        : new CliAgentHarness(provider, { workspaceRoot, env, binary })
+        : new CliAgentHarness(provider, {
+            workspaceRoot,
+            env,
+            binary,
+            // The task worktrees and the attachment store sit side by side in the host's directory.
+            attachmentStore: attachmentStore(dirname(workspaceRoot)),
+          })
     if (runner !== undefined) own.set(provider, runner)
   }
 

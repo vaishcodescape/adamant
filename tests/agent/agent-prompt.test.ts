@@ -189,13 +189,37 @@ describe('prompt context', () => {
       text: 'x'.repeat(12_000),
       mode: 'debug',
       access: 'supervised',
-      history: Array.from({ length: 4 }, () => ({
-        prompt: 'p'.repeat(500),
-        reply: 'r'.repeat(1000),
-      })),
+      // The request and the last turn leave less room than a log excerpt is worth.
+      history: [{ prompt: 'p'.repeat(100), reply: 'r'.repeat(3400) }],
       failureLogs: 'Error: never fits',
     })
     assert.doesNotMatch(full, /never fits/)
+    assert.ok(full.length <= 16_000)
+  })
+
+  it('drops the oldest turns of a long conversation instead of making a prompt too long to send', () => {
+    // Four answered turns at the size the app sends are longer than a task prompt may be.
+    const history = [1, 2, 3, 4].map((turn) => ({
+      prompt: `${String(turn)}-`.padEnd(2000, 'q'),
+      reply: `${String(turn)}-`.padEnd(4000, 'r'),
+    }))
+    const prompt = composeAgentTaskPrompt({
+      text: 'now fix it',
+      mode: 'agent',
+      access: 'auto_accept_edits',
+      history,
+    })
+    assert.ok(prompt.length <= 16_000, String(prompt.length))
+    // Starting it is what used to throw: the workflow input refused the prompt's length.
+    agentPromptWorkflow({
+      repositoryId: '00000000-0000-4000-8000-000000000001',
+      idempotencyKey: 'agent:11111111-1111-4111-8111-111111111111',
+      prompt,
+      provider: 'claude',
+    })
+    assert.ok(prompt.includes('User: 4-'), 'the newest turn is kept')
+    assert.ok(!prompt.includes('User: 1-'), 'the oldest turn is dropped')
+    assert.ok(prompt.endsWith('now fix it'))
   })
 
   it('bounds what a caller can send', () => {

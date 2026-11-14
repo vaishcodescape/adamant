@@ -38,6 +38,7 @@ import {
 import { cn } from '@/lib/utils'
 import { sentOf, useAgentRunStore, type SentPrompt } from '@/stores/composer/agent-run-store'
 import { PromptText } from '@/components/chat/prompt-text'
+import { AttachmentList } from '@/components/home/composer/composer-attachments'
 
 const FAMILY_ICON: Readonly<Record<StepFamily, LucideIcon>> = {
   read: FileText,
@@ -84,6 +85,7 @@ export function AgentTranscript(props: {
             <p className="max-w-[85%] text-right text-ui-sm break-words whitespace-pre-wrap">
               <PromptText text={entry.text} folderPath={entry.folder} />
             </p>
+            <AttachmentList attachments={entry.attachments} className="max-w-[85%] justify-end" />
           </div>
           <AgentReply turn={entry.turn} provider={entry.provider} startedAt={entry.startedAt} />
           {entry.mode === 'plan' && entry.turn.state === 'succeeded' && entry.turn.summary ? (
