@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   hitlMergeStep,
+  sweepPublishingRuns,
   type HitlMergeDependencies,
   type HitlMergeHelpers,
 } from '../../server/worker/index.ts'
@@ -177,16 +178,29 @@ describe('hitlMergeStep', () => {
     assert.equal(mergeCount, 0, 'merge must not be called on an already-merged PR')
   })
 
-  // 6. mergePr throws "it is merged" → settleHitlMerge called (idempotent)
-  it('settles idempotently when GitHub says the PR is already merged', async () => {
+  // 6. A failed merge is settled only when a fresh read shows the approved PR merged.
+  it('settles when a failed merge is followed by a read of the merged approved PR', async () => {
+    let reads = 0
     const settled: string[] = []
+    const open = {
+      state: 'open',
+      merged: false,
+      headRef: BASE_INPUT.headRef,
+      headSha: BASE_INPUT.headSha,
+      headRepoFullName: `${BASE_INPUT.owner}/${BASE_INPUT.name}`,
+    }
+    const merged = { ...open, state: 'closed', merged: true }
 
     await hitlMergeStep(
       { runId: RUN_ID },
       helpers,
       deps({
+        pullRequestState: async () => {
+          reads += 1
+          return reads === 1 ? open : merged
+        },
         mergePr: async () => {
-          throw new Error('Refusing to merge PR #7: it is merged.')
+          throw new Error('socket hang up')
         },
         settleHitlMerge: async (runId) => {
           settled.push(runId)
@@ -195,6 +209,34 @@ describe('hitlMergeStep', () => {
     )
 
     assert.deepEqual(settled, [RUN_ID])
+  })
+
+  it('does not treat the words "it is merged" as success when the PR is still open', async () => {
+    const settled: string[] = []
+    const reverted: string[] = []
+
+    await assert.rejects(
+      () =>
+        hitlMergeStep(
+          { runId: RUN_ID },
+          helpers,
+          deps({
+            mergePr: async () => {
+              throw new Error('Refusing to merge PR #7: it is merged.')
+            },
+            settleHitlMerge: async (runId) => {
+              settled.push(runId)
+            },
+            revertClaim: async (runId) => {
+              reverted.push(runId)
+            },
+          }),
+        ),
+      /it is merged/,
+    )
+
+    assert.deepEqual(settled, [])
+    assert.deepEqual(reverted, [RUN_ID])
   })
 
   // 7. mergePr throws transient error → revertClaim called, error rethrown
@@ -635,6 +677,82 @@ describe('claimForMerge', () => {
     assert.equal(result.name, 'demo')
     assert.equal(result.prNumber, 7)
     assert.equal(result.headSha, 'sha-head')
+  })
+})
+
+describe('sweepPublishingRuns', () => {
+  const merged = {
+    state: 'closed',
+    merged: true,
+    headRef: BASE_INPUT.headRef,
+    headSha: BASE_INPUT.headSha,
+    headRepoFullName: `${BASE_INPUT.owner}/${BASE_INPUT.name}`,
+  }
+
+  it('settles a stuck run whose approved pull request is merged', async () => {
+    const settled: string[] = []
+    const reverted: string[] = []
+    await sweepPublishingRuns([RUN_ID], {
+      logger: helpers.logger,
+      recoverPublishingRun: async () => BASE_INPUT,
+      settleHitlMerge: async (runId) => {
+        settled.push(runId)
+      },
+      revertClaim: async (runId) => {
+        reverted.push(runId)
+      },
+      pullRequestState: async () => merged,
+    })
+    assert.deepEqual(settled, [RUN_ID])
+    assert.deepEqual(reverted, [])
+  })
+
+  it('returns a stuck run to review when the pull request is not merged', async () => {
+    const reverted: string[] = []
+    await sweepPublishingRuns([RUN_ID], {
+      logger: helpers.logger,
+      recoverPublishingRun: async () => BASE_INPUT,
+      settleHitlMerge: async () => {},
+      revertClaim: async (runId) => {
+        reverted.push(runId)
+      },
+      pullRequestState: async () => ({ ...merged, state: 'open', merged: false }),
+    })
+    assert.deepEqual(reverted, [RUN_ID])
+  })
+
+  it('reverts a stuck run that no longer has an approval to merge', async () => {
+    const reverted: string[] = []
+    await sweepPublishingRuns([RUN_ID], {
+      logger: helpers.logger,
+      recoverPublishingRun: async () => null,
+      settleHitlMerge: async () => {},
+      revertClaim: async (runId) => {
+        reverted.push(runId)
+      },
+      pullRequestState: async () => merged,
+    })
+    assert.deepEqual(reverted, [RUN_ID])
+  })
+
+  it('leaves a stuck run alone when GitHub cannot be read', async () => {
+    const reverted: string[] = []
+    const settled: string[] = []
+    await sweepPublishingRuns([RUN_ID], {
+      logger: helpers.logger,
+      recoverPublishingRun: async () => BASE_INPUT,
+      settleHitlMerge: async (runId) => {
+        settled.push(runId)
+      },
+      revertClaim: async (runId) => {
+        reverted.push(runId)
+      },
+      pullRequestState: async () => {
+        throw new Error('GitHub unavailable')
+      },
+    })
+    assert.deepEqual(settled, [])
+    assert.deepEqual(reverted, [])
   })
 })
 

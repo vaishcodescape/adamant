@@ -1,5 +1,5 @@
 import { type ConflictRepair } from '@adamant/contract'
-import { and, desc, eq, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
   approvals,
@@ -379,6 +379,23 @@ export async function settleHitlMerge(db: Db, runId: string): Promise<void> {
  * Reverts `publishing` → `awaiting_hitl` after a transient merge failure. Leaves the
  * active approval intact so the job can be retried by graphile-worker's backoff.
  */
+/**
+ * How long a `publishing` claim may stand before the sweep treats the worker as
+ * gone. A merge is one GitHub call. Ten minutes is longer than that call and
+ * shorter than leaving the run answering 409 until someone edits the database.
+ */
+export const PUBLISHING_CLAIM_MAX_MS = 10 * 60 * 1000
+
+/** Runs whose merge claim is old enough that no live attempt should still hold it. */
+export async function stuckPublishingRunIds(db: Db, now: Date): Promise<string[]> {
+  const cutoff = new Date(now.getTime() - PUBLISHING_CLAIM_MAX_MS)
+  const rows = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.status, 'publishing'), lt(runs.updatedAt, cutoff)))
+  return rows.map((row) => row.id)
+}
+
 export async function revertClaim(db: Db, runId: string): Promise<void> {
   // Version is NOT incremented: revert is the rollback half of the internal
   // claim lock. After revert, runs.version equals what it was before claim,
