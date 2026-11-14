@@ -55,7 +55,7 @@ describe('drainAgentQueue', () => {
       },
       onTurn: () => undefined,
       delay: async () => undefined,
-      isCancelled: () => false,
+      hold: () => undefined,
     })
     assert.deepEqual(started, ['a', 'b'])
     assert.deepEqual(queue, [])
@@ -74,7 +74,7 @@ describe('drainAgentQueue', () => {
       get: async () => turn('none', 'a'),
       onTurn: () => undefined,
       delay: async () => undefined,
-      isCancelled: () => false,
+      hold: () => undefined,
     })
     assert.deepEqual(
       queue.map((item) => item.id),
@@ -95,8 +95,72 @@ describe('drainAgentQueue', () => {
       get: async () => turn('none', 'a'),
       onTurn: () => undefined,
       delay: async () => undefined,
-      isCancelled: () => false,
+      hold: () => undefined,
     })
     assert.equal(started, 0)
+  })
+
+  it('holds the queue as failed when the head fails', async () => {
+    const holds: string[] = []
+    await drainAgentQueue({
+      getQueue: () => [message('a', 'first')],
+      isPaused: () => false,
+      remove: () => undefined,
+      hold: (reason) => holds.push(reason),
+      start: async (item) => turn('failed', item.id),
+      get: async () => turn('none', 'a'),
+      onTurn: () => undefined,
+      delay: async () => undefined,
+    })
+    assert.deepEqual(holds, ['error'])
+  })
+
+  it('holds the queue as stopped when the head was stopped, instead of ending silently', async () => {
+    // A head whose id is tied to a stopped run is answered with that run on every send; before,
+    // the loop ended without holding, so nothing showed Resume and nothing behind it ever ran.
+    const queue = [message('a', 'first'), message('b', 'second')]
+    const holds: string[] = []
+    await drainAgentQueue({
+      getQueue: () => queue,
+      isPaused: () => false,
+      remove: () => assert.fail('a stopped prompt is not removed as if it succeeded'),
+      hold: (reason) => holds.push(reason),
+      start: async (item) => turn('cancelled', item.id),
+      get: async () => turn('none', 'a'),
+      onTurn: () => undefined,
+      delay: async () => undefined,
+    })
+    assert.deepEqual(holds, ['stopped'])
+    assert.deepEqual(
+      queue.map((item) => item.id),
+      ['a', 'b'],
+    )
+  })
+
+  it('removes a succeeded prompt even after the queue was reordered while it ran', async () => {
+    const queue = [message('a', 'first'), message('b', 'second')]
+    const started: string[] = []
+    await drainAgentQueue({
+      getQueue: () => queue,
+      isPaused: () => false,
+      remove: (id) => {
+        const index = queue.findIndex((item) => item.id === id)
+        if (index >= 0) queue.splice(index, 1)
+      },
+      hold: () => assert.fail('nothing failed'),
+      start: async (item) => {
+        started.push(item.id)
+        return turn('running', item.id)
+      },
+      get: async (id) => {
+        // `b` is moved to the front while `a` runs.
+        if (id === 'a' && queue[0]?.id === 'a') queue.reverse()
+        return turn('succeeded', id)
+      },
+      onTurn: () => undefined,
+      delay: async () => undefined,
+    })
+    assert.deepEqual(started, ['a', 'b'])
+    assert.deepEqual(queue, [])
   })
 })
