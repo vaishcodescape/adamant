@@ -9,6 +9,8 @@ import {
   SandboxVerdictSchema,
   type HealModelSettings,
   type AuditEvent,
+  type HitlDecisionBody,
+  type HitlDecisionResponse,
   type LatestPatch,
   type PrPublication,
   type RunDetail,
@@ -17,19 +19,25 @@ import {
   type SandboxVerdict,
 } from '@adamant/contract'
 import {
+  approvals,
   auditEvents,
   createDb,
+  githubInstallations,
+  hitlDecisions,
   patchAttempts,
   prPublications,
+  repositories,
   runs,
   repositoryHealSettings,
   sandboxResults,
+  userIdentities,
   type Db,
 } from '../../db/client.ts'
 import { summarizePatch } from '../../shared/diff.ts'
 import { redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
-import { enqueueGraphStep } from './jobs.ts'
+import { mayDecideHitl } from './hitl-access.ts'
+import { enqueueGraphStep, enqueueHitlMerge } from './jobs.ts'
 
 export type CreateRunInput = {
   repositoryId: string
@@ -44,6 +52,37 @@ export class UnknownRepositoryError extends Error {
   constructor() {
     super('Repository not found')
     this.name = 'UnknownRepositoryError'
+  }
+}
+
+/** The run does not exist or is not visible to this user. */
+export class RunNotFoundError extends Error {
+  constructor() {
+    super('Run not found')
+    this.name = 'RunNotFoundError'
+  }
+}
+
+/**
+ * The run exists but is not in `awaiting_hitl`. Returned when the run is in
+ * `publishing` (merge in progress) or any other non-awaiting status.
+ */
+export class RunNotAwaitingHitlError extends Error {
+  readonly currentStatus: string
+  constructor(status: string) {
+    super(`Run is not awaiting HITL: current status is ${status}`)
+    this.name = 'RunNotAwaitingHitlError'
+    this.currentStatus = status
+  }
+}
+
+/** The run exists, but this user may not approve, request changes, or abort it. */
+export class RunDecisionForbiddenError extends Error {
+  constructor() {
+    super(
+      'Only the person who started this run, or the GitHub installation owner or installer, can decide it.',
+    )
+    this.name = 'RunDecisionForbiddenError'
   }
 }
 
@@ -78,6 +117,20 @@ export interface RunApiStore {
    * cannot see; `stopped: false` with the run as it is when it had already finished.
    */
   stop(userId: string, runId: string): Promise<{ run: RunSummary; stopped: boolean } | null>
+  /**
+   * Records a human HITL decision (approve / request_changes / abort) for a run
+   * that is currently in `awaiting_hitl`. Throws `RunNotFoundError` when the run
+   * does not exist, `RunDecisionForbiddenError` when this user neither started it
+   * nor owns or installed its GitHub App, and `RunNotAwaitingHitlError` when it
+   * exists but is not in an eligible state.
+   *
+   * - approve: creates/activates an approval row and enqueues `hitl_merge` in the
+   *   same transaction. The run stays in `awaiting_hitl` until the worker settles it.
+   * - request_changes: soft-invalidates any active approval and records reviewer
+   *   feedback. Run stays in `awaiting_hitl`. Does NOT enqueue `graph_step`.
+   * - abort: soft-invalidates any active approval and transitions the run to `aborted`.
+   */
+  hitlDecision(userId: string, runId: string, body: HitlDecisionBody): Promise<HitlDecisionResponse>
   /**
    * Puts a stopped or failed heal back in the queue as the same run, so its earlier attempts stay
    * on record and the worker carries on from them. Null for a run the user cannot see;
@@ -437,6 +490,177 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         latestPatch: passed ? toLatestPatch(passed.diff ?? '') : null,
       })
     },
+
+    async hitlDecision(userId, runId, body) {
+      if (!UUID.test(runId)) throw new RunNotFoundError()
+
+      return db.transaction(async (tx) => {
+        // Serialize concurrent decisions (approve, request_changes, abort) and
+        // the hitl_merge worker's claimForMerge by locking the run row first.
+        // Both sides use FOR UPDATE so they queue behind each other, preventing
+        // request_changes from invalidating an approval that claimForMerge is
+        // reading in a parallel transaction.
+        await tx.execute(sql`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`)
+
+        // 1. The run must exist. Listing still uses `visibleTo`, which treats a
+        //    missing creator as visible to every session. A decision does not:
+        //    webhook heals have no creator, and seeing one is not permission to merge it.
+        const runRows = await tx
+          .select({
+            id: runs.id,
+            status: runs.status,
+            version: runs.version,
+            createdByUserId: runs.createdByUserId,
+            accountGithubId: githubInstallations.accountGithubId,
+            installedByGithubId: githubInstallations.installedByGithubId,
+          })
+          .from(runs)
+          .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
+          .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+          .where(eq(runs.id, runId))
+          .limit(1)
+        const run = runRows[0]
+        if (!run) throw new RunNotFoundError()
+
+        const identityRows = await tx
+          .select({ providerUserId: userIdentities.providerUserId })
+          .from(userIdentities)
+          .where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, 'github')))
+        if (
+          !mayDecideHitl({
+            userId,
+            createdByUserId: run.createdByUserId,
+            accountGithubId: run.accountGithubId,
+            installedByGithubId: run.installedByGithubId,
+            githubUserIds: identityRows.map((row) => row.providerUserId),
+          })
+        ) {
+          throw new RunDecisionForbiddenError()
+        }
+
+        // 2. The run must be in awaiting_hitl. publishing means a merge is already
+        //    in progress (the hitl_merge worker claimed it) — answer 409.
+        if (run.status !== 'awaiting_hitl') throw new RunNotAwaitingHitlError(run.status)
+
+        // 3. Load pr_publications so we have candidateHash and baseSha for
+        //    the decision ledger and the approvals upsert.
+        const pubRows = await tx
+          .select({
+            candidateHash: prPublications.candidateHash,
+            baseSha: prPublications.baseSha,
+          })
+          .from(prPublications)
+          .where(eq(prPublications.runId, runId))
+          .limit(1)
+        const pub = pubRows[0]
+
+        // 4. Write the immutable decision record first. The approvals table and
+        //    any job reference this id via FK, so it must exist before them.
+        const decisionId = randomUUID()
+        await tx.insert(hitlDecisions).values({
+          id: decisionId,
+          runId,
+          runVersion: run.version,
+          // candidateHash is nullable in the ledger; populate when available.
+          candidateHash: pub?.candidateHash ?? null,
+          // baseSha is NOT NULL in the schema; use empty string as sentinel when
+          // no publication exists yet (abort before PR creation is valid).
+          baseSha: pub?.baseSha ?? '',
+          decidedByUserId: userId,
+          action: body.action,
+          reason: body.reason ?? null,
+        })
+
+        if (body.action === 'approve') {
+          // Cannot approve without a published PR — there is nothing to merge.
+          if (!pub) throw new RunNotAwaitingHitlError('no_pr_publication')
+
+          // Upsert the approvals snapshot. ON CONFLICT updates the existing row
+          // so a re-approval after request_changes reactivates the same slot.
+          await tx
+            .insert(approvals)
+            .values({
+              runId,
+              runVersion: run.version,
+              candidateHash: pub.candidateHash,
+              baseSha: pub.baseSha,
+              decisionId,
+              status: 'active',
+            })
+            .onConflictDoUpdate({
+              target: approvals.runId,
+              set: {
+                runVersion: run.version,
+                candidateHash: pub.candidateHash,
+                baseSha: pub.baseSha,
+                decisionId,
+                status: 'active',
+                invalidatedAt: null,
+                invalidatedReason: null,
+              },
+            })
+
+          // Enqueue the merge job in the same transaction so an approval row
+          // never exists without a job queued to act on it.
+          await enqueueHitlMerge(tx, runId)
+
+          await tx.insert(auditEvents).values({
+            runId,
+            eventType: 'run.hitl_approved',
+            actorUserId: userId,
+            payload: { runVersion: run.version },
+          })
+        } else if (body.action === 'request_changes') {
+          // Soft-invalidate any active approval. The run stays in awaiting_hitl;
+          // agent revision after reviewer feedback is a separate future feature.
+          await tx
+            .update(approvals)
+            .set({
+              status: 'invalidated',
+              invalidatedAt: new Date(),
+              invalidatedReason: 'request_changes',
+            })
+            .where(and(eq(approvals.runId, runId), eq(approvals.status, 'active')))
+
+          await tx.insert(auditEvents).values({
+            runId,
+            eventType: 'run.hitl_feedback',
+            actorUserId: userId,
+            payload: {
+              // Redact before persisting; reviewer comments can contain token text.
+              reason: body.reason ? redactText(body.reason).slice(0, 500) : null,
+            },
+          })
+        } else {
+          // abort: invalidate any active approval and transition the run out of
+          // awaiting_hitl atomically. The CAS (.where status = awaiting_hitl) is
+          // already satisfied at the top of this transaction, but keeping it on
+          // the update prevents a race with a concurrent publishing transition.
+          await tx
+            .update(approvals)
+            .set({
+              status: 'invalidated',
+              invalidatedAt: new Date(),
+              invalidatedReason: null,
+            })
+            .where(and(eq(approvals.runId, runId), eq(approvals.status, 'active')))
+
+          await tx
+            .update(runs)
+            .set({ status: 'aborted', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+            .where(and(eq(runs.id, runId), eq(runs.status, 'awaiting_hitl')))
+
+          await tx.insert(auditEvents).values({
+            runId,
+            eventType: 'run.hitl_aborted',
+            actorUserId: userId,
+            payload: { reason: body.reason ? redactText(body.reason).slice(0, 500) : null },
+          })
+        }
+
+        return { decisionId, action: body.action, runId }
+      })
+    },
   }
 }
 
@@ -623,6 +847,13 @@ export function createMemoryRunApiStore(
         prPublication: entry.publication ? toPrPublication(entry.publication) : null,
         latestPatch: passed ? toLatestPatch(passed.patchDiff) : null,
       }
+    },
+
+    async hitlDecision(_userId, _runId, _body) {
+      // The memory store is used in local development without a database; HITL
+      // decisions require the approvals and pr_publications tables that only
+      // exist in Postgres. Callers must use createPostgresRunApiStore for HITL.
+      throw new Error('hitlDecision is not supported in the in-memory run store')
     },
 
     // Keyed on (run, attempt) and rewritten in place, as the worker's upserts are.

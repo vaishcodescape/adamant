@@ -27,6 +27,9 @@ const store = {
   list: async () => [],
   detail: async () => null,
   stop: async () => null,
+  hitlDecision: async () => {
+    throw new Error('not implemented')
+  },
   resume: async () => null,
 } satisfies RunApiStore
 

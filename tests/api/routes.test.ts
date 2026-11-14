@@ -42,6 +42,9 @@ describe('CLI run routes', () => {
       }),
       stop: async (_userId: string, runId: string) =>
         runId === 'run-1' ? { run: { ...run, status: 'aborted' as const }, stopped: true } : null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
@@ -79,6 +82,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
@@ -108,6 +114,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
@@ -144,6 +153,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
@@ -181,6 +193,9 @@ describe('CLI run routes', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const route = routeFor(store)
@@ -208,6 +223,9 @@ describe('CLI run routes', () => {
       list: async () => [run],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const sessions: Record<string, string> = {

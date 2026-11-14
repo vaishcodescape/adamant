@@ -1,4 +1,4 @@
-import { HealModelSettingsSchema } from '@adamant/contract'
+import { HealModelSettingsSchema, HitlDecisionBodySchema } from '@adamant/contract'
 import { readHealCatalog } from '../../agent/heal-models.ts'
 import { type ProviderLimitStore } from '../../agent/providers/limits.ts'
 import { Hono } from 'hono'
@@ -8,6 +8,9 @@ import { createAuthMiddleware, type AuthVariables } from '../middleware/auth.ts'
 import { createRateLimit } from '../middleware/rateLimit.ts'
 import {
   createDefaultRunApiStore,
+  RunDecisionForbiddenError,
+  RunNotAwaitingHitlError,
+  RunNotFoundError,
   UnknownRepositoryError,
   type RunApiStore,
 } from '../services/runStore.ts'
@@ -101,6 +104,27 @@ export function createRunsRoute(
   route.post('/:id/stop', async (c) => {
     const result = await store.stop(c.get('userId'), c.req.param('id'))
     return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+  })
+  // A HITL decision is a single write per reviewer action — no separate rate limit beyond auth.
+  route.post('/:id/hitl', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    const body = await c.req.json().catch(() => null)
+    const parsed = HitlDecisionBodySchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400)
+    }
+    try {
+      const result = await store.hitlDecision(c.get('userId'), c.req.param('id'), parsed.data)
+      return c.json(result)
+    } catch (error) {
+      if (error instanceof RunNotFoundError) return c.json({ error: 'Run not found' }, 404)
+      if (error instanceof RunDecisionForbiddenError) {
+        return c.json({ error: error.message }, 403)
+      }
+      if (error instanceof RunNotAwaitingHitlError) {
+        return c.json({ error: 'Run is not awaiting HITL', status: error.currentStatus }, 409)
+      }
+      throw error
+    }
   })
   // Resuming puts back a heal that ended without a result; it works on the same run and history.
   route.post('/:id/resume', async (c) => {

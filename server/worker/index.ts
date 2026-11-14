@@ -31,11 +31,17 @@ import { installationProblems, webhookProblems } from './doctor.ts'
 import { createGitHubClient, privateKeyProblem, readGitHubAppConfig } from './github.ts'
 import { createRunProviders } from './providers.ts'
 import {
+  claimForMerge,
   createRunStore,
   createWorkerDb,
   failAbandonedRuns,
+  recoverPublishingRun,
+  revertClaim,
+  settleHitlMerge,
+  stuckPublishingRunIds,
   type FinishedStatus,
   type HealRun,
+  type HitlMergeInput,
 } from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 
@@ -415,6 +421,220 @@ export async function syncStep(
 
 /** One job at a time: the API's on-demand request and the minute tick share this key. */
 const SYNC_JOB = { jobKey: 'sync_github', jobKeyMode: 'preserve_run_at', maxAttempts: 1 } as const
+const SWEEP_JOB = {
+  jobKey: 'sweep_hitl_publishing',
+  jobKeyMode: 'preserve_run_at',
+  maxAttempts: 1,
+} as const
+
+export type HitlMergeHelpers = {
+  logger: { info: (msg: string, meta?: Record<string, unknown>) => void }
+}
+
+export type HitlMergeDependencies = {
+  claimForMerge: (runId: string) => Promise<HitlMergeInput | null>
+  settleHitlMerge: (runId: string) => Promise<void>
+  revertClaim: (runId: string) => Promise<void>
+  /**
+   * Crash-recovery: called when claimForMerge returns null to check whether
+   * the run is already in `publishing` from a previous attempt that died.
+   * Optional so existing tests that do not cover this path are not affected.
+   */
+  recoverPublishingRun?: (runId: string) => Promise<HitlMergeInput | null>
+  mergePr: (input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+    headRef: string
+    headSha: string
+    runId: string
+  }) => Promise<void>
+  pullRequestState: (input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+  }) => Promise<{
+    state: string
+    merged: boolean
+    headRef: string
+    headSha: string
+    headRepoFullName: string | null
+  }>
+}
+
+/**
+ * Merges the PR for a run that a human approved via POST /runs/:id/hitl.
+ * Uses a two-phase claim (awaiting_hitl → publishing) so the API can answer
+ * 409 if a decision arrives while the merge is in flight.
+ *
+ * Crash recovery: if the worker died after the GitHub merge but before
+ * settleHitlMerge, the retry detects `prState.merged === true` and settles.
+ */
+export async function hitlMergeStep(
+  payload: unknown,
+  helpers: HitlMergeHelpers,
+  deps: HitlMergeDependencies,
+): Promise<void> {
+  const runId = readRunId(payload)
+
+  // Phase 1: atomic claim (awaiting_hitl → publishing) + all pre-flight checks.
+  let input = await deps.claimForMerge(runId)
+  if (!input) {
+    // Crash-recovery path: a previous worker invocation may have died after the
+    // GitHub merge but before settleHitlMerge. In that case the run is still in
+    // `publishing` with a valid approval. Try to reload the merge input without
+    // repeating the CAS transition.
+    input = deps.recoverPublishingRun ? await deps.recoverPublishingRun(runId) : null
+    if (!input) {
+      // The run moved on (aborted, already succeeded) or approval was invalidated.
+      helpers.logger.info('hitl_merge skipped: no eligible run or approval', { runId })
+      return
+    }
+    helpers.logger.info('hitl_merge: recovered publishing run, checking PR state', { runId })
+  }
+
+  // Phase 2: check the PR state before calling merge. This is the crash recovery
+  // path: if the worker died after the GitHub merge we see merged === true here
+  // and settle without a redundant API call.
+  const prState = await deps.pullRequestState({
+    installationId: input.installationId,
+    owner: input.owner,
+    name: input.name,
+    prNumber: input.prNumber,
+  })
+
+  if (prState.merged) {
+    // Validate PR identity before settling. The recovery path reaches here when
+    // the worker died after a successful GitHub merge but before database settlement.
+    // `merged: true` alone is not sufficient — verify the actual head matches what
+    // was approved, so a PR on the wrong repository or branch cannot trigger settlement.
+    if (!pullRequestMergedAsApproved(prState, input)) {
+      // Fail closed: revert so the run does not silently succeed on wrong PR data.
+      await deps.revertClaim(runId)
+      const expectedRepoFullName = `${input.owner}/${input.name}`.toLowerCase()
+      throw new Error(
+        `hitl_merge: merged PR #${input.prNumber} identity mismatch — ` +
+          `expected ${expectedRepoFullName}:${input.headRef}@${input.headSha}, ` +
+          `got ${prState.headRepoFullName ?? '(deleted)'}:${prState.headRef}@${prState.headSha}`,
+      )
+    }
+    helpers.logger.info('hitl_merge: PR already merged, settling', { runId })
+    await deps.settleHitlMerge(runId)
+    return
+  }
+
+  if (prState.state !== 'open') {
+    // PR was closed without merging (e.g. manually closed). Revert so the run
+    // returns to awaiting_hitl and a human can decide what to do next.
+    await deps.revertClaim(runId)
+    throw new Error(`hitl_merge: PR #${input.prNumber} is ${prState.state}, not open`)
+  }
+
+  // Phase 3: merge. The headSha pins the merge to the commit that passed the sandbox.
+  try {
+    await deps.mergePr({
+      installationId: input.installationId,
+      owner: input.owner,
+      name: input.name,
+      prNumber: input.prNumber,
+      headRef: input.headRef,
+      headSha: input.headSha,
+      runId,
+    })
+  } catch (error) {
+    // A timeout can land after GitHub has already merged. Read the PR again
+    // instead of matching the error text: our own refusal says "it is merged",
+    // and so can an unrelated message.
+    const again = await deps.pullRequestState({
+      installationId: input.installationId,
+      owner: input.owner,
+      name: input.name,
+      prNumber: input.prNumber,
+    })
+    if (pullRequestMergedAsApproved(again, input)) {
+      helpers.logger.info('hitl_merge: merge failed but the approved PR is merged, settling', {
+        runId,
+      })
+      await deps.settleHitlMerge(runId)
+      return
+    }
+    // Any other GitHub error is transient: revert so graphile-worker can retry.
+    await deps.revertClaim(runId)
+    throw error
+  }
+
+  // Phase 4: settle.
+  await deps.settleHitlMerge(runId)
+  helpers.logger.info('hitl_merge: merged and settled', { runId })
+}
+
+type PullRequestSnapshot = {
+  state: string
+  merged: boolean
+  headRef: string
+  headSha: string
+  headRepoFullName: string | null
+}
+
+/** True when GitHub reports this PR merged at the commit the approval named. */
+function pullRequestMergedAsApproved(prState: PullRequestSnapshot, input: HitlMergeInput): boolean {
+  if (!prState.merged) return false
+  return (
+    prState.headRepoFullName === `${input.owner}/${input.name}`.toLowerCase() &&
+    prState.headRef === input.headRef &&
+    prState.headSha.toLowerCase() === input.headSha.toLowerCase()
+  )
+}
+
+/**
+ * Releases runs left in `publishing` after the worker died. A merged PR that
+ * still matches its approval is settled. Anything else goes back to
+ * `awaiting_hitl`, so a later decision is not answered 409 forever.
+ * A GitHub read that fails leaves the run alone for the next pass.
+ */
+export async function sweepPublishingRuns(
+  runIds: readonly string[],
+  deps: Pick<
+    HitlMergeDependencies,
+    'recoverPublishingRun' | 'revertClaim' | 'settleHitlMerge' | 'pullRequestState'
+  > &
+    HitlMergeHelpers,
+): Promise<void> {
+  for (const runId of runIds) {
+    const input = deps.recoverPublishingRun ? await deps.recoverPublishingRun(runId) : null
+    if (!input) {
+      await deps.revertClaim(runId)
+      deps.logger.info('hitl sweep: reverted a publishing run with nothing left to merge', {
+        runId,
+      })
+      continue
+    }
+    let prState: PullRequestSnapshot
+    try {
+      prState = await deps.pullRequestState({
+        installationId: input.installationId,
+        owner: input.owner,
+        name: input.name,
+        prNumber: input.prNumber,
+      })
+    } catch (error) {
+      deps.logger.info('hitl sweep: left a publishing run; GitHub could not be read', {
+        runId,
+        error: error instanceof Error ? error.message : 'unknown',
+      })
+      continue
+    }
+    if (pullRequestMergedAsApproved(prState, input)) {
+      await deps.settleHitlMerge(runId)
+      deps.logger.info('hitl sweep: settled a publishing run whose PR is merged', { runId })
+      continue
+    }
+    await deps.revertClaim(runId)
+    deps.logger.info('hitl sweep: returned a publishing run to awaiting review', { runId })
+  }
+}
 
 function readRunId(payload: unknown): string {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -529,6 +749,8 @@ async function main() {
       '*/15 * * * * reap_abandoned_runs',
       // Catches what webhooks missed: unbound installs and red builds.
       '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
+      // A claim older than ten minutes belongs to a worker that is gone.
+      '* * * * * sweep_hitl_publishing ?jobKey=sweep_hitl_publishing&jobKeyMode=preserve_run_at&max=1',
     ].join('\n'),
     taskList: {
       graph_step: async (payload, helpers) => {
@@ -545,10 +767,50 @@ async function main() {
       sync_github: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })
       },
+      sweep_hitl_publishing: async (_payload, helpers) => {
+        if (!github) {
+          helpers.logger.info('hitl sweep skipped: GitHub App is not configured')
+          return
+        }
+        const runIds = await stuckPublishingRunIds(db, new Date())
+        await sweepPublishingRuns(runIds, {
+          logger: helpers.logger,
+          recoverPublishingRun: (runId) => recoverPublishingRun(db, runId),
+          settleHitlMerge: (runId) => settleHitlMerge(db, runId),
+          revertClaim: (runId) => revertClaim(db, runId),
+          pullRequestState: ({ installationId, owner, name, prNumber }) =>
+            github.pullRequestState({ installationId, owner, name, prNumber }),
+        })
+      },
+      hitl_merge: async (payload, helpers) => {
+        await hitlMergeStep(payload, helpers, {
+          claimForMerge: (runId) => claimForMerge(db, runId),
+          settleHitlMerge: (runId) => settleHitlMerge(db, runId),
+          revertClaim: (runId) => revertClaim(db, runId),
+          recoverPublishingRun: (runId) => recoverPublishingRun(db, runId),
+          mergePr: async ({ installationId, owner, name, prNumber, headRef, headSha }) => {
+            if (!github) throw new Error('GitHub App not configured')
+            await github.mergePullRequest({
+              installationId,
+              owner,
+              name,
+              prNumber,
+              headRef,
+              headSha,
+              commitTitle: `Adamant merge (#${prNumber})`,
+            })
+          },
+          pullRequestState: async ({ installationId, owner, name, prNumber }) => {
+            if (!github) throw new Error('GitHub App not configured')
+            return github.pullRequestState({ installationId, owner, name, prNumber })
+          },
+        })
+      },
     },
   })
   // Whatever happened while the worker was down is read now, not a minute from now.
   await runner.addJob('sync_github', {}, SYNC_JOB)
+  await runner.addJob('sweep_hitl_publishing', {}, SWEEP_JOB)
 
   console.log(`@adamant/worker connected and waiting for jobs (concurrency ${concurrency})`)
 

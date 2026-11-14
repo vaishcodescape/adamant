@@ -270,6 +270,36 @@ export const UserSettingsSchema = z
 
 export type UserSettings = z.infer<typeof UserSettingsSchema>
 
+// ---------------------------------------------------------------------------
+// HITL (Human-in-the-Loop) decision contract
+// ---------------------------------------------------------------------------
+
+export const HitlActionSchema = z.enum(['approve', 'request_changes', 'abort'])
+export type HitlAction = z.infer<typeof HitlActionSchema>
+
+/** Maximum length of an optional reviewer reason. Long reasons are rejected early. */
+export const HITL_REASON_MAX_LENGTH = 2000
+
+export const HitlDecisionBodySchema = z
+  .object({
+    action: HitlActionSchema,
+    /** Optional reviewer comment. Recorded in the append-only decision ledger. */
+    reason: z.string().max(HITL_REASON_MAX_LENGTH).optional(),
+  })
+  .strict()
+
+export type HitlDecisionBody = z.infer<typeof HitlDecisionBodySchema>
+
+export const HitlDecisionResponseSchema = z
+  .object({
+    decisionId: z.string().uuid(),
+    action: HitlActionSchema,
+    runId: z.string().uuid(),
+  })
+  .strict()
+
+export type HitlDecisionResponse = z.infer<typeof HitlDecisionResponseSchema>
+
 export * from './errors.ts'
 export * from './heal-settings.ts'
 export * from './providers.ts'

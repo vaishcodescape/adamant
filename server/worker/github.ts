@@ -224,7 +224,16 @@ export interface GitHubClient {
     owner: string
     name: string
     prNumber: number
-  }): Promise<{ state: string; merged: boolean }>
+  }): Promise<{
+    state: string
+    merged: boolean
+    /** Head branch ref. Present only when the PR was fetched from the API. */
+    headRef: string
+    /** Head commit SHA. */
+    headSha: string
+    /** Full repository name in `owner/name` form, lowercased. Null when fork is deleted. */
+    headRepoFullName: string | null
+  }>
   conflictingPullRequests?(input: {
     installationId: string
     owner: string
@@ -662,12 +671,15 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
     async pullRequestState({ installationId, owner, name, prNumber }) {
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
-      const pr = await json<{ state: string; merged?: boolean }>(
-        token,
-        'GET',
-        `/repos/${repo}/pulls/${prNumber}`,
-      )
-      return { state: pr.state, merged: Boolean(pr.merged) }
+      // Reuse PullRequestHead — it already contains every field we need.
+      const pr = await json<PullRequestHead>(token, 'GET', `/repos/${repo}/pulls/${prNumber}`)
+      return {
+        state: pr.state,
+        merged: pr.merged,
+        headRef: pr.head.ref,
+        headSha: pr.head.sha,
+        headRepoFullName: pr.head.repo?.full_name.toLowerCase() ?? null,
+      }
     },
 
     async appWebhook() {

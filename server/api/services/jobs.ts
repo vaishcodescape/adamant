@@ -49,3 +49,18 @@ export async function enqueueGraphStep(
     job_key := ${runId}, max_attempts := 3
   )`)
 }
+
+/**
+ * Enqueues the dedicated HITL merge job for a run. Call it inside the same
+ * transaction that upserts the approvals row, so an approval never exists
+ * without a job to act on it.
+ *
+ * Uses `job_key := 'hitl_merge:' + runId` so only one merge job is ever queued for a run.
+ * A duplicate enqueue (e.g. from an approvals upsert race) is absorbed.
+ */
+export async function enqueueHitlMerge(executor: Executor, runId: string): Promise<void> {
+  await executor.execute(sql`select graphile_worker.add_job(
+    'hitl_merge', ${JSON.stringify({ runId })}::json,
+    job_key := ${'hitl_merge:' + runId}, max_attempts := 5
+  )`)
+}

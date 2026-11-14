@@ -2,12 +2,15 @@ import { type ConflictRepair } from '@adamant/contract'
 import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
+  approvals,
   auditEvents,
   createDb,
   githubInstallations,
   patchAttempts,
+  prPublications,
   repositories,
   runs,
+  sandboxResults,
   userIdentities,
   users,
   type Db,
@@ -289,4 +292,273 @@ async function setStatus(
 
 export function createWorkerDb(url: string, maxConnections?: number) {
   return createDb(url, maxConnections ? { maxConnections } : {})
+}
+
+// ---------------------------------------------------------------------------
+// HITL merge worker helpers
+// ---------------------------------------------------------------------------
+
+/** Everything the hitl_merge job needs, resolved atomically before GitHub calls. */
+export type HitlMergeInput = {
+  runId: string
+  owner: string
+  name: string
+  installationId: string
+  prNumber: number
+  /** The branch the worker pushed. Passed to mergePullRequest as headRef. */
+  headRef: string
+  /** The commit SHA that passed the sandbox. Pinned to prevent merging an untested tip. */
+  headSha: string
+  candidateHash: string
+  baseSha: string
+}
+
+/**
+ * Atomically claims a run for merging by transitioning `awaiting_hitl` → `publishing`.
+ * Verifies the active approval's runVersion matches the run's current version, that
+ * candidateHash/baseSha agree between the approval and the PR publication, and that the
+ * most-recent sandbox verdict for the approved candidate is 'pass'. Returns null if any
+ * check fails — the caller exits cleanly without a retry (fail-closed, no merge).
+ */
+export async function claimForMerge(db: Db, runId: string): Promise<HitlMergeInput | null> {
+  return db.transaction(async (tx) => {
+    // Acquire a row-level lock on the run before reading it. This serializes
+    // concurrent claimForMerge and hitlDecision (which also uses FOR UPDATE),
+    // ensuring request_changes cannot invalidate an approval between our read
+    // and the CAS UPDATE below.
+    await tx.execute(sql`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`)
+
+    // Load the run with the repository/installation it needs for GitHub calls.
+    const runRows = await tx
+      .select({
+        status: runs.status,
+        version: runs.version,
+        repositoryId: runs.repositoryId,
+        owner: repositories.owner,
+        name: repositories.name,
+        installationId: githubInstallations.githubInstallationId,
+      })
+      .from(runs)
+      .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
+      .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+      .where(eq(runs.id, runId))
+      .limit(1)
+    const run = runRows[0]
+    if (!run || run.status !== 'awaiting_hitl') return null
+
+    // Verify an active approval exists and its runVersion matches — a stale
+    // approval from before a request_changes must not trigger a merge.
+    const appRows = await tx
+      .select({
+        runVersion: approvals.runVersion,
+        candidateHash: approvals.candidateHash,
+        baseSha: approvals.baseSha,
+      })
+      .from(approvals)
+      .where(and(eq(approvals.runId, runId), eq(approvals.status, 'active')))
+      .limit(1)
+    const approval = appRows[0]
+    if (!approval || approval.runVersion !== run.version) return null
+
+    // headSha is required to pin the merge to the tested commit.
+    // A null headSha means the PR was opened before headSha recording existed.
+    const pubRows = await tx
+      .select({
+        prNumber: prPublications.githubPrNumber,
+        headSha: prPublications.headSha,
+        candidateHash: prPublications.candidateHash,
+        baseSha: prPublications.baseSha,
+        repositoryId: prPublications.repositoryId,
+      })
+      .from(prPublications)
+      .where(eq(prPublications.runId, runId))
+      .limit(1)
+    const pub = pubRows[0]
+    if (!pub || !pub.headSha) return null
+
+    // Safety: the pr_publication must belong to the same repository as the run.
+    // The UNIQUE(runId) constraint on pr_publications makes this practically
+    // impossible to trigger, but we enforce it explicitly here as defence-in-depth.
+    if (pub.repositoryId !== run.repositoryId) return null
+
+    // Safety: the approval must have been created against the same candidate
+    // and base SHA as the published PR. A mismatch means the approval is stale
+    // relative to a re-publication (which the UNIQUE(runId) constraint prevents,
+    // but this guard is a belt-and-suspenders defence).
+    if (approval.candidateHash !== pub.candidateHash || approval.baseSha !== pub.baseSha) {
+      return null
+    }
+
+    // Safety: verify the latest sandbox verdict for the approved candidateHash
+    // is 'pass'. This replicates the check SecureGitClient.assertSandboxPassed
+    // performs during the original graph run, which no longer applies here because
+    // the worktree is gone. Fail closed: no pass verdict → no merge.
+    const sandboxRows = await tx
+      .select({ verdict: sandboxResults.verdict })
+      .from(sandboxResults)
+      .where(
+        and(
+          eq(sandboxResults.runId, runId),
+          eq(sandboxResults.candidateHash, approval.candidateHash),
+        ),
+      )
+      .orderBy(desc(sandboxResults.startedAt), desc(sandboxResults.attemptNumber))
+      .limit(1)
+    const latestVerdict = sandboxRows[0]?.verdict
+    if (latestVerdict !== 'pass') return null
+
+    // CAS: awaiting_hitl → publishing. If another concurrent worker or API call
+    // transitioned the run first, the update affects 0 rows and we exit cleanly.
+    // The version is NOT incremented here: claim/revert are internal lock mechanics,
+    // not user-visible semantic transitions. This keeps approval.runVersion aligned
+    // with runs.version across claim → transient-failure → revert → retry cycles.
+    const claimed = await tx
+      .update(runs)
+      .set({ status: 'publishing', updatedAt: new Date() })
+      .where(and(eq(runs.id, runId), eq(runs.status, 'awaiting_hitl')))
+      .returning({ id: runs.id })
+    if (claimed.length !== 1) return null
+
+    return {
+      runId,
+      owner: run.owner,
+      name: run.name,
+      installationId: String(run.installationId),
+      prNumber: pub.prNumber,
+      headRef: `adamant/${runId}`,
+      headSha: pub.headSha,
+      candidateHash: approval.candidateHash,
+      baseSha: approval.baseSha,
+    }
+  })
+}
+
+/**
+ * Settles a successfully merged run: `publishing` → `succeeded` and soft-invalidates
+ * the approval. Called after the GitHub merge succeeds (or is confirmed already merged).
+ *
+ * Guards against double-settlement: if the UPDATE affects 0 rows (run already
+ * moved on), neither the approval invalidation nor the audit event are written.
+ */
+export async function settleHitlMerge(db: Db, runId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(runs)
+      .set({ status: 'succeeded', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+      .where(and(eq(runs.id, runId), eq(runs.status, 'publishing')))
+      .returning({ id: runs.id })
+
+    // Only continue if the status transition actually happened — a second
+    // concurrent settle (or a retry after a crash mid-settlement) must not
+    // double-insert the audit event or touch an already-invalidated approval.
+    if (updated.length !== 1) return
+
+    // Soft-invalidate so the approvals row is kept as an audit artifact.
+    await tx
+      .update(approvals)
+      .set({ status: 'invalidated', invalidatedAt: new Date(), invalidatedReason: null })
+      .where(and(eq(approvals.runId, runId), eq(approvals.status, 'active')))
+    await tx
+      .insert(auditEvents)
+      .values({ runId, eventType: 'run.succeeded', payload: { via: 'hitl_merge' } })
+  })
+}
+
+/**
+ * Reverts `publishing` → `awaiting_hitl` after a transient merge failure. Leaves the
+ * active approval intact so the job can be retried by graphile-worker's backoff.
+ */
+/**
+ * How long a `publishing` claim may stand before the sweep treats the worker as
+ * gone. A merge is one GitHub call. Ten minutes is longer than that call and
+ * shorter than leaving the run answering 409 until someone edits the database.
+ */
+export const PUBLISHING_CLAIM_MAX_MS = 10 * 60 * 1000
+
+/** Runs whose merge claim is old enough that no live attempt should still hold it. */
+export async function stuckPublishingRunIds(db: Db, now: Date): Promise<string[]> {
+  const cutoff = new Date(now.getTime() - PUBLISHING_CLAIM_MAX_MS)
+  const rows = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.status, 'publishing'), lt(runs.updatedAt, cutoff)))
+  return rows.map((row) => row.id)
+}
+
+export async function revertClaim(db: Db, runId: string): Promise<void> {
+  // Version is NOT incremented: revert is the rollback half of the internal
+  // claim lock. After revert, runs.version equals what it was before claim,
+  // so approval.runVersion still matches and the job can be retried safely.
+  await db
+    .update(runs)
+    .set({ status: 'awaiting_hitl', updatedAt: new Date() })
+    .where(and(eq(runs.id, runId), eq(runs.status, 'publishing')))
+}
+
+/**
+ * Crash-recovery path: loads the merge input for a run that is already in
+ * `publishing` (from a previous worker invocation that died before settling).
+ * Returns null if the run is not in `publishing` or lacks the required data.
+ *
+ * Unlike `claimForMerge` this does NOT perform the CAS transition — the run is
+ * already in `publishing`. All pre-flight safety checks (approval validity,
+ * sandbox verdict, candidate hash) were already enforced when the original
+ * claim succeeded; we simply reload the data so the caller can proceed to the
+ * PR-state check and settle.
+ */
+export async function recoverPublishingRun(db: Db, runId: string): Promise<HitlMergeInput | null> {
+  const runRows = await db
+    .select({
+      status: runs.status,
+      repositoryId: runs.repositoryId,
+      owner: repositories.owner,
+      name: repositories.name,
+      installationId: githubInstallations.githubInstallationId,
+    })
+    .from(runs)
+    .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
+    .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+    .where(and(eq(runs.id, runId), eq(runs.status, 'publishing')))
+    .limit(1)
+  const run = runRows[0]
+  if (!run) return null
+
+  const appRows = await db
+    .select({
+      candidateHash: approvals.candidateHash,
+      baseSha: approvals.baseSha,
+    })
+    .from(approvals)
+    // An invalidated approval means request_changes raced the original claim —
+    // in that case we cannot safely determine what to merge; bail out.
+    .where(and(eq(approvals.runId, runId), eq(approvals.status, 'active')))
+    .limit(1)
+  const approval = appRows[0]
+  if (!approval) return null
+
+  const pubRows = await db
+    .select({
+      prNumber: prPublications.githubPrNumber,
+      headSha: prPublications.headSha,
+      repositoryId: prPublications.repositoryId,
+    })
+    .from(prPublications)
+    .where(eq(prPublications.runId, runId))
+    .limit(1)
+  const pub = pubRows[0]
+  if (!pub || !pub.headSha) return null
+
+  if (pub.repositoryId !== run.repositoryId) return null
+
+  return {
+    runId,
+    owner: run.owner,
+    name: run.name,
+    installationId: String(run.installationId),
+    prNumber: pub.prNumber,
+    headRef: `adamant/${runId}`,
+    headSha: pub.headSha,
+    candidateHash: approval.candidateHash,
+    baseSha: approval.baseSha,
+  }
 }

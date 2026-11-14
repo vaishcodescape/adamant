@@ -362,6 +362,29 @@ describe('GitHub App client', () => {
     )
   })
 
+  it('reads back pull request state and head identity', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      'GET /pulls/7': ourPr({ state: 'closed', merged: true }),
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    const state = await client.pullRequestState({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      prNumber: 7,
+    })
+
+    assert.deepEqual(state, {
+      state: 'closed',
+      merged: true,
+      headRef: 'adamant/run-1',
+      headSha: tested,
+      headRepoFullName: 'acme/eval',
+    })
+  })
+
   it('gives every call a timeout', async () => {
     const { calls, fetchImpl } = stubFetch({
       '/access_tokens': { token: 'ghs_minted' },

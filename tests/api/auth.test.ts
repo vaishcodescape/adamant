@@ -39,6 +39,9 @@ describe('session authentication', () => {
       },
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(
@@ -80,6 +83,9 @@ describe('session authentication', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(
@@ -108,6 +114,9 @@ describe('session authentication', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(store, createAuthMiddleware())
@@ -126,6 +135,9 @@ describe('session authentication', () => {
       list: async () => [],
       detail: async () => null,
       stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
       resume: async () => null,
     } satisfies RunApiStore
     const app = createRunsRoute(
