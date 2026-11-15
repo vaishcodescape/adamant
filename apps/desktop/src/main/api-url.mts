@@ -1,6 +1,6 @@
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-/** The hosted Adamant API. `pnpm dev` points the app at its local server instead. */
+/** The hosted Adamant API, which `pnpm dev` uses too unless `ADAMANT_API_URL` names another. */
 export const DEFAULT_API_URL = 'https://srv2150203.hstgr.cloud'
 
 /**

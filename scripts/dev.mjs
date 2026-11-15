@@ -7,10 +7,11 @@
  * processes, and an Electron instance that is relaunched whenever those bundles
  * change.
  *
- * The server is left alone when ADAMANT_API_URL names another machine, or when
- * an API already answers there (one started by hand, say). The worker needs
- * DATABASE_URL, and ADAMANT_DEV_WORKER=off keeps it from syncing GitHub and
- * running heals.
+ * Electron talks to the hosted API by default, and the local server is left
+ * out. ADAMANT_API_URL=http://localhost:8787 runs the API and the worker here
+ * instead, unless an API already answers there (one started by hand, say). The
+ * worker needs DATABASE_URL, and ADAMANT_DEV_WORKER=off keeps it from syncing
+ * GitHub and running heals.
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -26,9 +27,11 @@ const serverRoot = fileURLToPath(new URL('../server/', import.meta.url))
 const configFor = (dir) =>
   fileURLToPath(new URL(`../apps/desktop/vite.${dir}.config.mts`, import.meta.url))
 
-// The local server's origin, which the OAuth redirect URIs in .env.example point at. Electron is
-// handed it too, since main's own default is the hosted API.
-const apiUrl = new URL(process.env.ADAMANT_API_URL || 'http://localhost:8787')
+// The API Electron is handed: the hosted one (main's own default, DEFAULT_API_URL in
+// apps/desktop/src/main/api-url.mts) unless ADAMANT_API_URL names another, such as the local
+// server's http://localhost:8787, which the OAuth redirect URIs in .env.example point at.
+const HOSTED_API_URL = 'https://srv2150203.hstgr.cloud'
+const apiUrl = new URL(process.env.ADAMANT_API_URL || HOSTED_API_URL)
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const API_START_TIMEOUT_MS = 20_000
 
@@ -81,7 +84,7 @@ process.on('SIGTERM', () => void shutdown(0))
  */
 async function startServer() {
   if (!LOOPBACK_HOSTS.has(apiUrl.hostname)) {
-    log('api', `using ${apiUrl.origin} (ADAMANT_API_URL)`)
+    log('api', `using ${apiUrl.origin}; set ADAMANT_API_URL=http://localhost:8787 to run it here`)
     return
   }
   if (await apiAnswers()) {
