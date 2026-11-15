@@ -49,7 +49,7 @@ import { BrowsersPanel } from '@/components/browser/browsers-panel'
 import { HealModelPicker } from '@/components/home/pickers/heal-model-picker'
 import { MergeModePicker } from '@/components/home/pickers/merge-mode-picker'
 import { HEAL_STATUS_LABEL } from '@/components/heals/heal-status'
-import { HealStatusBadge } from '@/components/heals/heal-status-badge'
+import { HealKindBadge, HealStatusBadge } from '@/components/heals/heal-status-badge'
 import { describeHealEvent, describeHealReason } from '@/components/heals/heal-timeline'
 import {
   HealLimitStepper,
@@ -1683,9 +1683,10 @@ function HealProgress(props: {
     return (
       <button
         type="button"
-        className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex items-center gap-1.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => props.onOpen(`heal:${run.id}`)}
       >
+        <HealKindBadge kind={run.kind} className={undefined} />
         <HealStatusBadge status={run.status} className={undefined} />
       </button>
     )
@@ -1723,6 +1724,7 @@ function HealPane(props: {
     <>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-ui-lg font-medium">Heal {data.run.sourceSha.slice(0, 7)}</h1>
+        <HealKindBadge kind={data.run.kind} className={undefined} />
         <HealStatusBadge status={data.run.status} className={undefined} />
         <Button variant="outline" size="xs" onClick={props.onOpenHeal}>
           Open heal

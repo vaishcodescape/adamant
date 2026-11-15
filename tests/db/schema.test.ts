@@ -51,6 +51,8 @@ describe('database schema', () => {
     assert.equal(columns.sourceSha?.notNull, true)
     assert.equal(columns.targetBranch?.notNull, true)
     assert.equal(columns.status?.notNull, true)
+    assert.equal(columns.kind?.notNull, true)
+    assert.equal(columns.kind?.default, 'ci')
     assert.equal(columns.version?.notNull, true)
     assert.equal(Object.hasOwn(columns, 'baseSha'), false)
   })

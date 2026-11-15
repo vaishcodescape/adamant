@@ -6,6 +6,7 @@ import {
   PATCH_DIFF_MAX_LENGTH,
   PR_BODY_MAX_LENGTH,
   RunDetailSchema,
+  RunKindSchema,
   RunStatusSchema,
   RunSummarySchema,
 } from '@adamant/contract'
@@ -32,6 +33,7 @@ const run = {
   sourceSha: 'abc123',
   targetBranch: 'adamant/run-1',
   status: 'running',
+  kind: 'ci',
   version: 2,
   createdAt: '2026-09-29T10:00:00.000Z',
   updatedAt: '2026-09-29T10:01:00.000Z',
@@ -51,6 +53,16 @@ describe('@adamant/contract', () => {
   // database accepts but the contract does not turns GET /runs into a 500.
   it('lists exactly the run statuses the runs table accepts', () => {
     assert.deepEqual([...RunStatusSchema.options].sort(), checkValues('runs_status_check').sort())
+  })
+
+  it('lists exactly the run kinds the runs table accepts', () => {
+    assert.deepEqual([...RunKindSchema.options].sort(), checkValues('runs_kind_check').sort())
+  })
+
+  it('defaults kind to ci when absent', () => {
+    const withoutKind: Record<string, unknown> = { ...run }
+    delete withoutKind.kind
+    assert.equal(RunSummarySchema.parse(withoutKind).kind, 'ci')
   })
 
   it('accepts valid run summaries and run details', () => {

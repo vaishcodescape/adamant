@@ -50,6 +50,7 @@ export const runs = pgTable(
     sourceSha: text('source_sha').notNull(),
     targetBranch: text('target_branch').notNull(),
     status: text('status').notNull().default('queued'),
+    kind: text('kind').notNull().default('ci'),
     version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -70,6 +71,10 @@ export const runs = pgTable(
         'queued','running','report_only','awaiting_hitl',
         'changes_requested','publishing','succeeded','aborted','failed'
       )`,
+    ),
+    check(
+      'runs_kind_check',
+      sql`${table.kind} in ('ci', 'cd', 'security', 'conflict')`,
     ),
   ],
 )

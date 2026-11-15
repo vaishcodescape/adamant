@@ -230,6 +230,9 @@ export type RunStatus =
   | 'aborted'
   | 'failed'
 
+/** Mirrors `RunKindSchema` in contract/src/index.ts. */
+export type RunKind = 'ci' | 'cd' | 'security' | 'conflict'
+
 /** Mirrors `RunSummarySchema`. */
 export interface RunSummary {
   id: string
@@ -237,6 +240,7 @@ export interface RunSummary {
   sourceSha: string
   targetBranch: string
   status: RunStatus
+  kind?: RunKind
   version: number
   createdAt: string
   updatedAt: string

@@ -273,6 +273,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             targetBranch: `adamant/${input.runId}`,
             idempotencyKey: input.idempotencyKey,
             status: 'queued',
+            kind: input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci',
           })
           .onConflictDoNothing()
           .returning({ id: runs.id })

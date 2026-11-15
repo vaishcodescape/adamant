@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { History } from 'lucide-react'
 import { useRunsQuery } from '@/hooks/api/use-runs'
 import { useHealDirectoryStore } from '@/stores/heals/heal-directory-store'
-import { HealStatusBadge } from '@/components/heals/heal-status-badge'
+import { HealKindBadge, HealStatusBadge } from '@/components/heals/heal-status-badge'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { healTabIntent, navigateToTabIntent } from '@/lib/tab-navigation'
 import { useCompactRelativeTime } from '@/lib/relative-time'
@@ -58,6 +58,7 @@ export function HistorySurface(): ReactNode {
                   className="flex h-9 w-full items-center gap-3 rounded-md px-2 text-left text-ui-sm transition-colors outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50 active:press-scrim"
                 >
                   <span className="min-w-0 flex-1 truncate">{heal.title}</span>
+                  <HealKindBadge kind={heal.kind} className={undefined} />
                   <HealStatusBadge status={heal.status} className={undefined} />
                   <HealAge createdAt={heal.createdAt} />
                 </button>

@@ -169,6 +169,7 @@ function toRunSummary(run: typeof runs.$inferSelect, progress: RunProgress = {})
     sourceSha: run.sourceSha,
     targetBranch: run.targetBranch,
     status: run.status,
+    kind: run.kind,
     version: run.version,
     createdAt: run.createdAt.toISOString(),
     updatedAt: run.updatedAt.toISOString(),
@@ -262,6 +263,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             targetBranch: `adamant/${runId}`,
             idempotencyKey: input.idempotencyKey,
             status: 'queued',
+            kind: input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci',
           })
           .onConflictDoNothing()
           .returning()
@@ -740,6 +742,7 @@ export function createMemoryRunApiStore(
         sourceSha: input.sourceSha,
         targetBranch: `adamant/${id}`,
         status: 'queued',
+        kind: input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci',
         version: 1,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),

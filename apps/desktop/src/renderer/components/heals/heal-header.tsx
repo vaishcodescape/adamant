@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { GitPullRequest } from 'lucide-react'
-import { externalUrl, type RunStatus } from '@adamant/desktop-contract'
-import { HealStatusBadge } from '@/components/heals/heal-status-badge'
+import { externalUrl, type RunKind, type RunStatus } from '@adamant/desktop-contract'
+import { HealKindBadge, HealStatusBadge } from '@/components/heals/heal-status-badge'
 import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-corner-actions'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -13,6 +13,7 @@ interface HealHeaderProps {
   readonly title: string
   /** Null until the run or the heal directory has answered. */
   readonly status: RunStatus | null
+  readonly kind?: RunKind | null
   /** The run is still being read, so a missing status is a placeholder and not a gap. */
   readonly loading: boolean
   readonly repository: { readonly owner: string; readonly name: string } | null
@@ -31,6 +32,7 @@ export function HealHeader(props: HealHeaderProps): ReactNode {
       className={cn('flex h-11 shrink-0 items-center gap-3 pl-4', WINDOW_CORNER_RESERVE_CLASS)}
     >
       <h1 className="min-w-0 truncate text-ui-sm font-medium">{props.title}</h1>
+      {props.kind ? <HealKindBadge kind={props.kind} className={undefined} /> : null}
       {props.status !== null ? (
         <HealStatusBadge status={props.status} className={undefined} />
       ) : props.loading ? (

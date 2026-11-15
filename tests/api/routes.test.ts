@@ -13,6 +13,7 @@ const run: RunSummary = {
   sourceSha: 'abc',
   targetBranch: 'adamant/run-1',
   status: 'queued',
+  kind: 'ci',
   version: 1,
   createdAt: '1970-01-01T00:00:00.000Z',
   updatedAt: '1970-01-01T00:00:00.000Z',

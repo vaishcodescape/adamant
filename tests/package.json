@@ -9,9 +9,11 @@
     "@openai/agents": "0.21.0",
     "drizzle-orm": "^0.45.4",
     "hono": "4.13.14",
+    "jose": "^6.2.17",
     "langsmith": "^0.9.0",
     "openai": "^7.45.1",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"
