@@ -68,6 +68,11 @@ describe('buildPrTitle', () => {
     assert.equal(title, `fix: ${'A'.repeat(60)}`)
   })
 
+  it('prefixes PR title with Fix deploy: when kind is cd', () => {
+    const title = buildPrTitle(failure({ firstError: 'npm run build failed' }), 'cd')
+    assert.equal(title, 'Fix deploy: npm run build failed')
+  })
+
   it('redacts before truncating, so a token near the cut is never half-shown', () => {
     // 61 characters raw: cutting first would leave `ghs_` and 12 characters, too
     // short for the token pattern to catch.
@@ -270,6 +275,20 @@ describe('buildPrBody', () => {
     ]) {
       assert.ok(body.includes(heading), `missing section: ${heading}`)
     }
+  })
+
+  it('names the workflow and environment in the summary when kind is cd', () => {
+    const body = buildPrBody(
+      prContent({
+        kind: 'cd',
+        environment: 'production',
+        workflowName: 'Deploy Web',
+      }),
+    )
+    assert.match(body, /Deploy workflow failed/)
+    assert.match(body, /in workflow `Deploy Web`/)
+    assert.match(body, /for environment `production`/)
+    assert.match(body, /Deploy fixes always wait for human review\./)
   })
 
   it('includes the MADE_WITH footer', () => {

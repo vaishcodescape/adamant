@@ -123,6 +123,7 @@ export interface FailedStep {
   readonly workflowPath: string
   readonly job: string
   readonly step: string
+  readonly workflowName?: string
 }
 
 export interface AppInstallation {
@@ -447,7 +448,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
       const runs = await json<{
-        workflow_runs?: { id: number; conclusion: string | null; path?: string }[]
+        workflow_runs?: { id: number; conclusion: string | null; path?: string; name?: string }[]
       }>(
         token,
         'GET',
@@ -470,7 +471,12 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
               .flatMap((job) =>
                 (job.steps ?? [])
                   .filter((step) => step.conclusion === 'failure')
-                  .map((step) => ({ workflowPath, job: job.name, step: step.name })),
+                  .map((step) => ({
+                    workflowPath,
+                    job: job.name,
+                    step: step.name,
+                    ...(run.name ? { workflowName: run.name } : {}),
+                  })),
               )
           }),
       )

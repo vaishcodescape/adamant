@@ -1,5 +1,5 @@
 import { Annotation } from '@langchain/langgraph'
-import { type SourceExcerpt } from './deps.ts'
+import { type DeployWorkflow, type SourceExcerpt } from './deps.ts'
 import { type UntestedCandidate } from './sandbox-unavailable.ts'
 import { type FailureContext } from './triage.ts'
 
@@ -41,6 +41,15 @@ export const AgentStateAnnotation = Annotation.Root({
     reducer: last,
     default: () => 'queued',
   }),
+  /** Classification of the run: ci, cd, security, or conflict. */
+  kind: Annotation<'ci' | 'cd' | 'security' | 'conflict'>({
+    reducer: last,
+    default: () => 'ci',
+  }),
+  /** The deployment environment when kind is cd (e.g. production, staging). */
+  deployEnvironment: Annotation<string | null>({ reducer: last, default: () => null }),
+  /** The deploy workflow that failed when kind is cd; its next run settles the heal. */
+  deployWorkflow: Annotation<DeployWorkflow | null>({ reducer: last, default: () => null }),
   /** Parsed once in retrieve; every later attempt reuses it. */
   failure: Annotation<FailureContext | null>({ reducer: last, default: () => null }),
   /** Local reproduction output from unchanged code, fed to repair prompt when confirmed failing. */

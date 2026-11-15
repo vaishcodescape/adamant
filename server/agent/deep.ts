@@ -135,7 +135,7 @@ export function createDeepRepair(
   options: DeepRepairOptions = {},
 ): RepairProvider {
   return {
-    async repair({ failure, sources, previousAttempt, reproduction }) {
+    async repair({ failure, sources, previousAttempt, reproduction, kind }) {
       const model = await deepModel(options)
       let calls = 0
       let delegations = 0
@@ -273,10 +273,14 @@ export function createDeepRepair(
           }),
         },
       )
+      const systemPrompt =
+        kind === 'cd'
+          ? `${INSTRUCTIONS}\n\nThis is a deployment (CD) failure. Fix the application code or broken build step. Deployment configurations (Dockerfile, vercel.json, netlify.toml, fly.toml) and CI/CD secrets are off-limits.`
+          : INSTRUCTIONS
       const agent = createDeepAgent({
         name: 'Adamant repair',
         model,
-        systemPrompt: INSTRUCTIONS,
+        systemPrompt,
         // No host filesystem, shell, persistent memory, or credential-bearing state.
         backend: (config) => new StateBackend(config),
         checkpointer: false,
@@ -454,6 +458,7 @@ export function compileDeepHealGraph(
     sandbox: SandboxProvider
     recorder: RunRecorder
     autoMerge?: () => Promise<boolean>
+    setRunKind?: (kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
   },
   options: DeepRepairOptions & HealRouteOptions & { checkpointer?: BaseCheckpointSaver } = {},
 ) {

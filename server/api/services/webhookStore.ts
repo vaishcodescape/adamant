@@ -5,7 +5,7 @@ import {
   healAllowance,
   type ConflictRepair,
 } from '@adamant/contract'
-import { and, eq, gt, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, ne, sql } from 'drizzle-orm'
 import {
   auditEvents,
   githubInstallations,
@@ -64,6 +64,16 @@ export interface QueuedRunInput {
   readonly conflictRepair?: ConflictRepair
 }
 
+export interface AwaitingDeployInput {
+  readonly repositoryId: string
+  readonly workflowPath: string
+  /** When the deploy run started: one that began before the merge deployed the old code. */
+  readonly startedAt: Date
+}
+
+/** Every way a heal's PR is recorded as merged: auto-merge, an approved review, a merge on GitHub. */
+const MERGE_EVENTS = ['run.merged', 'run.succeeded', 'pull_request.merged'] as const
+
 export interface WebhookStore {
   transaction<T>(callback: (store: WebhookStore) => Promise<T>): Promise<T>
   upsertInstallation(input: InstallationInput): Promise<string>
@@ -74,6 +84,11 @@ export interface WebhookStore {
   /** Null when an identical idempotency key already created a run. */
   createQueuedRun(input: QueuedRunInput): Promise<string | null>
   findRunByPullRequest(repositoryId: string, prNumber: number): Promise<string | null>
+  /**
+   * The merged CD heal this deploy run can settle: same repository, same failed workflow file,
+   * merged before the run started, and not settled yet. The most recently merged one wins.
+   */
+  findAwaitingDeployRun(input: AwaitingDeployInput): Promise<string | null>
   /** Idempotent. A merge of our PR confirms the run; it does not start another. */
   markRunSucceeded(runId: string): Promise<void>
   recordAudit(
@@ -300,6 +315,43 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
       return rows[0]?.runId ?? null
     },
 
+    async findAwaitingDeployRun({ repositoryId, workflowPath, startedAt }) {
+      const mergedAt = sql<Date>`(
+        SELECT MIN(${auditEvents.createdAt}) FROM ${auditEvents}
+        WHERE ${auditEvents.runId} = ${runs.id}
+          AND ${auditEvents.eventType} IN (${sql.join(
+            MERGE_EVENTS.map((event) => sql`${event}`),
+            sql`, `,
+          )})
+      )`
+      const rows = await db
+        .select({ id: runs.id })
+        .from(runs)
+        .where(
+          and(
+            eq(runs.repositoryId, repositoryId),
+            eq(runs.kind, 'cd'),
+            eq(runs.status, 'succeeded'),
+            sql`EXISTS (
+              SELECT 1 FROM ${auditEvents}
+              WHERE ${auditEvents.runId} = ${runs.id}
+                AND ${auditEvents.eventType} = 'run.retrieved'
+                AND ${auditEvents.payload}->>'workflowPath' = ${workflowPath}
+            )`,
+            sql`${mergedAt} < ${startedAt.toISOString()}::timestamptz`,
+            sql`NOT EXISTS (
+              SELECT 1 FROM ${auditEvents}
+              WHERE ${auditEvents.runId} = ${runs.id}
+                AND ${auditEvents.eventType} IN ('run.deploy_recovered', 'run.deploy_failed')
+            )`,
+          ),
+        )
+        .orderBy(desc(mergedAt))
+        .limit(1)
+
+      return rows[0]?.id ?? null
+    },
+
     async markRunSucceeded(runId) {
       await db
         .update(runs)
@@ -326,6 +378,12 @@ export interface MemoryWebhookStore extends WebhookStore {
   /** Seeded by tests so a merged-PR delivery can find a run. */
   readonly publishedPrs: Map<string, string>
   readonly runStatuses: Map<string, string>
+  readonly runKinds: Map<string, string>
+  readonly runRepos: Map<string, string>
+  /** A cd run's failed deploy workflow file, as its `run.retrieved` audit names it. */
+  readonly deployWorkflows: Map<string, string>
+  /** When a run's PR merged. */
+  readonly mergedAtByRun: Map<string, Date>
   readonly boundRepoIds: number[]
   /** Every upsert as it was asked for, so a test can see what a payload said. */
   readonly boundRepositories: RepositoryInput[]
@@ -339,6 +397,10 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
   const audits: { runId: string | null; eventType: string }[] = []
   const publishedPrs = new Map<string, string>()
   const runStatuses = new Map<string, string>()
+  const runKinds = new Map<string, string>()
+  const runRepos = new Map<string, string>()
+  const deployWorkflows = new Map<string, string>()
+  const mergedAtByRun = new Map<string, Date>()
   const boundRepoIds: number[] = []
   const boundRepositories: RepositoryInput[] = []
   const boundInstallations: InstallationInput[] = []
@@ -353,6 +415,10 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
     audits,
     publishedPrs,
     runStatuses,
+    runKinds,
+    runRepos,
+    deployWorkflows,
+    mergedAtByRun,
     boundRepoIds,
     boundRepositories,
     boundInstallations,
@@ -390,16 +456,45 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
       idempotencyKeys.add(key)
       queuedRuns.push(input)
       enqueuedRuns.push(input.runId)
+      runKinds.set(input.runId, input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci')
+      runRepos.set(input.runId, input.repositoryId)
       return input.runId
     },
     async findRunByPullRequest(repositoryId, prNumber) {
       return publishedPrs.get(`${repositoryId}#${prNumber}`) ?? null
+    },
+    async findAwaitingDeployRun({ repositoryId, workflowPath, startedAt }) {
+      let found: { runId: string; mergedAt: Date } | null = null
+      for (const [runId, deploy] of deployWorkflows) {
+        const mergedAt = mergedAtByRun.get(runId)
+        if (
+          runRepos.get(runId) !== repositoryId ||
+          runKinds.get(runId) !== 'cd' ||
+          runStatuses.get(runId) !== 'succeeded' ||
+          deploy !== workflowPath ||
+          mergedAt === undefined ||
+          mergedAt >= startedAt ||
+          audits.some(
+            (a) =>
+              a.runId === runId &&
+              (a.eventType === 'run.deploy_recovered' || a.eventType === 'run.deploy_failed'),
+          )
+        ) {
+          continue
+        }
+        if (!found || mergedAt > found.mergedAt) found = { runId, mergedAt }
+      }
+      return found?.runId ?? null
     },
     async markRunSucceeded(runId) {
       runStatuses.set(runId, 'succeeded')
     },
     async recordAudit(runId, eventType) {
       audits.push({ runId, eventType })
+      const merge: readonly string[] = MERGE_EVENTS
+      if (runId !== null && merge.includes(eventType) && !mergedAtByRun.has(runId)) {
+        mergedAtByRun.set(runId, new Date())
+      }
     },
   }
   return store

@@ -50,10 +50,16 @@ type EventPayload = {
   repositories_added?: RepositoryPayload[]
   repositories_removed?: RepositoryPayload[]
   workflow_run?: {
+    id?: number
+    name?: string
+    path?: string
     conclusion?: string
     head_sha?: string
     head_branch?: string | null
     head_repository?: { id?: number } | null
+    html_url?: string
+    created_at?: string
+    run_started_at?: string
   }
   pull_request?: { merged?: boolean; number?: number }
 }
@@ -167,11 +173,54 @@ export function createWebhookService(deps: WebhookDependencies) {
     repositoryRowId: string | null,
   ): Promise<string | null> {
     if (payload.action !== 'completed') return null
-    if (payload.workflow_run?.conclusion !== 'failure') return null
 
-    const headSha = payload.workflow_run.head_sha
+    const conclusion = payload.workflow_run?.conclusion
+    if (conclusion !== 'success' && conclusion !== 'failure') return null
+
+    const headSha = payload.workflow_run?.head_sha
     if (!repositoryRowId || !headSha) return null
     if (!failedOnDefaultBranch(payload)) return null
+
+    // A merged deploy fix is settled by the next run of the workflow that failed, matched by
+    // its file rather than its name, so a deploy found only by its `environment:` settles too.
+    const workflowPath = payload.workflow_run?.path
+    const startedAt = new Date(
+      payload.workflow_run?.run_started_at ?? payload.workflow_run?.created_at ?? Number.NaN,
+    )
+    const awaitingCdRunId =
+      workflowPath && !Number.isNaN(startedAt.getTime())
+        ? await store.findAwaitingDeployRun({
+            repositoryId: repositoryRowId,
+            workflowPath,
+            startedAt,
+          })
+        : null
+
+    if (conclusion === 'success') {
+      if (awaitingCdRunId) {
+        await store.recordAudit(awaitingCdRunId, 'run.deploy_recovered', {
+          deliveryId,
+          headSha,
+          ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
+          ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
+          ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
+        })
+        return awaitingCdRunId
+      }
+      return null
+    }
+
+    // conclusion === 'failure'
+    if (awaitingCdRunId) {
+      await store.recordAudit(awaitingCdRunId, 'run.deploy_failed', {
+        deliveryId,
+        headSha,
+        error: 'Deploy workflow failed after PR merged',
+        ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
+        ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
+        ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
+      })
+    }
 
     // One heal per commit. Each failing workflow sends its own delivery, and
     // the heal already reads every failed job at this SHA, so a second run
@@ -184,7 +233,7 @@ export function createWebhookService(deps: WebhookDependencies) {
       idempotencyKey: `workflow_run:${headSha}`,
     })
 
-    if (!created) return null
+    if (!created) return awaitingCdRunId
 
     // The feed carries no repository rows; the name lets `adamant watch` say where.
     await store.recordAudit(created, 'run.queued', {

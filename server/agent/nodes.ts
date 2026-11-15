@@ -10,6 +10,7 @@ import {
   finalRunReason,
   publicToolText,
   RunStoppedError,
+  unfixableFailureReason,
 } from './public-errors.ts'
 import { redactText } from './recorder.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
@@ -61,6 +62,41 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'failed', error }
       }
 
+      let kind = state.kind ?? 'ci'
+      let deployEnvironment = state.deployEnvironment ?? null
+      let deployWorkflow = state.deployWorkflow ?? null
+      if (deps.sandbox.failedChecks) {
+        try {
+          const checks = await deps.sandbox.failedChecks()
+          if (checks?.isDeploy || checks?.environment) {
+            if (kind !== 'conflict' && kind !== 'security') {
+              kind = 'cd'
+              deployEnvironment = checks.environment ?? null
+              deployWorkflow = checks.deployWorkflow ?? null
+              await deps.setRunKind?.('cd')
+            }
+          }
+          if (
+            checks &&
+            checks.commands.length === 0 &&
+            checks.blocked.length > 0 &&
+            !checks.installFailed &&
+            !checks.unreadable
+          ) {
+            const error = unfixableFailureReason(checks.blocked[0])
+            await deps.recorder.audit('run.unfixable_failure', {
+              stage: 'retrieve',
+              baseSha: state.baseSha,
+              blocked: checks.blocked,
+              reason: error,
+            })
+            return { status: 'failed', error, kind, deployEnvironment, deployWorkflow }
+          }
+        } catch {
+          // If failed checks inspection fails, carry on
+        }
+      }
+
       // Before any model is paid: a candidate the sandbox cannot test would only be thrown away.
       const unavailable = await deps.sandbox.unavailable?.()
       if (unavailable) {
@@ -100,10 +136,24 @@ export const createNodes = (deps: AgentDependencies) => {
         location: failure.location,
         failingTests: failure.failingTests,
         sources: sources.map((source) => source.path),
+        kind,
+        ...(deployEnvironment ? { environment: deployEnvironment } : {}),
+        // Read back by the webhook: the next run of this workflow says whether the fix deployed.
+        ...(deployWorkflow
+          ? { workflowPath: deployWorkflow.path, workflowName: deployWorkflow.name }
+          : {}),
         durationMs,
       })
 
-      return { failure, sources, reproduction, status: 'diagnosing' }
+      return {
+        failure,
+        sources,
+        reproduction,
+        kind,
+        deployEnvironment,
+        deployWorkflow,
+        status: 'diagnosing',
+      }
     },
 
     diagnoseNode: async (state: AgentState): Promise<Partial<AgentState>> => {
@@ -198,6 +248,7 @@ export const createNodes = (deps: AgentDependencies) => {
             sources: state.sources,
             previousAttempt: previousAttempt(state),
             reproduction: state.reproduction,
+            kind: state.kind,
           })
           findings = { ...findings, diagnostics: result.diagnosis, plan: result.plan }
           reply = result.patch
@@ -418,7 +469,7 @@ export const createNodes = (deps: AgentDependencies) => {
         const branch = git.agentBranch
 
         // One push, after the pass. See docs/performance.md.
-        await git.commit(buildCommitMessage(state.failure, state.runId))
+        await git.commit(buildCommitMessage(state.failure, state.runId, state.kind))
         const headSha = await git.push(branch)
 
         const body = buildPrBody({
@@ -434,12 +485,15 @@ export const createNodes = (deps: AgentDependencies) => {
             branch: state.repository.defaultBranch,
           },
           baseSha: state.baseSha,
+          kind: state.kind,
+          environment: state.deployEnvironment,
+          workflowName: state.deployWorkflow?.name ?? null,
           ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
         })
         const pr = await git.openPr(
           branch,
           state.repository.defaultBranch,
-          buildPrTitle(state.failure),
+          buildPrTitle(state.failure, state.kind),
           body,
         )
 
@@ -477,12 +531,13 @@ export const createNodes = (deps: AgentDependencies) => {
         throw new Error('PR number missing before merge phase')
       }
 
-      // Manual mode: the PR is the deliverable and a person merges it. The worker's sync
-      // marks the run succeeded once they do, or aborted if they close it.
-      if (deps.autoMerge && !(await deps.autoMerge())) {
+      // Manual mode or CD run: a cd run never merges on its own, whatever the repo's
+      // merge setting. The PR is the deliverable and a person merges it.
+      if (state.kind === 'cd' || (deps.autoMerge && !(await deps.autoMerge()))) {
         await deps.recorder.audit('run.awaiting_review', {
           prNumber: state.prNumber,
           prUrl: state.prUrl,
+          ...(state.kind === 'cd' ? { reason: 'cd_deploy_review' } : {}),
         })
         return { status: 'awaiting_hitl' }
       }

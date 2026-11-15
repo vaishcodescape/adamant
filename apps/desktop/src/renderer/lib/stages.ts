@@ -184,6 +184,8 @@ export function eventLabel(type: string): string {
     'run.awaiting_review': 'Waiting for review',
     'run.merged': 'Pull request merged',
     'run.merge_failed': 'Merge failed',
+    'run.deploy_recovered': 'Deploy recovered',
+    'run.deploy_failed': 'Deploy still failing',
     'run.gave_up': 'Gave up',
     'run.resumed': 'Resumed',
     'run.sandbox_unavailable': 'Waiting for the sandbox',

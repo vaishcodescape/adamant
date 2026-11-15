@@ -1,28 +1,10 @@
 import { parse } from 'yaml'
+import * as path from 'node:path'
+import { type DeployWorkflow, type FailedChecks, type FailedCommand } from '../agent/deps.ts'
 import { shellQuote } from './focus.ts'
 import { type FailedStep } from './github.ts'
 
-/**
- * Which commands prove this failure is fixed. The sandbox used to run only the
- * project's tests, so when CI failed on lint, a type check or a build, the tests
- * could pass with any patch at all and the patch counted as verified. So the
- * step that failed is looked up in its workflow and run again.
- */
-export interface FailedCommand {
-  /** The step's script, as the PR's list of verified commands shows it. */
-  readonly script: string
-  readonly command: string
-  /** Relative to the repository root, where a workflow step starts. */
-  readonly workdir: string
-}
-
-export interface FailedChecks {
-  readonly commands: readonly FailedCommand[]
-  /** Why a failed step cannot be run in the sandbox, one entry per step. */
-  readonly blocked: readonly string[]
-  /** A step that only installs dependencies failed; the sandbox's install covers it. */
-  readonly installFailed: boolean
-}
+export type { FailedChecks, FailedCommand }
 
 export const NO_FAILED_CHECKS: FailedChecks = { commands: [], blocked: [], installFailed: false }
 
@@ -61,14 +43,39 @@ function stepMatches(step: Mapping, shown: string): boolean {
   return shown === `Run ${text(step.uses) ?? ''}`
 }
 
-/** Jobs that can be the one GitHub names. A matrix adds ` (values)`; an expression hides it. */
-function candidateJobs(jobs: Mapping, shown: string): Mapping[] {
+function jobEnvironment(job: Mapping): string | null {
+  const env = job.environment
+  if (typeof env === 'string' && env.trim()) return env.trim()
+  if (env !== null && typeof env === 'object') {
+    const name = text((env as Mapping).name)
+    if (name) return name
+  }
+  return null
+}
+
+/**
+ * A deploy named as one: `deploy`, `release` or `publish` starting a word, so `prerelease` and
+ * `unpublished` are not, while `deploy-web` and `Deployment` are.
+ */
+export const DEPLOY_KEYWORD = /(?<![a-z])(deploy|release|publish)/i
+
+/** An `environment:` that only scopes CI secrets is not a deploy target. */
+const CI_ENVIRONMENT = /^(ci|test|tests|testing)$/i
+
+/**
+ * Jobs that can be the one GitHub names. A matrix adds ` (values)`; an expression hides it, and
+ * then every job is a candidate (`exact` false).
+ */
+function candidateJobs(jobs: Mapping, shown: string): { jobs: Mapping[]; exact: boolean } {
   const all = Object.entries(jobs).map(([key, value]) => ({
     label: text(mapping(value).name) ?? key,
     job: mapping(value),
   }))
   const named = all.filter(({ label }) => label === shown || shown.startsWith(`${label} (`))
-  return (named.length > 0 ? named : all).map(({ job }) => job)
+  return {
+    jobs: (named.length > 0 ? named : all).map(({ job }) => job),
+    exact: named.length > 0,
+  }
 }
 
 const usesSecret = (value: unknown) => typeof value === 'string' && /\bsecrets\./.test(value)
@@ -92,7 +99,7 @@ function resolveStep(failed: FailedStep, workflow: Mapping): Resolved {
     reason: `CI step "${failed.step}" in job "${failed.job}" ${why}`,
   })
 
-  for (const job of candidateJobs(mapping(workflow.jobs), failed.job)) {
+  for (const job of candidateJobs(mapping(workflow.jobs), failed.job).jobs) {
     const steps = Array.isArray(job.steps) ? job.steps.map(mapping) : []
     const step = steps.find((candidate) => stepMatches(candidate, failed.step))
     if (!step) continue
@@ -158,7 +165,11 @@ export async function loadFailedChecks(
     return await commandsForFailedSteps(await steps(), readWorkflow)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return { ...NO_FAILED_CHECKS, blocked: [`Could not read which CI step failed: ${reason}`] }
+    return {
+      ...NO_FAILED_CHECKS,
+      blocked: [`Could not read which CI step failed: ${reason}`],
+      unreadable: true,
+    }
   }
 }
 
@@ -170,10 +181,31 @@ export async function commandsForFailedSteps(
   const commands = new Map<string, FailedCommand>()
   const blocked: string[] = []
   let installFailed = false
+  let environment: string | null = null
+  let deployWorkflow: DeployWorkflow | null = null
 
   for (const failed of steps) {
     const source = await readWorkflow(failed.workflowPath)
     const workflow = source === null ? null : parseWorkflow(source)
+    const workflowName = text(workflow?.name) ?? failed.workflowName ?? null
+    let deploy =
+      DEPLOY_KEYWORD.test(path.posix.basename(failed.workflowPath)) ||
+      Boolean(workflowName && DEPLOY_KEYWORD.test(workflowName))
+
+    if (workflow) {
+      // Only the failed job's own environment counts: a sibling deploy job's would make a
+      // failing test job look like a deploy.
+      const candidates = candidateJobs(mapping(workflow.jobs), failed.job)
+      for (const job of candidates.exact ? candidates.jobs : []) {
+        const env = jobEnvironment(job)
+        if (env && !CI_ENVIRONMENT.test(env)) {
+          environment ??= env
+          deploy = true
+        }
+      }
+    }
+    if (deploy) deployWorkflow ??= { path: failed.workflowPath, name: workflowName }
+
     if (!workflow) {
       blocked.push(`CI step "${failed.step}": could not read ${failed.workflowPath}`)
       continue
@@ -186,5 +218,11 @@ export async function commandsForFailedSteps(
     else commands.set(`${resolved.command.workdir}\0${resolved.command.script}`, resolved.command)
   }
 
-  return { commands: [...commands.values()], blocked, installFailed }
+  return {
+    commands: [...commands.values()],
+    blocked,
+    installFailed,
+    ...(environment !== null ? { environment } : {}),
+    ...(deployWorkflow !== null ? { isDeploy: true, deployWorkflow } : {}),
+  }
 }

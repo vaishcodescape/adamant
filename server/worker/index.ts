@@ -94,6 +94,8 @@ export type GraphStepDependencies = {
   ) => Promise<boolean>
   /** Provider limits shared by every heal; absent, each heal learns its own. */
   limits?: ProviderLimitStore
+  /** Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database. */
+  setRunKind?: (runId: string, kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
   repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find' | 'env'>
@@ -191,6 +193,8 @@ export function initialState(run: HealRun, untested?: UntestedCandidate): Partia
       defaultBranch: run.defaultBranch,
     },
     baseSha: run.baseSha,
+    kind: run.kind ?? 'ci',
+    deployEnvironment: null,
     status: 'queued',
     failure: null,
     sources: [],
@@ -269,11 +273,17 @@ export async function graphStep(
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
     const isStopped = deps.isStopped
+    const setRunKind = deps.setRunKind
     const runTools = {
       git: isStopped ? guardPublishing(tools.git, () => isStopped(runId)) : tools.git,
       sandbox: tools.sandbox,
       recorder: tools.recorder,
       ...(autoMerge ? { autoMerge: () => autoMerge(runId) } : {}),
+      ...(setRunKind
+        ? {
+            setRunKind: (kind: 'ci' | 'cd' | 'security' | 'conflict') => setRunKind(runId, kind),
+          }
+        : {}),
     }
     const chosen = HealModelSettingsSchema.parse(
       typeof payload === 'object' && payload !== null && 'modelSettings' in payload

@@ -6,7 +6,10 @@ import {
   createWebhookService,
   DuplicateDeliveryError,
 } from '../../server/api/services/webhookService.ts'
-import { createMemoryWebhookStore } from '../../server/api/services/webhookStore.ts'
+import {
+  createMemoryWebhookStore,
+  type MemoryWebhookStore,
+} from '../../server/api/services/webhookStore.ts'
 
 const secret = 'test-webhook-secret'
 
@@ -302,6 +305,106 @@ describe('webhook triggers a heal', () => {
     assert.equal(enqueued.length, 0)
     assert.equal(store.runStatuses.get('run-1'), 'succeeded')
     assert.deepEqual(store.audits, [{ runId: 'run-1', eventType: 'pull_request.merged' }])
+  })
+
+  const mergedAt = new Date('2026-11-15T10:00:00Z')
+  const deployPath = '.github/workflows/deploy.yml'
+
+  function mergedCdHeal(store: MemoryWebhookStore, runId = 'run-cd-1', path = deployPath) {
+    store.runRepos.set(runId, 'repository-1234')
+    store.runKinds.set(runId, 'cd')
+    store.runStatuses.set(runId, 'succeeded')
+    store.deployWorkflows.set(runId, path)
+    store.mergedAtByRun.set(runId, mergedAt)
+  }
+
+  const deployRun = (overrides: Record<string, unknown>) => ({
+    action: 'completed',
+    installation,
+    repository,
+    workflow_run: {
+      name: 'Deploy to Production',
+      path: deployPath,
+      conclusion: 'success',
+      head_sha: 'cafe1234',
+      head_branch: 'main',
+      head_repository: { id: repository.id },
+      run_started_at: '2026-11-15T10:05:00Z',
+      ...overrides,
+    },
+  })
+
+  it('records deploy recovered on a merged cd heal when the next deploy workflow succeeds', async () => {
+    const { store, webhooks } = service()
+    mergedCdHeal(store)
+
+    const result = await webhooks.processEvent(
+      'delivery-deploy-pass',
+      'workflow_run',
+      deployRun({}),
+    )
+
+    assert.equal(result.runId, 'run-cd-1')
+    assert.ok(
+      store.audits.some((a) => a.runId === 'run-cd-1' && a.eventType === 'run.deploy_recovered'),
+    )
+  })
+
+  it('records deploy still failing on a merged cd heal, and still heals the new failure', async () => {
+    const { store, enqueued, webhooks } = service()
+    mergedCdHeal(store)
+
+    await webhooks.processEvent(
+      'delivery-deploy-fail',
+      'workflow_run',
+      deployRun({ conclusion: 'failure', head_sha: 'deadbeef2' }),
+    )
+
+    assert.ok(
+      store.audits.some((a) => a.runId === 'run-cd-1' && a.eventType === 'run.deploy_failed'),
+    )
+    assert.equal(enqueued.length, 1)
+  })
+
+  it('settles a deploy found only by its environment, whatever the workflow is called', async () => {
+    const { store, webhooks } = service()
+    mergedCdHeal(store, 'run-cd-1', '.github/workflows/ship.yml')
+
+    const result = await webhooks.processEvent(
+      'delivery-ship',
+      'workflow_run',
+      deployRun({ name: 'Ship', path: '.github/workflows/ship.yml' }),
+    )
+
+    assert.equal(result.runId, 'run-cd-1')
+  })
+
+  it('does not let another workflow settle the heal, deploy-named or not', async () => {
+    const { store, webhooks } = service()
+    mergedCdHeal(store)
+
+    for (const [delivery, run] of [
+      ['delivery-ci', { name: 'Test and Lint', path: '.github/workflows/test.yml' }],
+      ['delivery-docs', { name: 'Publish docs', path: '.github/workflows/publish-docs.yml' }],
+    ] as const) {
+      const result = await webhooks.processEvent(delivery, 'workflow_run', deployRun(run))
+      assert.equal(result.runId, null)
+    }
+    assert.ok(!store.audits.some((a) => a.eventType === 'run.deploy_recovered'))
+  })
+
+  it('does not credit the fix with a deploy run that started before it merged', async () => {
+    const { store, webhooks } = service()
+    mergedCdHeal(store)
+
+    const result = await webhooks.processEvent(
+      'delivery-early',
+      'workflow_run',
+      deployRun({ run_started_at: '2026-11-15T09:55:00Z' }),
+    )
+
+    assert.equal(result.runId, null)
+    assert.ok(!store.audits.some((a) => a.eventType === 'run.deploy_recovered'))
   })
 
   it('keeps a merged pull request that is not ours for the CLI feed', async () => {

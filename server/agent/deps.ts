@@ -49,6 +49,29 @@ export interface SourceExcerpt {
   readonly text: string
 }
 
+export interface FailedCommand {
+  readonly script: string
+  readonly command: string
+  readonly workdir: string
+}
+
+export interface FailedChecks {
+  readonly commands: readonly FailedCommand[]
+  readonly blocked: readonly string[]
+  readonly installFailed: boolean
+  readonly environment?: string | null
+  readonly isDeploy?: boolean
+  /** The failed workflow that made this a deploy, so its next run on the default branch can settle the heal. */
+  readonly deployWorkflow?: DeployWorkflow
+  /** The failed steps could not be read (a GitHub error), which says nothing about whether they can run. */
+  readonly unreadable?: boolean
+}
+
+export interface DeployWorkflow {
+  readonly path: string
+  readonly name: string | null
+}
+
 export interface SandboxOutcome {
   readonly verdict: 'pass' | 'fail' | 'timeout' | 'error'
   readonly exitCode?: number
@@ -93,6 +116,10 @@ export interface SandboxProvider {
    * can be identified. Never records a pass to sandbox_results.
    */
   reproduce?(focus?: readonly string[]): Promise<SandboxOutcome | null>
+  /**
+   * The failed CI checks (commands, blocked reasons, and deploy classification) loaded for this run.
+   */
+  failedChecks?(): Promise<FailedChecks>
   /**
    * Why the sandbox cannot run anything now (Docker is down, its image will not pull), or null
    * when it can. Asked before a repair, so a heal waits instead of paying for an untestable fix.
@@ -145,6 +172,7 @@ export interface RepairProvider {
     sources: readonly SourceExcerpt[]
     previousAttempt: PreviousAttempt | null
     reproduction?: string | null
+    kind?: 'ci' | 'cd' | 'security' | 'conflict'
   }): Promise<{ diagnosis: string; plan: string; patch: string }>
 }
 
@@ -157,6 +185,10 @@ interface RunDependencies {
    * the PR open for review. Absent means merge, as the product does by default.
    */
   readonly autoMerge?: () => Promise<boolean>
+  /**
+   * Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database.
+   */
+  readonly setRunKind?: (kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
 }
 
 export type AgentDependencies = RunDependencies &

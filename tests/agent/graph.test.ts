@@ -219,6 +219,93 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(finalState.reproduction, 'Reproduced failure: Expected 3 to equal 5')
     assert.strictEqual(receivedReproduction, 'Reproduced failure: Expected 3 to equal 5')
   })
+
+  it('spots a failed deploy during retrieve and marks the run as cd', async () => {
+    let recordedKind: string | null = null
+    const deps = {
+      ...createMockDeps(),
+      setRunKind: async (kind: 'ci' | 'cd' | 'security' | 'conflict') => {
+        recordedKind = kind
+      },
+      sandbox: {
+        runValidation: async () => ({ verdict: 'pass', commands: ['npm test'], output: 'ok' }),
+        failedChecks: async () => ({
+          commands: [{ script: 'npm run build', command: 'npm run build', workdir: '.' }],
+          blocked: [],
+          installFailed: false,
+          isDeploy: true,
+          environment: 'production',
+        }),
+      } as SandboxProvider,
+    }
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-cd-deploy',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.kind, 'cd')
+    assert.strictEqual(finalState.deployEnvironment, 'production')
+    assert.strictEqual(recordedKind, 'cd')
+    assert.ok(
+      deps.recorder.audits.some(
+        (a) =>
+          a.eventType === 'run.retrieved' &&
+          a.payload.kind === 'cd' &&
+          a.payload.environment === 'production',
+      ),
+    )
+  })
+
+  it('ends early with unfixable failure and 0 model calls when all failed steps are blocked (e.g. secrets)', async () => {
+    const deps = createMockDeps()
+    let modelCalled = false
+    deps.llm.diagnose = async () => {
+      modelCalled = true
+      return 'diag'
+    }
+    let unavailableCalled = false
+    deps.sandbox.unavailable = async () => {
+      unavailableCalled = true
+      return null
+    }
+    let reproduceCalled = false
+    deps.sandbox.reproduce = async () => {
+      reproduceCalled = true
+      return null
+    }
+    deps.sandbox.failedChecks = async () => ({
+      commands: [],
+      blocked: ['CI step "Deploy" in job "deploy" needs CI secrets'],
+      installFailed: false,
+      isDeploy: true,
+      environment: 'production',
+    })
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-unfixable',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.status, 'failed')
+    assert.match(
+      String(finalState.error),
+      /The failed check cannot be re-run in the sandbox to verify a fix.*needs CI secrets/,
+    )
+    assert.strictEqual(modelCalled, false)
+    assert.strictEqual(unavailableCalled, false)
+    assert.strictEqual(reproduceCalled, false)
+    assert.ok(
+      deps.recorder.audits.some(
+        (a) =>
+          a.eventType === 'run.unfixable_failure' &&
+          a.payload.stage === 'retrieve' &&
+          Array.isArray(a.payload.blocked),
+      ),
+    )
+  })
 })
 
 describe('SecureGitClient Tool Boundary', () => {
@@ -519,6 +606,9 @@ describe('SecureGitClient Tool Boundary', () => {
         untestedCandidate: null,
         sandboxResult: { verdict: 'fail', commands: [] },
         reproduction: null,
+        kind: 'ci',
+        deployEnvironment: null,
+        deployWorkflow: null,
         error: null,
         prNumber: null,
         prUrl: null,
@@ -566,6 +656,38 @@ describe('Approval mode at the merge', () => {
     })
     assert.strictEqual(finalState.status, 'completed')
     assert.deepStrictEqual(merged, [7])
+  })
+
+  it('proves a cd run waits for review with auto-merge on', async () => {
+    const { deps: d, merged, bodies } = deps(async () => true)
+    let openedTitle = ''
+    d.git.openPr = async (_branch, _base, title, body) => {
+      openedTitle = title
+      bodies.push(body)
+      return { number: 7, url: 'https://github.com/test/repo/pull/7' }
+    }
+    const finalState = await compileHealGraph(d).invoke({
+      runId: 'run-cd-merge',
+      repository,
+      baseSha: 'abc',
+      kind: 'cd',
+      deployEnvironment: 'production',
+      deployWorkflow: { path: '.github/workflows/ship.yml', name: 'Ship web' },
+    })
+    assert.strictEqual(finalState.status, 'awaiting_hitl')
+    assert.deepStrictEqual(merged, [])
+    assert.match(openedTitle, /^Fix deploy:/)
+    assert.match(bodies[0] ?? '', /Deploy workflow failed/)
+    assert.match(bodies[0] ?? '', /production/)
+    assert.match(bodies[0] ?? '', /in workflow `Ship web`/)
+    assert.ok(
+      d.recorder.audits.some(
+        (a) =>
+          a.eventType === 'run.awaiting_review' &&
+          a.payload.prNumber === 7 &&
+          a.payload.reason === 'cd_deploy_review',
+      ),
+    )
   })
 
   it('leaves the PR open for review in manual mode', async () => {

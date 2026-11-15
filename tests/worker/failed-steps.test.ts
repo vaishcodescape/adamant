@@ -141,5 +141,125 @@ describe('commands for the failed CI steps', () => {
     }, reading(CI))
     assert.deepEqual(checks.commands, [])
     assert.match(checks.blocked[0] ?? '', /Could not read which CI step failed: .*502/)
+    assert.equal(checks.unreadable, true, 'a GitHub error is not an unfixable step')
+  })
+
+  it('spots a deploy when a job declares an environment', async () => {
+    const yaml = `
+jobs:
+  prod_deploy:
+    environment: production
+    steps:
+      - name: Build
+        run: npm run build
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'prod_deploy', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, true)
+    assert.equal(checks.environment, 'production')
+  })
+
+  it('spots a deploy when an environment is an object with a name', async () => {
+    const yaml = `
+jobs:
+  staging_deploy:
+    environment:
+      name: staging
+      url: https://staging.example.com
+    steps:
+      - name: Build
+        run: npm run build
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'staging_deploy', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, true)
+    assert.equal(checks.environment, 'staging')
+  })
+
+  it('spots a deploy when workflow file path or name contains deploy, release or publish', async () => {
+    const unnamed = `
+jobs:
+  run:
+    steps:
+      - name: Build
+        run: npm run build
+`
+    const checksFromPath = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/deploy.yml', job: 'run', step: 'Build' }],
+      reading(unnamed),
+    )
+    assert.equal(checksFromPath.isDeploy, true)
+    assert.deepEqual(checksFromPath.deployWorkflow, {
+      path: '.github/workflows/deploy.yml',
+      name: null,
+    })
+
+    const yaml = `name: Production Release\n${unnamed}`
+
+    const checksFromName = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/pipeline.yml', job: 'run', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(checksFromName.isDeploy, true)
+  })
+
+  it('does not take prerelease or unpublished for a deploy', async () => {
+    const yaml = `
+name: Prerelease checks
+jobs:
+  run:
+    steps:
+      - name: Build
+        run: npm run build
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/unpublished-deps.yml', job: 'run', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.deployWorkflow, undefined)
+  })
+
+  it('ignores an environment that only scopes CI secrets', async () => {
+    const yaml = `
+jobs:
+  unit:
+    environment: test
+    steps:
+      - name: Test
+        run: npm test
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'unit', step: 'Test' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.environment, undefined)
+  })
+
+  it("does not lend a sibling deploy job's environment to a failed job it cannot name", async () => {
+    const yaml = `
+jobs:
+  unit:
+    name: \${{ matrix.os }} tests
+    steps:
+      - name: Test
+        run: npm test
+  ship:
+    environment: production
+    steps:
+      - name: Upload
+        run: ./upload.sh
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'ubuntu tests', step: 'Test' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.environment, undefined)
   })
 })

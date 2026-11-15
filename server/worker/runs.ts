@@ -26,6 +26,7 @@ export type HealRun = {
   /** PR base branch. A SHA cannot be one, so it is read from the repo row. */
   defaultBranch: string
   installationId: string
+  kind?: 'ci' | 'cd' | 'security' | 'conflict'
   conflictRepair?: ConflictRepair
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
   previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
@@ -57,6 +58,8 @@ export type RunStore = {
   autoMerge: (runId: string) => Promise<boolean>
   /** Stopped from the desktop app: the run publishes, pushes and merges nothing more. */
   isStopped: (runId: string) => Promise<boolean>
+  /** Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database. */
+  setRunKind?: (runId: string, kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
 }
 
 // Enough to say what broke; the worker log has the stack.
@@ -104,6 +107,7 @@ export function createRunStore(db: Db): RunStore {
         .select({
           runId: runs.id,
           baseSha: runs.sourceSha,
+          kind: runs.kind,
           repositoryId: runs.repositoryId,
           owner: repositories.owner,
           name: repositories.name,
@@ -135,6 +139,7 @@ export function createRunStore(db: Db): RunStore {
         ...(last ? { previous: last } : {}),
         runId: row.runId,
         baseSha: row.baseSha,
+        kind: row.kind as 'ci' | 'cd' | 'security' | 'conflict',
         repositoryId: row.repositoryId,
         owner: row.owner,
         name: row.name,
@@ -260,6 +265,13 @@ export function createRunStore(db: Db): RunStore {
         if (rows[0]) return rows[0].autoMerge
       }
       return true
+    },
+
+    async setRunKind(runId, kind) {
+      await db
+        .update(runs)
+        .set({ kind, updatedAt: new Date(), version: sql`${runs.version} + 1` })
+        .where(eq(runs.id, runId))
     },
   }
 }

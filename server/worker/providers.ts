@@ -6,7 +6,7 @@ import { createPostgresRecorder } from './recorder.ts'
 import { createGitHubGitProvider } from './git-provider.ts'
 import { createGitHubClient, readGitHubAppConfig, type GitHubClient } from './github.ts'
 import { GitWorkspace } from './git.ts'
-import { loadFailedChecks } from './failed-steps.ts'
+import { loadFailedChecks, NO_FAILED_CHECKS } from './failed-steps.ts'
 import { createDockerSandboxProvider } from './sandbox-provider.ts'
 import {
   createDetectingSandbox,
@@ -188,6 +188,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
           }
           return (await validation.check?.(focus)) ?? null
         },
+        failedChecks: () => validation.failedChecks?.() ?? Promise.resolve(NO_FAILED_CHECKS),
         unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
     : validation
