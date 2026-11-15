@@ -15,6 +15,7 @@ import {
   type ApiRunDetail,
   type AuthStatus,
   type CreateRunRequest,
+  type DesktopSecurityFinding,
   type GithubInstall,
   type GithubInstallationStatus,
   type Repository,
@@ -365,6 +366,27 @@ export async function createRun(input: CreateRunRequest): Promise<RunSummary> {
 
 export async function listRepositories(): Promise<Repository[]> {
   return parse.repositoryList((await request('/github/repositories')).body)
+}
+
+export async function getRepositoryVulnerabilities(
+  repositoryId: string,
+): Promise<DesktopSecurityFinding[]> {
+  const { body } = await request(
+    `/repositories/${encodeURIComponent(repositoryId)}/vulnerabilities`,
+  )
+  const parsed = (body as { findings?: unknown[] })?.findings
+  return Array.isArray(parsed) ? (parsed as DesktopSecurityFinding[]) : []
+}
+
+export async function fixRepositoryVulnerability(
+  repositoryId: string,
+  findingId: string,
+): Promise<{ runId: string; status: string }> {
+  const { body } = await request(
+    `/repositories/${encodeURIComponent(repositoryId)}/vulnerabilities/${encodeURIComponent(findingId)}/fix`,
+    { method: 'POST' },
+  )
+  return body as { runId: string; status: string }
 }
 
 /**

@@ -63,6 +63,24 @@ export function registerGithubIpc(): void {
     const ref = await connectedRepository(id)
     return openRepositoryFolder(BrowserWindow.fromWebContents(event.sender), ref.owner, ref.name)
   })
+  handle(IpcChannel.RepositoryVulnerabilitiesGet, async (_event, id: unknown) => {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 200) {
+      throw new Error('Choose a connected repository')
+    }
+    return api.getRepositoryVulnerabilities(id)
+  })
+  handle(
+    IpcChannel.RepositoryVulnerabilityFix,
+    async (_event, repoId: unknown, findingId: unknown) => {
+      if (typeof repoId !== 'string' || repoId.length === 0 || repoId.length > 200) {
+        throw new Error('Choose a connected repository')
+      }
+      if (typeof findingId !== 'string' || findingId.length === 0 || findingId.length > 200) {
+        throw new Error('Choose a valid finding')
+      }
+      return api.fixRepositoryVulnerability(repoId, findingId)
+    },
+  )
   handle(IpcChannel.GithubInstallGet, () => api.getGithubInstall())
   // Takes nothing from the renderer: which page opens is the API's answer, checked in main.
   handle(IpcChannel.GithubInstallOpen, () => api.openGithubInstall())

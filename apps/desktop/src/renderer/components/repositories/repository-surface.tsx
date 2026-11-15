@@ -25,12 +25,15 @@ import {
   Pause,
   Play,
   RefreshCw,
+  ShieldAlert,
   Square,
   Terminal,
   UserPlus,
   type LucideIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { SecuritySection } from '@/components/security/security-section'
+import { useFixVulnerability, useRepositoryVulnerabilities } from '@/hooks/api/use-security'
 import {
   type PerformanceFinding,
   type PerformanceScan,
@@ -161,6 +164,7 @@ const PANELS = [
   // Commits, checks and pull requests to watch beside the chat; open when the repository opens.
   { id: 'activity', title: 'Activity', icon: History },
   { id: 'heals', title: 'Heals', icon: MessagesSquare },
+  { id: 'security', title: 'Security', icon: ShieldAlert },
   { id: 'performance', title: 'Performance', icon: Gauge },
   { id: 'terminals', title: 'Terminals', icon: Terminal },
   { id: 'browsers', title: 'Browser', icon: Globe },
@@ -311,6 +315,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
   const startScan = usePerformanceScanAction(clonePath, 'start')
   const cancelScan = usePerformanceScanAction(clonePath, 'cancel')
   const findings = scan.data?.findings ?? []
+  const vulnerabilities = useRepositoryVulnerabilities(repoId)
 
   const open = useCallback((pane: RepoPane) => {
     setLayout((current) => openPane(current, pane, POLICY))
@@ -467,6 +472,9 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
   const counts: Record<Panel, number> = {
     activity: health.openFailures.length + health.conflicts.length,
     heals: watching.length,
+    security: (vulnerabilities.data ?? []).filter(
+      (f) => f.status === 'open' || f.status === 'fixing',
+    ).length,
     performance: findings.length,
     terminals: (terminals.data ?? []).filter((terminal) => terminal.status === 'running').length,
     browsers: (browserTabs.data ?? []).length,
@@ -544,6 +552,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
                 onShowPanel={setPanel}
                 onStop={stopHeal}
                 performance={clonePath === null ? null : (scan.data ?? null)}
+                repositoryId={repoId}
               />
             </div>
           </div>
@@ -560,6 +569,13 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
             loading={loading}
             activePane={activePane}
             onOpen={open}
+          />
+        )
+      case 'security':
+        return (
+          <SecuritySection
+            repositoryId={repoId}
+            onNavigateHeal={(runId) => open(`heal:${runId}`)}
           />
         )
       case 'performance':
@@ -1195,7 +1211,10 @@ function Overview(props: {
   readonly onStop: (runId: string) => void
   /** The latest scan of the clone; null without a clone. */
   readonly performance: PerformanceScan | null
+  readonly repositoryId: string
 }): ReactNode {
+  const vulnerabilities = useRepositoryVulnerabilities(props.repositoryId)
+  const fixVulnerability = useFixVulnerability(props.repositoryId)
   const { health } = props
   const failedBranches = failingBranches(health.openFailures, props.branch)
   const waiting = props.heals.filter((run) => NEEDS_YOU.has(run.status))
@@ -1338,6 +1357,71 @@ function Overview(props: {
           ))}
         </Section>
       )}
+
+      <Section
+        title="Security"
+        empty="No security vulnerabilities found."
+        count={
+          (vulnerabilities.data ?? []).filter((f) => f.status === 'open' || f.status === 'fixing')
+            .length
+        }
+        onShowAll={
+          (vulnerabilities.data?.length ?? 0) > 5 ? () => props.onShowPanel('security') : null
+        }
+      >
+        {(vulnerabilities.data ?? [])
+          .filter((f) => f.status === 'open' || f.status === 'fixing')
+          .slice(0, 5)
+          .map((finding) => (
+            <FeedRow
+              key={finding.id}
+              icon={ShieldAlert}
+              tone={
+                finding.severity === 'critical' || finding.severity === 'high'
+                  ? 'danger'
+                  : 'default'
+              }
+              title={`${finding.packageName} ${finding.installedVersion}${finding.fixedVersion ? ` → ${finding.fixedVersion}` : ''}`}
+              meta={`${finding.severity.toUpperCase()} · ${finding.advisoryId}`}
+              onOpen={() => {
+                if (finding.runId) props.onOpen(`heal:${finding.runId}`)
+                else props.onShowPanel('security')
+              }}
+              action={
+                finding.status === 'fixing' && finding.runId ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => props.onOpen(`heal:${finding.runId}`)}
+                  >
+                    View Heal
+                  </Button>
+                ) : finding.status === 'open' && finding.fixedVersion ? (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={fixVulnerability.isPending}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      fixVulnerability.mutate(finding.id, {
+                        onSuccess: (res) => {
+                          toast.success(`Heal queued to bump ${finding.packageName}`, {
+                            action: {
+                              label: 'View Heal',
+                              onClick: () => props.onOpen(`heal:${res.runId}`),
+                            },
+                          })
+                        },
+                      })
+                    }}
+                  >
+                    Fix
+                  </Button>
+                ) : null
+              }
+            />
+          ))}
+      </Section>
 
       <Section
         title="Heals"
