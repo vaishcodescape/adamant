@@ -9,11 +9,12 @@ import {
   claudeUsageFromStats,
   codexUsageFromRollout,
   cursorActivityFromRows,
+  cursorTokensFromLedger,
   type CodexUsageSnapshot,
   type CursorLineGroup,
   type CursorScoredCommit,
 } from './provider-usage.mjs'
-import { powerMonitor } from 'electron'
+import { app, powerMonitor } from 'electron'
 import {
   BATTERY_COOLDOWN_MS,
   COOLDOWN_MS,
@@ -25,8 +26,9 @@ import {
 /**
  * The filesystem side of the usage reading. It opens three kinds of file and no others: Codex's
  * session rollouts (`sessions/YYYY/MM/DD/rollout-*.jsonl`), Claude Code's `stats-cache.json`,
- * and Cursor's `ai-tracking/ai-code-tracking.db`, read-only and through two aggregate queries
- * that return counts and model names, never code or file names. It never opens a credential
+ * Cursor's `ai-tracking/ai-code-tracking.db`, read-only and through two aggregate queries
+ * that return counts and model names, never code or file names, and the token ledger Adamant's
+ * own host writes for its Cursor runs. It never opens a credential
  * file, a keychain item, Cursor's `state.vscdb` or a config, never follows a symlink to get
  * somewhere else, never calls a provider, and never logs what it read.
  */
@@ -47,6 +49,7 @@ const CLAUDE_STATS_MAX_BYTES = 2 * 1024 * 1024
 // The panel shows models over the last month and days over the last two weeks.
 const CURSOR_LINES_DAYS = 30
 const CURSOR_SCORED_COMMITS = 50
+const LEDGER_TAIL_BYTES = 1024 * 1024
 
 const YEAR_FOLDER = /^\d{4}$/
 const MONTH_OR_DAY_FOLDER = /^\d{2}$/
@@ -284,27 +287,82 @@ async function claudeUsage(env: NodeJS.ProcessEnv, home: string): Promise<Provid
   }
 }
 
+/** The file the local host writes each CLI run's tokens to; see `USAGE_LEDGER_ENV`. */
+export function usageLedgerPath(): string {
+  return join(app.getPath('userData'), 'provider-usage.jsonl')
+}
+
+/** The ledger's newest megabyte: a month of runs, many times over. Null when there is none. */
+async function readLedgerTail(): Promise<string | null> {
+  let file: Awaited<ReturnType<typeof open>>
+  try {
+    const path = usageLedgerPath()
+    if (!(await lstat(path)).isFile()) return null
+    file = await open(path, 'r')
+  } catch {
+    return null
+  }
+  try {
+    const { size } = await file.stat()
+    const length = Math.min(size, LEDGER_TAIL_BYTES)
+    const buffer = Buffer.alloc(length)
+    await file.read(buffer, 0, length, size - length)
+    const text = buffer.toString('utf8')
+    // A cut first line is not a whole entry.
+    return length < size ? text.slice(text.indexOf('\n') + 1) : text
+  } finally {
+    await file.close()
+  }
+}
+
 /**
- * Cursor keeps its token and request counts on its servers, behind the session it signs in
- * with. What it does keep on disk is a log of the lines its agent and Tab wrote, by model, and
- * how much of each commit was AI-written: that is the reading.
+ * Cursor keeps its token and request counts on its servers, behind the editor's session, out of
+ * an API key's reach. What this computer has is the tokens Adamant's own Cursor runs reported,
+ * and the editor's log of the lines its agent and Tab wrote, by model, with how much of each
+ * commit was AI-written. Either is a reading.
  */
 async function cursorUsage(home: string, installed: boolean): Promise<ProviderUsage> {
+  const now = new Date()
+  const ledger = await readLedgerTail()
+  const tokens = ledger === null ? null : cursorTokensFromLedger(ledger, now)
+  const lines = await cursorLines(home, now).catch(() => 'unreadable' as const)
+  const activity = typeof lines === 'object' && lines !== null ? lines.activity : null
+  if (tokens === null && activity === null) {
+    if (lines === 'unreadable') return withoutReading('cursor', 'no-data', unreadable('cursor'))
+    return installed
+      ? withoutReading('cursor', 'no-data', 'Cursor has not run here yet.')
+      : withoutReading('cursor', 'not-installed', 'Cursor is not installed on this computer.')
+  }
+  return {
+    id: 'cursor',
+    state: 'ready',
+    reason: null,
+    windows: [],
+    models: tokens?.models ?? [],
+    daily: tokens?.daily ?? [],
+    activity,
+    capturedAt: typeof lines === 'object' && lines !== null ? lines.modifiedMs : now.getTime(),
+    live: false,
+    plan: null,
+  }
+}
+
+/** The editor's tracked lines, or null when it has none; throws when the database is unreadable. */
+async function cursorLines(
+  home: string,
+  now: Date,
+): Promise<{ activity: NonNullable<ProviderUsage['activity']>; modifiedMs: number } | null> {
   const path = join(home, '.cursor', 'ai-tracking', 'ai-code-tracking.db')
-  const nothingYet = 'Cursor has not tracked any AI-written code on this computer yet.'
   let modifiedMs: number
   try {
     const stats = await lstat(path)
     // A link planted where the database belongs must not turn this into a read of elsewhere.
-    if (!stats.isFile()) return withoutReading('cursor', 'no-data', nothingYet)
+    if (!stats.isFile()) return null
     modifiedMs = Math.round(stats.mtimeMs)
   } catch (error) {
-    if (!isMissing(error)) return withoutReading('cursor', 'no-data', unreadable('cursor'))
-    return installed
-      ? withoutReading('cursor', 'no-data', nothingYet)
-      : withoutReading('cursor', 'not-installed', 'Cursor is not installed on this computer.')
+    if (!isMissing(error)) throw error
+    return null
   }
-  const now = new Date()
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     const since = now.getTime() - CURSOR_LINES_DAYS * 24 * 60 * 60 * 1000
@@ -322,19 +380,7 @@ async function cursorUsage(home: string, installed: boolean): Promise<ProviderUs
       )
       .all(CURSOR_SCORED_COMMITS) as unknown as CursorScoredCommit[]
     const activity = cursorActivityFromRows(groups, commits, now)
-    if (activity === null) return withoutReading('cursor', 'no-data', nothingYet)
-    return {
-      id: 'cursor',
-      state: 'ready',
-      reason: null,
-      windows: [],
-      models: [],
-      daily: [],
-      activity,
-      capturedAt: modifiedMs,
-      live: false,
-      plan: null,
-    }
+    return activity === null ? null : { activity, modifiedMs }
   } finally {
     db.close()
   }

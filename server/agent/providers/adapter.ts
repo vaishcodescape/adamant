@@ -8,6 +8,7 @@ import {
   type CliRunner,
 } from './cli.ts'
 import { type EventReader } from './cli-events.ts'
+import { type CliUsage } from './usage-ledger.ts'
 
 /**
  * Everything Adamant knows about one coding agent, in one place: how its CLI is run headless and
@@ -33,6 +34,11 @@ export interface CliAdapter {
   /** How to tell someone to sign this CLI in, for when it says it is not. */
   readonly signIn: string
   /**
+   * A credential the CLI must be handed. Without it the provider does not run here, whatever the
+   * CLI happens to be signed in to on this machine.
+   */
+  readonly requiredEnv?: string
+  /**
    * The headless command for one turn. None may run a shell outside a sandbox, and each is checked
    * against the CLI's own `--help`.
    */
@@ -41,6 +47,8 @@ export interface CliAdapter {
   readReply(outcome: CliOutcome, lastMessage: string | null): CliReply
   /** Its streamed events, one parsed JSON line at a time. */
   readonly readEvent: EventReader
+  /** The tokens a run spent, from the streamed event that reports them; null for any other. */
+  readUsage?(event: Record<string, unknown>): CliUsage | null
   /** Files the CLI reads from the checkout while it runs. They are removed before the diff is taken. */
   checkoutFiles?(
     input: Pick<CliInvocationInput, 'commandTools' | 'fullAccess' | 'mcpServers'>,

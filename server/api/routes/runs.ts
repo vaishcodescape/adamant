@@ -41,7 +41,12 @@ function readString(value: unknown): string | undefined {
 export function createRunsRoute(
   store: RunApiStore = createDefaultRunApiStore(),
   requireSession: MiddlewareHandler = createAuthMiddleware(),
-  options: { limitRunStarts?: MiddlewareHandler; limits?: ProviderLimitStore } = {},
+  options: {
+    limitRunStarts?: MiddlewareHandler
+    limits?: ProviderLimitStore
+    /** The environment this user's heals run with: their own Cursor key among it. */
+    providerEnv?: (userId: string) => Promise<NodeJS.ProcessEnv>
+  } = {},
 ) {
   const route = new Hono<{ Variables: AuthVariables }>()
   route.use('*', requireSession)
@@ -56,9 +61,12 @@ export function createRunsRoute(
       message: 'Too many runs started. Try again in a minute.',
     })
 
-  route.get('/models', async (c) =>
-    c.json(await readHealCatalog(process.env, options.limits ? { limits: options.limits } : {})),
-  )
+  route.get('/models', async (c) => {
+    const env = options.providerEnv
+      ? await options.providerEnv(String(c.get('userId')))
+      : process.env
+    return c.json(await readHealCatalog(env, options.limits ? { limits: options.limits } : {}))
+  })
 
   route.post('/', limitRunStarts, bodyLimit({ maxSize: MAX_RUN_REQUEST_BYTES }), async (c) => {
     const key = c.req.header('idempotency-key')

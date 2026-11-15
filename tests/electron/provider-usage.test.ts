@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  cursorTokensFromLedger,
   claudeUsageFromStats,
   codexUsageFromRollout,
   cursorActivityFromRows,
@@ -374,6 +375,48 @@ describe('cursorActivityFromRows', () => {
         [],
         now,
       ),
+      null,
+    )
+  })
+})
+
+describe('cursorTokensFromLedger', () => {
+  const now = new Date(2026, 10, 15, 12)
+  const at = (daysAgo: number) => now.getTime() - daysAgo * 24 * 60 * 60 * 1000
+  const line = (entry: Record<string, unknown>) => JSON.stringify(entry)
+
+  it('totals Cursor runs by model, largest first, and by day over the last two weeks', () => {
+    const text = [
+      line({ at: at(0), provider: 'cursor', model: 'gpt-5', inputTokens: 100, outputTokens: 10 }),
+      line({ at: at(0), provider: 'cursor', model: 'gpt-5', inputTokens: 50, cacheReadTokens: 40 }),
+      line({ at: at(2), provider: 'cursor', model: 'auto', inputTokens: 30 }),
+      line({ at: at(1), provider: 'claude', model: 'sonnet', inputTokens: 999 }),
+      line({ at: at(40), provider: 'cursor', model: 'old', inputTokens: 999 }),
+      'not json',
+      '{"at":',
+    ].join('\n')
+    const reading = cursorTokensFromLedger(text, now)
+    assert.deepEqual(
+      reading?.models.map((model) => [model.model, model.inputTokens, model.cacheReadTokens]),
+      [
+        ['gpt-5', 150, 40],
+        ['auto', 30, 0],
+      ],
+    )
+    assert.equal(reading?.daily.length, 14)
+    assert.deepEqual(reading?.daily.at(-1), {
+      date: '2026-11-15',
+      tokens: 200,
+      messages: null,
+      sessions: 2,
+    })
+    assert.equal(reading?.daily.at(-3)?.tokens, 30)
+  })
+
+  it('is null when no Cursor run spent anything this month', () => {
+    assert.equal(cursorTokensFromLedger('', now), null)
+    assert.equal(
+      cursorTokensFromLedger(line({ at: at(1), provider: 'cursor', model: 'x' }), now),
       null,
     )
   })
