@@ -8,7 +8,8 @@
 
 x-server: &server
   build: .
-  image: adamant-server:latest
+  # deploy/deploy.sh sets this to the commit's tag, so it can roll back.
+  image: ${ADAMANT_IMAGE:-adamant-server:latest}
   env_file: .env
   environment: &server-env
     GITHUB_OAUTH_REDIRECT_URI: https://${ADAMANT_DOMAIN:?set ADAMANT_DOMAIN in .env}/auth/github/callback

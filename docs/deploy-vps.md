@@ -30,8 +30,18 @@ Caddy needs it to get the certificate.
 
 ## 2. Configuration
 
+The repository is private, so the server reads it with a read-only deploy key:
+
 ```sh
-git clone <this repository> adamant && cd adamant
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/adamant_deploy -C "adamant-vps"
+cat ~/.ssh/adamant_deploy.pub   # add in GitHub: repo Settings → Deploy keys (read access only)
+cat >> ~/.ssh/config <<'CONF'
+Host github.com
+  IdentityFile ~/.ssh/adamant_deploy
+  IdentitiesOnly yes
+CONF
+
+git clone git@github.com:vaishcodescape/adamant.git ~/adamant && cd ~/adamant
 cp .env.example .env
 chmod 600 .env
 ```
@@ -56,24 +66,42 @@ In the App's settings (General):
 - **Webhook URL**: `https://<ADAMANT_DOMAIN>/webhooks/github`
 - **Callback URL**: `https://<ADAMANT_DOMAIN>/auth/github/callback`
 
-## 4. Start
+## 4. Deploy
 
 ```sh
-docker compose up -d --build
-docker compose ps                 # migrate: exited (0); api: healthy; worker, caddy: running
+cd ~/adamant
+deploy/deploy.sh
+```
+
+The script fetches `origin/main`, builds `adamant-server:<commit>`, runs the migrations,
+restarts `api`, `worker` and `caddy`, and waits for the API's health check. If the new
+release does not come up healthy, it starts the previous image again and exits non-zero.
+The first deploy has no previous image, so a failure there just stops.
+
+Check it from outside:
+
+```sh
 curl https://<ADAMANT_DOMAIN>/health
+docker compose ps                 # api: healthy; worker, caddy: running
+docker compose logs -f api worker
 ```
 
-Logs: `docker compose logs -f api worker`.
-
-## Updating
+## Updating and rolling back
 
 ```sh
-git pull
-docker compose up -d --build
+deploy/deploy.sh                  # the latest origin/main
+deploy/deploy.sh <branch|tag|sha> # a specific commit
+deploy/deploy.sh --current        # rebuild what is checked out (after editing nothing but .env)
+deploy/deploy.sh --rollback       # back to the image deployed before this one
 ```
 
-`migrate` runs again on every start and applies only migrations Neon does not have yet.
+Only one deploy runs at a time. The script keeps the deployed image and the one before it,
+and records them in `.adamant/`. Migrations only go forward: a rollback runs the older
+code against the newer schema, so every migration has to keep working with the code
+before it.
+
+After editing `.env`, run `deploy/deploy.sh --current` (or `docker compose up -d`) so the
+containers pick it up.
 
 ## Notes
 
