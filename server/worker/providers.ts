@@ -6,7 +6,7 @@ import { createPostgresRecorder } from './recorder.ts'
 import { createGitHubGitProvider } from './git-provider.ts'
 import { createGitHubClient, readGitHubAppConfig, type GitHubClient } from './github.ts'
 import { GitWorkspace } from './git.ts'
-import { loadFailedChecks } from './failed-steps.ts'
+import { loadFailedChecks, NO_FAILED_CHECKS } from './failed-steps.ts'
 import { createDockerSandboxProvider } from './sandbox-provider.ts'
 import {
   createDetectingSandbox,
@@ -176,10 +176,19 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
           return validation.runValidation({ attemptNumber: 1, ...input })
         },
         prepare: () => validation.prepare?.() ?? Promise.resolve(),
-        check: (focus) => validation.check?.(focus) ?? Promise.resolve(null),
-        failedChecks: () =>
-          validation.failedChecks?.() ??
-          Promise.resolve({ commands: [], blocked: [], installFailed: false }),
+        async check(focus) {
+          try {
+            await workspace.assertConflictResolved()
+          } catch (error) {
+            return {
+              verdict: 'fail',
+              commands: ['git grep conflict markers'],
+              output: error instanceof Error ? error.message : 'Conflict markers remain',
+            }
+          }
+          return (await validation.check?.(focus)) ?? null
+        },
+        failedChecks: () => validation.failedChecks?.() ?? Promise.resolve(NO_FAILED_CHECKS),
         unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
     : validation

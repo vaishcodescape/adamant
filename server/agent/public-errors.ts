@@ -10,7 +10,7 @@ const NETWORK_CODES = new Set([
 ])
 
 export const COULD_NOT_REPRODUCE_REASON =
-  'The failure could not be reproduced on unchanged code. It may have been flaky or caused by an external service.'
+  'The failure could not be reproduced on unchanged code. It may have been flaky, caused by an external service, or specific to the CI runner.'
 
 export const UNFIXABLE_FAILURE_PREFIX =
   'The failed check cannot be re-run in the sandbox to verify a fix.'

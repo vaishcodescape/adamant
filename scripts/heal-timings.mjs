@@ -19,10 +19,12 @@ export function formatDuration(ms) {
   if (ms == null || isNaN(ms)) return '0 ms'
   if (ms < 1000) return `${Math.round(ms)} ms`
   const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(1)} s (${Math.round(ms).toLocaleString()} ms)`
-  const minutes = Math.floor(seconds / 60)
-  const remainingSeconds = Math.round(seconds % 60)
-  return `${minutes}m ${remainingSeconds}s (${Math.round(ms).toLocaleString()} ms)`
+  if (seconds < 60) return `${seconds.toFixed(1)} s (${Math.round(ms).toLocaleString('en-US')} ms)`
+  // Rounded once, so 119.5 s reads 2m 0s rather than 1m 60s.
+  const total = Math.round(seconds)
+  const minutes = Math.floor(total / 60)
+  const remainingSeconds = total % 60
+  return `${minutes}m ${remainingSeconds}s (${Math.round(ms).toLocaleString('en-US')} ms)`
 }
 
 /**
@@ -221,7 +223,7 @@ export function formatReport(breakdown) {
   lines.push(`  Model Duration:  ${formatDuration(breakdown.model.durationMs)}`)
   const u = breakdown.model.usage
   lines.push(
-    `  Tokens:          input: ${u.inputTokens.toLocaleString()}, cached: ${u.cachedTokens.toLocaleString()}, output: ${u.outputTokens.toLocaleString()}, reasoning: ${u.reasoningTokens.toLocaleString()}`,
+    `  Tokens:          input: ${u.inputTokens.toLocaleString('en-US')}, cached: ${u.cachedTokens.toLocaleString('en-US')}, output: ${u.outputTokens.toLocaleString('en-US')}, reasoning: ${u.reasoningTokens.toLocaleString('en-US')}`,
   )
   lines.push('================================================================================')
 
