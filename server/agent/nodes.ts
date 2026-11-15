@@ -64,6 +64,7 @@ export const createNodes = (deps: AgentDependencies) => {
 
       let kind = state.kind ?? 'ci'
       let deployEnvironment = state.deployEnvironment ?? null
+      let deployWorkflow = state.deployWorkflow ?? null
       if (deps.sandbox.failedChecks) {
         try {
           const checks = await deps.sandbox.failedChecks()
@@ -71,6 +72,7 @@ export const createNodes = (deps: AgentDependencies) => {
             if (kind !== 'conflict' && kind !== 'security') {
               kind = 'cd'
               deployEnvironment = checks.environment ?? null
+              deployWorkflow = checks.deployWorkflow ?? null
               await deps.setRunKind?.('cd')
             }
           }
@@ -78,7 +80,8 @@ export const createNodes = (deps: AgentDependencies) => {
             checks &&
             checks.commands.length === 0 &&
             checks.blocked.length > 0 &&
-            !checks.installFailed
+            !checks.installFailed &&
+            !checks.unreadable
           ) {
             const error = unfixableFailureReason(checks.blocked[0])
             await deps.recorder.audit('run.unfixable_failure', {
@@ -87,7 +90,7 @@ export const createNodes = (deps: AgentDependencies) => {
               blocked: checks.blocked,
               reason: error,
             })
-            return { status: 'failed', error, kind, deployEnvironment }
+            return { status: 'failed', error, kind, deployEnvironment, deployWorkflow }
           }
         } catch {
           // If failed checks inspection fails, carry on
@@ -135,10 +138,22 @@ export const createNodes = (deps: AgentDependencies) => {
         sources: sources.map((source) => source.path),
         kind,
         ...(deployEnvironment ? { environment: deployEnvironment } : {}),
+        // Read back by the webhook: the next run of this workflow says whether the fix deployed.
+        ...(deployWorkflow
+          ? { workflowPath: deployWorkflow.path, workflowName: deployWorkflow.name }
+          : {}),
         durationMs,
       })
 
-      return { failure, sources, reproduction, kind, deployEnvironment, status: 'diagnosing' }
+      return {
+        failure,
+        sources,
+        reproduction,
+        kind,
+        deployEnvironment,
+        deployWorkflow,
+        status: 'diagnosing',
+      }
     },
 
     diagnoseNode: async (state: AgentState): Promise<Partial<AgentState>> => {
@@ -472,6 +487,7 @@ export const createNodes = (deps: AgentDependencies) => {
           baseSha: state.baseSha,
           kind: state.kind,
           environment: state.deployEnvironment,
+          workflowName: state.deployWorkflow?.name ?? null,
           ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
         })
         const pr = await git.openPr(

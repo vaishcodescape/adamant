@@ -608,6 +608,7 @@ describe('SecureGitClient Tool Boundary', () => {
         reproduction: null,
         kind: 'ci',
         deployEnvironment: null,
+        deployWorkflow: null,
         error: null,
         prNumber: null,
         prUrl: null,
@@ -671,12 +672,14 @@ describe('Approval mode at the merge', () => {
       baseSha: 'abc',
       kind: 'cd',
       deployEnvironment: 'production',
+      deployWorkflow: { path: '.github/workflows/ship.yml', name: 'Ship web' },
     })
     assert.strictEqual(finalState.status, 'awaiting_hitl')
     assert.deepStrictEqual(merged, [])
     assert.match(openedTitle, /^Fix deploy:/)
     assert.match(bodies[0] ?? '', /Deploy workflow failed/)
     assert.match(bodies[0] ?? '', /production/)
+    assert.match(bodies[0] ?? '', /in workflow `Ship web`/)
     assert.ok(
       d.recorder.audits.some(
         (a) =>

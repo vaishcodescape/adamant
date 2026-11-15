@@ -61,6 +61,15 @@ export interface FailedChecks {
   readonly installFailed: boolean
   readonly environment?: string | null
   readonly isDeploy?: boolean
+  /** The failed workflow that made this a deploy, so its next run on the default branch can settle the heal. */
+  readonly deployWorkflow?: DeployWorkflow
+  /** The failed steps could not be read (a GitHub error), which says nothing about whether they can run. */
+  readonly unreadable?: boolean
+}
+
+export interface DeployWorkflow {
+  readonly path: string
+  readonly name: string | null
 }
 
 export interface SandboxOutcome {

@@ -58,6 +58,8 @@ type EventPayload = {
     head_branch?: string | null
     head_repository?: { id?: number } | null
     html_url?: string
+    created_at?: string
+    run_started_at?: string
   }
   pull_request?: { merged?: boolean; number?: number }
 }
@@ -85,16 +87,6 @@ function failedOnDefaultBranch(payload: EventPayload): boolean {
     run?.head_branch === defaultBranch &&
     repositoryId !== undefined &&
     run?.head_repository?.id === repositoryId
-  )
-}
-
-const DEPLOY_KEYWORD = /(deploy|release|publish)/i
-
-function isDeployWorkflow(workflowRun?: EventPayload['workflow_run']): boolean {
-  if (!workflowRun) return false
-  return (
-    Boolean(workflowRun.name && DEPLOY_KEYWORD.test(workflowRun.name)) ||
-    Boolean(workflowRun.path && DEPLOY_KEYWORD.test(workflowRun.path))
   )
 }
 
@@ -189,10 +181,20 @@ export function createWebhookService(deps: WebhookDependencies) {
     if (!repositoryRowId || !headSha) return null
     if (!failedOnDefaultBranch(payload)) return null
 
-    const isDeploy = isDeployWorkflow(payload.workflow_run)
-    const awaitingCdRunId = isDeploy
-      ? await store.findAwaitingDeployRun(repositoryRowId, payload.workflow_run?.name)
-      : null
+    // A merged deploy fix is settled by the next run of the workflow that failed, matched by
+    // its file rather than its name, so a deploy found only by its `environment:` settles too.
+    const workflowPath = payload.workflow_run?.path
+    const startedAt = new Date(
+      payload.workflow_run?.run_started_at ?? payload.workflow_run?.created_at ?? Number.NaN,
+    )
+    const awaitingCdRunId =
+      workflowPath && !Number.isNaN(startedAt.getTime())
+        ? await store.findAwaitingDeployRun({
+            repositoryId: repositoryRowId,
+            workflowPath,
+            startedAt,
+          })
+        : null
 
     if (conclusion === 'success') {
       if (awaitingCdRunId) {

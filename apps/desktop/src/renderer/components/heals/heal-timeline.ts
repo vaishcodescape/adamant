@@ -114,6 +114,7 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['run.limited', { stage: null, phase: 'note' }],
   ['run.no_failure', { stage: null, phase: 'note' }],
   ['run.not_reproduced', { stage: null, phase: 'note' }],
+  ['run.unfixable_failure', { stage: null, phase: 'fail' }],
   ['run.gave_up', { stage: null, phase: 'fail' }],
   ['run.resumed', { stage: null, phase: 'note' }],
   ['run.sandbox_unavailable', { stage: 3, phase: 'note' }],
@@ -321,6 +322,9 @@ function describeEvent(event: AuditEvent): string {
       return withReason('Deploy still failing', textOf(payload, 'error'))
     case 'run.no_failure':
       return 'No failed check found at this commit'
+    case 'run.unfixable_failure':
+      // The reason already leads with what this is.
+      return textOf(payload, 'reason') ?? 'The failed step cannot be re-run in the sandbox'
     case 'run.not_reproduced':
       return 'The failed checks passed on unchanged code, so nothing was repaired'
     case 'run.sandbox_unavailable': {
