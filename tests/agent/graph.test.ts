@@ -257,6 +257,55 @@ describe('Agent System LangGraph Core', () => {
       ),
     )
   })
+
+  it('ends early with unfixable failure and 0 model calls when all failed steps are blocked (e.g. secrets)', async () => {
+    const deps = createMockDeps()
+    let modelCalled = false
+    deps.llm.diagnose = async () => {
+      modelCalled = true
+      return 'diag'
+    }
+    let unavailableCalled = false
+    deps.sandbox.unavailable = async () => {
+      unavailableCalled = true
+      return null
+    }
+    let reproduceCalled = false
+    deps.sandbox.reproduce = async () => {
+      reproduceCalled = true
+      return null
+    }
+    deps.sandbox.failedChecks = async () => ({
+      commands: [],
+      blocked: ['CI step "Deploy" in job "deploy" needs CI secrets'],
+      installFailed: false,
+      isDeploy: true,
+      environment: 'production',
+    })
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-unfixable',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.status, 'failed')
+    assert.match(
+      String(finalState.error),
+      /The failed check cannot be re-run in the sandbox to verify a fix.*needs CI secrets/,
+    )
+    assert.strictEqual(modelCalled, false)
+    assert.strictEqual(unavailableCalled, false)
+    assert.strictEqual(reproduceCalled, false)
+    assert.ok(
+      deps.recorder.audits.some(
+        (a) =>
+          a.eventType === 'run.unfixable_failure' &&
+          a.payload.stage === 'retrieve' &&
+          Array.isArray(a.payload.blocked),
+      ),
+    )
+  })
 })
 
 describe('SecureGitClient Tool Boundary', () => {

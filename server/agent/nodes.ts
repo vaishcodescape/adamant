@@ -10,6 +10,7 @@ import {
   finalRunReason,
   publicToolText,
   RunStoppedError,
+  unfixableFailureReason,
 } from './public-errors.ts'
 import { redactText } from './recorder.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
@@ -61,6 +62,38 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'failed', error }
       }
 
+      let kind = state.kind ?? 'ci'
+      let deployEnvironment = state.deployEnvironment ?? null
+      if (deps.sandbox.failedChecks) {
+        try {
+          const checks = await deps.sandbox.failedChecks()
+          if (checks?.isDeploy || checks?.environment) {
+            if (kind !== 'conflict' && kind !== 'security') {
+              kind = 'cd'
+              deployEnvironment = checks.environment ?? null
+              await deps.setRunKind?.('cd')
+            }
+          }
+          if (
+            checks &&
+            checks.commands.length === 0 &&
+            checks.blocked.length > 0 &&
+            !checks.installFailed
+          ) {
+            const error = unfixableFailureReason(checks.blocked[0])
+            await deps.recorder.audit('run.unfixable_failure', {
+              stage: 'retrieve',
+              baseSha: state.baseSha,
+              blocked: checks.blocked,
+              reason: error,
+            })
+            return { status: 'failed', error, kind, deployEnvironment }
+          }
+        } catch {
+          // If failed checks inspection fails, carry on
+        }
+      }
+
       // Before any model is paid: a candidate the sandbox cannot test would only be thrown away.
       const unavailable = await deps.sandbox.unavailable?.()
       if (unavailable) {
@@ -90,23 +123,6 @@ export const createNodes = (deps: AgentDependencies) => {
           }
         } catch {
           // If reproduction cannot run, carry on as today
-        }
-      }
-
-      let kind = state.kind ?? 'ci'
-      let deployEnvironment = state.deployEnvironment ?? null
-      if (deps.sandbox.failedChecks) {
-        try {
-          const checks = await deps.sandbox.failedChecks()
-          if (checks?.isDeploy || checks?.environment) {
-            if (kind !== 'conflict' && kind !== 'security') {
-              kind = 'cd'
-              deployEnvironment = checks.environment ?? null
-              await deps.setRunKind?.('cd')
-            }
-          }
-        } catch {
-          // If failed checks inspection fails, carry on
         }
       }
 
