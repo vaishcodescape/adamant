@@ -493,6 +493,7 @@ describe('provider CLIs', () => {
       CLAUDE_CONFIG_DIR: '/home/a/.claude-work',
       CURSOR_API_KEY: 'cursor-secret',
       DATABASE_URL: 'postgres://secret',
+      NEON_DATABASE_URL: 'postgres://secret',
       GITHUB_APP_PRIVATE_KEY: 'pem',
       OPENAI_API_KEY: 'sk-secret',
       ANTHROPIC_API_KEY: 'sk-ant-secret',
@@ -502,6 +503,7 @@ describe('provider CLIs', () => {
     for (const name of [
       'CURSOR_API_KEY',
       'DATABASE_URL',
+      'NEON_DATABASE_URL',
       'GITHUB_APP_PRIVATE_KEY',
       'OPENAI_API_KEY',
       'ANTHROPIC_API_KEY',

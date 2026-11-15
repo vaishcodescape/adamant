@@ -1,3 +1,4 @@
+import { databaseUrl } from '../../db/url.ts'
 import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import {
@@ -902,7 +903,7 @@ export function createMemoryRunApiStore(
 }
 
 export function createDefaultRunApiStore(): RunApiStore {
-  const url = process.env.DATABASE_URL
-  if (!url) throw new Error('DATABASE_URL is required for run routes')
+  const url = databaseUrl()
+  if (!url) throw new Error('NEON_DATABASE_URL is required for run routes')
   return createPostgresRunApiStore(createDb(url))
 }

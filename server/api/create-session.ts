@@ -1,3 +1,4 @@
+import { databaseUrl } from '../db/url.ts'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { asc, eq } from 'drizzle-orm'
@@ -37,8 +38,8 @@ export async function createCliSession(
 }
 
 async function main() {
-  const url = process.env.DATABASE_URL
-  if (!url) throw new Error('DATABASE_URL is required to create a session')
+  const url = databaseUrl()
+  if (!url) throw new Error('NEON_DATABASE_URL is required to create a session')
 
   const username = process.argv[2]?.trim() || 'cli'
   const db = createDb(url)

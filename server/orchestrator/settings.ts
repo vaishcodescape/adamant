@@ -1,3 +1,4 @@
+import { databaseUrl, directDatabaseUrl } from '../db/url.ts'
 import path from 'node:path'
 import os from 'node:os'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -56,12 +57,12 @@ export async function localHostSettings(env = process.env, stateDirectory?: stri
     path.join(os.homedir(), '.adamant', 'local-host')
   if (!path.isAbsolute(directory))
     throw new Error('ADAMANT_LOCAL_STATE_DIR must be an absolute path')
-  if (!env.DATABASE_URL)
-    throw new Error('DATABASE_URL is required; run Neon setup and db:migrate first')
+  const url = databaseUrl(env)
+  if (!url) throw new Error('NEON_DATABASE_URL is required; run Neon setup and db:migrate first')
   const hostId = env.ADAMANT_HOST_ID ?? (await hostIdentity(directory))
   const { userId, ...settings } = Settings.parse({
-    databaseUrl: env.DATABASE_URL,
-    directUrl: env.DATABASE_URL_UNPOOLED ?? env.DATABASE_URL,
+    databaseUrl: url,
+    directUrl: directDatabaseUrl(env) ?? url,
     hostId,
     maxAgents: env.ADAMANT_LOCAL_MAX_AGENTS,
     taskTimeoutMs: env.ADAMANT_LOCAL_TASK_TIMEOUT_MS,

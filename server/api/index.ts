@@ -1,3 +1,4 @@
+import { databaseUrl, directDatabaseUrl } from '../db/url.ts'
 import { serve } from '@hono/node-server'
 import { runMigrations } from 'graphile-worker'
 import { createServerApp, installShutdownHandlers, type ApiType } from './server.ts'
@@ -5,7 +6,7 @@ import { createServerApp, installShutdownHandlers, type ApiType } from './server
 export type { ApiType }
 
 const port = Number(process.env.PORT ?? 8787)
-const connectionString = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL
+const connectionString = directDatabaseUrl() ?? databaseUrl()
 
 // The API enqueues jobs inside its own transactions, so it needs graphile-worker's
 // schema even if no worker has started yet. A webhook that fails here is lost:

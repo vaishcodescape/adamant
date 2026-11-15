@@ -1,9 +1,10 @@
+import { databaseUrl, directDatabaseUrl } from './url.ts'
 import { defineConfig } from 'drizzle-kit'
 
-const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL
+const url = directDatabaseUrl() ?? databaseUrl()
 
 if (!url) {
-  throw new Error('DATABASE_URL is required to run drizzle-kit')
+  throw new Error('NEON_DATABASE_URL is required to run drizzle-kit')
 }
 
 export default defineConfig({

@@ -1,3 +1,4 @@
+import { databaseUrl, directDatabaseUrl } from '../db/url.ts'
 import { createRepositoryHealSettingsRoute } from './routes/repositoryHealSettings.ts'
 import { createRepositoryHealSettingsStore } from './services/repositoryHealSettings.ts'
 import { Hono, type MiddlewareHandler } from 'hono'
@@ -82,8 +83,9 @@ const SYNC_REQUEST_INTERVAL_MS = 10_000
 export function createServerApp(runStore?: RunApiStore, options: ServerOptions = {}) {
   const app = new Hono()
   installErrorHandlers(app)
-  const database =
-    options.database ?? (process.env.DATABASE_URL ? createDb(process.env.DATABASE_URL) : undefined)
+  const url = databaseUrl()
+  const directUrl = directDatabaseUrl()
+  const database = options.database ?? (url ? createDb(url) : undefined)
   const authMiddleware = createAuthMiddleware({
     ...(database ? { database } : {}),
     ...(options.authenticate ? { authenticate: options.authenticate } : {}),
@@ -95,9 +97,7 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
         ? {
             database,
             changes: listenForActivity(database.$client, {
-              ...(!options.database && process.env.DATABASE_URL_UNPOOLED
-                ? { directUrl: process.env.DATABASE_URL_UNPOOLED }
-                : {}),
+              ...(!options.database && directUrl ? { directUrl } : {}),
             }),
           }
         : {}),
@@ -177,7 +177,7 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
         authBaseUrl: process.env.NEON_AUTH_BASE_URL,
         jwksUrl: process.env.NEON_AUTH_JWKS_URL,
         databaseName: decodeURIComponent(
-          new URL(process.env.DATABASE_URL ?? 'postgres://localhost/adamant').pathname.slice(1),
+          new URL(url ?? 'postgres://localhost/adamant').pathname.slice(1),
         ),
         ...(secret ? { realtimeSecret: secret } : {}),
       }),
