@@ -70,6 +70,12 @@ export interface SandboxProvider {
     focus?: readonly string[]
   }): Promise<SandboxOutcome>
   /**
+   * Fast check for exploratory patch trials during repair (e.g. try_patch).
+   * Runs dependency installation, focused failing tests, and failed CI step commands,
+   * but NOT the full test suite. Never records a pass to sandbox_results.
+   */
+  quickCheck?(input: { candidateHash: string; focus?: readonly string[] }): Promise<SandboxOutcome>
+  /**
    * Installs dependencies now, if they are not already, so a repair can start it beside the
    * agent's first turn instead of waiting for it later. Never throws: a failed install is
    * reported again by the next check.
@@ -80,6 +86,13 @@ export interface SandboxProvider {
    * when no focused command can be built for this runner; the full validation still decides.
    */
   check?(focus: readonly string[]): Promise<SandboxOutcome | null>
+  /**
+   * Runs failing checks on the unchanged code before repairing to confirm the failure.
+   * Runs dependency installation, focused failing tests if available, then failed CI steps.
+   * Does NOT run the full test suite. Returns null if neither focused tests nor failed CI steps
+   * can be identified. Never records a pass to sandbox_results.
+   */
+  reproduce?(focus?: readonly string[]): Promise<SandboxOutcome | null>
   /**
    * Why the sandbox cannot run anything now (Docker is down, its image will not pull), or null
    * when it can. Asked before a repair, so a heal waits instead of paying for an untestable fix.
@@ -131,6 +144,7 @@ export interface RepairProvider {
     failure: FailureContext
     sources: readonly SourceExcerpt[]
     previousAttempt: PreviousAttempt | null
+    reproduction?: string | null
   }): Promise<{ diagnosis: string; plan: string; patch: string }>
 }
 

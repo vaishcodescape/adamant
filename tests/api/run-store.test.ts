@@ -30,6 +30,17 @@ function makeInput(overrides: InputOverrides = {}) {
 // ---------------------------------------------------------------------------
 
 describe('createMemoryRunApiStore', () => {
+  it('assigns kind ci by default and conflict when idempotency key starts with conflict:', async () => {
+    const store = createMemoryRunApiStore()
+    const { run: ciRun } = await store.create(makeInput({ idempotencyKey: 'workflow_run:123' }))
+    assert.equal(ciRun.kind, 'ci')
+
+    const { run: conflictRun } = await store.create(
+      makeInput({ idempotencyKey: 'conflict:12:sha1:sha2' }),
+    )
+    assert.equal(conflictRun.kind, 'conflict')
+  })
+
   it('stops a queued heal once, for the user who can see it', async () => {
     const store = createMemoryRunApiStore()
     const { run } = await store.create(makeInput())

@@ -245,25 +245,62 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       return runTests(install.durationMs, input.focus ?? [])
     },
 
+    async quickCheck(input) {
+      const install = await ensureInstalled()
+      if (install.failed) return install.failed
+      const focus = input.focus ?? []
+      // Nothing quick to run: the trial falls back to the full validation rather than
+      // calling an install a pass.
+      return (await fastChecks(install.durationMs, focus)) ?? runTests(install.durationMs, focus)
+    },
+
     async prepare() {
       await ensureInstalled().catch(() => {})
     },
 
     async check(focus) {
       const focused = await focusedCommand(focus)
-      if (!focused) return null
+      const failed = await loadChecks()
+      if (!focused && withoutTestCommand(failed.commands).length === 0) return null
+
       const install = await ensureInstalled()
       if (install.failed) return install.failed
-      const quick = await execute(focused, {
+      return fastChecks(install.durationMs, focus)
+    },
+
+    async reproduce(focus = []) {
+      // A `pass` here ends the heal with no repair, so it is only returned when every failed
+      // CI step was re-run as CI ran it. A focused filter that matched nothing, or a test that
+      // fails only in suite order, passes on its own; anything short of the exact steps is
+      // inconclusive (`null`), never a pass.
+      const failed = await loadChecks()
+      if (failed.blocked.length > 0 || failed.installFailed) return null
+      const focused = await focusedCommand(focus)
+      if (!focused && failed.commands.length === 0) return null
+
+      const install = await ensureInstalled()
+      // The install log says nothing about the failure the repair is for.
+      if (install.failed) return { ...install.failed, verdict: 'error' }
+
+      const quick = await fastChecks(install.durationMs, focus)
+      if (quick && quick.verdict !== 'pass') return quick
+      if (failed.commands.length === 0) return null
+
+      const skippedTestStep = withoutTestCommand(failed.commands).length < failed.commands.length
+      if (!skippedTestStep) return quick
+
+      // The fast checks leave the test command out; CI ran it, so it runs here, whole.
+      const spent = quick?.durationMs ?? install.durationMs
+      const suite = await execute(options.testCommand, {
         network: 'none',
         timeoutMs: options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS,
       })
       return {
-        verdict: verdictFor(quick),
-        commands: [...commands.slice(0, -1), focused],
-        output: combine(quick),
-        ...(quick.exitCode === null ? {} : { exitCode: quick.exitCode }),
-        durationMs: install.durationMs + quick.durationMs,
+        verdict: verdictFor(suite),
+        commands: [...(quick?.commands ?? commands.slice(0, -1)), options.testCommand],
+        output: verdictFor(suite) === 'pass' ? '' : combine(suite),
+        ...(suite.exitCode === null ? {} : { exitCode: suite.exitCode }),
+        durationMs: spent + suite.durationMs,
       }
     },
 
@@ -315,6 +352,61 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
           () => false,
         ),
     })
+  }
+
+  /**
+   * The focused failing tests, then the failed CI steps other than the test command, on what
+   * is already installed: the cheap checks a trial or a CLI turn runs. `null` when there is
+   * neither. Its `pass` is not the suite's: the test command never ran.
+   */
+  async function fastChecks(
+    installMs: number,
+    focus: readonly string[],
+  ): Promise<SandboxOutcome | null> {
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
+    const focused = await focusedCommand(focus)
+    const failed = await loadChecks()
+    const checks = withoutTestCommand(failed.commands)
+    if (!focused && checks.length === 0 && failed.blocked.length === 0) return null
+
+    let spent = installMs
+    const ranCommands = commands.slice(0, -1)
+    const run = async (command: string, script: string, workdir?: string) => {
+      const result = await execute(command, {
+        network: 'none',
+        timeoutMs,
+        ...(workdir === undefined ? {} : { workdir }),
+      })
+      spent += result.durationMs
+      ranCommands.push(script)
+      if (verdictFor(result) === 'pass') return null
+      return {
+        verdict: verdictFor(result),
+        commands: ranCommands,
+        output: combine(result),
+        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+        durationMs: spent,
+      } satisfies SandboxOutcome
+    }
+
+    if (focused) {
+      const failure = await run(focused, focused)
+      if (failure) return failure
+    }
+    // A step that cannot be re-run stays unproven, however green the rest is.
+    if (failed.blocked.length > 0) {
+      return {
+        verdict: 'error',
+        commands: ranCommands,
+        output: failed.blocked.join('\n'),
+        durationMs: spent,
+      }
+    }
+    for (const check of checks) {
+      const failure = await run(check.command, check.script, check.workdir)
+      if (failure) return failure
+    }
+    return { verdict: 'pass', commands: ranCommands, output: '', exitCode: 0, durationMs: spent }
   }
 
   /**

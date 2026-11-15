@@ -7,7 +7,7 @@ export function CLI_SEARCH_NAMES(): Record<string, string> {
   for (const id of PROVIDER_IDS) {
     let looked = ''
     findCli(id, { PATH: '/x', HOME: '/h' }, (path) => {
-      looked = path.split('/').at(-1) ?? ''
+      looked = path.split(/[/\\]/).at(-1) ?? ''
       return false
     })
     names[id] = looked

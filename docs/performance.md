@@ -99,6 +99,23 @@ Where a heal's time went is in the tables, per run:
 | Each agent run   | `audit_events` `agent.run` (`requests`, `durationMs`, `usage`) |
 | Each sandbox run | `sandbox_results.started_at` / `finished_at` (install + test)  |
 
+## Benchmark
+
+To measure wall-clock duration and inspect where time was spent across stages,
+sandbox executions, and model calls for a heal, run `scripts/heal-timings.mjs`:
+
+```bash
+# Latest run
+DATABASE_URL="postgres://..." node scripts/heal-timings.mjs
+
+# Specific run ID
+DATABASE_URL="postgres://..." node scripts/heal-timings.mjs --run <run-id>
+```
+
+The script reports total run duration, candidate attempts count, per-stage
+breakdowns (`retrieve`, `diagnose`, `plan`, `agent.run`, `sandbox`, `publish`),
+individual sandbox attempt durations and exit codes, and model token usage.
+
 ## Later
 
 Local mode (same `server/agent` on the developer's checkout; model calls

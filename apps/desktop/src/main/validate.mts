@@ -9,6 +9,7 @@ import type {
   PatchFile,
   PrPublication,
   Repository,
+  RunKind,
   RunStatus,
   RunSummary,
   SandboxResult,
@@ -41,6 +42,8 @@ const RUN_STATUSES: readonly RunStatus[] = [
   'failed',
 ]
 
+const RUN_KINDS: readonly RunKind[] = ['ci', 'cd', 'security', 'conflict']
+
 type Json = Record<string, unknown>
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -66,6 +69,9 @@ function runSummary(v: unknown): RunSummary {
     sourceSha: v.sourceSha,
     targetBranch: v.targetBranch,
     status: v.status as RunStatus,
+    ...(isString(v.kind) && RUN_KINDS.includes(v.kind as RunKind)
+      ? { kind: v.kind as RunKind }
+      : { kind: 'ci' as const }),
     version: v.version,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,

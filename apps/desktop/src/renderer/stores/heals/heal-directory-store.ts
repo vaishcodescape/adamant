@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import { type Repository, type RunStatus, type RunSummary } from '@adamant/desktop-contract'
+import {
+  type Repository,
+  type RunKind,
+  type RunStatus,
+  type RunSummary,
+} from '@adamant/desktop-contract'
 import { TAB_COLORS } from '@/stores/tabs/tab-groups'
 
 /**
@@ -13,6 +18,7 @@ export interface HealEntry {
   readonly repositoryId: string
   readonly sourceSha: string
   readonly status: RunStatus
+  readonly kind?: RunKind
   readonly createdAt: string
   readonly updatedAt: string
   /** "repo · short sha", the tab title. */
@@ -72,6 +78,7 @@ export const useHealDirectoryStore = create<HealDirectoryState>((set) => ({
         repositoryId: run.repositoryId,
         sourceSha: run.sourceSha,
         status: run.status,
+        ...(run.kind ? { kind: run.kind } : {}),
         createdAt: run.createdAt,
         updatedAt: run.updatedAt,
         title: healTitle(repositories[run.repositoryId]?.name ?? null, run.sourceSha),

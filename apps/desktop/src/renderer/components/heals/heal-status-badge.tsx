@@ -1,8 +1,35 @@
 import { type ReactNode } from 'react'
-import { type RunStatus } from '@adamant/desktop-contract'
+import { type RunKind, type RunStatus } from '@adamant/desktop-contract'
 import { HEAL_STATUS_LABEL, HEAL_TONE_CLASS, healTone } from '@/components/heals/heal-status'
 import { LivePulse } from '@/components/ui/live-pulse'
 import { cn } from '@/lib/utils'
+
+export const HEAL_KIND_LABEL: Readonly<Record<RunKind, string>> = {
+  ci: 'CI',
+  cd: 'CD',
+  security: 'Security',
+  conflict: 'Conflict',
+}
+
+/** One kind badge: CI, CD, Security or Conflict. */
+export function HealKindBadge(props: {
+  readonly kind: RunKind | undefined
+  readonly className?: string | undefined
+}): ReactNode {
+  const kind = props.kind ?? 'ci'
+  return (
+    <span
+      data-slot="heal-kind-badge"
+      data-kind={kind}
+      className={cn(
+        'inline-flex h-5 shrink-0 items-center rounded-sm bg-muted/60 px-1.5 text-ui-xs font-medium uppercase tracking-wider text-muted-foreground whitespace-nowrap',
+        props.className,
+      )}
+    >
+      {HEAL_KIND_LABEL[kind]}
+    </span>
+  )
+}
 
 /** One status badge for every surface: the role colour, and a live pulse while a heal works. */
 export function HealStatusBadge(props: {

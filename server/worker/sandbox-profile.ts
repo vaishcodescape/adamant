@@ -283,6 +283,20 @@ export function createDetectingSandbox(
     async runValidation(input): Promise<SandboxOutcome> {
       return (await sandbox()).runValidation(input)
     },
+    async quickCheck(input): Promise<SandboxOutcome> {
+      const s = await sandbox()
+      if (s.quickCheck) return s.quickCheck(input)
+      return s.runValidation({ attemptNumber: 1, ...input })
+    },
+    async prepare(): Promise<void> {
+      await (await sandbox()).prepare?.()
+    },
+    async check(focus): Promise<SandboxOutcome | null> {
+      return (await sandbox()).check?.(focus) ?? null
+    },
+    async reproduce(focus): Promise<SandboxOutcome | null> {
+      return (await sandbox()).reproduce?.(focus) ?? null
+    },
     // Asked before any candidate exists, so it detects for itself and fixes nothing: the
     // sandbox the validations use is still decided at the first of them.
     async unavailable() {

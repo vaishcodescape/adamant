@@ -9,6 +9,9 @@ const NETWORK_CODES = new Set([
   'EHOSTUNREACH',
 ])
 
+export const COULD_NOT_REPRODUCE_REASON =
+  'The failure could not be reproduced on unchanged code. It may have been flaky, caused by an external service, or specific to the CI runner.'
+
 /** Thrown at the next publishing step of a run that was stopped from the app. */
 export class RunStoppedError extends Error {
   constructor() {

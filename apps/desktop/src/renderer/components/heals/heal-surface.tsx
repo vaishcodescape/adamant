@@ -71,6 +71,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
     <HealHeader
       title={title}
       status={detail?.run.status ?? entry?.status ?? null}
+      kind={detail?.run.kind ?? entry?.kind ?? null}
       loading={client !== null && detail === null && !query.isError}
       repository={repository}
       startedAt={detail?.run.createdAt ?? entry?.createdAt ?? null}

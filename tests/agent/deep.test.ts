@@ -78,6 +78,15 @@ function fixture(verdicts: ('pass' | 'fail')[] = ['pass']) {
         output: verdict === 'pass' ? 'ok' : `Expected 6 to equal 5 ${SECRET}`,
       }
     },
+    quickCheck: async ({ focus }) => {
+      const verdict = verdicts[Math.min(journal.focus.length, verdicts.length - 1)] ?? 'fail'
+      journal.focus.push(focus)
+      return {
+        verdict,
+        commands: ['npm test'],
+        output: verdict === 'pass' ? 'ok' : `Expected 6 to equal 5 ${SECRET}`,
+      }
+    },
   }
   const bench = new SecureGitClient(git, 'run-deep', recorder)
   return { recorder, journal, git, sandbox, bench }

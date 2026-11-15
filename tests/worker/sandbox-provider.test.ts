@@ -686,6 +686,71 @@ describe('sandbox checks inside a repair', () => {
     }
   })
 
+  it('runs full suite exactly once on a first-try pass', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+
+      // 1. Agent repairs and calls quickCheck (try_patch)
+      const quick = await provider.quickCheck?.({ candidateHash: 'cand-1', focus })
+      assert.equal(quick?.verdict, 'pass')
+      // quickCheck ran install and focused command, NOT full suite 'npm test'
+      assert.deepEqual(quick?.commands, ['npm ci', focused])
+      assert.equal(seen.filter((c) => c === 'npm test').length, 0)
+
+      // 2. Outer sandboxNode validates candidate for publication gate
+      const finalResult = await provider.runValidation({
+        attemptNumber: 1,
+        candidateHash: 'cand-1',
+        focus,
+      })
+      assert.equal(finalResult.verdict, 'pass')
+
+      // Prove: full test suite ('npm test') was executed exactly once across the whole first-try pass lifecycle
+      const fullSuiteRuns = seen.filter((cmd) => cmd === 'npm test').length
+      assert.equal(fullSuiteRuns, 1)
+      assert.deepEqual(seen, ['npm ci', focused, focused, 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs failed CI step commands during fast check when no tests named', async () => {
+    const dir = await checkout('npm test')
+    try {
+      const lint: FailedCommand = {
+        script: 'npm run lint',
+        command: "bash -e -c 'npm run lint'",
+        workdir: 'web',
+      }
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+        failedChecks: async () => ({ ...NO_FAILED_CHECKS, commands: [lint] }),
+      })
+
+      // When focus is empty (e.g. lint failure)
+      const check = await provider.check?.([])
+      assert.equal(check?.verdict, 'pass')
+      assert.deepEqual(check?.commands, ['npm ci', 'npm run lint'])
+      // Check executed install and the failed check command, but not the test command
+      assert.deepEqual(seen, ['npm ci', "bash -e -c 'npm run lint'"])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('has no check to offer for an unknown runner, and installs nothing for it', async () => {
     const dir = await checkout('make test')
     try {
@@ -698,6 +763,157 @@ describe('sandbox checks inside a repair', () => {
         sandbox,
       })
       assert.equal(await provider.check?.(focus), null)
+      assert.deepEqual(seen, [])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  const testStep: FailedCommand = {
+    script: 'npm test',
+    command: "bash -e -c 'npm test'",
+    workdir: '.',
+  }
+
+  function reproducer(dir: string, failedChecks: () => Promise<FailedChecks>, failing?: string) {
+    const seen: string[] = []
+    const sandbox = {
+      run: async (options: SandboxExecutionOptions) => {
+        seen.push(options.command)
+        if (options.command === 'npm ci') {
+          await fs.mkdir(path.join(dir, 'node_modules'), { recursive: true })
+        }
+        return options.command === failing
+          ? { ...ok, success: false, exitCode: 1, stdout: 'AssertionError: expected 3' }
+          : ok
+      },
+    }
+    const provider = createDockerSandboxProvider({
+      runId: 'run-1',
+      workspacePath: dir,
+      installCommand: 'npm ci',
+      testCommand: 'npm test',
+      sandbox,
+      failedChecks,
+    })
+    return { seen, provider }
+  }
+
+  it('reproduces a failure from the focused tests alone, without the full suite', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, provider } = reproducer(
+        dir,
+        async () => ({ ...NO_FAILED_CHECKS, commands: [testStep] }),
+        focused,
+      )
+      const result = await provider.reproduce?.(focus)
+      assert.equal(result?.verdict, 'fail')
+      assert.deepEqual(seen, ['npm ci', focused])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs the failed test step whole before calling a focused pass "not reproduced"', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, provider } = reproducer(
+        dir,
+        async () => ({ ...NO_FAILED_CHECKS, commands: [testStep] }),
+        'npm test',
+      )
+      const result = await provider.reproduce?.(focus)
+      assert.equal(result?.verdict, 'fail', 'a test that fails only in the suite still reproduces')
+      assert.deepEqual(seen, ['npm ci', focused, 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('passes only once every failed step has passed as CI ran it', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, provider } = reproducer(dir, async () => ({
+        ...NO_FAILED_CHECKS,
+        commands: [testStep],
+      }))
+      const result = await provider.reproduce?.(focus)
+      assert.equal(result?.verdict, 'pass')
+      assert.deepEqual(result?.commands, ['npm ci', focused, 'npm test'])
+      assert.deepEqual(seen, ['npm ci', focused, 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('is inconclusive when a focused pass is all it has', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, provider } = reproducer(dir, async () => NO_FAILED_CHECKS)
+      assert.equal(await provider.reproduce?.(focus), null)
+      assert.deepEqual(seen, ['npm ci', focused])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('is inconclusive when a failed step cannot be re-run, and runs nothing', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, provider } = reproducer(dir, async () => ({
+        ...NO_FAILED_CHECKS,
+        commands: [testStep],
+        blocked: ['Deploy uses secrets'],
+      }))
+      assert.equal(await provider.reproduce?.(focus), null)
+      assert.deepEqual(seen, [])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports an install failure on clean code as an error, not a reproduction', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { provider } = reproducer(
+        dir,
+        async () => ({ ...NO_FAILED_CHECKS, commands: [testStep] }),
+        'npm ci',
+      )
+      assert.equal((await provider.reproduce?.(focus))?.verdict, 'error')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('falls back to the full validation when a trial has nothing quick to run', async () => {
+    const dir = await checkout('npm test')
+    try {
+      const { seen, provider } = reproducer(dir, async () => ({
+        ...NO_FAILED_CHECKS,
+        commands: [testStep],
+      }))
+      const quick = await provider.quickCheck?.({ candidateHash: 'cand-1' })
+      assert.equal(quick?.verdict, 'pass')
+      assert.deepEqual(seen, ['npm ci', 'npm test'], 'an install alone is never a pass')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns null from reproduce when no focused command and no failed checks exist', async () => {
+    const dir = await checkout('make test')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+      assert.equal(await provider.reproduce?.([]), null)
       assert.deepEqual(seen, [])
     } finally {
       await fs.rm(dir, { recursive: true, force: true })

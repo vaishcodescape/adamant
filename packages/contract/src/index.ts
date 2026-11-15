@@ -18,6 +18,10 @@ export const RunStatusSchema = z.enum([
 
 export type RunStatus = z.infer<typeof RunStatusSchema>
 
+export const RunKindSchema = z.enum(['ci', 'cd', 'security', 'conflict'])
+
+export type RunKind = z.infer<typeof RunKindSchema>
+
 export const SandboxVerdictSchema = z.enum(['pass', 'fail', 'timeout', 'error'])
 
 export type SandboxVerdict = z.infer<typeof SandboxVerdictSchema>
@@ -36,6 +40,7 @@ export const RunSummarySchema = z
     sourceSha: IdentifierSchema,
     targetBranch: IdentifierSchema,
     status: RunStatusSchema,
+    kind: RunKindSchema.default('ci'),
     version: z.number().int().nonnegative(),
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,

@@ -43,6 +43,8 @@ export const AgentStateAnnotation = Annotation.Root({
   }),
   /** Parsed once in retrieve; every later attempt reuses it. */
   failure: Annotation<FailureContext | null>({ reducer: last, default: () => null }),
+  /** Local reproduction output from unchanged code, fed to repair prompt when confirmed failing. */
+  reproduction: Annotation<string | null>({ reducer: last, default: () => null }),
   /** Read once in retrieve, beside the failure, and shown to every model step. */
   sources: Annotation<readonly SourceExcerpt[]>({ reducer: last, default: () => [] }),
   diagnostics: Annotation<string | null>({ reducer: last, default: () => null }),
