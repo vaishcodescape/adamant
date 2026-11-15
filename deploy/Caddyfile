@@ -4,5 +4,9 @@
 	reverse_proxy api:8787 {
 		# Activity streams stay open; send each event as it is written.
 		flush_interval -1
+		# While a deploy swaps the api container, hold requests and retry instead
+		# of answering 502.
+		lb_try_duration 30s
+		lb_try_interval 250ms
 	}
 }

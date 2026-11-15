@@ -113,6 +113,18 @@ backend is built from changed since then (`server/`, `packages/contract/`, the `
 tests do not restart anything. A failed deploy rolls back on the server as above and fails the
 workflow run.
 
+A deploy that changes `server/db/drizzle` (a new migration) waits for approval on the
+`production-migrations` environment before it runs: a rollback restores the previous image
+but not the previous schema, so check that the migration is additive (expand now, drop the old
+column in a later release). Everything else deploys without waiting. While a deploy waits, the
+ones after it queue behind it, so approve or reject it promptly.
+
+Deploys are meant to go unnoticed by users. Caddy holds and retries requests for up to 30 s
+while the `api` container is replaced, and the worker gets 15 minutes (`stop_grace_period`)
+to finish the heals it is running before it is stopped; queued jobs wait in Postgres for the
+new worker. Big features should ship dark (merged but switched off) so `main` stays
+deployable.
+
 To ship a fix from somewhere other than `main`, run the workflow by hand (Actions → Deploy →
 Run workflow, or `gh workflow run deploy.yaml -f ref=<branch|tag|sha>`). A manual run always
 deploys and does not wait for CI. The next green push to `main` deploys `main` again.
@@ -140,8 +152,15 @@ gh variable set DEPLOY_HEALTH_URL --env production --body https://<ADAMANT_DOMAI
 # Optional: DEPLOY_PORT (default 22), DEPLOY_PATH (default ~/adamant)
 ```
 
-Add required reviewers or a branch rule to the `production` environment in the repo
-settings if deploys should wait for approval.
+Create the approval gate for migrations and add yourself (or the team) as a required
+reviewer. It needs no secrets; the deploy itself still runs on `production`:
+
+```sh
+gh api -X PUT repos/{owner}/{repo}/environments/production-migrations \
+  -F "reviewers[][type]=User" -F "reviewers[][id]=$(gh api user -q .id)"
+```
+
+Leave `production` without reviewers, or every deploy waits, fixes included.
 
 ## Notes
 

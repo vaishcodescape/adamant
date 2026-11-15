@@ -53,6 +53,10 @@ services:
       # Docker daemon mounts it into each sandbox container.
       ADAMANT_WORKSPACE_ROOT: /var/lib/adamant/workspaces
     command: ['node', '--experimental-strip-types', 'worker/index.ts']
+    # On SIGTERM graphile-worker takes no new jobs and lets the running ones finish.
+    # Docker's default 10 s would kill a heal mid-test on every deploy; queued jobs
+    # wait in Postgres for the new worker meanwhile.
+    stop_grace_period: 15m
     # Root, to use the host's Docker socket (whose group id differs per host).
     # Access to that socket is root on the host either way.
     user: root
@@ -73,7 +77,9 @@ services:
       - '443:443'
       - '443:443/udp'
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The folder, not the file: git replaces the file on checkout, and a file bind
+      # mount would keep the old one. deploy.sh reloads Caddy after each deploy.
+      - ./deploy:/etc/caddy:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:

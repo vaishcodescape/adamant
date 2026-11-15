@@ -4,6 +4,10 @@ name: Deploy
 # whether to deploy and then runs deploy/deploy.sh over SSH; the server fetches
 # the commit, builds the image, runs migrations, waits for the health check and
 # rolls back by itself if the new release is unhealthy. See docs/deploy-vps.md.
+#
+# Fixes and small changes go out on their own. A release that adds a database
+# migration waits for approval on the `production-migrations` environment first:
+# rolling back restores the old image, never the old schema.
 on:
   workflow_run:
     workflows: [CI]
@@ -26,8 +30,8 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    name: Deploy backend
+  plan:
+    name: Plan
     # Only pushes to this repository's main, not a pull request whose branch is called main.
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -35,50 +39,43 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment:
-      name: production
-      url: ${{ vars.DEPLOY_HEALTH_URL }}
+    timeout-minutes: 5
+    # For the SSH settings only; reviewers belong on production-migrations.
+    environment: production
     env:
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/adamant' }}
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      migrations: ${{ steps.plan.outputs.migrations }}
     steps:
+      # This workflow's own commit, for the SSH action: an older ref may predate it.
       - name: Check out
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Check out the commit to deploy
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
           fetch-depth: 0
+          path: target
 
       - name: Set up SSH
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
-          HOST: ${{ vars.DEPLOY_HOST }}
-          USER: ${{ vars.DEPLOY_USER }}
-          PORT: ${{ vars.DEPLOY_PORT || '22' }}
-        run: |
-          for name in SSH_KEY KNOWN_HOSTS HOST USER; do
-            [[ -n "${!name}" ]] || { echo "::error::$name is not configured for the production environment (docs/deploy-vps.md)"; exit 1; }
-          done
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          # Pinned host key: never trust whatever answers on first connect.
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<CONF
-          Host vps
-            HostName $HOST
-            User $USER
-            Port $PORT
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-            ServerAliveInterval 30
-          CONF
+        uses: ./.github/actions/vps-ssh
+        with:
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          host: ${{ vars.DEPLOY_HOST }}
+          user: ${{ vars.DEPLOY_USER }}
+          port: ${{ vars.DEPLOY_PORT || '22' }}
 
       # Pushes that touch only the desktop app, docs or tests leave the server alone,
       # so the API and worker are not restarted for nothing.
       - name: Decide whether to deploy
         id: plan
+        working-directory: target
         run: |
           # What goes into the image or the Compose setup on the server.
           backend=(server packages/contract Dockerfile .dockerignore docker-compose.yml deploy
@@ -86,9 +83,11 @@ jobs:
           sha="$(git rev-parse HEAD)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+          # A manual run is already someone's decision, so it never waits for approval.
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "Manual deploy of $sha"
             echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "migrations=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -98,9 +97,15 @@ jobs:
           deployed="${deployed##*:}"
           echo "Deployed: ${deployed:-nothing recorded}; candidate: $sha"
 
-          if [[ -z "$deployed" ]] || ! git cat-file -e "$deployed^{commit}" 2>/dev/null; then
-            echo "The deployed commit is unknown here; deploying"
+          if [[ -z "$deployed" ]]; then
+            echo "Nothing deployed yet; deploying"
             echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "migrations=false" >> "$GITHUB_OUTPUT"
+          elif ! git cat-file -e "$deployed^{commit}" 2>/dev/null; then
+            # Cannot tell what changed, so treat it as a schema change.
+            echo "The deployed commit is unknown here; deploying after approval"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "migrations=true" >> "$GITHUB_OUTPUT"
           elif git merge-base --is-ancestor "$sha" "$deployed"; then
             # CI for an older commit finished after a newer one was deployed.
             echo "$sha is already deployed or older than what is running; skipping"
@@ -112,29 +117,86 @@ jobs:
             echo "Backend changes since $deployed:"
             git diff --stat "$deployed" "$sha" -- "${backend[@]}"
             echo "deploy=true" >> "$GITHUB_OUTPUT"
+            if git diff --quiet "$deployed" "$sha" -- server/db/drizzle; then
+              echo "migrations=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "New migrations; the deploy waits for approval:"
+              git diff --name-status "$deployed" "$sha" -- server/db/drizzle
+              echo "migrations=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
+  approve:
+    name: Approve migrations
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true' && needs.plan.outputs.migrations == 'true'
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment hold the run here until one approves.
+    environment: production-migrations
+    steps:
+      - run: echo "Approved deploy of ${{ needs.plan.outputs.sha }} with migrations"
+
+  deploy:
+    name: Deploy backend
+    needs: [plan, approve]
+    # approve is skipped when there are no migrations; a rejected or failed one stops here.
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.deploy == 'true' &&
+      contains(fromJSON('["success", "skipped"]'), needs.approve.result)
+    runs-on: ubuntu-latest
+    # The worker may take up to its 15 min stop_grace_period to finish running heals.
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: ${{ vars.DEPLOY_HEALTH_URL }}
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/adamant' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Set up SSH
+        uses: ./.github/actions/vps-ssh
+        with:
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          host: ${{ vars.DEPLOY_HOST }}
+          user: ${{ vars.DEPLOY_USER }}
+          port: ${{ vars.DEPLOY_PORT || '22' }}
+
       - name: Deploy
-        if: steps.plan.outputs.deploy == 'true'
         env:
-          SHA: ${{ steps.plan.outputs.sha }}
+          SHA: ${{ needs.plan.outputs.sha }}
         run: ssh vps "$DEPLOY_PATH/deploy/deploy.sh $SHA"
 
       - name: Check the public endpoint
-        if: steps.plan.outputs.deploy == 'true' && vars.DEPLOY_HEALTH_URL != ''
+        if: vars.DEPLOY_HEALTH_URL != ''
         env:
           URL: ${{ vars.DEPLOY_HEALTH_URL }}
         run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --max-time 10 "$URL"
 
-      - name: Summary
-        if: always()
-        env:
-          SHA: ${{ steps.plan.outputs.sha }}
-          DEPLOYED: ${{ steps.plan.outputs.deploy }}
-          OUTCOME: ${{ job.status }}
+  summary:
+    name: Summary
+    needs: [plan, approve, deploy]
+    if: always() && needs.plan.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SHA: ${{ needs.plan.outputs.sha }}
+          DEPLOYED: ${{ needs.plan.outputs.deploy }}
+          MIGRATIONS: ${{ needs.plan.outputs.migrations }}
+          APPROVAL: ${{ needs.approve.result }}
+          OUTCOME: ${{ needs.deploy.result }}
         run: |
           case "$DEPLOYED" in
-            true) echo "Deploy of \`${SHA:0:12}\`: **$OUTCOME**" ;;
+            true)
+              line="Deploy of \`${SHA:0:12}\`: **$OUTCOME**"
+              [[ "$MIGRATIONS" == true ]] && line+=" (migrations; approval: $APPROVAL)"
+              echo "$line" ;;
             false) echo "Skipped \`${SHA:0:12}\`: nothing new for the server" ;;
-            *) echo "Deploy did not start: **$OUTCOME**" ;;
+            *) echo "Deploy did not start: planning failed" ;;
           esac >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,47 @@
+name: VPS SSH
+description: Configures `ssh vps` from the production environment's deploy key and pinned host key.
+inputs:
+  key:
+    description: DEPLOY_SSH_KEY
+    required: true
+  known-hosts:
+    description: DEPLOY_SSH_KNOWN_HOSTS
+    required: true
+  host:
+    description: DEPLOY_HOST
+    required: true
+  user:
+    description: DEPLOY_USER
+    required: true
+  port:
+    description: DEPLOY_PORT
+    default: '22'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SSH_KEY: ${{ inputs.key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        HOST: ${{ inputs.host }}
+        USER: ${{ inputs.user }}
+        PORT: ${{ inputs.port }}
+      run: |
+        for name in SSH_KEY KNOWN_HOSTS HOST USER; do
+          [[ -n "${!name}" ]] || { echo "::error::$name is not configured for the production environment (docs/deploy-vps.md)"; exit 1; }
+        done
+        install -m 700 -d ~/.ssh
+        printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+        chmod 600 ~/.ssh/deploy_key
+        # Pinned host key: never trust whatever answers on first connect.
+        printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+        cat > ~/.ssh/config <<CONF
+        Host vps
+          HostName $HOST
+          User $USER
+          Port $PORT
+          IdentityFile ~/.ssh/deploy_key
+          IdentitiesOnly yes
+          StrictHostKeyChecking yes
+          ServerAliveInterval 30
+        CONF
