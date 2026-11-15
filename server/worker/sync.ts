@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, sql } from 'drizzle-orm'
+import { type VulnerabilityRepair } from '@adamant/contract'
 import { type WebhookStore } from '../api/services/webhookStore.ts'
 import {
   auditEvents,
@@ -8,10 +9,12 @@ import {
   repositories,
   repositoryHealSettings,
   runs,
+  securityFindings,
   type Db,
 } from '../db/client.ts'
 import { enqueueGraphStep } from '../api/services/jobs.ts'
 import { type GitHubClient } from './github.ts'
+import { createUnifiedDiff, updatePackageLockJson } from '../security/upgrade.ts'
 
 /** How often the sync puts one failed heal back for a commit that is still red. */
 const MAX_AUTOMATIC_RETRIES = 2
@@ -34,7 +37,19 @@ export type SyncGitHub = Pick<
   | 'headWorkflowRuns'
   | 'pullRequestState'
   | 'conflictingPullRequests'
+  | 'getFileContents'
 >
+
+export interface VulnerabilityCandidate {
+  readonly findingId: string
+  readonly packageName: string
+  readonly installedVersion: string
+  readonly fixedVersion: string
+  readonly advisoryId: string
+  readonly cveAliases: readonly string[]
+  readonly severity: 'critical' | 'high' | 'moderate' | 'low'
+  readonly scannedSha: string
+}
 
 export interface ReviewRun {
   readonly runId: string
@@ -62,6 +77,12 @@ export interface SyncStore extends Pick<
   retryFailed?(repositoryId: string, sourceSha: string): Promise<string | null>
   /** False when the run already left review, as when the merge webhook got there first. */
   finishReview(runId: string, status: 'succeeded' | 'aborted', prNumber: number): Promise<boolean>
+  /** Critical and high security findings with a fixed version available to repair. */
+  listFixableFindings?(repositoryId: string): Promise<VulnerabilityCandidate[]>
+  /** How many security PRs / runs are currently open for this repo. */
+  countOpenSecurityRuns?(repositoryId: string): Promise<number>
+  /** Marks a finding fixing and links it to the queued run. */
+  markFindingFixing?(findingId: string, runId: string): Promise<void>
 }
 
 export interface SyncReport {
@@ -146,6 +167,91 @@ export async function syncGithub(
                 return queued
               })
               if (conflictRun) report.queued.push(conflictRun)
+            }
+          }
+
+          if (store.listFixableFindings && store.countOpenSecurityRuns) {
+            const openRuns = await store.countOpenSecurityRuns(repositoryRowId)
+            let allowedSlots = Math.max(0, 3 - openRuns)
+            if (allowedSlots > 0) {
+              const findings = await store.listFixableFindings(repositoryRowId)
+              const packagesSeen = new Set<string>()
+
+              for (const vuln of findings) {
+                if (allowedSlots <= 0) break
+                if (packagesSeen.has(vuln.packageName)) continue
+                packagesSeen.add(vuln.packageName)
+
+                let upgradeDiff: string | undefined
+                if (github.getFileContents) {
+                  const pnpmContent = await github.getFileContents({
+                    installationId: String(installation.id),
+                    owner: repo.owner,
+                    name: repo.name,
+                    path: 'pnpm-lock.yaml',
+                    ref: vuln.scannedSha,
+                  })
+                  if (pnpmContent) {
+                    const escapedPkg = vuln.packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                    const regex = new RegExp(`(/${escapedPkg}@)[^:\\s]+`, 'g')
+                    const newPnpm = pnpmContent.replace(regex, `$1${vuln.fixedVersion}`)
+                    upgradeDiff = createUnifiedDiff('pnpm-lock.yaml', pnpmContent, newPnpm)
+                  } else {
+                    const npmContent = await github.getFileContents({
+                      installationId: String(installation.id),
+                      owner: repo.owner,
+                      name: repo.name,
+                      path: 'package-lock.json',
+                      ref: vuln.scannedSha,
+                    })
+                    if (npmContent) {
+                      const newNpm = updatePackageLockJson(
+                        npmContent,
+                        vuln.packageName,
+                        vuln.fixedVersion,
+                      )
+                      upgradeDiff = createUnifiedDiff('package-lock.json', npmContent, newNpm)
+                    }
+                  }
+                }
+
+                const vulnerabilityRepair: VulnerabilityRepair = {
+                  findingId: vuln.findingId,
+                  packageName: vuln.packageName,
+                  installedVersion: vuln.installedVersion,
+                  fixedVersion: vuln.fixedVersion,
+                  advisoryId: vuln.advisoryId,
+                  cveAliases: [...vuln.cveAliases],
+                  severity: vuln.severity,
+                  targetBranch: repo.defaultBranch,
+                  targetSha: vuln.scannedSha,
+                }
+
+                const securityRunId = await store.transaction(async (tx) => {
+                  const queued = await tx.createQueuedRun({
+                    runId: newRunId(),
+                    repositoryId: repositoryRowId,
+                    sourceSha: vuln.scannedSha,
+                    idempotencyKey: `security:${vuln.findingId}:${vuln.scannedSha}`,
+                    vulnerabilityRepair,
+                    ...(upgradeDiff ? { upgradeDiff } : {}),
+                  })
+                  if (queued) {
+                    await tx.recordAudit(queued, 'run.queued', {
+                      via: 'security-sync',
+                      vulnerabilityRepair,
+                      repository: `${repo.owner}/${repo.name}`,
+                    })
+                    await store.markFindingFixing?.(vuln.findingId, queued)
+                  }
+                  return queued
+                })
+
+                if (securityRunId) {
+                  report.queued.push(securityRunId)
+                  allowedSlots -= 1
+                }
+              }
             }
           }
         } catch (error) {
@@ -311,8 +417,64 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
               ? { prNumber, by: 'review' }
               : { prNumber, reason: 'The PR was closed without merging.' },
         })
+        if (status === 'succeeded') {
+          await tx
+            .update(securityFindings)
+            .set({ status: 'fixed', updatedAt: new Date() })
+            .where(eq(securityFindings.runId, runId))
+        } else if (status === 'aborted') {
+          await tx
+            .update(securityFindings)
+            .set({ status: 'open', runId: null, updatedAt: new Date() })
+            .where(eq(securityFindings.runId, runId))
+        }
         return true
       })
+    },
+
+    async listFixableFindings(repositoryId) {
+      const rows = await db
+        .select()
+        .from(securityFindings)
+        .where(
+          and(
+            eq(securityFindings.repositoryId, repositoryId),
+            eq(securityFindings.status, 'open'),
+            sql`${securityFindings.severity} in ('critical', 'high')`,
+            sql`${securityFindings.fixedVersion} is not null`,
+          ),
+        )
+      return rows.map((r) => ({
+        findingId: r.id,
+        packageName: r.packageName,
+        installedVersion: r.installedVersion,
+        fixedVersion: r.fixedVersion ?? '',
+        advisoryId: r.advisoryId,
+        cveAliases: r.cveAliases ?? [],
+        severity: r.severity as 'critical' | 'high' | 'moderate' | 'low',
+        scannedSha: r.scannedSha,
+      }))
+    },
+
+    async countOpenSecurityRuns(repositoryId) {
+      const [row] = await db
+        .select({ total: count() })
+        .from(runs)
+        .where(
+          and(
+            eq(runs.repositoryId, repositoryId),
+            eq(runs.kind, 'security'),
+            sql`${runs.status} in ('queued', 'running', 'awaiting_hitl')`,
+          ),
+        )
+      return row?.total ?? 0
+    },
+
+    async markFindingFixing(findingId, runId) {
+      await db
+        .update(securityFindings)
+        .set({ status: 'fixing', runId, updatedAt: new Date() })
+        .where(eq(securityFindings.id, findingId))
     },
   }
 }

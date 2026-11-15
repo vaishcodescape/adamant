@@ -40,6 +40,19 @@ export function buildPrTitle(
   failure: FailureContext,
   kind?: 'ci' | 'cd' | 'security' | 'conflict',
 ): string {
+  if (kind === 'security') {
+    const text = failure.firstError ?? failure.failingTests[0] ?? ''
+    const bumpMatch =
+      text.match(/(?:upgrade|bump)\s+([@\w\-/@]+)\s+to\s+(?:at least\s+)?([0-9a-zA-Z._\-+]+)/i) ??
+      text.match(/vulnerability in\s+([@\w\-/@]+).*?fixed in\s+([0-9a-zA-Z._\-+]+)/i)
+    if (bumpMatch && bumpMatch[1] && bumpMatch[2]) {
+      const pkg = bumpMatch[1].trim()
+      const ver = bumpMatch[2].replace(/[.,;]+$/, '').trim()
+      return `Security: bump ${pkg} to ${ver}`
+    }
+    return 'Security: bump dependency to fixed version'
+  }
+
   const subject = failure.firstError ?? failure.failingTests[0] ?? 'failing CI check'
   const oneLine = redactText(subject).split('\n')[0]?.trim() ?? 'failing CI check'
   const trimmed = oneLine.length > 60 ? `${oneLine.slice(0, 57)}...` : oneLine
@@ -81,6 +94,14 @@ function summary(content: PrContent): string {
       `Deploy workflow failed${where}${wfInfo}${envInfo} with ${error}. This PR fixes it.`,
       '',
       `Adamant read the failing deploy log, found the cause, and wrote the change below. The change passed the project's checks in a sealed container before this PR was opened. Deploy fixes always wait for human review.${attempts}`,
+    ].join('\n')
+  }
+
+  if (content.kind === 'security') {
+    return [
+      `Security vulnerability detected${where} with ${error}. This PR upgrades the dependency to a fixed version.`,
+      '',
+      `Adamant identified the vulnerability via OSV.dev and upgraded the package in a sealed container. Security fixes always wait for human review.${attempts}`,
     ].join('\n')
   }
 

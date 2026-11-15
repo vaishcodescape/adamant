@@ -1,4 +1,4 @@
-import { type ConflictRepair } from '@adamant/contract'
+import { type ConflictRepair, type VulnerabilityRepair } from '@adamant/contract'
 import { type GitProvider, type PullRequestRef } from '../agent/deps.ts'
 import { type GitHubClient } from './github.ts'
 import { GitDeniedError, type GitWorkspace } from './git.ts'
@@ -17,6 +17,7 @@ export interface GitProviderContext {
   /** The branch the heal's pull request targets; without it the base is not re-checked. */
   readonly defaultBranch?: string
   readonly conflictRepair?: ConflictRepair
+  readonly vulnerabilityRepair?: VulnerabilityRepair
 }
 
 export function createGitHubGitProvider(
@@ -100,6 +101,8 @@ export function createGitHubGitProvider(
     async getFailureLogs() {
       if (context.conflictRepair)
         return `Error: merge conflicts in PR #${context.conflictRepair.prNumber}. The private checkout is the three-way merge of ${context.conflictRepair.sourceBranch} (${context.conflictRepair.sourceSha}) and ${context.conflictRepair.targetBranch} (${context.conflictRepair.targetSha}). Read the conflicted files, resolve all <<<<<<< and >>>>>>> markers while preserving both branches' intended behavior, and return the smallest complete diff against this snapshot. Do not change tests or CI to hide failures. The verified fix PR targets ${context.conflictRepair.sourceBranch}; the original PR is never merged by this run.`
+      if (context.vulnerabilityRepair)
+        return `Error: vulnerability in ${context.vulnerabilityRepair.packageName}. Advisory ${context.vulnerabilityRepair.advisoryId} reports installed version ${context.vulnerabilityRepair.installedVersion} is vulnerable. Upgrade ${context.vulnerabilityRepair.packageName} to at least ${context.vulnerabilityRepair.fixedVersion}. Return the minimal diff fixing the dependency lockfile and related manifests.`
       return github.failedJobLogs({ ...repo, headSha: context.baseSha })
     },
   }

@@ -16,6 +16,7 @@ import {
 } from './sandbox-profile.ts'
 import { type HealRun } from './runs.ts'
 import { type Db } from '../db/client.ts'
+import { isVulnerablePackageInWorkspace } from '../security/upgrade.ts'
 
 function unavailable(tool: string): never {
   throw new Error(`${tool} is unavailable: the GitHub App is not configured in this worker`)
@@ -148,6 +149,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
       }),
   )
 
+  const vuln = run.vulnerabilityRepair
   const sandbox: SandboxProvider = run.conflictRepair
     ? {
         async runValidation(input) {
@@ -191,7 +193,47 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         failedChecks: () => validation.failedChecks?.() ?? Promise.resolve(NO_FAILED_CHECKS),
         unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
-    : validation
+    : vuln
+      ? {
+          async runValidation(input) {
+            const vulnerable = await isVulnerablePackageInWorkspace(
+              workspacePath,
+              vuln.packageName,
+              vuln.installedVersion,
+            )
+            if (vulnerable) {
+              return {
+                verdict: 'fail',
+                commands: ['check lockfile for vulnerable package'],
+                output: `Package ${vuln.packageName} is still at vulnerable version ${vuln.installedVersion}`,
+              }
+            }
+            return validation.runValidation(input)
+          },
+          async quickCheck(input) {
+            const vulnerable = await isVulnerablePackageInWorkspace(
+              workspacePath,
+              vuln.packageName,
+              vuln.installedVersion,
+            )
+            if (vulnerable) {
+              return {
+                verdict: 'fail',
+                commands: ['check lockfile for vulnerable package'],
+                output: `Package ${vuln.packageName} is still at vulnerable version ${vuln.installedVersion}`,
+              }
+            }
+            if (validation.quickCheck) return validation.quickCheck(input)
+            return validation.runValidation({ attemptNumber: 1, ...input })
+          },
+          prepare: () => validation.prepare?.() ?? Promise.resolve(),
+          check: (focus) => validation.check?.(focus) ?? Promise.resolve(null),
+          failedChecks: () =>
+            validation.failedChecks?.() ??
+            Promise.resolve({ commands: [], blocked: [], installFailed: false }),
+          unavailable: async () => (await validation.unavailable?.()) ?? null,
+        }
+      : validation
 
   return {
     git: createGitHubGitProvider(
@@ -203,6 +245,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         baseSha: run.baseSha,
         defaultBranch: run.defaultBranch,
         ...(run.conflictRepair ? { conflictRepair: run.conflictRepair } : {}),
+        ...(run.vulnerabilityRepair ? { vulnerabilityRepair: run.vulnerabilityRepair } : {}),
       },
       workspace,
       github,

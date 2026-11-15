@@ -370,6 +370,12 @@ export class GitWorkspace {
     await this.run(['clean', '-fd', '--quiet'])
   }
 
+  /** Unstaged / working copy diff against HEAD. */
+  async diff(): Promise<string> {
+    const { stdout } = await this.run(['diff'])
+    return stdout
+  }
+
   /** Tracked files, so the model sees the project's shape without reading the disk. */
   async listFiles(): Promise<string[]> {
     const { stdout } = await this.run(['ls-files', '-z'])

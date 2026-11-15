@@ -194,3 +194,18 @@ export const ConflictRepairSchema = z
   })
   .strict()
 export type ConflictRepair = z.infer<typeof ConflictRepairSchema>
+
+export const VulnerabilityRepairSchema = z
+  .object({
+    findingId: z.string().min(1),
+    packageName: z.string().min(1),
+    installedVersion: z.string().min(1),
+    fixedVersion: z.string().min(1),
+    advisoryId: z.string().min(1),
+    cveAliases: z.array(z.string()).default([]),
+    severity: z.enum(['critical', 'high', 'moderate', 'low']),
+    targetBranch: z.string().min(1).max(255),
+    targetSha: z.string().regex(/^[a-f0-9]{40}$/i),
+  })
+  .strict()
+export type VulnerabilityRepair = z.infer<typeof VulnerabilityRepairSchema>
