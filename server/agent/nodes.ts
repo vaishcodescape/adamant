@@ -233,6 +233,7 @@ export const createNodes = (deps: AgentDependencies) => {
             sources: state.sources,
             previousAttempt: previousAttempt(state),
             reproduction: state.reproduction,
+            kind: state.kind,
           })
           findings = { ...findings, diagnostics: result.diagnosis, plan: result.plan }
           reply = result.patch

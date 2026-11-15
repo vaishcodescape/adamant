@@ -49,6 +49,9 @@ export function cliRepairPrompt(input: Parameters<RepairProvider['repair']>[0]):
   const bounded = (text: string, max: number) => redactText(text).slice(0, max)
   return [
     RULES,
+    input.kind === 'cd'
+      ? 'This is a deployment (CD) failure. Fix the application code or broken build step. Deployment configurations (Dockerfile, vercel.json, netlify.toml, fly.toml) and CI/CD secrets are off-limits.'
+      : '',
     bounded(describeFailure(input.failure), 24_000),
     bounded(describeSources(input.sources), 24_000),
     input.reproduction

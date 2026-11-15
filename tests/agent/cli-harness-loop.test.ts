@@ -8,7 +8,7 @@ import { type SandboxOutcome } from '../../server/agent/deps.ts'
 import { PACKAGE_REGISTRIES, runCli, type CliRunner } from '../../server/agent/providers/cli.ts'
 import { CONTROL_ENV, CONTROL_TOKEN_ENV } from '../../server/agent/providers/control-env.ts'
 import { cliInvocation } from '../../server/agent/providers/registry.ts'
-import { createCliRepair } from '../../server/agent/providers/cli-repair.ts'
+import { createCliRepair, cliRepairPrompt } from '../../server/agent/providers/cli-repair.ts'
 import { runProviderCli } from '../../server/agent/providers/cli-run.ts'
 import {
   createMemoryLimitStore,
@@ -400,6 +400,16 @@ describe('the CLI heal loop', () => {
     } finally {
       await rm(repo, { recursive: true, force: true })
     }
+  })
+
+  it('instructs the agent that deploy configs and secrets are off-limits when kind is cd', () => {
+    const prompt = cliRepairPrompt({
+      ...request,
+      kind: 'cd',
+    })
+    assert.match(prompt, /deployment \(CD\) failure/)
+    assert.match(prompt, /Dockerfile, vercel\.json, netlify\.toml, fly\.toml/)
+    assert.match(prompt, /secrets are off-limits/)
   })
 })
 

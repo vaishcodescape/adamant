@@ -64,6 +64,15 @@ const LINT_CONFIG = [
  */
 const REGISTRY_CONFIG = [/(^|\/)(\.npmrc|\.yarnrc|\.yarnrc\.yml|\.pypirc|pip\.conf)$/]
 
+/** Deploy configs the sandbox cannot test. */
+const DEPLOY_CONFIG = [
+  /(^|\/)Dockerfile(\.[\w-]+)?$/,
+  /(^|\/)docker-compose(\.[\w-]+)?\.ya?ml$/,
+  /(^|\/)vercel\.json$/,
+  /(^|\/)netlify\.toml$/,
+  /(^|\/)fly\.toml$/,
+]
+
 const TSCONFIG = /(^|\/)[jt]sconfig(\.[\w-]+)?\.json$/
 
 /** tsconfig settings that decide what the type checker reports, and on which files. */
@@ -257,6 +266,10 @@ export function patchPolicyViolations(patch: string): string[] {
     }
     if (touches(REGISTRY_CONFIG)) {
       reasons.push(`it edits the package registry configuration in ${shown}`)
+      continue
+    }
+    if (touches(DEPLOY_CONFIG)) {
+      reasons.push(`it edits the deployment configuration in ${shown}`)
       continue
     }
     if (

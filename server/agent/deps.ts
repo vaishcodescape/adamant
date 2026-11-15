@@ -163,6 +163,7 @@ export interface RepairProvider {
     sources: readonly SourceExcerpt[]
     previousAttempt: PreviousAttempt | null
     reproduction?: string | null
+    kind?: 'ci' | 'cd' | 'security' | 'conflict'
   }): Promise<{ diagnosis: string; plan: string; patch: string }>
 }
 

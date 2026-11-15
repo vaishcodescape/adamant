@@ -288,6 +288,27 @@ describe('patch policy: what a fix may not do', () => {
     )
   })
 
+  it('refuses any edit to deployment configuration', () => {
+    for (const path of [
+      'Dockerfile',
+      'Dockerfile.prod',
+      'docker-compose.yml',
+      'docker-compose.yaml',
+      'vercel.json',
+      'netlify.toml',
+      'fly.toml',
+      'services/api/Dockerfile',
+      'infra/fly.toml',
+    ]) {
+      const diff = gitDiff(path, ['# before'], ['# after'])
+      assert.deepEqual(
+        patchPolicyViolations(diff),
+        [`it edits the deployment configuration in ${path}`],
+        path,
+      )
+    }
+  })
+
   it('reads `--` and `++` content lines inside a hunk as content, not as a new file', () => {
     // The removed line is "-- old" and the added line "++ new": a SQL comment and an increment.
     const plain = '--- a/src/q.sql\n+++ b/src/q.sql\n@@ -1 +1 @@\n--- old\n+++ new\n'
