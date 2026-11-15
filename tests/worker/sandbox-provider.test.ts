@@ -686,6 +686,42 @@ describe('sandbox checks inside a repair', () => {
     }
   })
 
+  it('runs full suite exactly once on a first-try pass', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+
+      // 1. Agent repairs and calls quickCheck (try_patch)
+      const quick = await provider.quickCheck?.({ candidateHash: 'cand-1', focus })
+      assert.equal(quick?.verdict, 'pass')
+      // quickCheck ran install and focused command, NOT full suite 'npm test'
+      assert.deepEqual(quick?.commands, ['npm ci', focused])
+      assert.equal(seen.filter((c) => c === 'npm test').length, 0)
+
+      // 2. Outer sandboxNode validates candidate for publication gate
+      const finalResult = await provider.runValidation({
+        attemptNumber: 1,
+        candidateHash: 'cand-1',
+        focus,
+      })
+      assert.equal(finalResult.verdict, 'pass')
+
+      // Prove: full test suite ('npm test') was executed exactly once across the whole first-try pass lifecycle
+      const fullSuiteRuns = seen.filter((cmd) => cmd === 'npm test').length
+      assert.equal(fullSuiteRuns, 1)
+      assert.deepEqual(seen, ['npm ci', focused, focused, 'npm test'])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('has no check to offer for an unknown runner, and installs nothing for it', async () => {
     const dir = await checkout('make test')
     try {

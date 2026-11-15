@@ -162,6 +162,21 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
           }
           return validation.runValidation(input)
         },
+        async quickCheck(input) {
+          try {
+            await workspace.assertConflictResolved()
+          } catch (error) {
+            return {
+              verdict: 'fail',
+              commands: ['git grep conflict markers'],
+              output: error instanceof Error ? error.message : 'Conflict markers remain',
+            }
+          }
+          if (validation.quickCheck) return validation.quickCheck(input)
+          return validation.runValidation({ attemptNumber: 1, ...input })
+        },
+        prepare: () => validation.prepare?.() ?? Promise.resolve(),
+        check: (focus) => validation.check?.(focus) ?? Promise.resolve(null),
         unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
     : validation

@@ -245,6 +245,69 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       return runTests(install.durationMs, input.focus ?? [])
     },
 
+    async quickCheck(input) {
+      const install = await ensureInstalled()
+      if (install.failed) return install.failed
+
+      const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
+      let spent = install.durationMs
+      const ranCommands = [...commands.slice(0, -1)]
+
+      const focused = await focusedCommand(input.focus ?? [])
+      if (focused) {
+        const quick = await execute(focused, { network: 'none', timeoutMs })
+        spent += quick.durationMs
+        ranCommands.push(focused)
+        if (verdictFor(quick) !== 'pass') {
+          return {
+            verdict: verdictFor(quick),
+            commands: ranCommands,
+            output: combine(quick),
+            ...(quick.exitCode === null ? {} : { exitCode: quick.exitCode }),
+            durationMs: spent,
+          }
+        }
+      }
+
+      const failed = await loadChecks()
+      if (failed.blocked.length > 0) {
+        return {
+          verdict: 'error',
+          commands: ranCommands,
+          output: failed.blocked.join('\n'),
+          durationMs: spent,
+        }
+      }
+
+      const checks = withoutTestCommand(failed.commands)
+      for (const check of checks) {
+        const result = await execute(check.command, {
+          network: 'none',
+          timeoutMs,
+          workdir: check.workdir,
+        })
+        spent += result.durationMs
+        ranCommands.push(check.script)
+        if (verdictFor(result) !== 'pass') {
+          return {
+            verdict: verdictFor(result),
+            commands: ranCommands,
+            output: combine(result),
+            ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+            durationMs: spent,
+          }
+        }
+      }
+
+      return {
+        verdict: 'pass',
+        commands: ranCommands,
+        output: '',
+        exitCode: 0,
+        durationMs: spent,
+      }
+    },
+
     async prepare() {
       await ensureInstalled().catch(() => {})
     },

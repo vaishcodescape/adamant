@@ -75,6 +75,7 @@ The built-in filesystem is private scratch space, NOT the checkout. Writing ther
 For an independent hypothesis or a review of a tricky fix, delegate a precise read-only task to the
 general-purpose investigator. Simple fixes do not need delegation. You can delegate at most twice.
 Use try_patch with a COMPLETE diff against the original checkout. Every try restores the base.
+try_patch runs a fast check on failing tests and failed CI steps. The full test suite runs independently once after repair finishes.
 Inspect failing test output, revise your hypothesis, and try again (at most three tries).
 Return the last candidate you tested; do not claim an untested change passed. If you have no tries left,
 return your best candidate and explain the limitation. The outer graph independently verifies it.

@@ -165,11 +165,17 @@ export function tryPatchTool(
           await recorder.audit('run.agent_tried', { try: attempt, verdict: 'did not apply' })
           return `The diff did not apply: ${redactText(reason)}\nRead the files again and match their lines exactly.`
         }
-        const outcome = await sandbox.runValidation({
-          attemptNumber: 0,
-          candidateHash: createHash('sha256').update(diff).digest('hex'),
-          ...(focus.length > 0 ? { focus } : {}),
-        })
+        const candidateHash = createHash('sha256').update(diff).digest('hex')
+        const outcome = sandbox.quickCheck
+          ? await sandbox.quickCheck({
+              candidateHash,
+              ...(focus.length > 0 ? { focus } : {}),
+            })
+          : await sandbox.runValidation({
+              attemptNumber: 0,
+              candidateHash,
+              ...(focus.length > 0 ? { focus } : {}),
+            })
         await recorder.toolInvocation({
           tool: 'sandbox_try_patch',
           args: { try: attempt, bytes: diff.length, verdict: outcome.verdict },
@@ -188,7 +194,7 @@ export function tryPatchTool(
     {
       name: 'try_patch',
       description:
-        'Apply a full unified diff to the original code and test it in the sandbox. Every try resets to the original code. This is not the publication gate.',
+        'Apply a full unified diff to the original code and run a quick check on the failing tests and failed CI steps. Every try resets to the original code. The full test suite runs once after repair finishes; this is not the publication gate.',
       schema: z.object({ patch: z.string().min(1).max(200_000) }),
     },
   )
