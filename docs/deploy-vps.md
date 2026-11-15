@@ -103,6 +103,46 @@ before it.
 After editing `.env`, run `deploy/deploy.sh --current` (or `docker compose up -d`) so the
 containers pick it up.
 
+## Continuous deployment
+
+`.github/workflows/deploy.yaml` deploys automatically. When CI passes on a push to `main`,
+it reads the commit the server is running (`.adamant/deployed-image`) and, if anything the
+backend is built from changed since then (`server/`, `packages/contract/`, the `Dockerfile`,
+`docker-compose.yml`, `deploy/`, the lockfile and workspace manifests), runs
+`deploy/deploy.sh <sha>` on the VPS over SSH. Pushes that touch only the desktop app, docs or
+tests do not restart anything. A failed deploy rolls back on the server as above and fails the
+workflow run.
+
+To ship a fix from somewhere other than `main`, run the workflow by hand (Actions → Deploy →
+Run workflow, or `gh workflow run deploy.yaml -f ref=<branch|tag|sha>`). A manual run always
+deploys and does not wait for CI. The next green push to `main` deploys `main` again.
+
+One-time setup. On the VPS, as the user that owns `~/adamant` (it must be able to run
+`docker`, so root or a member of the `docker` group):
+
+```sh
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/adamant_ci -C "adamant-ci"
+cat ~/.ssh/adamant_ci.pub >> ~/.ssh/authorized_keys
+cat ~/.ssh/adamant_ci          # the private key, for DEPLOY_SSH_KEY below; then delete it
+```
+
+Then, from a machine with `gh`, create the `production` environment and its settings
+(`ssh-keyscan` output is the host key the runner pins; check it against the VPS's
+`/etc/ssh/ssh_host_ed25519_key.pub`):
+
+```sh
+gh api -X PUT repos/{owner}/{repo}/environments/production
+gh secret set DEPLOY_SSH_KEY --env production < adamant_ci
+ssh-keyscan -t ed25519 <vps-host> | gh secret set DEPLOY_SSH_KNOWN_HOSTS --env production
+gh variable set DEPLOY_HOST --env production --body <vps-host>
+gh variable set DEPLOY_USER --env production --body <user>
+gh variable set DEPLOY_HEALTH_URL --env production --body https://<ADAMANT_DOMAIN>/health
+# Optional: DEPLOY_PORT (default 22), DEPLOY_PATH (default ~/adamant)
+```
+
+Add required reviewers or a branch rule to the `production` environment in the repo
+settings if deploys should wait for approval.
+
 ## Notes
 
 - The worker runs as root and mounts `/var/run/docker.sock`. Access to that socket is root
