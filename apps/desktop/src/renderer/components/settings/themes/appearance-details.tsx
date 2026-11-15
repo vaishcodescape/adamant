@@ -4,6 +4,7 @@ import { FontPicker } from '@/components/settings/controls/font-picker'
 import { SettingsNumberInput } from '@/components/settings/controls/settings-number-input'
 import { SettingsRow } from '@/components/settings/settings-row'
 import { Switch } from '@/components/ui/switch'
+import { Slider, SliderRange, SliderThumb, SliderTrack } from '@/components/ui/slider'
 import { Button } from '@/components/ui/button'
 import { FALLBACK_FONTS } from '@/components/settings/controls/font-picker'
 import { useThemeLibraryStore } from '@/stores/settings/theme-library-store'
@@ -115,19 +116,21 @@ export function AppearanceMotionRows() {
         control={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <output className="text-ui-xs tabular-nums">{preferences.contrast}%</output>
-            <input
-              type="range"
-              aria-label="Text and border contrast"
+            <Slider
+              className="w-32 shrink-0"
               min={70}
               max={130}
-              value={preferences.contrast}
-              onChange={(event) =>
-                preferences.setAppearancePreference({
-                  contrast: Number(event.target.value),
-                })
-              }
-              className="accent-primary"
-            />
+              step={1}
+              value={[preferences.contrast]}
+              onValueChange={([contrast]) => {
+                if (contrast !== undefined) preferences.setAppearancePreference({ contrast })
+              }}
+            >
+              <SliderTrack>
+                <SliderRange />
+              </SliderTrack>
+              <SliderThumb aria-label="Text and border contrast" />
+            </Slider>
             <Button
               variant="ghost"
               size="sm"
