@@ -134,8 +134,7 @@ export function computeBreakdown({ run, auditEvents = [], sandboxResults = [] })
   for (const sb of sandboxResults) {
     const started = sb.started_at ? new Date(sb.started_at).getTime() : null
     const finished = sb.finished_at ? new Date(sb.finished_at).getTime() : null
-    const durationMs =
-      started && finished ? Math.max(0, finished - started) : (sb.duration_ms ?? 0)
+    const durationMs = started && finished ? Math.max(0, finished - started) : (sb.duration_ms ?? 0)
 
     totalSandboxDurationMs += durationMs
     sandboxAttempts.push({

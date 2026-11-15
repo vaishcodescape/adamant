@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  computeBreakdown,
-  formatDuration,
-  formatReport,
-} from '../scripts/heal-timings.mjs'
+import { computeBreakdown, formatDuration, formatReport } from '../scripts/heal-timings.mjs'
 
 describe('heal-timings script', () => {
   describe('formatDuration', () => {

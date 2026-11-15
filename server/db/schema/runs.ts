@@ -72,9 +72,6 @@ export const runs = pgTable(
         'changes_requested','publishing','succeeded','aborted','failed'
       )`,
     ),
-    check(
-      'runs_kind_check',
-      sql`${table.kind} in ('ci', 'cd', 'security', 'conflict')`,
-    ),
+    check('runs_kind_check', sql`${table.kind} in ('ci', 'cd', 'security', 'conflict')`),
   ],
 )

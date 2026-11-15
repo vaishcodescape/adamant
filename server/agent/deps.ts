@@ -74,10 +74,7 @@ export interface SandboxProvider {
    * Runs dependency installation, focused failing tests, and failed CI step commands,
    * but NOT the full test suite. Never records a pass to sandbox_results.
    */
-  quickCheck?(input: {
-    candidateHash: string
-    focus?: readonly string[]
-  }): Promise<SandboxOutcome>
+  quickCheck?(input: { candidateHash: string; focus?: readonly string[] }): Promise<SandboxOutcome>
   /**
    * Installs dependencies now, if they are not already, so a repair can start it beside the
    * agent's first turn instead of waiting for it later. Never throws: a failed install is
