@@ -50,10 +50,14 @@ type EventPayload = {
   repositories_added?: RepositoryPayload[]
   repositories_removed?: RepositoryPayload[]
   workflow_run?: {
+    id?: number
+    name?: string
+    path?: string
     conclusion?: string
     head_sha?: string
     head_branch?: string | null
     head_repository?: { id?: number } | null
+    html_url?: string
   }
   pull_request?: { merged?: boolean; number?: number }
 }
@@ -81,6 +85,16 @@ function failedOnDefaultBranch(payload: EventPayload): boolean {
     run?.head_branch === defaultBranch &&
     repositoryId !== undefined &&
     run?.head_repository?.id === repositoryId
+  )
+}
+
+const DEPLOY_KEYWORD = /(deploy|release|publish)/i
+
+function isDeployWorkflow(workflowRun?: EventPayload['workflow_run']): boolean {
+  if (!workflowRun) return false
+  return (
+    Boolean(workflowRun.name && DEPLOY_KEYWORD.test(workflowRun.name)) ||
+    Boolean(workflowRun.path && DEPLOY_KEYWORD.test(workflowRun.path))
   )
 }
 
@@ -167,11 +181,44 @@ export function createWebhookService(deps: WebhookDependencies) {
     repositoryRowId: string | null,
   ): Promise<string | null> {
     if (payload.action !== 'completed') return null
-    if (payload.workflow_run?.conclusion !== 'failure') return null
 
-    const headSha = payload.workflow_run.head_sha
+    const conclusion = payload.workflow_run?.conclusion
+    if (conclusion !== 'success' && conclusion !== 'failure') return null
+
+    const headSha = payload.workflow_run?.head_sha
     if (!repositoryRowId || !headSha) return null
     if (!failedOnDefaultBranch(payload)) return null
+
+    const isDeploy = isDeployWorkflow(payload.workflow_run)
+    const awaitingCdRunId = isDeploy
+      ? await store.findAwaitingDeployRun(repositoryRowId, payload.workflow_run?.name)
+      : null
+
+    if (conclusion === 'success') {
+      if (awaitingCdRunId) {
+        await store.recordAudit(awaitingCdRunId, 'run.deploy_recovered', {
+          deliveryId,
+          headSha,
+          ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
+          ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
+          ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
+        })
+        return awaitingCdRunId
+      }
+      return null
+    }
+
+    // conclusion === 'failure'
+    if (awaitingCdRunId) {
+      await store.recordAudit(awaitingCdRunId, 'run.deploy_failed', {
+        deliveryId,
+        headSha,
+        error: 'Deploy workflow failed after PR merged',
+        ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
+        ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
+        ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
+      })
+    }
 
     // One heal per commit. Each failing workflow sends its own delivery, and
     // the heal already reads every failed job at this SHA, so a second run
@@ -184,7 +231,7 @@ export function createWebhookService(deps: WebhookDependencies) {
       idempotencyKey: `workflow_run:${headSha}`,
     })
 
-    if (!created) return null
+    if (!created) return awaitingCdRunId
 
     // The feed carries no repository rows; the name lets `adamant watch` say where.
     await store.recordAudit(created, 'run.queued', {

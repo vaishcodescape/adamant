@@ -304,6 +304,80 @@ describe('webhook triggers a heal', () => {
     assert.deepEqual(store.audits, [{ runId: 'run-1', eventType: 'pull_request.merged' }])
   })
 
+  it('records deploy recovered on a merged cd heal when the next deploy workflow succeeds', async () => {
+    const { store, webhooks } = service()
+    store.runRepos.set('run-cd-1', 'repository-1234')
+    store.runKinds.set('run-cd-1', 'cd')
+    store.runStatuses.set('run-cd-1', 'succeeded')
+
+    const result = await webhooks.processEvent('delivery-deploy-pass', 'workflow_run', {
+      action: 'completed',
+      installation,
+      repository,
+      workflow_run: {
+        name: 'Deploy to Production',
+        path: '.github/workflows/deploy.yml',
+        conclusion: 'success',
+        head_sha: 'cafe1234',
+        head_branch: 'main',
+        head_repository: { id: repository.id },
+      },
+    })
+
+    assert.equal(result.runId, 'run-cd-1')
+    assert.ok(
+      store.audits.some((a) => a.runId === 'run-cd-1' && a.eventType === 'run.deploy_recovered'),
+    )
+  })
+
+  it('records deploy still failing on a merged cd heal when the next deploy workflow fails', async () => {
+    const { store, webhooks } = service()
+    store.runRepos.set('run-cd-1', 'repository-1234')
+    store.runKinds.set('run-cd-1', 'cd')
+    store.runStatuses.set('run-cd-1', 'succeeded')
+
+    await webhooks.processEvent('delivery-deploy-fail', 'workflow_run', {
+      action: 'completed',
+      installation,
+      repository,
+      workflow_run: {
+        name: 'Deploy',
+        conclusion: 'failure',
+        head_sha: 'deadbeef2',
+        head_branch: 'main',
+        head_repository: { id: repository.id },
+      },
+    })
+
+    assert.ok(
+      store.audits.some((a) => a.runId === 'run-cd-1' && a.eventType === 'run.deploy_failed'),
+    )
+  })
+
+  it('does not record deploy recovery for non-deploy workflows', async () => {
+    const { store, webhooks } = service()
+    store.runRepos.set('run-cd-1', 'repository-1234')
+    store.runKinds.set('run-cd-1', 'cd')
+    store.runStatuses.set('run-cd-1', 'succeeded')
+
+    const result = await webhooks.processEvent('delivery-ci-pass', 'workflow_run', {
+      action: 'completed',
+      installation,
+      repository,
+      workflow_run: {
+        name: 'Test and Lint',
+        path: '.github/workflows/test.yml',
+        conclusion: 'success',
+        head_sha: 'cafe1234',
+        head_branch: 'main',
+        head_repository: { id: repository.id },
+      },
+    })
+
+    assert.equal(result.runId, null)
+    assert.ok(!store.audits.some((a) => a.eventType === 'run.deploy_recovered'))
+  })
+
   it('keeps a merged pull request that is not ours for the CLI feed', async () => {
     const { store, enqueued, webhooks } = service()
 

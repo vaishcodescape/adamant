@@ -478,6 +478,7 @@ describe('historical heal error presentation', () => {
       describeHealEvent(ev('agent.diagnostic', { message: 'Tests passed in 12s' }, 3)),
       'Agent diagnostic: message Tests passed in 12s',
     )
+    assert.equal(describeHealEvent(ev('run.deploy_recovered', {}, 4)), 'Deploy recovered')
   })
 
   it('scrubs stored failure endpoints and worker paths in rows and closing lines', () => {
@@ -487,6 +488,7 @@ describe('historical heal error presentation', () => {
       'run.gave_up',
       'run.publish_failed',
       'run.merge_failed',
+      'run.deploy_failed',
     ]) {
       const reason =
         'GET /repos/acme/private failed at http://localhost:8787 from /srv/adamant/work/run-1; src/app.ts:42 is invalid'

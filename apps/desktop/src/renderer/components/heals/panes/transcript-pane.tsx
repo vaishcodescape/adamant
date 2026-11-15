@@ -72,6 +72,8 @@ const EVENT_ICONS: ReadonlyMap<string, LucideIcon> = new Map<string, LucideIcon>
   ['run.awaiting_hitl', Eye],
   ['run.merged', GitMerge],
   ['run.merge_failed', GitMerge],
+  ['run.deploy_recovered', CircleCheck],
+  ['run.deploy_failed', TriangleAlert],
   ['run.gave_up', OctagonX],
   ['run.aborted', Ban],
   ['run.failed', CircleX],

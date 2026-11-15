@@ -5,7 +5,7 @@ import {
   healAllowance,
   type ConflictRepair,
 } from '@adamant/contract'
-import { and, eq, gt, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, ne, sql } from 'drizzle-orm'
 import {
   auditEvents,
   githubInstallations,
@@ -74,6 +74,8 @@ export interface WebhookStore {
   /** Null when an identical idempotency key already created a run. */
   createQueuedRun(input: QueuedRunInput): Promise<string | null>
   findRunByPullRequest(repositoryId: string, prNumber: number): Promise<string | null>
+  /** Finds the most recent merged CD heal run for a repository awaiting confirmation of its next deploy. */
+  findAwaitingDeployRun(repositoryId: string, workflowName?: string | null): Promise<string | null>
   /** Idempotent. A merge of our PR confirms the run; it does not start another. */
   markRunSucceeded(runId: string): Promise<void>
   recordAudit(
@@ -300,6 +302,28 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
       return rows[0]?.runId ?? null
     },
 
+    async findAwaitingDeployRun(repositoryId) {
+      const rows = await db
+        .select({ id: runs.id })
+        .from(runs)
+        .where(
+          and(
+            eq(runs.repositoryId, repositoryId),
+            eq(runs.kind, 'cd'),
+            eq(runs.status, 'succeeded'),
+            sql`NOT EXISTS (
+              SELECT 1 FROM ${auditEvents}
+              WHERE ${auditEvents.runId} = ${runs.id}
+                AND ${auditEvents.eventType} IN ('run.deploy_recovered', 'run.deploy_failed')
+            )`,
+          ),
+        )
+        .orderBy(desc(runs.createdAt))
+        .limit(1)
+
+      return rows[0]?.id ?? null
+    },
+
     async markRunSucceeded(runId) {
       await db
         .update(runs)
@@ -326,6 +350,8 @@ export interface MemoryWebhookStore extends WebhookStore {
   /** Seeded by tests so a merged-PR delivery can find a run. */
   readonly publishedPrs: Map<string, string>
   readonly runStatuses: Map<string, string>
+  readonly runKinds: Map<string, string>
+  readonly runRepos: Map<string, string>
   readonly boundRepoIds: number[]
   /** Every upsert as it was asked for, so a test can see what a payload said. */
   readonly boundRepositories: RepositoryInput[]
@@ -339,6 +365,8 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
   const audits: { runId: string | null; eventType: string }[] = []
   const publishedPrs = new Map<string, string>()
   const runStatuses = new Map<string, string>()
+  const runKinds = new Map<string, string>()
+  const runRepos = new Map<string, string>()
   const boundRepoIds: number[] = []
   const boundRepositories: RepositoryInput[] = []
   const boundInstallations: InstallationInput[] = []
@@ -353,6 +381,8 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
     audits,
     publishedPrs,
     runStatuses,
+    runKinds,
+    runRepos,
     boundRepoIds,
     boundRepositories,
     boundInstallations,
@@ -390,10 +420,39 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
       idempotencyKeys.add(key)
       queuedRuns.push(input)
       enqueuedRuns.push(input.runId)
+      runKinds.set(input.runId, input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci')
+      runRepos.set(input.runId, input.repositoryId)
       return input.runId
     },
     async findRunByPullRequest(repositoryId, prNumber) {
       return publishedPrs.get(`${repositoryId}#${prNumber}`) ?? null
+    },
+    async findAwaitingDeployRun(repositoryId) {
+      const candidateRunIds: string[] = []
+      for (let i = queuedRuns.length - 1; i >= 0; i--) {
+        const r = queuedRuns[i]
+        if (r && !candidateRunIds.includes(r.runId)) candidateRunIds.push(r.runId)
+      }
+      for (const [id] of runStatuses) {
+        if (!candidateRunIds.includes(id)) candidateRunIds.push(id)
+      }
+
+      for (const runId of candidateRunIds) {
+        const repo = runRepos.get(runId) ?? queuedRuns.find((r) => r.runId === runId)?.repositoryId
+        if (
+          repo === repositoryId &&
+          runKinds.get(runId) === 'cd' &&
+          runStatuses.get(runId) === 'succeeded'
+        ) {
+          const hasDeployResult = audits.some(
+            (a) =>
+              a.runId === runId &&
+              (a.eventType === 'run.deploy_recovered' || a.eventType === 'run.deploy_failed'),
+          )
+          if (!hasDeployResult) return runId
+        }
+      }
+      return null
     },
     async markRunSucceeded(runId) {
       runStatuses.set(runId, 'succeeded')
