@@ -18,6 +18,7 @@ import {
   readCliReply,
 } from './registry.ts'
 import { classifyProviderError, ProviderUnavailableError } from './limits.ts'
+import { recordUsage, type CliUsage } from './usage-ledger.ts'
 
 export interface CliRun {
   readonly provider: HealProvider
@@ -71,6 +72,11 @@ export interface CliRunResult {
  */
 export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
   const { provider, cwd } = run
+  const { requiredEnv, signIn } = providerAdapter(provider).cli
+  // Checked per run: the desktop app hands the key to a host that is already running.
+  if (requiredEnv !== undefined && !run.env[requiredEnv]) {
+    throw new ProviderUnavailableError(provider, signIn)
+  }
   const files = (
     providerAdapter(provider).cli.checkoutFiles?.({
       commandTools: run.commandTools === true,
@@ -89,8 +95,19 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
   const scratch = await mkdtemp(join(tmpdir(), 'adamant-cli-'))
   const lastMessageFile = join(scratch, 'last-message.txt')
   let sessionId: string | null = null
+  let usage: CliUsage | null = null
+  const readUsage = providerAdapter(provider).cli.readUsage
   const read = createCliEventReader(provider, cwd)
   const onLine = (line: string): void => {
+    if (readUsage !== undefined && line.includes('"usage"')) {
+      try {
+        const event: unknown = JSON.parse(line)
+        if (typeof event === 'object' && event !== null && !Array.isArray(event))
+          usage = readUsage(event as Record<string, unknown>) ?? usage
+      } catch {
+        // Not an event line; the reader below skips it too.
+      }
+    }
     for (const event of read(line)) {
       if (event.kind === 'session') sessionId = event.id
       run.onEvent?.(event)
@@ -141,6 +158,11 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
     const patch = await run.git(['diff', '--cached', '--no-color', '--no-ext-diff', run.base])
     return { text: reply.text, patch, sessionId }
   } finally {
+    // A failed run still spent what it reported.
+    // Set from the line callback, which the compiler cannot see run.
+    const spent = usage as CliUsage | null
+    if (spent !== null)
+      await recordUsage(run.env, { at: Date.now(), provider, model: run.model || 'auto', ...spent })
     // Also on an abort, which never reaches the removal above.
     for (const file of files) await rm(file.path, { force: true })
     if (attached > 0) await clearAttachments(cwd)
