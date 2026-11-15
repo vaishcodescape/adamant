@@ -1,0 +1,140 @@
+name: Deploy
+
+# Ships the backend to the VPS once CI passes on main. The runner only decides
+# whether to deploy and then runs deploy/deploy.sh over SSH; the server fetches
+# the commit, builds the image, runs migrations, waits for the health check and
+# rolls back by itself if the new release is unhealthy. See docs/deploy-vps.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to deploy (skips the backend-changes check)
+        required: true
+        default: main
+
+# One deploy at a time. A newer pending run replaces an older pending one, so
+# the latest commit wins; a deploy already under way is never cancelled.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy backend
+    # Only pushes to this repository's main, not a pull request whose branch is called main.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.DEPLOY_HEALTH_URL }}
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/adamant' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          USER: ${{ vars.DEPLOY_USER }}
+          PORT: ${{ vars.DEPLOY_PORT || '22' }}
+        run: |
+          for name in SSH_KEY KNOWN_HOSTS HOST USER; do
+            [[ -n "${!name}" ]] || { echo "::error::$name is not configured for the production environment (docs/deploy-vps.md)"; exit 1; }
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Pinned host key: never trust whatever answers on first connect.
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONF
+          Host vps
+            HostName $HOST
+            User $USER
+            Port $PORT
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          CONF
+
+      # Pushes that touch only the desktop app, docs or tests leave the server alone,
+      # so the API and worker are not restarted for nothing.
+      - name: Decide whether to deploy
+        id: plan
+        run: |
+          # What goes into the image or the Compose setup on the server.
+          backend=(server packages/contract Dockerfile .dockerignore docker-compose.yml deploy
+            package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc)
+          sha="$(git rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "Manual deploy of $sha"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # deploy.sh records the running image as adamant-server:<12-char sha>.
+          # A failed SSH connection fails here; a missing record (first deploy) does not.
+          deployed="$(ssh vps "cat $DEPLOY_PATH/.adamant/deployed-image 2>/dev/null || true")"
+          deployed="${deployed##*:}"
+          echo "Deployed: ${deployed:-nothing recorded}; candidate: $sha"
+
+          if [[ -z "$deployed" ]] || ! git cat-file -e "$deployed^{commit}" 2>/dev/null; then
+            echo "The deployed commit is unknown here; deploying"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif git merge-base --is-ancestor "$sha" "$deployed"; then
+            # CI for an older commit finished after a newer one was deployed.
+            echo "$sha is already deployed or older than what is running; skipping"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$deployed" "$sha" -- "${backend[@]}"; then
+            echo "No backend changes since $deployed; skipping"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Backend changes since $deployed:"
+            git diff --stat "$deployed" "$sha" -- "${backend[@]}"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy
+        if: steps.plan.outputs.deploy == 'true'
+        env:
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: ssh vps "$DEPLOY_PATH/deploy/deploy.sh $SHA"
+
+      - name: Check the public endpoint
+        if: steps.plan.outputs.deploy == 'true' && vars.DEPLOY_HEALTH_URL != ''
+        env:
+          URL: ${{ vars.DEPLOY_HEALTH_URL }}
+        run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --max-time 10 "$URL"
+
+      - name: Summary
+        if: always()
+        env:
+          SHA: ${{ steps.plan.outputs.sha }}
+          DEPLOYED: ${{ steps.plan.outputs.deploy }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          case "$DEPLOYED" in
+            true) echo "Deploy of \`${SHA:0:12}\`: **$OUTCOME**" ;;
+            false) echo "Skipped \`${SHA:0:12}\`: nothing new for the server" ;;
+            *) echo "Deploy did not start: **$OUTCOME**" ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
