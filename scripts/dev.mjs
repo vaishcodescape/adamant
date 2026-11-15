@@ -95,8 +95,8 @@ async function startServer() {
   })
   if (process.env.ADAMANT_DEV_WORKER === 'off') {
     log('worker', 'off (ADAMANT_DEV_WORKER=off)')
-  } else if (!process.env.DATABASE_URL) {
-    log('worker', 'not started: it needs DATABASE_URL')
+  } else if (!process.env.NEON_DATABASE_URL && !process.env.DATABASE_URL) {
+    log('worker', 'not started: it needs NEON_DATABASE_URL')
   } else {
     startService('worker', 'worker/index.ts')
   }

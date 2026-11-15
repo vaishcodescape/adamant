@@ -263,9 +263,9 @@ async function main() {
     }
   }
 
-  const databaseUrl = process.env.DATABASE_URL
+  const databaseUrl = process.env.NEON_DATABASE_URL || process.env.DATABASE_URL
   if (!databaseUrl) {
-    console.error('Error: DATABASE_URL environment variable is required.')
+    console.error('Error: NEON_DATABASE_URL environment variable is required.')
     process.exit(1)
   }
 

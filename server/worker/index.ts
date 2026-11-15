@@ -1,3 +1,4 @@
+import { databaseUrl } from '../db/url.ts'
 import { ConflictRepairSchema, HealModelSettingsSchema } from '@adamant/contract'
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
@@ -668,10 +669,10 @@ function isRetry(helpers: GraphStepHelpers): boolean {
 }
 
 async function main() {
-  const connectionString = process.env.DATABASE_URL
+  const connectionString = databaseUrl()
 
   if (!connectionString) {
-    throw new Error('DATABASE_URL is required to start @adamant/worker')
+    throw new Error('NEON_DATABASE_URL is required to start @adamant/worker')
   }
 
   // Started first and not awaited: on a cold host the image pull is the

@@ -1,0 +1,8 @@
+# HTTPS in front of the API. Caddy gets and renews the certificate for
+# ADAMANT_DOMAIN itself; the domain's A record must point at this server.
+{$ADAMANT_DOMAIN} {
+	reverse_proxy api:8787 {
+		# Activity streams stay open; send each event as it is written.
+		flush_interval -1
+	}
+}

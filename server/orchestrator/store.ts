@@ -46,7 +46,7 @@ export class PostgresStore {
   private constructor(options: PostgresStoreOptions) {
     this.hostId = z.uuid().parse(options.hostId)
     if (new URL(options.directUrl).hostname.includes('-pooler'))
-      throw new Error('DATABASE_URL_UNPOOLED must be a direct connection for host ownership')
+      throw new Error('NEON_DATABASE_URL_UNPOOLED must be a direct connection for host ownership')
     this.pool = new Pool({
       connectionString: options.databaseUrl,
       max: 8,

@@ -1,3 +1,4 @@
+import { databaseUrl } from '../../db/url.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDb } from '../../db/client.ts'
 import {
@@ -327,14 +328,14 @@ export type WebhookService = ReturnType<typeof createWebhookService>
 let cached: WebhookService | null = null
 
 /**
- * Postgres-backed when `DATABASE_URL` is set, in-memory otherwise, so the API
+ * Postgres-backed when `NEON_DATABASE_URL` is set, in-memory otherwise, so the API
  * still answers locally without a database. Resolved on first use, not at
  * import, so tests decide which one they get.
  */
 export function defaultWebhookService(): WebhookService {
   if (cached) return cached
 
-  const url = process.env.DATABASE_URL
+  const url = databaseUrl()
   cached = url
     ? createWebhookService({
         store: createPostgresWebhookStore(createDb(url)),

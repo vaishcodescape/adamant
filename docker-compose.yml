@@ -1,0 +1,85 @@
+# Adamant backend on one host: the API, the worker, and Caddy for HTTPS.
+# The database is Neon (NEON_DATABASE_URL in .env), not a container here.
+#
+#   cp .env.example .env    # fill in secrets, NEON_DATABASE_URL and ADAMANT_DOMAIN
+#   docker compose up -d --build
+#
+# See docs/deploy-vps.md.
+
+x-server: &server
+  build: .
+  # deploy/deploy.sh sets this to the commit's tag, so it can roll back.
+  image: ${ADAMANT_IMAGE:-adamant-server:latest}
+  env_file: .env
+  environment: &server-env
+    GITHUB_OAUTH_REDIRECT_URI: https://${ADAMANT_DOMAIN:?set ADAMANT_DOMAIN in .env}/auth/github/callback
+    GOOGLE_OAUTH_REDIRECT_URI: https://${ADAMANT_DOMAIN}/auth/google/callback
+    # GitHub reaches the server directly, so no smee.io forwarding.
+    ADAMANT_WEBHOOK_PROXY_URL: ''
+
+services:
+  # Applies the app's Drizzle migrations to Neon, then exits. The API and worker wait for it.
+  migrate:
+    <<: *server
+    command:
+      ['node', '../node_modules/drizzle-kit/bin.cjs', 'migrate', '--config', 'db/drizzle.config.ts']
+    restart: 'no'
+
+  api:
+    <<: *server
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  worker:
+    <<: *server
+    restart: unless-stopped
+    environment:
+      <<: *server-env
+      # Must be the same path inside this container and on the host: the host's
+      # Docker daemon mounts it into each sandbox container.
+      ADAMANT_WORKSPACE_ROOT: /var/lib/adamant/workspaces
+    command: ['node', '--experimental-strip-types', 'worker/index.ts']
+    # Root, to use the host's Docker socket (whose group id differs per host).
+    # Access to that socket is root on the host either way.
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/adamant/workspaces:/var/lib/adamant/workspaces
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    environment:
+      ADAMANT_DOMAIN: ${ADAMANT_DOMAIN}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  caddy-data:
+  caddy-config:

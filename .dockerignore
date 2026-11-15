@@ -1,0 +1,21 @@
+# Only the server, its workspace packages and the manifests go into the image.
+**/node_modules
+.pnpm-store
+.git
+.github
+.claude
+.agents
+.adamant
+.env
+.env.*
+!.env.example
+release
+build
+docs
+**/dist
+**/*.tsbuildinfo
+*.log
+apps/desktop/*
+!apps/desktop/package.json
+tests/*
+!tests/package.json

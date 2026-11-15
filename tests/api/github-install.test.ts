@@ -168,17 +168,21 @@ describe('GitHub App install routes', () => {
 
 describe('install routes without a database', () => {
   const previousDatabase = process.env.DATABASE_URL
+  const previousNeonDatabase = process.env.NEON_DATABASE_URL
   const previousSlug = process.env.GITHUB_APP_SLUG
 
   afterEach(() => {
     if (previousDatabase === undefined) delete process.env.DATABASE_URL
     else process.env.DATABASE_URL = previousDatabase
+    if (previousNeonDatabase === undefined) delete process.env.NEON_DATABASE_URL
+    else process.env.NEON_DATABASE_URL = previousNeonDatabase
     if (previousSlug === undefined) delete process.env.GITHUB_APP_SLUG
     else process.env.GITHUB_APP_SLUG = previousSlug
   })
 
   it('says confirmation needs Postgres and ignores the in-memory repository map', async () => {
     delete process.env.DATABASE_URL
+    delete process.env.NEON_DATABASE_URL
     process.env.GITHUB_APP_SLUG = 'adamant'
     const app = createServerApp(undefined, {
       authenticate: async (token) =>
