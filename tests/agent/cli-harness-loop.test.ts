@@ -332,6 +332,51 @@ describe('the CLI heal loop', () => {
     }
   })
 
+  it('runs fast check and records agent_tried when failingTests is empty but failed CI steps exist', async () => {
+    const repo = await checkout()
+    try {
+      const recorder = createMemoryRecorder()
+      let turns = 0
+      const runner: CliRunner = async (input) => {
+        turns += 1
+        await writeFile(path.join(input.cwd, 'app.ts'), 'export const sum = (a, b) => a + b\n')
+        return emit(input, stream('Diagnosis: fixed lint\nPlan: fix'))
+      }
+      let checkedWithFocus: readonly string[] | null = null
+      const sandbox = {
+        check: async (focus: readonly string[]) => {
+          checkedWithFocus = focus
+          return outcome('pass')
+        },
+      }
+      const lintRequest = {
+        ...request,
+        failure: {
+          ...request.failure,
+          failingTests: [],
+        },
+      }
+      const result = await createCliRepair({
+        provider: 'claude',
+        workspacePath: repo,
+        recorder,
+        runner,
+        binary: '/bin/claude',
+        sandbox,
+      }).repair(lintRequest)
+
+      assert.equal(turns, 1)
+      assert.deepEqual(checkedWithFocus, [])
+      assert.deepEqual(
+        recorder.audits.filter((a) => a.eventType === 'run.agent_tried').map((a) => a.payload),
+        [{ try: 1, verdict: 'pass' }],
+      )
+      assert.match(result.patch, /a \+ b/)
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
   it('starts from the commit even when the last attempt left its candidate applied', async () => {
     const repo = await checkout()
     try {

@@ -722,6 +722,35 @@ describe('sandbox checks inside a repair', () => {
     }
   })
 
+  it('runs failed CI step commands during fast check when no tests named', async () => {
+    const dir = await checkout('npm test')
+    try {
+      const lint: FailedCommand = {
+        script: 'npm run lint',
+        command: "bash -e -c 'npm run lint'",
+        workdir: 'web',
+      }
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+        failedChecks: async () => ({ ...NO_FAILED_CHECKS, commands: [lint] }),
+      })
+
+      // When focus is empty (e.g. lint failure)
+      const check = await provider.check?.([])
+      assert.equal(check?.verdict, 'pass')
+      assert.deepEqual(check?.commands, ['npm ci', 'npm run lint'])
+      // Check executed install and the failed check command, but not the test command
+      assert.deepEqual(seen, ['npm ci', "bash -e -c 'npm run lint'"])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('has no check to offer for an unknown runner, and installs nothing for it', async () => {
     const dir = await checkout('make test')
     try {

@@ -177,7 +177,7 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
       const startedAt = Date.now()
       const feed = cliFeed(recorder)
       const focus = input.failure.failingTests
-      const sandbox = focus.length > 0 ? options.sandbox : undefined
+      const sandbox = options.sandbox
       let outcome: 'ok' | 'error' = 'error'
       let turns = 0
       // A previous attempt's candidate may still be applied; the CLI starts from the commit.
