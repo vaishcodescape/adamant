@@ -11,11 +11,12 @@ pnpm --filter @adamant/server db:migrate
 pnpm dev
 ```
 
-`pnpm dev` runs everything: the API on `localhost:8787` and the worker (each restarted when its code
-changes), the renderer with hot reload, and Electron, which opens once the API answers. Their output
-is prefixed `[api]` and `[worker]`. An API already running on that port is used as it is, and
-`ADAMANT_API_URL` pointing at another machine leaves the server out. `ADAMANT_DEV_WORKER=off` keeps
-the worker out.
+`pnpm dev` runs the renderer with hot reload and Electron against the hosted API
+(`https://srv2150203.hstgr.cloud`). To work on the server, set `ADAMANT_API_URL=http://localhost:8787`
+(in `.env` or the shell): `pnpm dev` then also runs the API on that port and the worker (each restarted
+when its code changes, output prefixed `[api]` and `[worker]`), and Electron opens once the API
+answers. An API already running on that port is used as it is. `ADAMANT_DEV_WORKER=off` keeps the
+worker out.
 
 The task list is [docs/tasks.md](docs/tasks.md). Layout and
 security: [AGENTS.md](.agents/skills/AGENTS.md) (applies to people as well as agents).
