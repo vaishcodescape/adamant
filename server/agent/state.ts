@@ -41,6 +41,13 @@ export const AgentStateAnnotation = Annotation.Root({
     reducer: last,
     default: () => 'queued',
   }),
+  /** Classification of the run: ci, cd, security, or conflict. */
+  kind: Annotation<'ci' | 'cd' | 'security' | 'conflict'>({
+    reducer: last,
+    default: () => 'ci',
+  }),
+  /** The deployment environment when kind is cd (e.g. production, staging). */
+  deployEnvironment: Annotation<string | null>({ reducer: last, default: () => null }),
   /** Parsed once in retrieve; every later attempt reuses it. */
   failure: Annotation<FailureContext | null>({ reducer: last, default: () => null }),
   /** Local reproduction output from unchanged code, fed to repair prompt when confirmed failing. */

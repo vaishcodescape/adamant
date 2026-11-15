@@ -454,6 +454,7 @@ export function compileDeepHealGraph(
     sandbox: SandboxProvider
     recorder: RunRecorder
     autoMerge?: () => Promise<boolean>
+    setRunKind?: (kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
   },
   options: DeepRepairOptions & HealRouteOptions & { checkpointer?: BaseCheckpointSaver } = {},
 ) {

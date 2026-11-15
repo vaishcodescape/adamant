@@ -446,6 +446,10 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       }
     },
 
+    async failedChecks() {
+      return loadChecks()
+    },
+
     async unavailable() {
       return (await docker.unavailable?.(options.image ?? DEFAULT_SANDBOX_IMAGE)) ?? null
     },

@@ -219,6 +219,44 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(finalState.reproduction, 'Reproduced failure: Expected 3 to equal 5')
     assert.strictEqual(receivedReproduction, 'Reproduced failure: Expected 3 to equal 5')
   })
+
+  it('spots a failed deploy during retrieve and marks the run as cd', async () => {
+    let recordedKind: string | null = null
+    const deps = {
+      ...createMockDeps(),
+      setRunKind: async (kind: 'ci' | 'cd' | 'security' | 'conflict') => {
+        recordedKind = kind
+      },
+      sandbox: {
+        runValidation: async () => ({ verdict: 'pass', commands: ['npm test'], output: 'ok' }),
+        failedChecks: async () => ({
+          commands: [{ script: 'npm run build', command: 'npm run build', workdir: '.' }],
+          blocked: [],
+          installFailed: false,
+          isDeploy: true,
+          environment: 'production',
+        }),
+      } as SandboxProvider,
+    }
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-cd-deploy',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.kind, 'cd')
+    assert.strictEqual(finalState.deployEnvironment, 'production')
+    assert.strictEqual(recordedKind, 'cd')
+    assert.ok(
+      deps.recorder.audits.some(
+        (a) =>
+          a.eventType === 'run.retrieved' &&
+          a.payload.kind === 'cd' &&
+          a.payload.environment === 'production',
+      ),
+    )
+  })
 })
 
 describe('SecureGitClient Tool Boundary', () => {
@@ -519,6 +557,8 @@ describe('SecureGitClient Tool Boundary', () => {
         untestedCandidate: null,
         sandboxResult: { verdict: 'fail', commands: [] },
         reproduction: null,
+        kind: 'ci',
+        deployEnvironment: null,
         error: null,
         prNumber: null,
         prUrl: null,

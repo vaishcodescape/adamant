@@ -177,6 +177,9 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         },
         prepare: () => validation.prepare?.() ?? Promise.resolve(),
         check: (focus) => validation.check?.(focus) ?? Promise.resolve(null),
+        failedChecks: () =>
+          validation.failedChecks?.() ??
+          Promise.resolve({ commands: [], blocked: [], installFailed: false }),
         unavailable: async () => (await validation.unavailable?.()) ?? null,
       }
     : validation

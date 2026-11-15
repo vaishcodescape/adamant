@@ -93,6 +93,23 @@ export const createNodes = (deps: AgentDependencies) => {
         }
       }
 
+      let kind = state.kind ?? 'ci'
+      let deployEnvironment = state.deployEnvironment ?? null
+      if (deps.sandbox.failedChecks) {
+        try {
+          const checks = await deps.sandbox.failedChecks()
+          if (checks?.isDeploy || checks?.environment) {
+            if (kind !== 'conflict' && kind !== 'security') {
+              kind = 'cd'
+              deployEnvironment = checks.environment ?? null
+              await deps.setRunKind?.('cd')
+            }
+          }
+        } catch {
+          // If failed checks inspection fails, carry on
+        }
+      }
+
       const durationMs = Math.max(0, Math.round(performance.now() - startTime))
       await deps.recorder.audit('run.retrieved', {
         stage: 'retrieve',
@@ -100,10 +117,12 @@ export const createNodes = (deps: AgentDependencies) => {
         location: failure.location,
         failingTests: failure.failingTests,
         sources: sources.map((source) => source.path),
+        kind,
+        ...(deployEnvironment ? { environment: deployEnvironment } : {}),
         durationMs,
       })
 
-      return { failure, sources, reproduction, status: 'diagnosing' }
+      return { failure, sources, reproduction, kind, deployEnvironment, status: 'diagnosing' }
     },
 
     diagnoseNode: async (state: AgentState): Promise<Partial<AgentState>> => {

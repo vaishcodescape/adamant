@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { type SandboxOutcome } from '../agent/deps.ts'
+import { NO_FAILED_CHECKS } from './failed-steps.ts'
 import { DEFAULT_SANDBOX_IMAGE, type DockerSandboxProvider } from './sandbox-provider.ts'
 
 export const DEFAULT_NODE_INSTALL = 'npm ci --no-audit --no-fund'
@@ -296,6 +297,9 @@ export function createDetectingSandbox(
     },
     async reproduce(focus): Promise<SandboxOutcome | null> {
       return (await sandbox()).reproduce?.(focus) ?? null
+    },
+    async failedChecks() {
+      return (await sandbox()).failedChecks?.() ?? NO_FAILED_CHECKS
     },
     // Asked before any candidate exists, so it detects for itself and fixes nothing: the
     // sandbox the validations use is still decided at the first of them.
