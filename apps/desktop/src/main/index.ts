@@ -19,7 +19,9 @@ import { desktopControlActions } from './agent-control-actions.mjs'
 import { startAgentControl, type AgentControl } from './agent-control.mjs'
 import { pruneAgentAttachments } from './agent-attachments'
 import { LocalHostClient } from './local-host-client'
-import { stopProviderSignIns } from './provider-profiles'
+import { onCursorKeyChange, stopProviderSignIns } from './provider-profiles'
+import { usageLedgerPath } from './provider-usage-reader'
+import { USAGE_LEDGER_ENV } from '../../../../server/agent/providers/usage-ledger.ts'
 
 /** The main window, made again when it has been closed (macOS keeps the app alive without one). */
 function mainWindow(): BrowserWindow {
@@ -69,7 +71,11 @@ if (!app.requestSingleInstanceLock()) {
         error instanceof Error ? error.message : error,
       )
     }
-    const host = new LocalHostClient(app.getPath('userData'), control?.env ?? {})
+    const host = new LocalHostClient(app.getPath('userData'), {
+      ...control?.env,
+      [USAGE_LEDGER_ENV]: usageLedgerPath(),
+    })
+    onCursorKeyChange((key) => host.setEnv({ CURSOR_API_KEY: key }))
     registerIpcHandlers(host)
     // Attachments of prompts that were never sent, or sent long ago, do not pile up.
     void pruneAgentAttachments().catch(() => undefined)

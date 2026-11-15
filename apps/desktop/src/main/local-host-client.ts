@@ -3,11 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { runInBackground } from '../../../../server/shared/process.ts'
 
-/** A fork replaces the environment, so the child keeps the app's and gains the tool server. */
+/**
+ * A fork replaces the environment, so the child keeps the app's and gains the tool server. A
+ * Cursor key the app inherited is left out: Cursor runs only on the one set in Providers.
+ */
 function hostEnvironment(extra: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) {
-    if (typeof value === 'string') env[name] = value
+    if (typeof value === 'string' && name !== 'CURSOR_API_KEY') env[name] = value
   }
   return { ...env, ...extra }
 }
@@ -84,6 +87,24 @@ export class LocalHostClient {
       })
     })
     void this.ready.catch(() => {})
+  }
+
+  /**
+   * Credentials the host's runs use, changed while it runs: the next run picks them up, and a
+   * restarted host starts with them. Null removes one.
+   */
+  setEnv(values: Record<string, string | null>): void {
+    const next = { ...this.controlEnv }
+    for (const [name, value] of Object.entries(values)) {
+      if (value === null) delete next[name]
+      else next[name] = value
+    }
+    this.controlEnv = next
+    // A host still starting listens only once it is ready.
+    void this.ready.then(
+      () => this.child?.postMessage({ env: values }),
+      () => undefined,
+    )
   }
 
   async request(request: unknown): Promise<unknown> {

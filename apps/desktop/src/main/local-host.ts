@@ -5,6 +5,8 @@ import { redactText } from '../../../../server/agent/recorder.ts'
 const directory = process.argv[2]
 if (!directory || !process.parentPort) throw new Error('Desktop host must be launched by Electron')
 const parent = process.parentPort
+/** The only variables the app may change in a running host: the credentials its runs use. */
+const SETTABLE_ENV = new Set(['CURSOR_API_KEY'])
 async function start() {
   const { localHostSettings } = await import('../../../../server/orchestrator/settings.ts')
   const host = await createLocalHost({
@@ -16,7 +18,21 @@ async function start() {
   })
   let stopping = false
   parent.on('message', (event) => {
-    const message = event.data as { id?: unknown; request?: unknown; stop?: unknown }
+    const message = event.data as {
+      id?: unknown
+      request?: unknown
+      stop?: unknown
+      env?: unknown
+    }
+    if (typeof message.env === 'object' && message.env !== null) {
+      for (const [name, value] of Object.entries(message.env)) {
+        if (!SETTABLE_ENV.has(name)) continue
+        // The harnesses read process.env when each run starts.
+        if (typeof value === 'string' && value.length > 0) process.env[name] = value
+        else delete process.env[name]
+      }
+      return
+    }
     if (message.stop === true) {
       if (stopping) return
       stopping = true

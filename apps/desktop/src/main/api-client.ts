@@ -423,6 +423,18 @@ export async function setAutoMerge(autoMerge: boolean): Promise<UserSettings> {
   return parse.settings((await request('/settings', { method: 'PUT', body: { autoMerge } })).body)
 }
 
+/**
+ * The Cursor API key the Providers settings run on, kept by the API too so the heals the worker
+ * runs for this user can use Cursor. The answer never carries the key back.
+ */
+export async function saveCursorKey(apiKey: string): Promise<void> {
+  await request('/providers/cursor', { method: 'PUT', body: { apiKey } })
+}
+
+export async function removeCursorKey(): Promise<void> {
+  await request('/providers/cursor', { method: 'DELETE' })
+}
+
 /** Each live relay's way to drop its connection and dial again at once. */
 const activityReconnects = new Set<() => void>()
 

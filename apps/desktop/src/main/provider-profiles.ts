@@ -1,5 +1,6 @@
-// Provider accounts: the Terminal account each CLI is signed in to on its own, plus managed
-// accounts Adamant signs in separately. A managed Claude Code or Codex account is a config folder
+// Provider accounts: the Terminal account Claude Code and Codex are signed in to on their own,
+// plus managed accounts Adamant signs in separately. Cursor has no Terminal account: it runs on an
+// API key set here, never on a `cursor-agent login` left on the machine. A managed Claude Code or Codex account is a config folder
 // of its own (CLAUDE_CONFIG_DIR / CODEX_HOME) whose skills, settings and instructions link back
 // to the user's folder; a managed Cursor account is an API key kept encrypted with safeStorage.
 // Credentials never leave main: the renderer sees labels, identities and sign-in progress.
@@ -27,7 +28,6 @@ import {
   asksForCode,
   claudeIdentity,
   codexIdentity,
-  cursorIdentity,
   deviceCode,
   failureLine,
   fallbackModels,
@@ -39,6 +39,8 @@ import {
   signInUrl,
 } from './provider-accounts.mjs'
 import { detectProviders, providerSearchDirs } from './providers-detect.mjs'
+import { removeCursorKey, saveCursorKey } from './api-client'
+import { checkCursorKey } from '../../../../server/shared/cursor-key.ts'
 import { launchPlan, type LaunchPlan } from '../../../../server/shared/process.ts'
 
 interface ManagedRecord {
@@ -237,7 +239,11 @@ function ambientHome(providerId: 'claude' | 'codex'): string {
 
 async function profileEnv(record: ManagedRecord | null): Promise<NodeJS.ProcessEnv> {
   const env = baseEnv()
-  if (record === null) return env
+  if (record === null) {
+    // Only a key from these settings runs Cursor, not one the app happened to inherit.
+    delete env.CURSOR_API_KEY
+    return env
+  }
   if (record.providerId === 'claude') return { ...env, CLAUDE_CONFIG_DIR: profileDir(record) }
   if (record.providerId === 'codex') return { ...env, CODEX_HOME: profileDir(record) }
   const key = await storedApiKey(record.id)
@@ -326,9 +332,14 @@ async function readIdentity(
         return { signedIn: status.code === 0 ? null : false, identity: null }
       }
     }
-    const status = await run(binary('cursor'), ['status'], env)
-    if (status.inconclusive) return { signedIn: null, identity: null }
-    return cursorIdentity(status.output)
+    // `cursor-agent status` reports the machine's own login whatever key it is given.
+    const key = env.CURSOR_API_KEY
+    if (!key) return { signedIn: false, identity: null }
+    const check = await checkCursorKey(key)
+    return {
+      signedIn: check.valid,
+      identity: check.valid ? { email: check.email, plan: null, organization: null } : null,
+    }
   } catch {
     return { signedIn: null, identity: null }
   }
@@ -343,18 +354,19 @@ async function snapshot(): Promise<ProviderProfilesSnapshot> {
   const profiles: ProviderProfile[] = []
   for (const providerId of PROVIDER_IDS) {
     const terminal = ambient.get(providerId)
-    profiles.push({
-      id: null,
-      providerId,
-      label: 'Terminal account',
-      kind: 'ambient',
-      auth: 'oauth',
-      enabled: true,
-      signedIn: terminal?.signedIn ?? null,
-      identity: terminal?.identity ?? null,
-      accentColor: '#71717a',
-      signIn: { state: 'idle' },
-    })
+    if (providerId !== 'cursor')
+      profiles.push({
+        id: null,
+        providerId,
+        label: 'Terminal account',
+        kind: 'ambient',
+        auth: 'oauth',
+        enabled: true,
+        signedIn: terminal?.signedIn ?? null,
+        identity: terminal?.identity ?? null,
+        accentColor: '#71717a',
+        signIn: { state: 'idle' },
+      })
     for (const record of doc.profiles.filter((entry) => entry.providerId === providerId)) {
       profiles.push({
         id: record.id,
@@ -370,10 +382,55 @@ async function snapshot(): Promise<ProviderProfilesSnapshot> {
       })
     }
   }
-  return { profiles, selected: { ...doc.selected } }
+  return { profiles, selected: { ...doc.selected, cursor: cursorRecord(doc)?.id ?? null } }
+}
+
+/** The Cursor account runs use: the chosen one while it is usable, else the first that is. */
+function cursorRecord(doc: Document): ManagedRecord | null {
+  const usable = doc.profiles.filter(
+    (entry) => entry.providerId === 'cursor' && entry.enabled && entry.signedIn !== false,
+  )
+  return usable.find((entry) => entry.id === doc.selected.cursor) ?? usable[0] ?? null
+}
+
+let cursorKeyListener: ((key: string | null) => void) | null = null
+/** The key last handed out; undefined until the first sync, or after one that failed. */
+let syncedCursorKey: string | null | undefined
+
+/**
+ * Hands the key of the Cursor account in use to the local host, for agent runs, and to the API,
+ * for the heals the worker runs. Only a change is sent. At startup an empty answer is not: a key
+ * another computer saved stays until an account here is removed or switched off.
+ */
+async function syncCursorKey(startup = false): Promise<void> {
+  const record = cursorRecord(await load())
+  const key = record === null ? null : await storedApiKey(record.id)
+  if (key === syncedCursorKey) return
+  const first = syncedCursorKey === undefined
+  syncedCursorKey = key
+  cursorKeyListener?.(key)
+  if (key === null && (startup || first)) return
+  try {
+    if (key === null) await removeCursorKey()
+    else await saveCursorKey(key)
+  } catch (error) {
+    // Signed out or offline: tried again on the next change or refresh.
+    syncedCursorKey = undefined
+    console.error(
+      'The Cursor key did not reach the Adamant API',
+      error instanceof Error ? error.message : error,
+    )
+  }
+}
+
+/** Called with the Cursor key in use now and on every change; null when there is none. */
+export function onCursorKeyChange(listener: (key: string | null) => void): void {
+  cursorKeyListener = listener
+  void syncCursorKey(true)
 }
 
 async function broadcast(): Promise<ProviderProfilesSnapshot> {
+  void syncCursorKey()
   const next = await snapshot()
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(IpcChannel.ProviderProfilesChanged, next)
@@ -386,7 +443,7 @@ let refreshing: Promise<void> | null = null
 function refreshAmbient(): void {
   if (refreshing) return
   const stale = PROVIDER_IDS.filter(
-    (id) => (ambient.get(id)?.checkedAt ?? 0) < Date.now() - AMBIENT_STALE_MS,
+    (id) => id !== 'cursor' && (ambient.get(id)?.checkedAt ?? 0) < Date.now() - AMBIENT_STALE_MS,
   )
   if (stale.length === 0) return
   refreshing = (async () => {
@@ -474,6 +531,7 @@ async function startSignIn(record: ManagedRecord): Promise<void> {
 
 export async function listProviderProfiles(): Promise<ProviderProfilesSnapshot> {
   refreshAmbient()
+  void syncCursorKey()
   return snapshot()
 }
 
@@ -537,10 +595,15 @@ export async function setProviderApiKey(
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('This computer cannot encrypt the key, so it was not saved')
   }
-  // Checked with the CLI before it is kept, so a mistyped key never becomes an account.
-  const status = await run(binary('cursor'), ['status'], { ...baseEnv(), CURSOR_API_KEY: value })
-  const read = cursorIdentity(status.output)
-  if (!read.signedIn) throw new Error('Cursor did not accept that API key')
+  // Checked with Cursor before it is kept, so a mistyped key never becomes an account.
+  let check: Awaited<ReturnType<typeof checkCursorKey>>
+  try {
+    check = await checkCursorKey(value)
+  } catch {
+    throw new Error('Cursor could not be reached to check the key. Try again.')
+  }
+  if (!check.valid) throw new Error('Cursor did not accept that API key')
+  const read = { identity: { email: check.email, plan: null, organization: null } }
   const secrets = await readSecrets()
   secrets[record.id] = safeStorage.encryptString(value).toString('base64')
   await writeSecrets(secrets)
@@ -604,6 +667,7 @@ export async function selectProviderProfile(
   if (!isProviderId(providerId)) throw new Error('Unknown provider')
   const doc = await load()
   if (profileId === null) {
+    if (providerId === 'cursor') throw new Error('Cursor runs on an API key account')
     doc.selected[providerId] = null
   } else {
     const record = await findRecord(profileId)
@@ -641,6 +705,14 @@ async function readCodexModels(record: ManagedRecord | null): Promise<ProviderMo
 
 async function readCursorModels(record: ManagedRecord | null): Promise<ProviderModelList> {
   const profileId = record?.id ?? null
+  if (record === null) {
+    return {
+      providerId: 'cursor',
+      profileId,
+      models: fallbackModels('cursor'),
+      error: 'Add a Cursor API key in Settings › Providers to load its models.',
+    }
+  }
   try {
     const result = await run(binary('cursor'), ['models'], await profileEnv(record))
     const models = parseCursorModels(result.output)
@@ -651,7 +723,7 @@ async function readCursorModels(record: ManagedRecord | null): Promise<ProviderM
       profileId,
       models: fallbackModels('cursor'),
       error: /authentication required|not logged in/i.test(result.output)
-        ? 'Sign in to Cursor to load its models.'
+        ? 'Cursor did not accept this account’s API key.'
         : failureLine(result.output),
     }
   } catch (cause) {
@@ -669,7 +741,12 @@ export async function listProviderModels(
   profileId: unknown,
 ): Promise<ProviderModelList> {
   if (!isProviderId(providerId)) throw new Error('Unknown provider')
-  const record = profileId === null ? null : await findRecord(profileId)
+  const record =
+    profileId !== null
+      ? await findRecord(profileId)
+      : providerId === 'cursor'
+        ? cursorRecord(await load())
+        : null
   if (record !== null && record.providerId !== providerId) {
     throw new Error('That account belongs to another provider')
   }

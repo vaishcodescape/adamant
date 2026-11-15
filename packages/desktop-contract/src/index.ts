@@ -530,8 +530,8 @@ export type ProviderSignIn =
 
 /**
  * An account a provider's CLI runs as. The Terminal account (id null) is whatever the CLI is
- * signed in to on its own; a managed account has its own config folder, or for Cursor its own API
- * key, which stays in main and never crosses to the renderer.
+ * signed in to on its own; Cursor has none. A managed account has its own config folder, or for
+ * Cursor its own API key, which never crosses to the renderer.
  */
 export interface ProviderProfile {
   id: string | null
@@ -549,7 +549,7 @@ export interface ProviderProfile {
 
 export interface ProviderProfilesSnapshot {
   profiles: ProviderProfile[]
-  /** The account each provider runs as; null is the Terminal account. */
+  /** The account each provider runs as; null is the Terminal account, or for Cursor no account. */
   selected: Record<ProviderId, string | null>
 }
 

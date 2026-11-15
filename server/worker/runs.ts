@@ -56,6 +56,11 @@ export type RunStore = {
    * repository, or an owner who never signed in) it merges, as the product does.
    */
   autoMerge: (runId: string) => Promise<boolean>
+  /**
+   * The Adamant user a run is for, by the same rule: whoever started it, else the user signed in
+   * with the GitHub account that owns or installed the repository. Null when there is none.
+   */
+  runOwner: (runId: string) => Promise<string | null>
   /** Stopped from the desktop app: the run publishes, pushes and merges nothing more. */
   isStopped: (runId: string) => Promise<boolean>
   /** Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database. */
@@ -101,7 +106,8 @@ export async function failAbandonedRuns(
 }
 
 export function createRunStore(db: Db): RunStore {
-  return {
+  // Named, not `this`: the worker spreads these into its dependencies and calls them unbound.
+  const store: RunStore = {
     async loadRun(runId) {
       const rows = await db
         .select({
@@ -223,7 +229,7 @@ export function createRunStore(db: Db): RunStore {
       })
     },
 
-    async autoMerge(runId) {
+    async runOwner(runId) {
       const owners = await db
         .select({
           createdBy: runs.createdByUserId,
@@ -236,25 +242,16 @@ export function createRunStore(db: Db): RunStore {
         .where(eq(runs.id, runId))
         .limit(1)
       const owner = owners[0]
-      if (!owner) return true
-
-      if (owner.createdBy) {
-        const rows = await db
-          .select({ autoMerge: users.autoMerge })
-          .from(users)
-          .where(eq(users.id, owner.createdBy))
-          .limit(1)
-        return rows[0]?.autoMerge ?? true
-      }
+      if (!owner) return null
+      if (owner.createdBy) return owner.createdBy
       // A personal installation's account is a person who can sign in. An
-      // organization never signs in, so its installer's setting is the one that
-      // applies; without it, manual mode was ignored on every org repository.
+      // organization never signs in, so its installer is the one whose settings
+      // apply; without that, manual mode was ignored on every org repository.
       for (const githubId of [owner.accountGithubId, owner.installedByGithubId]) {
         if (githubId === null) continue
         const rows = await db
-          .select({ autoMerge: users.autoMerge })
+          .select({ userId: userIdentities.userId })
           .from(userIdentities)
-          .innerJoin(users, eq(users.id, userIdentities.userId))
           .where(
             and(
               eq(userIdentities.provider, 'github'),
@@ -262,9 +259,20 @@ export function createRunStore(db: Db): RunStore {
             ),
           )
           .limit(1)
-        if (rows[0]) return rows[0].autoMerge
+        if (rows[0]) return rows[0].userId
       }
-      return true
+      return null
+    },
+
+    async autoMerge(runId) {
+      const userId = await store.runOwner(runId)
+      if (userId === null) return true
+      const rows = await db
+        .select({ autoMerge: users.autoMerge })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1)
+      return rows[0]?.autoMerge ?? true
     },
 
     async setRunKind(runId, kind) {
@@ -274,6 +282,7 @@ export function createRunStore(db: Db): RunStore {
         .where(eq(runs.id, runId))
     },
   }
+  return store
 }
 
 /** False when the run was stopped, which nothing the worker finishes later may undo. */

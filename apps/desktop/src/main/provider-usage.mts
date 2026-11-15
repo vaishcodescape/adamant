@@ -516,3 +516,71 @@ export function codexLimitsFromRateLimits(
   }
   return { windows, plan: planName(limits.planType) }
 }
+
+/** The ledger's window for models: the same month the tracked lines cover. */
+const LEDGER_MODEL_DAYS = 30
+
+/**
+ * What Adamant's own Cursor runs spent, from the ledger the host writes one JSON line per run
+ * to: models over the last month, largest first, and the last `USAGE_DAILY_DAYS` days ending
+ * today, oldest first, each run a session. Null when it holds no Cursor run in that time. Cursor
+ * keeps an API key's usage on its servers, out of reach, so this counts only runs made here.
+ */
+export function cursorTokensFromLedger(text: string, now: Date): ClaudeUsageReading | null {
+  const today = localDayMs(now)
+  const since = now.getTime() - LEDGER_MODEL_DAYS * DAY_MS
+  const models = new Map<string, ProviderModelUsage>()
+  const days = new Map<number, { tokens: number; runs: number }>()
+  for (const line of text.split('\n')) {
+    const entry = parseRecord(line)
+    if (entry === null || entry.provider !== 'cursor') continue
+    const at = finiteNumber(entry.at)
+    if (at === null || at < since || at > now.getTime() + DAY_MS) continue
+    const name = typeof entry.model === 'string' && entry.model.length > 0 ? entry.model : 'auto'
+    const spent: ProviderModelUsage = {
+      model: name.slice(0, 120),
+      inputTokens: count(entry.inputTokens),
+      outputTokens: count(entry.outputTokens),
+      cacheReadTokens: count(entry.cacheReadTokens),
+      cacheWriteTokens: count(entry.cacheWriteTokens),
+    }
+    const total = modelTotal(spent)
+    if (total === 0) continue
+    const sum = models.get(spent.model)
+    models.set(
+      spent.model,
+      sum === undefined
+        ? spent
+        : {
+            model: spent.model,
+            inputTokens: sum.inputTokens + spent.inputTokens,
+            outputTokens: sum.outputTokens + spent.outputTokens,
+            cacheReadTokens: sum.cacheReadTokens + spent.cacheReadTokens,
+            cacheWriteTokens: sum.cacheWriteTokens + spent.cacheWriteTokens,
+          },
+    )
+    const local = new Date(at)
+    const day = localDayMs(local)
+    const seen = days.get(day) ?? { tokens: 0, runs: 0 }
+    days.set(day, { tokens: seen.tokens + total, runs: seen.runs + 1 })
+  }
+  if (models.size === 0) return null
+  const daily: ProviderDailyUsage[] = []
+  for (let offset = USAGE_DAILY_DAYS - 1; offset >= 0; offset--) {
+    const day = today - offset * DAY_MS
+    const seen = days.get(day)
+    daily.push({
+      date: dayString(day),
+      tokens: seen?.tokens ?? 0,
+      messages: null,
+      sessions: seen?.runs ?? 0,
+    })
+  }
+  return {
+    models: [...models.values()].sort(
+      (a, b) =>
+        modelTotal(b) - modelTotal(a) || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0),
+    ),
+    daily,
+  }
+}

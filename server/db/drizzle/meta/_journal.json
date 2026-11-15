@@ -127,6 +127,13 @@
       "when": 1794730669311,
       "tag": "0017_dusty_dreaming_celestial",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1794757219330,
+      "tag": "0018_provider_credentials",
+      "breakpoints": true
     }
   ]
 }

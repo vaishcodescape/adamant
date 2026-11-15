@@ -21,6 +21,10 @@ export function providerReach(
   const adapter = PROVIDER_ADAPTERS[provider]
   const api = adapter.api?.via(env) ?? null
   if (api !== null) return { transport: 'api', via: api, binary: null }
+  const required = adapter.cli.requiredEnv
+  if (required !== undefined && !env[required]) {
+    return { transport: null, reason: adapter.cliAccess.missing }
+  }
   const binary = find(provider, env)
   return binary === null
     ? { transport: null, reason: adapter.cliAccess.missing }

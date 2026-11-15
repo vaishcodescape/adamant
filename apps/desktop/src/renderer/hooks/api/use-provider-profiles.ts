@@ -46,7 +46,7 @@ export function providerAccounts(
   return (snapshot?.profiles ?? []).filter((profile) => profile.providerId === providerId)
 }
 
-/** The account a provider runs as: the chosen one, or the Terminal account. */
+/** The account a provider runs as: the chosen one, or the Terminal account (none for Cursor). */
 export function selectedAccount(
   snapshot: ProviderProfilesSnapshot | undefined,
   providerId: ProviderId,

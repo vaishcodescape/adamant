@@ -1,6 +1,7 @@
 // Settings ▸ Providers ▸ Accounts: the Terminal account the CLI is signed in to on its own, and
 // the accounts Adamant signs in separately so one provider can run on several subscriptions.
-// Signing in happens in the CLI itself (browser or device code); Cursor accounts take an API key.
+// Signing in happens in the CLI itself (browser or device code). Cursor has no Terminal account:
+// it runs only on an API key added here, which heals on the Adamant API use as well.
 // Main keeps every credential; this page only sees who an account is and how its sign-in is going.
 import { useState, type ReactNode } from 'react'
 import { ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -328,7 +329,7 @@ function AddAccount(props: {
           {props.disabled
             ? `Install ${meta.binary} to add accounts.`
             : providerId === 'cursor'
-              ? 'Another Cursor account runs on its own API key.'
+              ? 'Cursor runs on an API key from cursor.com › Dashboard › Integrations. Agents here and your heals use it.'
               : `Another account signs in to ${meta.binary} separately and shares your skills, settings and instructions.`}
         </span>
         <Button
