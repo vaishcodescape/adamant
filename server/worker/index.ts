@@ -45,6 +45,7 @@ import {
   type HitlMergeInput,
 } from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
+import { securityScanStep } from '../security/scan.ts'
 
 /**
  * `graph_step` loads the run and invokes `compileDeepHealGraph`. That helper
@@ -760,12 +761,21 @@ async function main() {
       '*/15 * * * * reap_abandoned_runs',
       // Catches what webhooks missed: unbound installs and red builds.
       '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
+      // Scans repositories daily for dependency vulnerabilities.
+      '0 2 * * * security_scan ?jobKey=security_scan&jobKeyMode=preserve_run_at&max=1',
       // A claim older than ten minutes belongs to a worker that is gone.
       '* * * * * sweep_hitl_publishing ?jobKey=sweep_hitl_publishing&jobKeyMode=preserve_run_at&max=1',
     ].join('\n'),
     taskList: {
       graph_step: async (payload, helpers) => {
         await graphStep(payload, helpers, deps)
+      },
+      security_scan: async (payload, helpers) => {
+        if (!github) {
+          helpers.logger.info('security scan skipped: GitHub App is not configured')
+          return
+        }
+        await securityScanStep(payload, helpers, { db, github })
       },
       cleanup_oauth_states: async (_payload, helpers) => {
         const deleted = await drainExpiredOAuthStates(() => deleteExpiredOAuthStates(db))

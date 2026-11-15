@@ -23,6 +23,7 @@ describe('database schema', () => {
       schema.prPublications,
       schema.toolInvocations,
       schema.auditEvents,
+      schema.securityFindings,
     ].map((table) => getTableName(table))
 
     assert.deepEqual(names.sort(), [
@@ -36,6 +37,7 @@ describe('database schema', () => {
       'repositories',
       'runs',
       'sandbox_results',
+      'security_findings',
       'sessions',
       'tool_invocations',
       'triage_results',
