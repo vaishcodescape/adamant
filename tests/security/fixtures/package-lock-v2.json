@@ -1,0 +1,74 @@
+{
+  "name": "sample-npm-v2",
+  "version": "1.0.0",
+  "lockfileVersion": 2,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "sample-npm-v2",
+      "version": "1.0.0",
+      "dependencies": {
+        "express": "^4.18.2"
+      },
+      "devDependencies": {
+        "@types/node": "^20.10.0",
+        "typescript": "^5.2.2"
+      }
+    },
+    "node_modules/@types/node": {
+      "version": "20.10.0",
+      "dev": true
+    },
+    "node_modules/express": {
+      "version": "4.18.2",
+      "dependencies": {
+        "ms": "2.1.3"
+      }
+    },
+    "node_modules/ms": {
+      "version": "2.1.3"
+    },
+    "node_modules/tslib": {
+      "version": "2.6.2",
+      "dev": true
+    },
+    "node_modules/typescript": {
+      "version": "5.2.2",
+      "dev": true,
+      "dependencies": {
+        "tslib": "2.6.2"
+      }
+    }
+  },
+  "dependencies": {
+    "@types/node": {
+      "version": "20.10.0",
+      "dev": true
+    },
+    "express": {
+      "version": "4.18.2",
+      "dependencies": {
+        "ms": {
+          "version": "2.1.3"
+        }
+      }
+    },
+    "ms": {
+      "version": "2.1.3"
+    },
+    "tslib": {
+      "version": "2.6.2",
+      "dev": true
+    },
+    "typescript": {
+      "version": "5.2.2",
+      "dev": true,
+      "dependencies": {
+        "tslib": {
+          "version": "2.6.2",
+          "dev": true
+        }
+      }
+    }
+  }
+}

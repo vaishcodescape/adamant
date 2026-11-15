@@ -240,6 +240,13 @@ export interface GitHubClient {
     owner: string
     name: string
   }): Promise<ConflictRepair[]>
+  getFileContents?(input: {
+    installationId: string
+    owner: string
+    name: string
+    path: string
+    ref?: string
+  }): Promise<string | null>
   appWebhook(): Promise<AppWebhook>
 }
 
@@ -699,6 +706,27 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         hasSecret: Boolean(hook.secret),
         events: app.events ?? [],
         permissions: app.permissions ?? {},
+      }
+    },
+
+    async getFileContents(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${input.owner}/${input.name}`
+      const query = input.ref ? `?ref=${encodeURIComponent(input.ref)}` : ''
+      try {
+        const response = await call(
+          token,
+          'GET',
+          `/repos/${repo}/contents/${input.path}${query}`,
+          undefined,
+          'application/vnd.github.raw+json',
+        )
+        return await response.text()
+      } catch (error) {
+        if (error instanceof GitHubApiError && error.status === 404) {
+          return null
+        }
+        throw error
       }
     },
   }
