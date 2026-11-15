@@ -26,7 +26,8 @@ const serverRoot = fileURLToPath(new URL('../server/', import.meta.url))
 const configFor = (dir) =>
   fileURLToPath(new URL(`../apps/desktop/vite.${dir}.config.mts`, import.meta.url))
 
-// Main's default, and the origin the OAuth redirect URIs in .env.example point at.
+// The local server's origin, which the OAuth redirect URIs in .env.example point at. Electron is
+// handed it too, since main's own default is the hosted API.
 const apiUrl = new URL(process.env.ADAMANT_API_URL || 'http://localhost:8787')
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const API_START_TIMEOUT_MS = 20_000
@@ -212,7 +213,12 @@ function startElectron() {
   electronProcess = spawn(electronPath, ['.', ...process.argv.slice(2)], {
     cwd: root,
     stdio: 'inherit',
-    env: { ...process.env, NODE_ENV: 'development', VITE_DEV_SERVER_URL: devServerUrl },
+    env: {
+      ...process.env,
+      ADAMANT_API_URL: apiUrl.origin,
+      NODE_ENV: 'development',
+      VITE_DEV_SERVER_URL: devServerUrl,
+    },
   })
 
   const child = electronProcess
