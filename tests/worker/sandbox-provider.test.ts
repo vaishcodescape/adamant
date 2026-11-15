@@ -768,4 +768,43 @@ describe('sandbox checks inside a repair', () => {
       await fs.rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('reproduces failure on unchanged code using focused command without running full suite', async () => {
+    const dir = await checkout('vitest run')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+      const result = await provider.reproduce?.(focus)
+      assert.equal(result?.verdict, 'pass')
+      assert.deepEqual(result?.commands, ['npm ci', focused])
+      // Full test suite 'npm test' was NOT executed
+      assert.deepEqual(seen, ['npm ci', focused])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns null from reproduce when no focused command and no failed checks exist', async () => {
+    const dir = await checkout('make test')
+    try {
+      const { seen, sandbox } = installingDocker(dir)
+      const provider = createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: dir,
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+      })
+      assert.equal(await provider.reproduce?.([]), null)
+      assert.deepEqual(seen, [])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
 })

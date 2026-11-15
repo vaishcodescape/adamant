@@ -294,6 +294,9 @@ export function createDetectingSandbox(
     async check(focus): Promise<SandboxOutcome | null> {
       return (await sandbox()).check?.(focus) ?? null
     },
+    async reproduce(focus): Promise<SandboxOutcome | null> {
+      return (await sandbox()).reproduce?.(focus) ?? null
+    },
     // Asked before any candidate exists, so it detects for itself and fixes nothing: the
     // sandbox the validations use is still decided at the first of them.
     async unavailable() {

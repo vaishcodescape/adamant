@@ -51,6 +51,9 @@ export function cliRepairPrompt(input: Parameters<RepairProvider['repair']>[0]):
     RULES,
     bounded(describeFailure(input.failure), 24_000),
     bounded(describeSources(input.sources), 24_000),
+    input.reproduction
+      ? `Local reproduction on unchanged code confirmed the failure:\n${bounded(input.reproduction, 8_000)}`
+      : '',
     input.previousAttempt
       ? `Candidate ${input.previousAttempt.attemptNumber} already failed. Do not repeat it.\n${bounded(input.previousAttempt.patch, 12_000)}\n${bounded(input.previousAttempt.failure, 8_000)}`
       : '',

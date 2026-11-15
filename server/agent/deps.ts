@@ -90,6 +90,13 @@ export interface SandboxProvider {
    */
   check?(focus: readonly string[]): Promise<SandboxOutcome | null>
   /**
+   * Runs failing checks on the unchanged code before repairing to confirm the failure.
+   * Runs dependency installation, focused failing tests if available, then failed CI steps.
+   * Does NOT run the full test suite. Returns null if neither focused tests nor failed CI steps
+   * can be identified. Never records a pass to sandbox_results.
+   */
+  reproduce?(focus?: readonly string[]): Promise<SandboxOutcome | null>
+  /**
    * Why the sandbox cannot run anything now (Docker is down, its image will not pull), or null
    * when it can. Asked before a repair, so a heal waits instead of paying for an untestable fix.
    */
@@ -140,6 +147,7 @@ export interface RepairProvider {
     failure: FailureContext
     sources: readonly SourceExcerpt[]
     previousAttempt: PreviousAttempt | null
+    reproduction?: string | null
   }): Promise<{ diagnosis: string; plan: string; patch: string }>
 }
 

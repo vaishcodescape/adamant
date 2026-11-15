@@ -160,6 +160,65 @@ describe('Agent System LangGraph Core', () => {
     assert.strictEqual(sandboxRuns, 0)
     assert.strictEqual(deps.recorder.publications.length, 0)
   })
+
+  it('ends with run.not_reproduced and 0 model calls when reproduction passes on unchanged code', async () => {
+    const deps = createMockDeps()
+    let modelCalled = false
+    deps.llm.diagnose = async () => {
+      modelCalled = true
+      return 'diag'
+    }
+    deps.sandbox.reproduce = async () => ({
+      verdict: 'pass',
+      commands: ['npm test'],
+      output: 'all clean',
+    })
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-not-reproduced',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.status, 'failed')
+    assert.match(String(finalState.error), /could not be reproduced on unchanged code/)
+    assert.strictEqual(modelCalled, false)
+    assert.ok(
+      deps.recorder.audits.some(
+        (a) => a.eventType === 'run.not_reproduced' && a.payload.stage === 'retrieve',
+      ),
+    )
+  })
+
+  it('passes reproduction failure output to repair when reproduction fails', async () => {
+    const deps = createMockDeps()
+    deps.sandbox.reproduce = async () => ({
+      verdict: 'fail',
+      commands: ['npm test'],
+      output: 'Reproduced failure: Expected 3 to equal 5',
+    })
+    let receivedReproduction: string | null | undefined = undefined
+    const repairDeps: AgentDependencies = {
+      git: deps.git,
+      sandbox: deps.sandbox,
+      recorder: deps.recorder,
+      repair: {
+        repair: async (input) => {
+          receivedReproduction = input.reproduction
+          return { diagnosis: 'd', plan: 'p', patch: 'diff' }
+        },
+      },
+    }
+
+    const finalState = await compileHealGraph(repairDeps).invoke({
+      runId: 'run-reproduced-repair',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.reproduction, 'Reproduced failure: Expected 3 to equal 5')
+    assert.strictEqual(receivedReproduction, 'Reproduced failure: Expected 3 to equal 5')
+  })
 })
 
 describe('SecureGitClient Tool Boundary', () => {
@@ -459,6 +518,7 @@ describe('SecureGitClient Tool Boundary', () => {
         maxAttempts: 3,
         untestedCandidate: null,
         sandboxResult: { verdict: 'fail', commands: [] },
+        reproduction: null,
         error: null,
         prNumber: null,
         prUrl: null,

@@ -5,7 +5,12 @@ import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from 
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
-import { finalRunReason, publicToolText, RunStoppedError } from './public-errors.ts'
+import {
+  COULD_NOT_REPRODUCE_REASON,
+  finalRunReason,
+  publicToolText,
+  RunStoppedError,
+} from './public-errors.ts'
 import { redactText } from './recorder.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
@@ -68,6 +73,26 @@ export const createNodes = (deps: AgentDependencies) => {
       // Parsed here, once. Retries reuse it instead of re-downloading the log.
       const failure = parseFailure(logs)
       const sources = await readSources((path) => git.readFile(path), failure)
+
+      let reproduction: string | null = null
+      if (deps.sandbox.reproduce) {
+        try {
+          const outcome = await deps.sandbox.reproduce(failure.failingTests)
+          if (outcome?.verdict === 'pass') {
+            await deps.recorder.audit('run.not_reproduced', {
+              stage: 'retrieve',
+              baseSha: state.baseSha,
+            })
+            return { status: 'failed', error: COULD_NOT_REPRODUCE_REASON }
+          }
+          if (outcome?.verdict === 'fail') {
+            reproduction = redactText(outcome.output).slice(-8_000)
+          }
+        } catch {
+          // If reproduction cannot run, carry on as today
+        }
+      }
+
       const durationMs = Math.max(0, Math.round(performance.now() - startTime))
       await deps.recorder.audit('run.retrieved', {
         stage: 'retrieve',
@@ -78,7 +103,7 @@ export const createNodes = (deps: AgentDependencies) => {
         durationMs,
       })
 
-      return { failure, sources, status: 'diagnosing' }
+      return { failure, sources, reproduction, status: 'diagnosing' }
     },
 
     diagnoseNode: async (state: AgentState): Promise<Partial<AgentState>> => {
@@ -172,6 +197,7 @@ export const createNodes = (deps: AgentDependencies) => {
             failure: state.failure,
             sources: state.sources,
             previousAttempt: previousAttempt(state),
+            reproduction: state.reproduction,
           })
           findings = { ...findings, diagnostics: result.diagnosis, plan: result.plan }
           reply = result.patch

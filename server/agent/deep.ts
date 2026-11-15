@@ -135,7 +135,7 @@ export function createDeepRepair(
   options: DeepRepairOptions = {},
 ): RepairProvider {
   return {
-    async repair({ failure, sources, previousAttempt }) {
+    async repair({ failure, sources, previousAttempt, reproduction }) {
       const model = await deepModel(options)
       let calls = 0
       let delegations = 0
@@ -303,6 +303,9 @@ export function createDeepRepair(
       const input = [
         bounded(describeFailure(failure)),
         bounded(describeSources(sources)),
+        reproduction
+          ? `Local reproduction on unchanged code confirmed the failure:\n${bounded(reproduction, 8_000)}`
+          : '',
         previousAttempt
           ? `Candidate ${previousAttempt.attemptNumber} already failed:\n${bounded(previousAttempt.patch, 12_000)}\n${bounded(previousAttempt.failure, 8_000)}`
           : '',
