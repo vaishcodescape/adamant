@@ -117,6 +117,14 @@ start() {
   compose "$image" run --rm --no-deps migrate || return 1
   log "Starting api, worker and caddy on $image"
   compose "$image" up -d --no-build --remove-orphans api worker caddy || return 1
+  reload_caddy "$image"
+}
+
+reload_caddy() {
+  # Picks up Caddyfile changes without dropping connections. A bad Caddyfile keeps
+  # the running config, so it only warns.
+  compose "$1" exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null ||
+    warn "caddy did not reload deploy/Caddyfile; it keeps its previous config"
 }
 
 show_logs() {
