@@ -657,6 +657,36 @@ describe('Approval mode at the merge', () => {
     assert.deepStrictEqual(merged, [7])
   })
 
+  it('proves a cd run waits for review with auto-merge on', async () => {
+    const { deps: d, merged, bodies } = deps(async () => true)
+    let openedTitle = ''
+    d.git.openPr = async (_branch, _base, title, body) => {
+      openedTitle = title
+      bodies.push(body)
+      return { number: 7, url: 'https://github.com/test/repo/pull/7' }
+    }
+    const finalState = await compileHealGraph(d).invoke({
+      runId: 'run-cd-merge',
+      repository,
+      baseSha: 'abc',
+      kind: 'cd',
+      deployEnvironment: 'production',
+    })
+    assert.strictEqual(finalState.status, 'awaiting_hitl')
+    assert.deepStrictEqual(merged, [])
+    assert.match(openedTitle, /^Fix deploy:/)
+    assert.match(bodies[0] ?? '', /Deploy workflow failed/)
+    assert.match(bodies[0] ?? '', /production/)
+    assert.ok(
+      d.recorder.audits.some(
+        (a) =>
+          a.eventType === 'run.awaiting_review' &&
+          a.payload.prNumber === 7 &&
+          a.payload.reason === 'cd_deploy_review',
+      ),
+    )
+  })
+
   it('leaves the PR open for review in manual mode', async () => {
     const { deps: d, merged } = deps(async () => false)
     const finalState = await compileHealGraph(d).invoke({

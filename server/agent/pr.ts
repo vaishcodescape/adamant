@@ -21,6 +21,9 @@ export interface PrContent {
   readonly baseSha?: string
   /** The candidate that passed, for the list of changed files. */
   readonly patch?: string
+  readonly kind?: 'ci' | 'cd' | 'security' | 'conflict'
+  readonly environment?: string | null
+  readonly workflowName?: string | null
 }
 
 export const MADE_WITH = 'Made with Adamant'
@@ -33,16 +36,26 @@ function section(text: string): string {
   return `${clean.slice(0, MAX_SECTION_CHARS)}\n\n_(truncated)_`
 }
 
-export function buildPrTitle(failure: FailureContext): string {
+export function buildPrTitle(
+  failure: FailureContext,
+  kind?: 'ci' | 'cd' | 'security' | 'conflict',
+): string {
   const subject = failure.firstError ?? failure.failingTests[0] ?? 'failing CI check'
   const oneLine = redactText(subject).split('\n')[0]?.trim() ?? 'failing CI check'
   const trimmed = oneLine.length > 60 ? `${oneLine.slice(0, 57)}...` : oneLine
 
+  if (kind === 'cd') {
+    return `Fix deploy: ${trimmed}`
+  }
   return `fix: ${trimmed}`
 }
 
-export function buildCommitMessage(failure: FailureContext, runId: string): string {
-  return [buildPrTitle(failure), '', `Adamant run ${runId}.`, '', MADE_WITH].join('\n')
+export function buildCommitMessage(
+  failure: FailureContext,
+  runId: string,
+  kind?: 'ci' | 'cd' | 'security' | 'conflict',
+): string {
+  return [buildPrTitle(failure, kind), '', `Adamant run ${runId}.`, '', MADE_WITH].join('\n')
 }
 
 function shortSha(sha: string): string {
@@ -60,6 +73,17 @@ function summary(content: PrContent): string {
     content.attemptNumber > 1
       ? ` It took ${content.attemptNumber} attempts to find one that held.`
       : ''
+
+  if (content.kind === 'cd') {
+    const envInfo = content.environment ? ` for environment \`${content.environment}\`` : ''
+    const wfInfo = content.workflowName ? ` in workflow \`${content.workflowName}\`` : ''
+    return [
+      `Deploy workflow failed${where}${wfInfo}${envInfo} with ${error}. This PR fixes it.`,
+      '',
+      `Adamant read the failing deploy log, found the cause, and wrote the change below. The change passed the project's checks in a sealed container before this PR was opened. Deploy fixes always wait for human review.${attempts}`,
+    ].join('\n')
+  }
+
   return [
     `CI failed${where} with ${error}. This PR fixes it.`,
     '',

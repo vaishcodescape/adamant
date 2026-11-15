@@ -454,7 +454,7 @@ export const createNodes = (deps: AgentDependencies) => {
         const branch = git.agentBranch
 
         // One push, after the pass. See docs/performance.md.
-        await git.commit(buildCommitMessage(state.failure, state.runId))
+        await git.commit(buildCommitMessage(state.failure, state.runId, state.kind))
         const headSha = await git.push(branch)
 
         const body = buildPrBody({
@@ -470,12 +470,14 @@ export const createNodes = (deps: AgentDependencies) => {
             branch: state.repository.defaultBranch,
           },
           baseSha: state.baseSha,
+          kind: state.kind,
+          environment: state.deployEnvironment,
           ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
         })
         const pr = await git.openPr(
           branch,
           state.repository.defaultBranch,
-          buildPrTitle(state.failure),
+          buildPrTitle(state.failure, state.kind),
           body,
         )
 
@@ -513,12 +515,13 @@ export const createNodes = (deps: AgentDependencies) => {
         throw new Error('PR number missing before merge phase')
       }
 
-      // Manual mode: the PR is the deliverable and a person merges it. The worker's sync
-      // marks the run succeeded once they do, or aborted if they close it.
-      if (deps.autoMerge && !(await deps.autoMerge())) {
+      // Manual mode or CD run: a cd run never merges on its own, whatever the repo's
+      // merge setting. The PR is the deliverable and a person merges it.
+      if (state.kind === 'cd' || (deps.autoMerge && !(await deps.autoMerge()))) {
         await deps.recorder.audit('run.awaiting_review', {
           prNumber: state.prNumber,
           prUrl: state.prUrl,
+          ...(state.kind === 'cd' ? { reason: 'cd_deploy_review' } : {}),
         })
         return { status: 'awaiting_hitl' }
       }
