@@ -411,9 +411,23 @@ describe('POST /runs/:id/publish via route', () => {
       })
     const first = await request()
     assert.equal(first.status, 200)
+    // A retry after a lost response must be recognisable as a replay, not a permanent failure.
     const second = await request()
-    // The run is now awaiting_hitl → 'run_not_active' fires before 'already_published'.
-    assert.ok(second.status === 400 || second.status === 409)
+    assert.equal(second.status, 409)
+    const body = (await second.json()) as { reason: string }
+    assert.equal(body.reason, 'already_published')
+  })
+
+  it('accepts a patch whose JSON encoding is far larger than its character count', async () => {
+    const { runId, route } = await setupLocalRun()
+    // Every quote is escaped as two bytes, so this body is ~400 KB for ~200k characters.
+    const patch = 'diff --git a/x b/x\n+' + '"'.repeat(199_000)
+    const response = await route.request(`/${runId}/publish`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ patch, candidateHash: sha256hex(patch) }),
+    })
+    assert.equal(response.status, 200)
   })
 })
 
@@ -505,6 +519,44 @@ describe('store.ingestEvents', () => {
         assert.equal(error.reason, 'privileged_event')
         return true
       },
+    )
+  })
+
+  it('rejects server-authored events that drive merge and deploy matching', async () => {
+    const { store, runId } = await setupRun()
+    for (const eventType of [
+      'run.succeeded',
+      'run.retrieved',
+      'run.deploy_failed',
+      'run.hitl_approved',
+      'run.local_patch_submitted',
+    ]) {
+      await assert.rejects(
+        () => store.ingestEvents(userId, runId, [{ eventType, payload: {} }]),
+        (error) => {
+          assert.ok(error instanceof IngestEventsError)
+          assert.equal(error.reason, 'privileged_event')
+          return true
+        },
+        eventType,
+      )
+    }
+  })
+
+  it('rejects events for a worker-execution run', async () => {
+    const { store, runId } = await setupRun('worker')
+    await assert.rejects(
+      () => store.ingestEvents(userId, runId, [{ eventType: 'run.step', payload: {} }]),
+      (error) => {
+        assert.ok(error instanceof IngestEventsError)
+        assert.equal(error.reason, 'not_local_run')
+        return true
+      },
+    )
+    const detail = await store.detail(userId, runId)
+    assert.equal(
+      detail?.auditEvents.find((e) => e.eventType === 'run.step'),
+      undefined,
     )
   })
 

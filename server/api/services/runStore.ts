@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   AuditEventSchema,
   PATCH_DIFF_MAX_LENGTH,
-  PRIVILEGED_EVENT_TYPES,
+  LOCAL_RUNNER_EVENT_TYPES,
   PR_BODY_MAX_LENGTH,
   RunDetailSchema,
   RunSummarySchema,
@@ -113,9 +113,11 @@ export class RunDecisionForbiddenError extends Error {
 
 /**
  * Reasons an audit-event ingestion batch is rejected.
- * - `privileged_event`  — the batch contains an event type only the VPS worker may record.
+ * - `privileged_event`  — the batch has an event type outside LOCAL_RUNNER_EVENT_TYPES; only
+ *                         the server may record it.
+ * - `not_local_run`     — the run executes on the worker, which records its own trail.
  */
-export type IngestEventsErrorReason = 'privileged_event'
+export type IngestEventsErrorReason = 'privileged_event' | 'not_local_run'
 
 export class IngestEventsError extends Error {
   readonly reason: IngestEventsErrorReason
@@ -123,6 +125,27 @@ export class IngestEventsError extends Error {
     super(message)
     this.name = 'IngestEventsError'
     this.reason = reason
+  }
+}
+
+/** Rejects the whole batch before anything is written if one event is not the runner's to record. */
+function assertLocalRunnerEvents(events: readonly IngestEventInput[]): void {
+  for (const event of events) {
+    if (!LOCAL_RUNNER_EVENT_TYPES.has(event.eventType)) {
+      throw new IngestEventsError(
+        'privileged_event',
+        `Event type '${event.eventType}' may not be recorded by the local runner`,
+      )
+    }
+  }
+}
+
+function assertLocalRun(execution: string | undefined): void {
+  if (execution !== 'local') {
+    throw new IngestEventsError(
+      'not_local_run',
+      'Only runs with execution=local accept events from the local runner',
+    )
   }
 }
 
@@ -213,6 +236,8 @@ export interface RunApiStore {
 
 /** The states a resume applies to: the heal ended without a result and can be picked up again. */
 const RESUMABLE = ['aborted', 'failed'] as const
+/** A local run accepts its patch only while it is still being healed. */
+const LOCAL_PUBLISHABLE = ['queued', 'running'] as const
 
 /** The states a stop applies to. A run waiting on its PR is settled on GitHub instead. */
 const STOPPABLE = ['queued', 'running'] as const
@@ -486,7 +511,11 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             .from(repositoryHealSettings)
             .where(eq(repositoryHealSettings.repositoryId, run.repositoryId))
             .limit(1)
-          await enqueueGraphStep(tx, runId, policy?.modelSettings)
+          // A local run belongs to the desktop runner; handing it to the worker would have
+          // both of them heal it. The runner picks a queued local run up again on its own.
+          if (run.execution === 'worker') {
+            await enqueueGraphStep(tx, runId, policy?.modelSettings)
+          }
           await tx
             .insert(auditEvents)
             .values({ runId, eventType: 'run.resumed', actorUserId: userId, payload: {} })
@@ -762,11 +791,14 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       }
 
       return db.transaction(async (tx) => {
+        // Locked so a concurrent stop, abort or second publish queues behind this one
+        // instead of being overwritten by it.
         const rows = await tx
           .select()
           .from(runs)
           .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId)))
           .limit(1)
+          .for('update')
         const run = rows[0]
         if (!run) return null
 
@@ -777,15 +809,8 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           )
         }
 
-        const activeStatuses: string[] = ['queued', 'running']
-        if (!activeStatuses.includes(run.status)) {
-          throw new PublishLocalRunError(
-            'run_not_active',
-            `Run is in status '${run.status}' and no longer accepts publication`,
-          )
-        }
-
-        // Check for existing patch attempt to enforce idempotency / duplicate prevention.
+        // Checked before the status: a publish that succeeded has already moved the run to
+        // awaiting_hitl, so a retry must hear already_published (409), not run_not_active.
         const existingPatches = await tx
           .select({ outcome: patchAttempts.outcome })
           .from(patchAttempts)
@@ -795,6 +820,13 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           throw new PublishLocalRunError(
             'already_published',
             'A passing patch has already been recorded for this run',
+          )
+        }
+
+        if (!LOCAL_PUBLISHABLE.some((status) => status === run.status)) {
+          throw new PublishLocalRunError(
+            'run_not_active',
+            `Run is in status '${run.status}' and no longer accepts publication`,
           )
         }
 
@@ -810,6 +842,8 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 
         // Local runs always go to awaiting_hitl: a human must approve before anything
         // merges, since we cannot verify tests ran in an isolated sandbox.
+        // Known gap (Milestone 2): nothing opens a PR from this patch yet, so there is no
+        // pr_publications row and approve answers 409 no_pr_publication; abort still works.
         const updated = await tx
           .update(runs)
           .set({
@@ -817,7 +851,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             updatedAt: new Date(),
             version: sql`${runs.version} + 1`,
           })
-          .where(eq(runs.id, runId))
+          .where(and(eq(runs.id, runId), inArray(runs.status, LOCAL_PUBLISHABLE)))
           .returning()
         const updatedRun = updated[0]
         if (!updatedRun) throw new Error(`publishLocal: run ${runId} vanished during status update`)
@@ -841,22 +875,16 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
     async ingestEvents(userId, runId, events) {
       if (!UUID.test(runId)) return null
 
-      // Reject any privileged event types before touching the database.
-      for (const event of events) {
-        if (PRIVILEGED_EVENT_TYPES.has(event.eventType)) {
-          throw new IngestEventsError(
-            'privileged_event',
-            `Event type '${event.eventType}' may only be recorded by the VPS worker`,
-          )
-        }
-      }
+      assertLocalRunnerEvents(events)
 
       const rows = await db
-        .select({ id: runs.id })
+        .select({ execution: runs.execution })
         .from(runs)
         .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId)))
         .limit(1)
-      if (rows.length === 0) return null
+      const run = rows[0]
+      if (!run) return null
+      assertLocalRun(run.execution)
 
       if (events.length === 0) return { ingested: 0 }
 
@@ -1133,19 +1161,19 @@ export function createMemoryRunApiStore(
         )
       }
 
-      const activeStatuses: string[] = ['queued', 'running']
-      if (!activeStatuses.includes(entry.run.status)) {
-        throw new PublishLocalRunError(
-          'run_not_active',
-          `Run is in status '${entry.run.status}' and no longer accepts publication`,
-        )
-      }
-
+      // Same order as the Postgres store: a retry after a successful publish is a 409.
       const hasSuccess = entry.patches.some((p) => p.outcome === 'success')
       if (hasSuccess) {
         throw new PublishLocalRunError(
           'already_published',
           'A passing patch has already been recorded for this run',
+        )
+      }
+
+      if (!LOCAL_PUBLISHABLE.some((status) => status === entry.run.status)) {
+        throw new PublishLocalRunError(
+          'run_not_active',
+          `Run is in status '${entry.run.status}' and no longer accepts publication`,
         )
       }
 
@@ -1180,14 +1208,8 @@ export function createMemoryRunApiStore(
       const entry = entries.get(runId)
       if (!entry || entry.userId !== userId) return null
 
-      for (const event of events) {
-        if (PRIVILEGED_EVENT_TYPES.has(event.eventType)) {
-          throw new IngestEventsError(
-            'privileged_event',
-            `Event type '${event.eventType}' may only be recorded by the VPS worker`,
-          )
-        }
-      }
+      assertLocalRunnerEvents(events)
+      assertLocalRun(entry.run.execution)
 
       if (events.length === 0) return { ingested: 0 }
 

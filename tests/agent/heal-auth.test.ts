@@ -224,6 +224,29 @@ describe('heal authentication architecture', () => {
     }
   })
 
+  it('11. a missing CLI is not_installed and keeps the install guidance', () => {
+    const reach = providerReach('claude', {}, () => null)
+    assert.equal(reach.transport, null)
+    assert.equal(reach.reasonCode, 'not_installed')
+    assert.ok(reach.reason.length > 0)
+    assert.equal(describeUnavailableReason(reach, 'claude'), reach.reason)
+  })
+
+  it('12. expiry words alone are not read as the provider signing out', () => {
+    // A heal can hit someone else's expired token; without an auth signal it is not the model's.
+    assert.equal(classifyProviderError('codex', new Error('GitHub: token expired')), null)
+    assert.equal(classifyProviderError('codex', new Error('session expired, retrying')), null)
+
+    const lapsed = classifyProviderError('codex', new Error('Your subscription expired.'))
+    assert.ok(lapsed instanceof ProviderUnavailableError)
+    assert.equal(lapsed.reasonCode, 'subscription_expired')
+
+    const unauthorised = Object.assign(new Error('token expired'), { status: 401 })
+    const classified = classifyProviderError('codex', unauthorised)
+    assert.ok(classified instanceof ProviderUnavailableError)
+    assert.equal(classified.reasonCode, 'subscription_expired')
+  })
+
   it('10. describeUnavailableReason formats every reason code accurately', () => {
     assert.equal(
       describeUnavailableReason({ reasonCode: 'signed_out' }, 'codex'),

@@ -156,13 +156,32 @@ export type PublishLocalRunRequest = z.infer<typeof PublishLocalRunRequestSchema
 export const INGEST_EVENTS_MAX = 50
 
 /**
- * Privileged event types that only the VPS worker may record.
- * The ingestion endpoint rejects any client submission of these.
+ * The only event types the local runner may record: heal progress the timeline shows.
+ * An allowlist, not a blocklist, because the server reads some events to decide things
+ * (`run.succeeded` marks a merge, `run.retrieved` and `run.deploy_*` steer deploy matching),
+ * and a new server-authored event must not become forgeable by default. Run state changes
+ * (queued, started, stopped, sandboxed, merged, …) are only ever written by the server.
  */
-export const PRIVILEGED_EVENT_TYPES: ReadonlySet<string> = new Set([
-  'run.sandboxed',
-  'run.merged',
-  'run.pr_opened',
+export const LOCAL_RUNNER_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'run.step',
+  'run.tool_call',
+  'run.diagnosing',
+  'run.diagnosed',
+  'run.investigated',
+  'run.planning',
+  'run.planned',
+  'run.plan_updated',
+  'run.agent_tried',
+  'run.provider_limited',
+  'run.provider_skipped',
+  'run.provider_switched',
+  'run.provider_unavailable',
+  'run.patching',
+  'run.patched',
+  'run.no_failure',
+  'run.not_reproduced',
+  'run.unfixable_failure',
+  'run.gave_up',
 ])
 
 /** One event the local runner wants to sync to the server audit trail. */

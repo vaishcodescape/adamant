@@ -39,12 +39,11 @@ export function providerReach(
     return { transport: 'cli', via: adapter.cliAccess.via, binary }
   }
 
-  let reasonCode: ProviderUnavailableReason = 'worker_unconfigured'
+  // Codex can also run on a login or key without its CLI, so what is missing is credentials.
+  // The others need their CLI binary, and `cliAccess.missing` says how to install it.
+  let reasonCode: ProviderUnavailableReason = 'not_installed'
   if (provider === 'codex') {
-    const sourceInfo = openAiSource(env)
-    if (sourceInfo.reasonCode) {
-      reasonCode = sourceInfo.reasonCode
-    }
+    reasonCode = openAiSource(env).reasonCode ?? 'worker_unconfigured'
   }
 
   return { transport: null, reason: adapter.cliAccess.missing, reasonCode }

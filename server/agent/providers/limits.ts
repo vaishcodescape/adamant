@@ -218,6 +218,10 @@ function messageOf(error: unknown): string {
   return typeof error === 'string' ? error : ''
 }
 
+// Only these words alone say the provider's own login lapsed. "token expired" or "session
+// expired" can come from anything a heal touches (a GitHub installation token, a tool), so
+// they only refine the reason once a 401/403 or other auth signal has already been seen.
+const PROVIDER_EXPIRED_TEXT = /subscription (?:has )?expired|login (?:has )?expired/i
 const EXPIRED_TEXT = /subscription expired|token expired|session expired|login expired/i
 const INVALID_KEY_TEXT = /invalid api key|invalid x-api-key|incorrect api key|invalid_api_key/i
 
@@ -258,7 +262,7 @@ export function classifyProviderError(
     code === 'MODEL_AUTHENTICATION' ||
     AUTH_TEXT.test(text) ||
     INVALID_KEY_TEXT.test(text) ||
-    EXPIRED_TEXT.test(text)
+    PROVIDER_EXPIRED_TEXT.test(text)
   ) {
     let reasonCode: ProviderUnavailableReason = 'signed_out'
     let message = `${label} is not signed in on this machine.`

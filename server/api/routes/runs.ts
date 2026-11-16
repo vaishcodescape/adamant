@@ -164,7 +164,10 @@ export function createRunsRoute(
    */
   route.post(
     '/:id/publish',
-    bodyLimit({ maxSize: 220 * 1024 }), // patch (200 KB) + metadata overhead
+    // The schema caps characters, not bytes: JSON escaping can write one character as up to six
+    // bytes (\u0000), so 224k characters of patch, diagnosis and plan fit in at most ~1.35 MB.
+    // The limit must not refuse a body the schema would accept.
+    bodyLimit({ maxSize: 1536 * 1024 }),
     async (c) => {
       const body = await c.req.json().catch(() => null)
       const parsed = PublishLocalRunRequestSchema.safeParse(body)
@@ -196,7 +199,8 @@ export function createRunsRoute(
    *
    * Security:
    * - Caller must be authenticated and own the run.
-   * - Privileged event types (run.sandboxed, run.merged, run.pr_opened) are blocked.
+   * - Run must have execution='local'; the worker records its own trail.
+   * - Only LOCAL_RUNNER_EVENT_TYPES (heal progress) are accepted; run state events stay server-only.
    * - Payloads are accepted as-is; redaction happens at read time (same as worker path).
    */
   route.post('/:id/events', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
@@ -215,7 +219,8 @@ export function createRunsRoute(
       return c.json(result)
     } catch (error) {
       if (error instanceof IngestEventsError) {
-        return c.json({ error: error.message, reason: error.reason }, 403)
+        const status = error.reason === 'not_local_run' ? 400 : 403
+        return c.json({ error: error.message, reason: error.reason }, status)
       }
       throw error
     }

@@ -120,7 +120,8 @@ export function describeUnavailableReason(
       case 'subscription_expired':
         return 'Subscription expired'
       case 'not_installed':
-        return 'CLI not installed'
+        // The worker's reason names the binary and how to install it; keep that guidance.
+        return entry.reason ?? 'CLI not installed'
       case 'worker_unconfigured':
         return 'Worker has no provider configured'
       case 'invalid_key':

@@ -150,7 +150,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
         throw new ProviderUnavailableError(
           provider,
           `${known.message} ${providerAdapter(provider).cli.signIn}`,
-          { cause: known },
+          { reasonCode: known.reasonCode, cause: known },
         )
       throw known ?? run.unrecognised(reply.error)
     }
