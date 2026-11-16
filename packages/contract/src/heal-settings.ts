@@ -128,7 +128,8 @@ export const HealModelCatalogSchema = z.array(HealProviderCatalogSchema).max(4)
 
 /** Maps structured unavailability reasons to clear user-facing guidance. */
 export function describeUnavailableReason(
-  catalog: { reason?: string; reasonCode?: ProviderUnavailableReason } | undefined,
+  catalog:
+    { reason?: string | undefined; reasonCode?: ProviderUnavailableReason | undefined } | undefined,
   provider: HealProvider,
 ): string {
   if (!catalog) return 'Not available'
