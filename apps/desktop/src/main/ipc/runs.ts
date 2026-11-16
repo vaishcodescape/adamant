@@ -1,7 +1,11 @@
+import { existsSync } from 'node:fs'
+import { BrowserWindow } from 'electron'
 import { HealModelSettingsSchema } from '../../../../../packages/contract/src/heal-settings.ts'
 import { handle } from './handle'
 import { IpcChannel, type CreateRunRequest, type HealModelChoice } from '@adamant/desktop-contract'
 import * as api from '../api-client'
+import { LocalHealRunner } from '../../../../../server/agent/local-runner.ts'
+import { registeredWorkspacePaths } from '../workspaces'
 
 // The renderer is untrusted: every argument is checked here, at runtime.
 function runId(value: unknown): string {
@@ -24,9 +28,24 @@ function choiceOf(choice: {
   }
 }
 
+function resolveWorkspacePath(repoPath?: string): string {
+  const registered = registeredWorkspacePaths()
+  if (repoPath && (registered.includes(repoPath) || existsSync(repoPath))) {
+    return repoPath
+  }
+  const first = registered[0]
+  if (first !== undefined) {
+    return first
+  }
+  if (repoPath) {
+    return repoPath
+  }
+  return process.cwd()
+}
+
 function createRunRequest(value: unknown): CreateRunRequest {
   if (typeof value !== 'object' || value === null) throw new Error('Invalid run request')
-  const { repositoryId, sourceSha, modelSettings } = value as Record<string, unknown>
+  const { repositoryId, sourceSha, modelSettings, execution, repoPath } = value as Record<string, unknown>
   if (typeof repositoryId !== 'string' || repositoryId.length === 0 || repositoryId.length > 200) {
     throw new Error('Choose a repository')
   }
@@ -44,20 +63,73 @@ function createRunRequest(value: unknown): CreateRunRequest {
           ...(chosen.fallbacks === undefined ? {} : { fallbacks: chosen.fallbacks.map(choiceOf) }),
           ...(chosen.onLimit === undefined ? {} : { onLimit: chosen.onLimit }),
         }
+  const execTarget = execution === 'local' ? 'local' : execution === 'worker' ? 'worker' : undefined
+  const pathVal = typeof repoPath === 'string' && repoPath.trim().length > 0 ? repoPath.trim() : undefined
   return {
     repositoryId,
     sourceSha: sourceSha.trim().toLowerCase(),
     ...(settings === null ? {} : { modelSettings: settings }),
+    ...(execTarget !== undefined ? { execution: execTarget } : {}),
+    ...(pathVal !== undefined ? { repoPath: pathVal } : {}),
   }
 }
+
+const activeLocalRuns = new Map<string, AbortController>()
 
 export function registerRunsIpc(): void {
   handle(IpcChannel.RunsList, () => api.listRuns())
   handle(IpcChannel.RunsGet, (_event, id: unknown) => api.getRun(runId(id)))
-  handle(IpcChannel.RunsCreate, (_event, request: unknown) =>
-    api.createRun(createRunRequest(request)),
-  )
-  handle(IpcChannel.RunsStop, (_event, id: unknown) => api.stopRun(runId(id)))
+  handle(IpcChannel.RunsCreate, async (_event, request: unknown) => {
+    const input = createRunRequest(request)
+    const run = await api.createRun(input)
+
+    if (input.execution === 'local') {
+      const controller = new AbortController()
+      activeLocalRuns.set(run.id, controller)
+
+      const runner = new LocalHealRunner({
+        publishCandidate: (rId, pub) => api.publishLocalRun(rId, pub),
+        syncEvents: (rId, events) => api.ingestRunEvents(rId, events),
+        onProgress: (event) => {
+          for (const win of BrowserWindow.getAllWindows()) {
+            win.webContents.send(IpcChannel.ActivityEvent, {
+              id: run.id,
+              type: event.eventType,
+              data: event.payload,
+            })
+          }
+        },
+      })
+
+      const targetPath = resolveWorkspacePath(input.repoPath)
+      void runner
+        .run({
+          runId: run.id,
+          repositoryId: input.repositoryId,
+          repoPath: targetPath,
+          sourceSha: input.sourceSha,
+          modelSettings: input.modelSettings,
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => {
+          console.error(`[local-runner] run ${run.id} failed:`, error)
+        })
+        .finally(() => {
+          activeLocalRuns.delete(run.id)
+        })
+    }
+
+    return run
+  })
+  handle(IpcChannel.RunsStop, async (_event, id: unknown) => {
+    const rId = runId(id)
+    const localController = activeLocalRuns.get(rId)
+    if (localController) {
+      localController.abort()
+      activeLocalRuns.delete(rId)
+    }
+    return api.stopRun(rId)
+  })
   handle(IpcChannel.RunsResume, (_event, id: unknown) => api.resumeRun(runId(id)))
   handle(IpcChannel.HealModels, () => api.listHealModels())
   handle(IpcChannel.ReposList, () => api.listRepositories())
