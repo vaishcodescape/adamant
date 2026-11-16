@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { parseStatusPorcelain } from '../../apps/desktop/src/main/workspace-file-rules.mts'
 import {
   countStatusLines,
   describeGitFailure,
@@ -19,6 +24,46 @@ import {
 } from '../../apps/desktop/src/main/git-worktrees.mts'
 
 const SHA = '1234abc1234abc1234abc1234abc1234abc1234a'
+
+it('reports a real worktree merge conflict and preserves the local edit', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'adamant-worktree-conflict-'))
+  const checkout = join(root, 'feature checkout')
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    git(root, 'init', '-b', 'main')
+    git(root, 'config', 'user.name', 'Adamant test')
+    git(root, 'config', 'user.email', 'adamant@example.invalid')
+    await writeFile(join(root, 'conflict.txt'), 'base\n')
+    git(root, 'add', 'conflict.txt')
+    git(root, 'commit', '-m', 'base')
+    git(
+      root,
+      ...worktreeAddArgs({ target: checkout, branch: 'feature', existing: false, baseRef: 'main' }),
+    )
+    await writeFile(join(root, 'conflict.txt'), 'main\n')
+    git(root, 'commit', '-am', 'main edit')
+    await writeFile(join(checkout, 'conflict.txt'), 'feature\n')
+    git(checkout, 'commit', '-am', 'feature edit')
+    await writeFile(join(checkout, 'local.txt'), 'local edit\n')
+    assert.throws(() => git(checkout, 'merge', '--no-edit', 'main'), { status: 1 })
+    const conflict = await readFile(join(checkout, 'conflict.txt'), 'utf8')
+    const status = parseStatusPorcelain(git(checkout, 'status', '--porcelain=v1', '-z'))
+    assert.deepEqual(
+      status.changed.map(({ path, status }) => [path, status]),
+      [['conflict.txt', 'U']],
+    )
+    assert.deepEqual(
+      status.untracked.map(({ path }) => path),
+      ['local.txt'],
+    )
+    assert.match(conflict, /<<<<<<< HEAD/)
+    assert.equal(await readFile(join(checkout, 'local.txt'), 'utf8'), 'local edit\n')
+    assert.match(await readFile(join(root, 'conflict.txt'), 'utf8'), /^main\r?\n$/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 const ROOT = '/Users/a/.adamant/worktrees'
 
 const PORCELAIN = [

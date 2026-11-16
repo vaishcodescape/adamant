@@ -274,6 +274,13 @@ export function user(body: unknown): ApiUser {
     name: name.length > 0 ? name : u.username,
     email: isString(u.email) ? u.email : null,
     providers: Array.isArray(u.providers) ? u.providers.filter(isString) : [],
+    ...(Array.isArray(u.githubAccountIds)
+      ? {
+          githubAccountIds: u.githubAccountIds.filter(
+            (id): id is string => isString(id) && /^\d+$/.test(id),
+          ),
+        }
+      : {}),
   }
 }
 
