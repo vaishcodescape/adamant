@@ -94,6 +94,7 @@ import {
 import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-corner-actions'
 import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { usePerformanceScanAction, usePerformanceScanQuery } from '@/hooks/api/use-performance-scan'
+import { useScanActivity } from '@/hooks/api/use-scan-activity'
 import {
   PerformanceFindingsPlaceholder,
   PerformanceScanHeadline,
@@ -1993,6 +1994,17 @@ function PerformancePanel(props: {
   const running = scan?.state === 'running'
   const stale = scan !== undefined && scan.baseSha !== null && scan.baseSha !== scan.headSha
   const done = (scan?.agents ?? []).filter((agent) => agent.status === 'succeeded').length
+  const activity = useScanActivity(scan?.runId ?? null, running)
+  // The findings of a scan that finished while the panel was open come in one group at a time,
+  // so the result is noticed; findings that were already there when it opened just show. Worked
+  // out while rendering from the last value of `running` (React's pattern for state that follows
+  // a prop), not in an effect, so the reveal starts on the same paint as the findings.
+  const [wasRunning, setWasRunning] = useState(running)
+  const [justFinished, setJustFinished] = useState(false)
+  if (wasRunning !== running) {
+    setWasRunning(running)
+    setJustFinished(wasRunning && !running && scan?.state === 'succeeded')
+  }
 
   let status: ReactNode
   if (scan === undefined) {
@@ -2081,6 +2093,7 @@ function PerformancePanel(props: {
           {running ? (
             <PerformanceScanProgress
               scan={scan}
+              activity={activity}
               agentLabel={(name) => PERF_AGENT_LABEL[name] ?? name}
             />
           ) : null}
@@ -2093,30 +2106,39 @@ function PerformancePanel(props: {
         ) : null}
         {running && scan.findings.length === 0
           ? null
-          : PERF_IMPACT_ORDER.map((impact) => {
+          : PERF_IMPACT_ORDER.map((impact, order) => {
               const rows = (scan?.findings ?? [])
                 .map((finding, index) => ({ finding, index }))
                 .filter(({ finding }) => finding.impact === impact)
               return (
-                <PanelGroup
+                <div
                   key={impact}
-                  title={`${IMPACT_LABEL[impact]} (${String(rows.length)})`}
-                  rows={rows.map(({ finding, index }) => (
-                    <ToolRow
-                      key={`${finding.file}:${String(finding.line)}:${finding.title}`}
-                      title={finding.title}
-                      meta={`${finding.file.split('/').at(-1) ?? finding.file}${finding.line ? `:${String(finding.line)}` : ''}`}
-                      selected={props.activePane === `perf:${String(index)}`}
-                      previewTitle={finding.title}
-                      previewLines={[
-                        `${IMPACT_LABEL[finding.impact]} · ${finding.category} · ${finding.effort} fix`,
-                        finding.evidence,
-                      ].filter((line) => line.length > 0)}
-                      onSelect={() => props.onOpen(`perf:${String(index)}`)}
-                    />
-                  ))}
-                  empty={null}
-                />
+                  className={cn(
+                    justFinished &&
+                      'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:fill-mode-both motion-safe:duration-300',
+                  )}
+                  // Worst first, 70ms apart: the four groups are all in within a third of a second.
+                  style={justFinished ? { animationDelay: `${String(order * 70)}ms` } : undefined}
+                >
+                  <PanelGroup
+                    title={`${IMPACT_LABEL[impact]} (${String(rows.length)})`}
+                    rows={rows.map(({ finding, index }) => (
+                      <ToolRow
+                        key={`${finding.file}:${String(finding.line)}:${finding.title}`}
+                        title={finding.title}
+                        meta={`${finding.file.split('/').at(-1) ?? finding.file}${finding.line ? `:${String(finding.line)}` : ''}`}
+                        selected={props.activePane === `perf:${String(index)}`}
+                        previewTitle={finding.title}
+                        previewLines={[
+                          `${IMPACT_LABEL[finding.impact]} · ${finding.category} · ${finding.effort} fix`,
+                          finding.evidence,
+                        ].filter((line) => line.length > 0)}
+                        onSelect={() => props.onOpen(`perf:${String(index)}`)}
+                      />
+                    ))}
+                    empty={null}
+                  />
+                </div>
               )
             })}
       </div>
