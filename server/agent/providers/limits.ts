@@ -1,4 +1,8 @@
-import { PROVIDER_SHORT_LABELS, type HealProvider } from '@adamant/contract'
+import {
+  PROVIDER_SHORT_LABELS,
+  type HealProvider,
+  type ProviderUnavailableReason,
+} from '@adamant/contract'
 
 /**
  * A provider refused work because a usage or rate limit was reached. `resetsAt` is when it said
@@ -28,10 +32,16 @@ export class ProviderLimitError extends Error {
  */
 export class ProviderUnavailableError extends Error {
   readonly provider: HealProvider
-  constructor(provider: HealProvider, message: string, options: { cause?: unknown } = {}) {
+  readonly reasonCode: ProviderUnavailableReason
+  constructor(
+    provider: HealProvider,
+    message: string,
+    options: { reasonCode?: ProviderUnavailableReason | undefined; cause?: unknown } = {},
+  ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause })
     this.name = 'ProviderUnavailableError'
     this.provider = provider
+    this.reasonCode = options.reasonCode ?? 'signed_out'
   }
 }
 
@@ -208,6 +218,9 @@ function messageOf(error: unknown): string {
   return typeof error === 'string' ? error : ''
 }
 
+const EXPIRED_TEXT = /subscription expired|token expired|session expired|login expired/i
+const INVALID_KEY_TEXT = /invalid api key|invalid x-api-key|incorrect api key|invalid_api_key/i
+
 /**
  * Reads a provider failure as a limit or a missing login, or returns null for anything else (a
  * bug, a bad patch, a network blip the SDK already retried). It looks at the HTTP status the API
@@ -239,8 +252,25 @@ export function classifyProviderError(
       { resetsAt, quota, cause: error },
     )
   }
-  if (status === 401 || status === 403 || code === 'MODEL_AUTHENTICATION' || AUTH_TEXT.test(text)) {
-    return new ProviderUnavailableError(provider, `${label} is not signed in on this machine.`, {
+  if (
+    status === 401 ||
+    status === 403 ||
+    code === 'MODEL_AUTHENTICATION' ||
+    AUTH_TEXT.test(text) ||
+    INVALID_KEY_TEXT.test(text) ||
+    EXPIRED_TEXT.test(text)
+  ) {
+    let reasonCode: ProviderUnavailableReason = 'signed_out'
+    let message = `${label} is not signed in on this machine.`
+    if (EXPIRED_TEXT.test(text)) {
+      reasonCode = 'subscription_expired'
+      message = `${label} subscription expired. Sign in again.`
+    } else if (INVALID_KEY_TEXT.test(text)) {
+      reasonCode = 'invalid_key'
+      message = `${label} API key is invalid.`
+    }
+    return new ProviderUnavailableError(provider, message, {
+      reasonCode,
       cause: error,
     })
   }

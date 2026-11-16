@@ -1,11 +1,20 @@
-import { type HealProvider, type HealTransport } from '@adamant/contract'
+import {
+  type HealProvider,
+  type HealTransport,
+  type ProviderUnavailableReason,
+} from '@adamant/contract'
+import { openAiSource } from './adapters/codex-endpoint.ts'
 import { findCli } from './cli.ts'
 import { PROVIDER_ADAPTERS } from './registry.ts'
 
 /** How the worker can run a provider here, if it can. `via` and `reason` are safe to show. */
 export type ProviderReach =
   | { readonly transport: HealTransport; readonly via: string; readonly binary: string | null }
-  | { readonly transport: null; readonly reason: string }
+  | {
+      readonly transport: null
+      readonly reason: string
+      readonly reasonCode?: ProviderUnavailableReason
+    }
 
 /**
  * Prefers a model API key, which runs in the worker's own agent loop with its tool boundary and
@@ -26,7 +35,17 @@ export function providerReach(
     return { transport: null, reason: adapter.cliAccess.missing }
   }
   const binary = find(provider, env)
-  return binary === null
-    ? { transport: null, reason: adapter.cliAccess.missing }
-    : { transport: 'cli', via: adapter.cliAccess.via, binary }
+  if (binary !== null) {
+    return { transport: 'cli', via: adapter.cliAccess.via, binary }
+  }
+
+  let reasonCode: ProviderUnavailableReason = 'worker_unconfigured'
+  if (provider === 'codex') {
+    const sourceInfo = openAiSource(env)
+    if (sourceInfo.reasonCode) {
+      reasonCode = sourceInfo.reasonCode
+    }
+  }
+
+  return { transport: null, reason: adapter.cliAccess.missing, reasonCode }
 }

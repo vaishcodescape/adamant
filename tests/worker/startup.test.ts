@@ -396,7 +396,7 @@ describe('worker', () => {
               }),
             }),
           ),
-        /Sign in with the Codex CLI, or set OPENAI_API_KEY/,
+        /Sign in with the Codex CLI|server provider/,
       )
     } finally {
       if (previousKey === undefined) delete process.env.OPENAI_API_KEY

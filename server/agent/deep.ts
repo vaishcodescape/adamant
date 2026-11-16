@@ -428,9 +428,11 @@ export function createHealRepair(
               })
         if (cli !== null) return api === null ? cli : cliFirst(cli, api)
         if (api !== null) return api()
+        const reasonCode = reach.transport === null ? reach.reasonCode : 'worker_unconfigured'
         throw new ProviderUnavailableError(
           choice.provider,
           reach.transport === null ? reach.reason : 'This worker has no checkout a CLI could edit.',
+          reasonCode ? { reasonCode } : {},
         )
       },
     })),

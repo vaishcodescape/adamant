@@ -1,9 +1,33 @@
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { PROVIDER_DEFINITIONS } from '@adamant/contract'
+import { PROVIDER_DEFINITIONS, type ProviderUnavailableReason } from '@adamant/contract'
 import { neonGatewayOptions } from '../../../neon/gateway.ts'
 import { type ModelEndpoint } from '../adapter.ts'
+
+export class SubscriptionExpiredError extends Error {
+  readonly reasonCode = 'subscription_expired' as const
+  constructor(message = 'Codex subscription expired. Sign in again with the Codex CLI.') {
+    super(message)
+    this.name = 'SubscriptionExpiredError'
+  }
+}
+
+export class SubscriptionSignedOutError extends Error {
+  readonly reasonCode = 'signed_out' as const
+  constructor(message = 'Codex is not signed in with ChatGPT. Sign in with the Codex CLI.') {
+    super(message)
+    this.name = 'SubscriptionSignedOutError'
+  }
+}
+
+export class WorkerUnconfiguredError extends Error {
+  readonly reasonCode = 'worker_unconfigured' as const
+  constructor(message = 'The healing worker has no provider configured.') {
+    super(message)
+    this.name = 'WorkerUnconfiguredError'
+  }
+}
 
 /**
  * Codex runs on the CLI's own ChatGPT login (the terminal account), with no
@@ -105,13 +129,17 @@ export function readCodexSubscription(
     throw new Error('Codex login could not be read. Sign in again with the Codex CLI.')
   }
   if (text(parsed, 'auth_mode') !== 'chatgpt') {
-    throw new Error('Codex is not signed in with ChatGPT. Sign in with the Codex CLI.')
+    throw new SubscriptionSignedOutError(
+      'Codex is not signed in with ChatGPT. Sign in with the Codex CLI.',
+    )
   }
   const tokens = field(parsed, 'tokens')
   const apiKey = text(tokens, 'access_token')
   const accountId = text(tokens, 'account_id')
   if (!apiKey || !accountId || !tokenStillValid(apiKey, nowMs)) {
-    throw new Error('Codex subscription expired. Sign in again with the Codex CLI.')
+    throw new SubscriptionExpiredError(
+      'Codex subscription expired. Sign in again with the Codex CLI.',
+    )
   }
   const model = configuredModel(home)
   return {
@@ -123,8 +151,7 @@ export function readCodexSubscription(
   }
 }
 
-const SIGNED_OUT =
-  'Sign in with the Codex CLI on this machine. The worker uses that ChatGPT subscription.'
+const SIGNED_OUT = 'Sign in with the Codex CLI on this machine to heal with your subscription.'
 
 /** One way the worker can reach an OpenAI-style model API here, and what it would be reached with. */
 export type OpenAiSource = { readonly via: string; readonly endpoint: ModelEndpoint }
@@ -138,6 +165,7 @@ export type OpenAiSource = { readonly via: string; readonly endpoint: ModelEndpo
 export function openAiSource(env: NodeJS.ProcessEnv = process.env): {
   source: OpenAiSource | null
   unusable: unknown
+  reasonCode?: ProviderUnavailableReason
 } {
   let unusable: unknown
   try {
@@ -166,7 +194,14 @@ export function openAiSource(env: NodeJS.ProcessEnv = process.env): {
   const fromEnv = name === null ? undefined : env[name]?.trim()
   if (name !== null && fromEnv)
     return { source: { via: name, endpoint: { apiKey: fromEnv } }, unusable }
-  return { source: null, unusable }
+
+  let reasonCode: ProviderUnavailableReason = 'worker_unconfigured'
+  if (unusable instanceof SubscriptionExpiredError) {
+    reasonCode = 'subscription_expired'
+  } else if (unusable instanceof SubscriptionSignedOutError) {
+    reasonCode = 'signed_out'
+  }
+  return { source: null, unusable, reasonCode }
 }
 
 /** A caller-supplied key (tests), then the first source this machine has. */
@@ -177,5 +212,5 @@ export function modelEndpoint(
   if (explicit) return { apiKey: explicit }
   const { source, unusable } = openAiSource(env)
   if (source) return source.endpoint
-  throw unusable ?? new Error(SIGNED_OUT)
+  throw unusable ?? new SubscriptionSignedOutError(SIGNED_OUT)
 }
