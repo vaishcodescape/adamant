@@ -43,6 +43,7 @@ import { Button } from '@/components/ui/button'
 import { HoverCard, HoverCardGroup } from '@/components/ui/hover-card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { WorkingShimmerText } from '@/components/ui/working-shimmer-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { BrowserPane } from '@/components/browser/browser-pane'
 import { BrowsersPanel } from '@/components/browser/browsers-panel'
@@ -93,6 +94,11 @@ import {
 import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-corner-actions'
 import { useSignedIn } from '@/hooks/api/use-auth-status'
 import { usePerformanceScanAction, usePerformanceScanQuery } from '@/hooks/api/use-performance-scan'
+import {
+  PerformanceFindingsPlaceholder,
+  PerformanceScanHeadline,
+  PerformanceScanProgress,
+} from '@/components/repositories/performance-scan-progress'
 import { browserAvailable, useBrowserTabCreate, useBrowserTabs } from '@/hooks/api/use-browser-tabs'
 import {
   useRepositoryPolicy,
@@ -1988,10 +1994,20 @@ function PerformancePanel(props: {
   const stale = scan !== undefined && scan.baseSha !== null && scan.baseSha !== scan.headSha
   const done = (scan?.agents ?? []).filter((agent) => agent.status === 'succeeded').length
 
-  let status: string
-  if (scan === undefined) status = props.error ?? 'Reading the last scan…'
-  else if (running) {
-    status = `Scanning ${shortSha(scan.baseSha)} · ${String(done)} of ${String(scan.agents.length || 3)} agents done`
+  let status: ReactNode
+  if (scan === undefined) {
+    status = props.error ?? (
+      <WorkingShimmerText className={undefined}>Reading the last scan…</WorkingShimmerText>
+    )
+  } else if (running) {
+    status = (
+      <PerformanceScanHeadline
+        commit={shortSha(scan.baseSha)}
+        done={done}
+        total={scan.agents.length || 3}
+        startedAt={scan.startedAt}
+      />
+    )
   } else if (scan.state === 'none') status = 'Not scanned yet.'
   else if (scan.state === 'succeeded') {
     status = `${String(scan.findings.length)} ${scan.findings.length === 1 ? 'issue' : 'issues'} in ${shortSha(scan.baseSha)}${scan.finishedAt ? ` · ${dateLabel(new Date(scan.finishedAt).toISOString())}` : ''}`
@@ -2063,42 +2079,46 @@ function PerformancePanel(props: {
             </label>
           </div>
           {running ? (
-            <ul className="flex flex-col gap-0.5 text-ui-xs text-muted-foreground">
-              {scan.agents.map((agent) => (
-                <li key={agent.name} className="flex items-center justify-between gap-2">
-                  <span>{PERF_AGENT_LABEL[agent.name] ?? agent.name}</span>
-                  <span>{agent.status}</span>
-                </li>
-              ))}
-            </ul>
+            <PerformanceScanProgress
+              scan={scan}
+              agentLabel={(name) => PERF_AGENT_LABEL[name] ?? name}
+            />
           ) : null}
         </div>
-        {PERF_IMPACT_ORDER.map((impact) => {
-          const rows = (scan?.findings ?? [])
-            .map((finding, index) => ({ finding, index }))
-            .filter(({ finding }) => finding.impact === impact)
-          return (
-            <PanelGroup
-              key={impact}
-              title={`${IMPACT_LABEL[impact]} (${String(rows.length)})`}
-              rows={rows.map(({ finding, index }) => (
-                <ToolRow
-                  key={`${finding.file}:${String(finding.line)}:${finding.title}`}
-                  title={finding.title}
-                  meta={`${finding.file.split('/').at(-1) ?? finding.file}${finding.line ? `:${String(finding.line)}` : ''}`}
-                  selected={props.activePane === `perf:${String(index)}`}
-                  previewTitle={finding.title}
-                  previewLines={[
-                    `${IMPACT_LABEL[finding.impact]} · ${finding.category} · ${finding.effort} fix`,
-                    finding.evidence,
-                  ].filter((line) => line.length > 0)}
-                  onSelect={() => props.onOpen(`perf:${String(index)}`)}
+        {/* Findings arrive together at the end of a scan; until then their place is held. */}
+        {running && scan.findings.length === 0 ? (
+          <PerformanceFindingsPlaceholder label="Findings appear here when the scan finishes." />
+        ) : scan === undefined && props.error === null ? (
+          <PerformanceFindingsPlaceholder label="Loading findings…" />
+        ) : null}
+        {running && scan.findings.length === 0
+          ? null
+          : PERF_IMPACT_ORDER.map((impact) => {
+              const rows = (scan?.findings ?? [])
+                .map((finding, index) => ({ finding, index }))
+                .filter(({ finding }) => finding.impact === impact)
+              return (
+                <PanelGroup
+                  key={impact}
+                  title={`${IMPACT_LABEL[impact]} (${String(rows.length)})`}
+                  rows={rows.map(({ finding, index }) => (
+                    <ToolRow
+                      key={`${finding.file}:${String(finding.line)}:${finding.title}`}
+                      title={finding.title}
+                      meta={`${finding.file.split('/').at(-1) ?? finding.file}${finding.line ? `:${String(finding.line)}` : ''}`}
+                      selected={props.activePane === `perf:${String(index)}`}
+                      previewTitle={finding.title}
+                      previewLines={[
+                        `${IMPACT_LABEL[finding.impact]} · ${finding.category} · ${finding.effort} fix`,
+                        finding.evidence,
+                      ].filter((line) => line.length > 0)}
+                      onSelect={() => props.onOpen(`perf:${String(index)}`)}
+                    />
+                  ))}
+                  empty={null}
                 />
-              ))}
-              empty={null}
-            />
-          )
-        })}
+              )
+            })}
       </div>
     </HoverCardGroup>
   )
