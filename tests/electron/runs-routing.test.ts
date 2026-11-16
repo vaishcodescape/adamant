@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { type CreateRunRequest, type RunSummary } from '../../packages/desktop-contract/src/index.ts'
+import {
+  type CreateRunRequest,
+  type RunSummary,
+} from '../../packages/desktop-contract/src/index.ts'
 import { createdRun, runDetail } from '../../apps/desktop/src/main/validate.mts'
 
 describe('Electron Runs IPC Routing', () => {

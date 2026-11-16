@@ -33,11 +33,24 @@ export interface LocalHealRunResult {
 
 export interface LocalHealRunnerDependencies {
   readonly workspaceManager?: LocalGitWorkspaceManager | undefined
-  readonly checkAuth?: ((env?: NodeJS.ProcessEnv, nowMs?: number) => Promise<CodexAuthCheck>) | undefined
-  readonly createSandbox?: ((options: LocalSandboxOptions) => SandboxProvider & { dispose(): Promise<void> }) | undefined
-  readonly publishCandidate?: ((runId: string, input: { patch: string; candidateHash: string; diagnosis?: string; plan?: string }) => Promise<unknown>) | undefined
-  readonly syncEvents?: ((runId: string, events: readonly { eventType: string; payload: Record<string, unknown> }[]) => Promise<unknown>) | undefined
-  readonly onProgress?: ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
+  readonly checkAuth?:
+    ((env?: NodeJS.ProcessEnv, nowMs?: number) => Promise<CodexAuthCheck>) | undefined
+  readonly createSandbox?:
+    ((options: LocalSandboxOptions) => SandboxProvider & { dispose(): Promise<void> }) | undefined
+  readonly publishCandidate?:
+    | ((
+        runId: string,
+        input: { patch: string; candidateHash: string; diagnosis?: string; plan?: string },
+      ) => Promise<unknown>)
+    | undefined
+  readonly syncEvents?:
+    | ((
+        runId: string,
+        events: readonly { eventType: string; payload: Record<string, unknown> }[],
+      ) => Promise<unknown>)
+    | undefined
+  readonly onProgress?:
+    ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly repairOptions?: (DeepRepairOptions & HealRouteOptions) | undefined
 }
@@ -72,10 +85,23 @@ export function initialLocalState(input: {
 export class LocalHealRunner {
   private readonly workspaceManager: LocalGitWorkspaceManager
   private readonly checkAuth: (env?: NodeJS.ProcessEnv, nowMs?: number) => Promise<CodexAuthCheck>
-  private readonly createSandbox: (options: LocalSandboxOptions) => SandboxProvider & { dispose(): Promise<void> }
-  private readonly publishCandidate: ((runId: string, input: { patch: string; candidateHash: string; diagnosis?: string; plan?: string }) => Promise<unknown>) | undefined
-  private readonly syncEvents: ((runId: string, events: readonly { eventType: string; payload: Record<string, unknown> }[]) => Promise<unknown>) | undefined
-  private readonly onProgress: ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
+  private readonly createSandbox: (
+    options: LocalSandboxOptions,
+  ) => SandboxProvider & { dispose(): Promise<void> }
+  private readonly publishCandidate:
+    | ((
+        runId: string,
+        input: { patch: string; candidateHash: string; diagnosis?: string; plan?: string },
+      ) => Promise<unknown>)
+    | undefined
+  private readonly syncEvents:
+    | ((
+        runId: string,
+        events: readonly { eventType: string; payload: Record<string, unknown> }[],
+      ) => Promise<unknown>)
+    | undefined
+  private readonly onProgress:
+    ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
   private readonly env: NodeJS.ProcessEnv
   private readonly repairOptions: (DeepRepairOptions & HealRouteOptions) | undefined
 
@@ -196,9 +222,11 @@ export class LocalHealRunner {
               ...(finalState.plan ? { plan: finalState.plan } : {}),
             })
           } catch (publishErr) {
-            await recorder.audit('run.publish_failed', {
-              error: publishErr instanceof Error ? publishErr.message : String(publishErr),
-            }).catch(() => {})
+            await recorder
+              .audit('run.publish_failed', {
+                error: publishErr instanceof Error ? publishErr.message : String(publishErr),
+              })
+              .catch(() => {})
             await recorder.flush().catch(() => {})
             return {
               status: 'failed',
@@ -228,7 +256,8 @@ export class LocalHealRunner {
     } catch (err: unknown) {
       const isAbort =
         signal?.aborted ||
-        (err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('abort')))
+        (err instanceof Error &&
+          (err.name === 'AbortError' || err.message.toLowerCase().includes('abort')))
       return {
         status: 'failed',
         error: isAbort ? 'Run was aborted' : err instanceof Error ? err.message : String(err),

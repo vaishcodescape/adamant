@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -69,16 +69,13 @@ describe('LocalGitWorkspaceManager', () => {
 
   it('rejects path traversal attempts in runId', async () => {
     const manager = new LocalGitWorkspaceManager()
-    await assert.rejects(
-      async () => {
-        await manager.createWorktree({
-          repoPath: process.cwd(),
-          runId: '../sneaky',
-          sourceSha: 'a'.repeat(40),
-        })
-      },
-      /Invalid run ID/,
-    )
+    await assert.rejects(async () => {
+      await manager.createWorktree({
+        repoPath: process.cwd(),
+        runId: '../sneaky',
+        sourceSha: 'a'.repeat(40),
+      })
+    }, /Invalid run ID/)
   })
 })
 
@@ -164,7 +161,8 @@ describe('checkCodexAuth', () => {
   it('reports signed_out when auth.json is absent', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'))
     const mockBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex')
-    await writeFile(mockBin, '#!/bin/sh\nexit 0\n')
+    await writeFile(mockBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await chmod(mockBin, 0o755).catch(() => {})
     try {
       const res = await checkCodexAuth({
         ADAMANT_CODEX_CLI: mockBin,
@@ -179,7 +177,8 @@ describe('checkCodexAuth', () => {
   it('reports expired when session token is expired', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'))
     const mockBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex')
-    await writeFile(mockBin, '#!/bin/sh\nexit 0\n')
+    await writeFile(mockBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await chmod(mockBin, 0o755).catch(() => {})
     await writeFile(
       path.join(dir, 'auth.json'),
       JSON.stringify({
@@ -204,7 +203,8 @@ describe('checkCodexAuth', () => {
   it('reports authenticated when subscription is active without exposing token', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'))
     const mockBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex')
-    await writeFile(mockBin, '#!/bin/sh\nexit 0\n')
+    await writeFile(mockBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await chmod(mockBin, 0o755).catch(() => {})
     const token = jwt(4_000_000_000, 'dev@company.com', 'pro')
     await writeFile(
       path.join(dir, 'auth.json'),

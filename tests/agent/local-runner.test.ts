@@ -128,17 +128,27 @@ describe('LocalHealRunner', () => {
       git(repoPath, 'commit', '-qm', 'initial bug')
       const sourceSha = git(repoPath, 'rev-parse', 'HEAD')
 
-      let publishedInput: { patch: string; candidateHash: string; diagnosis?: string; plan?: string } | null = null
+      let publishedInput: {
+        patch: string
+        candidateHash: string
+        diagnosis?: string
+        plan?: string
+      } | null = null
       const syncedEvents: string[] = []
 
       // Candidate patch that fixes the bug
-      const validPatch = '--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-function add(a, b) { return a - b; }\n+function add(a, b) { return a + b; }\n'
+      const validPatch =
+        '--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-function add(a, b) { return a - b; }\n+function add(a, b) { return a + b; }\n'
 
       const mockSandbox: SandboxProvider & { dispose(): Promise<void> } = {
         async unavailable() {
           return null
         },
-        async runValidation(_input: { attemptNumber: number; candidateHash: string; focus?: readonly string[] }): Promise<SandboxOutcome> {
+        async runValidation(_input: {
+          attemptNumber: number
+          candidateHash: string
+          focus?: readonly string[]
+        }): Promise<SandboxOutcome> {
           return {
             verdict: 'pass',
             commands: ['npm test'],
@@ -267,7 +277,8 @@ describe('LocalHealRunner', () => {
       git(repoPath, 'commit', '-qm', 'initial bug')
       const sourceSha = git(repoPath, 'rev-parse', 'HEAD')
 
-      const validPatch = '--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-function add(a, b) { return a - b; }\n+function add(a, b) { return a + b; }\n'
+      const validPatch =
+        '--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-function add(a, b) { return a - b; }\n+function add(a, b) { return a + b; }\n'
 
       const mockSandbox: SandboxProvider & { dispose(): Promise<void> } = {
         async unavailable() {

@@ -25,7 +25,11 @@ export function secureGitEnv(): NodeJS.ProcessEnv {
 export async function runGit(
   cwd: string,
   args: readonly string[],
-  options?: { signal?: AbortSignal | undefined; timeoutMs?: number | undefined; input?: string | undefined },
+  options?: {
+    signal?: AbortSignal | undefined
+    timeoutMs?: number | undefined
+    input?: string | undefined
+  },
 ): Promise<string> {
   const { stdout } = await execute(
     'git',
@@ -114,11 +118,9 @@ export class LocalGitWorkspaceManager {
     }
 
     // Create detached worktree at sourceSha
-    await runGit(
-      repoPath,
-      ['worktree', 'add', '--detach', worktreePath, sourceSha],
-      { signal },
-    ).catch(async () => {
+    await runGit(repoPath, ['worktree', 'add', '--detach', worktreePath, sourceSha], {
+      signal,
+    }).catch(async () => {
       // If index.lock or worktree registration failed, attempt a prune and retry once
       await runGit(repoPath, ['worktree', 'prune']).catch(() => {})
       return runGit(repoPath, ['worktree', 'add', '--detach', worktreePath, sourceSha], { signal })

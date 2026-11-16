@@ -112,12 +112,7 @@ export class LocalGitProvider implements GitProvider {
     return headSha
   }
 
-  async openPr(
-    branch: string,
-    base: string,
-    title: string,
-    body: string,
-  ): Promise<PullRequestRef> {
+  async openPr(branch: string, base: string, title: string, body: string): Promise<PullRequestRef> {
     this.publishedPr = { branch, base, title, body }
     return {
       number: 0,
@@ -182,11 +177,9 @@ export class LocalGitProvider implements GitProvider {
 
   async search(text: string): Promise<string> {
     try {
-      return await runGit(
-        this.worktreePath,
-        ['grep', '-n', '-F', '-e', text, 'HEAD', '--'],
-        { signal: this.signal },
-      )
+      return await runGit(this.worktreePath, ['grep', '-n', '-F', '-e', text, 'HEAD', '--'], {
+        signal: this.signal,
+      })
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 1) {
         return ''

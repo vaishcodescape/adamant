@@ -1,6 +1,9 @@
 import { type FailedChecks, type SandboxOutcome, type SandboxProvider } from './deps.ts'
 import { DockerSandbox } from '../sandbox/docker-sandbox.ts'
-import { createDockerSandboxProvider, type DockerSandboxProvider } from '../worker/sandbox-provider.ts'
+import {
+  createDockerSandboxProvider,
+  type DockerSandboxProvider,
+} from '../worker/sandbox-provider.ts'
 import { createDetectingSandbox, type SandboxSettings } from '../worker/sandbox-profile.ts'
 import { readSandboxSettings } from '../worker/providers.ts'
 
@@ -24,7 +27,9 @@ export interface LocalSandboxProviderInstance extends SandboxProvider {
  * - If Docker is unavailable, fails closed without executing repository commands on host.
  * - Runs commands in isolated Docker containers with network disabled during tests.
  */
-export function createLocalSandboxProvider(options: LocalSandboxOptions): LocalSandboxProviderInstance {
+export function createLocalSandboxProvider(
+  options: LocalSandboxOptions,
+): LocalSandboxProviderInstance {
   const { runId, workspacePath } = options
   const docker = options.dockerSandbox ?? new DockerSandbox()
 
@@ -32,28 +37,26 @@ export function createLocalSandboxProvider(options: LocalSandboxOptions): LocalS
 
   let activeProvider: DockerSandboxProvider | null = null
 
-  const detecting = createDetectingSandbox(
-    workspacePath,
-    defaultSettings,
-    (settings) => {
-      const provider = createDockerSandboxProvider({
-        runId,
-        workspacePath,
-        image: settings.image,
-        installCommand: settings.installCommand,
-        testCommand: settings.testCommand,
-        ...(settings.workdir ? { workdir: settings.workdir } : {}),
-        ...(settings.user ? { user: settings.user } : {}),
-        ...(settings.env ? { env: settings.env } : {}),
-        ...(options.failedChecks ? { failedChecks: options.failedChecks } : {}),
-        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-        ...(options.installTimeoutMs !== undefined ? { installTimeoutMs: options.installTimeoutMs } : {}),
-        sandbox: docker,
-      })
-      activeProvider = provider
-      return provider
-    },
-  )
+  const detecting = createDetectingSandbox(workspacePath, defaultSettings, (settings) => {
+    const provider = createDockerSandboxProvider({
+      runId,
+      workspacePath,
+      image: settings.image,
+      installCommand: settings.installCommand,
+      testCommand: settings.testCommand,
+      ...(settings.workdir ? { workdir: settings.workdir } : {}),
+      ...(settings.user ? { user: settings.user } : {}),
+      ...(settings.env ? { env: settings.env } : {}),
+      ...(options.failedChecks ? { failedChecks: options.failedChecks } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.installTimeoutMs !== undefined
+        ? { installTimeoutMs: options.installTimeoutMs }
+        : {}),
+      sandbox: docker,
+    })
+    activeProvider = provider
+    return provider
+  })
 
   return {
     async unavailable(): Promise<string | null> {

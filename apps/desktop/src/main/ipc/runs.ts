@@ -45,7 +45,10 @@ function resolveWorkspacePath(repoPath?: string): string {
 
 function createRunRequest(value: unknown): CreateRunRequest {
   if (typeof value !== 'object' || value === null) throw new Error('Invalid run request')
-  const { repositoryId, sourceSha, modelSettings, execution, repoPath } = value as Record<string, unknown>
+  const { repositoryId, sourceSha, modelSettings, execution, repoPath } = value as Record<
+    string,
+    unknown
+  >
   if (typeof repositoryId !== 'string' || repositoryId.length === 0 || repositoryId.length > 200) {
     throw new Error('Choose a repository')
   }
@@ -64,7 +67,8 @@ function createRunRequest(value: unknown): CreateRunRequest {
           ...(chosen.onLimit === undefined ? {} : { onLimit: chosen.onLimit }),
         }
   const execTarget = execution === 'local' ? 'local' : execution === 'worker' ? 'worker' : undefined
-  const pathVal = typeof repoPath === 'string' && repoPath.trim().length > 0 ? repoPath.trim() : undefined
+  const pathVal =
+    typeof repoPath === 'string' && repoPath.trim().length > 0 ? repoPath.trim() : undefined
   return {
     repositoryId,
     sourceSha: sourceSha.trim().toLowerCase(),

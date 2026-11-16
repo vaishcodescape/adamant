@@ -11,16 +11,26 @@ import {
 
 export interface LocalRunRecorderOptions {
   readonly runId: string
-  readonly onProgress?: ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
-  readonly syncFn?: ((events: readonly { eventType: string; payload: Record<string, unknown> }[]) => Promise<void>) | undefined
+  readonly onProgress?:
+    ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
+  readonly syncFn?:
+    | ((
+        events: readonly { eventType: string; payload: Record<string, unknown> }[],
+      ) => Promise<void>)
+    | undefined
 }
 
 const MAX_BATCH_SIZE = 50
 
 export class LocalRunRecorder implements RunRecorder {
   readonly runId: string
-  private readonly onProgress: ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
-  private readonly syncFn: ((events: readonly { eventType: string; payload: Record<string, unknown> }[]) => Promise<void>) | undefined
+  private readonly onProgress:
+    ((event: { eventType: string; payload: Record<string, unknown> }) => void) | undefined
+  private readonly syncFn:
+    | ((
+        events: readonly { eventType: string; payload: Record<string, unknown> }[],
+      ) => Promise<void>)
+    | undefined
 
   private readonly audits: { eventType: string; payload: Record<string, unknown> }[] = []
   private readonly tools: ToolInvocationRecord[] = []
@@ -101,7 +111,9 @@ export class LocalRunRecorder implements RunRecorder {
    * Batches events in chunks of at most 50.
    */
   async flush(
-    customSync?: (events: readonly { eventType: string; payload: Record<string, unknown> }[]) => Promise<void>,
+    customSync?: (
+      events: readonly { eventType: string; payload: Record<string, unknown> }[],
+    ) => Promise<void>,
   ): Promise<void> {
     const sync = customSync ?? this.syncFn
     if (!sync || this.syncQueue.length === 0) return

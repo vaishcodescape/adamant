@@ -121,7 +121,8 @@ export async function checkCodexAuth(
 
     const email = typeof payload.email === 'string' ? payload.email : null
     const openAiAuth = payload['https://api.openai.com/auth'] as Record<string, unknown> | undefined
-    const planType = typeof openAiAuth?.chatgpt_plan_type === 'string' ? openAiAuth.chatgpt_plan_type : null
+    const planType =
+      typeof openAiAuth?.chatgpt_plan_type === 'string' ? openAiAuth.chatgpt_plan_type : null
 
     return {
       status: 'authenticated',
