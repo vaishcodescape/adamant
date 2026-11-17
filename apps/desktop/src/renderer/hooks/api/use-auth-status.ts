@@ -19,6 +19,11 @@ export function useAuthStatusQuery() {
     queryKey: queryKeys.authStatus(),
     queryFn: readAuthStatus,
     staleTime: Number.POSITIVE_INFINITY,
+    // A failed session restore returns signed-out with an error, so query retries do not run.
+    refetchInterval: (query) => {
+      const status = query.state.data
+      return status?.state === 'signed-out' && status.error ? 15_000 : false
+    },
   })
 }
 

@@ -1,4 +1,5 @@
 import { type HealProvider } from '@adamant/contract'
+import { PublicError } from '../../packages/contract/src/errors.ts'
 import { findCli, type CliRunner } from '../agent/providers/cli.ts'
 import { controlServers } from '../agent/providers/control-env.ts'
 import { redacted, runProviderCli } from '../agent/providers/cli-run.ts'
@@ -11,7 +12,13 @@ import { runRoute } from '../agent/providers/routing.ts'
 import { type CliEvent } from '../agent/providers/cli-events.ts'
 import { redactText } from '../agent/recorder.ts'
 import { attachmentsIn } from './attachments.ts'
-import { ACCESS_LINES, type AgentHarness, type TaskContext, TaskOutput } from './contract.ts'
+import {
+  ACCESS_LINES,
+  type AgentHarness,
+  MAX_TASK_PATCH_LENGTH,
+  type TaskContext,
+  TaskOutput,
+} from './contract.ts'
 import { createTaskWorkspace, localGit } from './repository.ts'
 
 const RULES = `You are an Adamant repository engineer working on one bounded task in this checkout.
@@ -199,10 +206,16 @@ export class CliAgentHarness implements AgentHarness {
         git: (args) => localGit(workspace, args, context.signal),
         unrecognised: (message) => new Error(redacted(message, 2000)),
       })
+      if (result.patch.length > MAX_TASK_PATCH_LENGTH) {
+        throw new PublicError(
+          'invalid',
+          'The proposed changes are too large to review in Adamant. Ask for a smaller change and try again.',
+        )
+      }
       return TaskOutput.parse({
         summary:
           redactText(result.text).slice(0, 16_000) || `${PROVIDER_LABEL[provider]} finished.`,
-        patch: result.patch.slice(0, 200_000),
+        patch: result.patch,
       })
     } finally {
       await feed.flush()

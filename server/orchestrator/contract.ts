@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import { attachmentLines, type PromptAttachment } from './attachments.ts'
 
+export const MAX_TASK_PATCH_LENGTH = 200_000
+
 export const TaskOutput = z.object({
   summary: z.string().min(1).max(16_000),
-  patch: z.string().max(200_000).default(''),
+  patch: z.string().max(MAX_TASK_PATCH_LENGTH).default(''),
 })
 export type TaskOutput = z.infer<typeof TaskOutput>
 
