@@ -1,0 +1,34 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+  .:
+    dependencies:
+      hono:
+        specifier: 4.0.0
+        version: 4.0.0
+    devDependencies:
+      typescript:
+        specifier: 5.4.0
+        version: 5.4.0
+
+packages:
+  '@babel/core@7.24.0':
+    resolution: { integrity: sha512-H8orZWt3uhKKLuVCnMWakCEK3nwH== }
+    dev: true
+
+  '@dnd-kit/core@6.3.1(react@18.2.0)':
+    resolution: { integrity: sha512-test== }
+
+  hono@4.0.0:
+    resolution: { integrity: sha512-abc== }
+
+  negotiator@0.6.3:
+    resolution: { integrity: sha512-xyz== }
+
+  typescript@5.4.0:
+    resolution: { integrity: sha512-def== }
+    dev: true

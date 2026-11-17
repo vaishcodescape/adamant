@@ -194,3 +194,73 @@ export const ConflictRepairSchema = z
   })
   .strict()
 export type ConflictRepair = z.infer<typeof ConflictRepairSchema>
+
+/** npm package names and versions reach shell commands and regexes, so only their own alphabets pass. */
+const NpmPackageNameSchema = z
+  .string()
+  .max(214)
+  .regex(/^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/)
+const PackageVersionSchema = z
+  .string()
+  .max(128)
+  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/)
+
+export const VulnerabilityRepairSchema = z
+  .object({
+    findingId: z.string().min(1),
+    packageName: NpmPackageNameSchema,
+    installedVersion: PackageVersionSchema,
+    fixedVersion: PackageVersionSchema,
+    advisoryId: z.string().min(1),
+    cveAliases: z.array(z.string()).default([]),
+    severity: z.enum(['critical', 'high', 'moderate', 'low']),
+    targetBranch: z.string().min(1).max(255),
+    targetSha: z.string().regex(/^[a-f0-9]{40}$/i),
+  })
+  .strict()
+export type VulnerabilityRepair = z.infer<typeof VulnerabilityRepairSchema>
+
+export const SecurityFindingStatusSchema = z.enum(['open', 'fixing', 'fixed', 'ignored'])
+export type SecurityFindingStatus = z.infer<typeof SecurityFindingStatusSchema>
+
+export const SecurityFindingSeveritySchema = z.enum(['critical', 'high', 'moderate', 'low'])
+export type SecurityFindingSeverity = z.infer<typeof SecurityFindingSeveritySchema>
+
+export const SecurityFindingSchema = z
+  .object({
+    id: z.string().min(1),
+    repositoryId: z.string().min(1),
+    packageName: z.string().min(1),
+    installedVersion: z.string().min(1),
+    advisoryId: z.string().min(1),
+    cveAliases: z.array(z.string()).default([]),
+    severity: SecurityFindingSeveritySchema,
+    fixedVersion: z.string().nullable(),
+    summary: z.string(),
+    status: SecurityFindingStatusSchema,
+    runId: z.string().nullable(),
+    scannedSha: z.string(),
+    firstSeenAt: z.string().datetime({ offset: true }),
+    lastSeenAt: z.string().datetime({ offset: true }),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+export type SecurityFinding = z.infer<typeof SecurityFindingSchema>
+
+export const RepositoryVulnerabilitiesResponseSchema = z
+  .object({
+    findings: z.array(SecurityFindingSchema),
+  })
+  .strict()
+export type RepositoryVulnerabilitiesResponse = z.infer<
+  typeof RepositoryVulnerabilitiesResponseSchema
+>
+
+export const FixVulnerabilityResponseSchema = z
+  .object({
+    runId: z.string(),
+    status: z.literal('queued'),
+  })
+  .strict()
+export type FixVulnerabilityResponse = z.infer<typeof FixVulnerabilityResponseSchema>

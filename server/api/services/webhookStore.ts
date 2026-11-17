@@ -4,6 +4,7 @@ import {
   RepositoryHealSettingsSchema,
   healAllowance,
   type ConflictRepair,
+  type VulnerabilityRepair,
 } from '@adamant/contract'
 import { and, desc, eq, gt, ne, sql } from 'drizzle-orm'
 import {
@@ -62,6 +63,8 @@ export interface QueuedRunInput {
   readonly sourceSha: string
   readonly idempotencyKey: string
   readonly conflictRepair?: ConflictRepair
+  readonly vulnerabilityRepair?: VulnerabilityRepair
+  readonly upgradeDiff?: string
 }
 
 export interface AwaitingDeployInput {
@@ -288,14 +291,25 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             targetBranch: `adamant/${input.runId}`,
             idempotencyKey: input.idempotencyKey,
             status: 'queued',
-            kind: input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci',
+            kind: input.idempotencyKey.startsWith('conflict:')
+              ? 'conflict'
+              : input.idempotencyKey.startsWith('security:')
+                ? 'security'
+                : 'ci',
           })
           .onConflictDoNothing()
           .returning({ id: runs.id })
 
         const runId = rows[0]?.id
         if (!runId) return null
-        await enqueueGraphStep(tx, runId, settings.modelSettings, input.conflictRepair)
+        await enqueueGraphStep(
+          tx,
+          runId,
+          settings.modelSettings,
+          input.conflictRepair,
+          input.vulnerabilityRepair,
+          input.upgradeDiff,
+        )
         return runId
       })
     },
@@ -456,7 +470,14 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
       idempotencyKeys.add(key)
       queuedRuns.push(input)
       enqueuedRuns.push(input.runId)
-      runKinds.set(input.runId, input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci')
+      runKinds.set(
+        input.runId,
+        input.idempotencyKey.startsWith('conflict:')
+          ? 'conflict'
+          : input.idempotencyKey.startsWith('security:')
+            ? 'security'
+            : 'ci',
+      )
       runRepos.set(input.runId, input.repositoryId)
       return input.runId
     },

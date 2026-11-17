@@ -84,6 +84,8 @@ export const IpcChannel = {
   RepositoryHealSettingsSet: 'repos:heal-settings-set',
   RepositoryHealSettingsList: 'repos:heal-settings-list',
   RepositoryHealStopAll: 'repos:heal-stop-all',
+  RepositoryVulnerabilitiesGet: 'repos:vulnerabilities-get',
+  RepositoryVulnerabilityFix: 'repos:vulnerability-fix',
   ReposList: 'repos:list',
   SettingsGet: 'settings:get',
   SettingsSetAutoMerge: 'settings:set-auto-merge',
@@ -1204,6 +1206,11 @@ export interface AdamantApi {
   /** Switches healing off on every repository this user manages; resolves how many. */
   stopAllRepositoryHealing(): Promise<number>
   listRepositories(): Promise<Repository[]>
+  getRepositoryVulnerabilities(repositoryId: string): Promise<DesktopSecurityFinding[]>
+  fixRepositoryVulnerability(
+    repositoryId: string,
+    findingId: string,
+  ): Promise<{ runId: string; status: string }>
 
   getSettings(): Promise<UserSettings>
   setAutoMerge(autoMerge: boolean): Promise<UserSettings>
@@ -1773,4 +1780,23 @@ export interface RepositoryActivity {
   }[]
   errors: string[]
   checkedAt: string
+}
+
+export interface DesktopSecurityFinding {
+  id: string
+  repositoryId: string
+  packageName: string
+  installedVersion: string
+  advisoryId: string
+  cveAliases: string[]
+  severity: 'critical' | 'high' | 'moderate' | 'low'
+  fixedVersion: string | null
+  summary: string
+  status: 'open' | 'fixing' | 'fixed' | 'ignored'
+  runId: string | null
+  scannedSha: string
+  firstSeenAt: string
+  lastSeenAt: string
+  createdAt: string
+  updatedAt: string
 }

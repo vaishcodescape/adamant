@@ -385,6 +385,30 @@ describe('GitHub App client', () => {
     })
   })
 
+  it('reads file contents at default branch or ref, returning null on 404', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      '/contents/package.json': '{"name":"eval"}',
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    const content = await client.getFileContents?.({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      path: 'package.json',
+    })
+    assert.equal(content, '{"name":"eval"}')
+
+    const missing = await client.getFileContents?.({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      path: 'missing.json',
+    })
+    assert.equal(missing, null)
+  })
+
   it('gives every call a timeout', async () => {
     const { calls, fetchImpl } = stubFetch({
       '/access_tokens': { token: 'ghs_minted' },

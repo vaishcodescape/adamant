@@ -1,5 +1,9 @@
 import { databaseUrl } from '../db/url.ts'
-import { ConflictRepairSchema, HealModelSettingsSchema } from '@adamant/contract'
+import {
+  ConflictRepairSchema,
+  HealModelSettingsSchema,
+  VulnerabilityRepairSchema,
+} from '@adamant/contract'
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
@@ -46,6 +50,7 @@ import {
   type HitlMergeInput,
 } from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
+import { securityScanStep } from '../security/scan.ts'
 
 /**
  * `graph_step` loads the run and invokes `compileDeepHealGraph`. That helper
@@ -198,6 +203,9 @@ export function initialState(run: HealRun, untested?: UntestedCandidate): Partia
     },
     baseSha: run.baseSha,
     kind: run.kind ?? 'ci',
+    ...(run.kind === 'security' || run.vulnerabilityRepair
+      ? { maxAttempts: previous ? previous.attemptNumber + 2 : 3 }
+      : {}),
     deployEnvironment: null,
     status: 'queued',
     failure: null,
@@ -270,9 +278,22 @@ export async function graphStep(
         : undefined
     if (conflictRepair && conflictRepair.sourceSha !== run.baseSha)
       throw new Error('Conflict repair source does not match the queued run')
+    const vulnerabilityRepair =
+      typeof payload === 'object' && payload !== null && 'vulnerabilityRepair' in payload
+        ? VulnerabilityRepairSchema.parse(payload.vulnerabilityRepair)
+        : undefined
+    if (vulnerabilityRepair && vulnerabilityRepair.targetSha !== run.baseSha)
+      throw new Error('Vulnerability repair target does not match the queued run')
     const executionRun = conflictRepair
       ? { ...run, defaultBranch: conflictRepair.sourceBranch, conflictRepair }
-      : run
+      : vulnerabilityRepair
+        ? {
+            ...run,
+            defaultBranch: vulnerabilityRepair.targetBranch,
+            kind: 'security' as const,
+            vulnerabilityRepair,
+          }
+        : run
     tools = deps.createTools(executionRun)
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
@@ -363,11 +384,24 @@ function deferralsOf(payload: unknown): number {
 
 /** The candidate a deferred pass could not test, if the job carries a well-formed one. */
 function untestedOf(payload: unknown): UntestedCandidate | undefined {
-  const value =
-    typeof payload === 'object' && payload !== null && 'untested' in payload
-      ? payload.untested
-      : undefined
-  return UntestedCandidateSchema.safeParse(value).data
+  if (typeof payload === 'object' && payload !== null) {
+    if ('untested' in payload) {
+      const parsed = UntestedCandidateSchema.safeParse((payload as { untested: unknown }).untested)
+      if (parsed.success) return parsed.data
+    }
+    if ('upgradeDiff' in payload) {
+      const diff = (payload as { upgradeDiff?: unknown }).upgradeDiff
+      if (typeof diff === 'string' && diff.trim().length > 0) {
+        return {
+          attemptNumber: 1,
+          patch: diff,
+          diagnosis: 'Automated package upgrade to fix vulnerability',
+          plan: 'Upgrade dependency to fixed version',
+        }
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -767,12 +801,21 @@ async function main() {
       '*/15 * * * * reap_abandoned_runs',
       // Catches what webhooks missed: unbound installs and red builds.
       '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
+      // Scans repositories daily for dependency vulnerabilities.
+      '0 2 * * * security_scan ?jobKey=security_scan&jobKeyMode=preserve_run_at&max=1',
       // A claim older than ten minutes belongs to a worker that is gone.
       '* * * * * sweep_hitl_publishing ?jobKey=sweep_hitl_publishing&jobKeyMode=preserve_run_at&max=1',
     ].join('\n'),
     taskList: {
       graph_step: async (payload, helpers) => {
         await graphStep(payload, helpers, deps)
+      },
+      security_scan: async (payload, helpers) => {
+        if (!github) {
+          helpers.logger.info('security scan skipped: GitHub App is not configured')
+          return
+        }
+        await securityScanStep(payload, helpers, { db, github })
       },
       cleanup_oauth_states: async (_payload, helpers) => {
         const deleted = await drainExpiredOAuthStates(() => deleteExpiredOAuthStates(db))

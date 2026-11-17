@@ -1,4 +1,8 @@
-import { type ConflictRepair, type HealModelSettings } from '@adamant/contract'
+import {
+  type ConflictRepair,
+  type HealModelSettings,
+  type VulnerabilityRepair,
+} from '@adamant/contract'
 import { sql } from 'drizzle-orm'
 import { type Db } from '../../db/client.ts'
 
@@ -43,9 +47,17 @@ export async function enqueueGraphStep(
   runId: string,
   modelSettings?: HealModelSettings,
   conflictRepair?: ConflictRepair,
+  vulnerabilityRepair?: VulnerabilityRepair,
+  upgradeDiff?: string,
 ): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
-    'graph_step', ${JSON.stringify({ runId, ...(modelSettings ? { modelSettings } : {}), ...(conflictRepair ? { conflictRepair } : {}) })}::json,
+    'graph_step', ${JSON.stringify({
+      runId,
+      ...(modelSettings ? { modelSettings } : {}),
+      ...(conflictRepair ? { conflictRepair } : {}),
+      ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
+      ...(upgradeDiff ? { upgradeDiff } : {}),
+    })}::json,
     job_key := ${runId}, max_attempts := 3
   )`)
 }

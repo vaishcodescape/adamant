@@ -1,4 +1,4 @@
-import { type ConflictRepair } from '@adamant/contract'
+import { type ConflictRepair, type VulnerabilityRepair } from '@adamant/contract'
 import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
@@ -28,6 +28,7 @@ export type HealRun = {
   installationId: string
   kind?: 'ci' | 'cd' | 'security' | 'conflict'
   conflictRepair?: ConflictRepair
+  vulnerabilityRepair?: VulnerabilityRepair
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
   previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
 }

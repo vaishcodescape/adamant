@@ -134,6 +134,13 @@
       "when": 1794757219330,
       "tag": "0018_provider_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1794888152641,
+      "tag": "0019_security_findings",
+      "breakpoints": true
     }
   ]
 }
