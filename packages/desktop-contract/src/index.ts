@@ -694,6 +694,11 @@ export interface Worktree {
   path: string
   /** Short branch name, or null when HEAD is detached. */
   branch: string | null
+  /**
+   * The branch this one was created from, when git's reflog still says so. Null for the main
+   * checkout, and for a branch created from HEAD or a commit, which name no branch.
+   */
+  sourceBranch: string | null
   /** Full commit SHA of HEAD. */
   head: string
   /** The workspace's own checkout rather than a linked worktree. */

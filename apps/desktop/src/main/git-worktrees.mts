@@ -118,6 +118,21 @@ export function isValidBaseRef(ref: string): boolean {
   return isValidBranchName(ref) || COMMIT_SHA.test(ref)
 }
 
+const CREATED_FROM = /^branch: Created from (.+)$/
+
+/**
+ * The branch a branch was created from, read from the subject of its oldest reflog entry
+ * (`branch: Created from <base>`). Null when git did not record a branch there: `HEAD` means it
+ * started from whatever was checked out, and a commit SHA names no branch.
+ */
+export function parseBranchSource(reflogSubject: string): string | null {
+  const raw = CREATED_FROM.exec(reflogSubject.trim())?.[1]?.trim()
+  if (raw === undefined) return null
+  const name = raw.replace(/^refs\/(?:heads|remotes)\//, '')
+  if (name === 'HEAD' || COMMIT_SHA.test(name)) return null
+  return isValidBranchName(name) ? name : null
+}
+
 /**
  * `adamant/*` is where the heal agent pushes (`refs/heads/adamant/{run_id}`), so a local
  * worktree never takes a name there. Compared without case because a case-insensitive
@@ -291,11 +306,17 @@ export function parseWorkspaceRegistry(raw: string | null, max: number): string[
 /** Builds the contract's `Worktree` from a porcelain entry. */
 export function toWorktree(
   entry: PorcelainWorktree,
-  facts: { isMain: boolean; roots: readonly string[]; dirtyCount: number | null },
+  facts: {
+    isMain: boolean
+    roots: readonly string[]
+    dirtyCount: number | null
+    sourceBranch: string | null
+  },
 ): Worktree {
   return {
     path: entry.path,
     branch: entry.branch,
+    sourceBranch: facts.sourceBranch,
     head: entry.head,
     isMain: facts.isMain,
     // The main checkout is the user's own folder even if it happens to sit under the root.
