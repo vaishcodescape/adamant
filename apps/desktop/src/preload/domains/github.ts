@@ -2,13 +2,14 @@ import { ipcRenderer } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
-  type GithubAccountRepoList,
   type CommitDetail,
+  type DesktopSecurityFinding,
+  type GithubAccountRepoList,
+  type GithubInstall,
+  type GithubInstallationStatus,
   type PullRequestDetail,
   type RepositoryActivity,
   type RepositoryFolder,
-  type GithubInstall,
-  type GithubInstallationStatus,
 } from '@adamant/desktop-contract'
 
 export const githubApi: Pick<
@@ -27,6 +28,8 @@ export const githubApi: Pick<
   | 'getGithubInstallationStatus'
   | 'listGithubAccountRepos'
   | 'connectGithubAccountRepo'
+  | 'getRepositoryVulnerabilities'
+  | 'fixRepositoryVulnerability'
 > = {
   getRepositoryHealSettings: (id) => ipcRenderer.invoke(IpcChannel.RepositoryHealSettingsGet, id),
   setRepositoryHealSettings: (id, settings) =>
@@ -69,4 +72,13 @@ export const githubApi: Pick<
     ipcRenderer.invoke(IpcChannel.GithubAccountRepos) as Promise<GithubAccountRepoList>,
   connectGithubAccountRepo: (githubRepoId) =>
     ipcRenderer.invoke(IpcChannel.GithubAccountRepoConnect, githubRepoId) as Promise<void>,
+  getRepositoryVulnerabilities: (repositoryId) =>
+    ipcRenderer.invoke(IpcChannel.RepositoryVulnerabilitiesGet, repositoryId) as Promise<
+      DesktopSecurityFinding[]
+    >,
+  fixRepositoryVulnerability: (repositoryId, findingId) =>
+    ipcRenderer.invoke(IpcChannel.RepositoryVulnerabilityFix, repositoryId, findingId) as Promise<{
+      runId: string
+      status: string
+    }>,
 }

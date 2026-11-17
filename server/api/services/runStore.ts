@@ -1,5 +1,5 @@
 import { databaseUrl } from '../../db/url.ts'
-import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   AuditEventSchema,
@@ -41,6 +41,7 @@ import { redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { mayDecideHitl } from './hitl-access.ts'
 import { enqueueGraphStep, enqueueHitlMerge } from './jobs.ts'
+import { accessibleRepositories, visibleRun } from './repositoryAccess.ts'
 
 export type CreateRunInput = {
   repositoryId: string
@@ -170,16 +171,6 @@ const FOREIGN_KEY_VIOLATION = '23503'
 function isForeignKeyViolation(error: unknown): boolean {
   const cause = error instanceof Error && 'cause' in error ? error.cause : error
   return (cause as { code?: unknown } | null)?.code === FOREIGN_KEY_VIOLATION
-}
-
-/**
- * A user sees the runs they started and the runs the GitHub App started
- * (no creator). Webhook heals are the main path, and `/activity`
- * already shows them to every session; scoping on the creator alone hid
- * every one of them from `adamant runs`.
- */
-function visibleTo(userId: string) {
-  return or(eq(runs.createdByUserId, userId), isNull(runs.createdByUserId))
 }
 
 export interface RunApiStore {
@@ -350,6 +341,17 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       if (!UUID.test(input.repositoryId)) throw new UnknownRepositoryError()
 
       return db.transaction(async (tx) => {
+        const permitted = await tx
+          .select({ id: repositories.id })
+          .from(repositories)
+          .where(
+            and(
+              eq(repositories.id, input.repositoryId),
+              inArray(repositories.id, accessibleRepositories(db, input.userId)),
+            ),
+          )
+          .limit(1)
+        if (permitted.length === 0) throw new UnknownRepositoryError()
         const runId = randomUUID()
         const execution: HealExecutionTarget = input.execution ?? 'worker'
         const inserted = await tx
@@ -408,11 +410,12 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             and(
               eq(runs.repositoryId, input.repositoryId),
               eq(runs.idempotencyKey, input.idempotencyKey),
+              visibleRun(db, input.userId),
             ),
           )
           .limit(1)
         const run = existing[0]
-        if (!run) throw new Error('Idempotent run lookup failed after insert conflict')
+        if (!run) throw new UnknownRepositoryError()
         return { run: toRunSummary(run), created: false }
       })
     },
@@ -421,7 +424,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       const rows = await db
         .select()
         .from(runs)
-        .where(visibleTo(userId))
+        .where(visibleRun(db, userId))
         .orderBy(desc(runs.createdAt))
         .limit(RUN_LIST_LIMIT)
       if (rows.length === 0) return []
@@ -475,7 +478,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         const stopped = await tx
           .update(runs)
           .set({ status: 'aborted', updatedAt: new Date(), version: sql`${runs.version} + 1` })
-          .where(and(eq(runs.id, runId), visibleTo(userId), inArray(runs.status, STOPPABLE)))
+          .where(and(eq(runs.id, runId), visibleRun(db, userId), inArray(runs.status, STOPPABLE)))
           .returning()
         const run = stopped[0]
         if (run) {
@@ -490,7 +493,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         const rows = await tx
           .select()
           .from(runs)
-          .where(and(eq(runs.id, runId), visibleTo(userId)))
+          .where(and(eq(runs.id, runId), visibleRun(db, userId)))
           .limit(1)
         return rows[0] ? { run: toRunSummary(rows[0]), stopped: false } : null
       })
@@ -502,7 +505,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         const resumed = await tx
           .update(runs)
           .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
-          .where(and(eq(runs.id, runId), visibleTo(userId), inArray(runs.status, RESUMABLE)))
+          .where(and(eq(runs.id, runId), visibleRun(db, userId), inArray(runs.status, RESUMABLE)))
           .returning()
         const run = resumed[0]
         if (run) {
@@ -524,7 +527,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         const rows = await tx
           .select()
           .from(runs)
-          .where(and(eq(runs.id, runId), visibleTo(userId)))
+          .where(and(eq(runs.id, runId), visibleRun(db, userId)))
           .limit(1)
         return rows[0] ? { run: toRunSummary(rows[0]), resumed: false } : null
       })
@@ -537,7 +540,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       const rows = await db
         .select()
         .from(runs)
-        .where(and(eq(runs.id, runId), visibleTo(userId)))
+        .where(and(eq(runs.id, runId), visibleRun(db, userId)))
         .limit(1)
       const run = rows[0]
       if (!run) return null
@@ -613,9 +616,6 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         // reading in a parallel transaction.
         await tx.execute(sql`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`)
 
-        // 1. The run must exist. Listing still uses `visibleTo`, which treats a
-        //    missing creator as visible to every session. A decision does not:
-        //    webhook heals have no creator, and seeing one is not permission to merge it.
         const runRows = await tx
           .select({
             id: runs.id,
@@ -628,7 +628,9 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           .from(runs)
           .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
           .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
-          .where(eq(runs.id, runId))
+          .where(
+            and(eq(runs.id, runId), inArray(runs.repositoryId, accessibleRepositories(db, userId))),
+          )
           .limit(1)
         const run = runRows[0]
         if (!run) throw new RunNotFoundError()

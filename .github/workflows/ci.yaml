@@ -64,3 +64,19 @@ jobs:
           pnpm --filter @adamant/server db:generate
           git status --porcelain -- server/db/drizzle
           test -z "$(git status --porcelain -- server/db/drizzle)"
+
+  windows:
+    name: Windows desktop and Git
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:windows

@@ -65,11 +65,11 @@ export const createNodes = (deps: AgentDependencies) => {
       let kind = state.kind ?? 'ci'
       let deployEnvironment = state.deployEnvironment ?? null
       let deployWorkflow = state.deployWorkflow ?? null
-      if (deps.sandbox.failedChecks) {
+      if (deps.sandbox.failedChecks && kind !== 'security') {
         try {
           const checks = await deps.sandbox.failedChecks()
           if (checks?.isDeploy || checks?.environment) {
-            if (kind !== 'conflict' && kind !== 'security') {
+            if (kind !== 'conflict') {
               kind = 'cd'
               deployEnvironment = checks.environment ?? null
               deployWorkflow = checks.deployWorkflow ?? null
@@ -111,7 +111,7 @@ export const createNodes = (deps: AgentDependencies) => {
       const sources = await readSources((path) => git.readFile(path), failure)
 
       let reproduction: string | null = null
-      if (deps.sandbox.reproduce) {
+      if (deps.sandbox.reproduce && kind !== 'security') {
         try {
           const outcome = await deps.sandbox.reproduce(failure.failingTests)
           if (outcome?.verdict === 'pass') {
@@ -531,13 +531,18 @@ export const createNodes = (deps: AgentDependencies) => {
         throw new Error('PR number missing before merge phase')
       }
 
-      // Manual mode or CD run: a cd run never merges on its own, whatever the repo's
-      // merge setting. The PR is the deliverable and a person merges it.
-      if (state.kind === 'cd' || (deps.autoMerge && !(await deps.autoMerge()))) {
+      // Manual mode, CD run, or security run: CD and security runs never merge on their own,
+      // whatever the repo's merge setting. The PR is the deliverable and a person merges it.
+      if (
+        state.kind === 'cd' ||
+        state.kind === 'security' ||
+        (deps.autoMerge && !(await deps.autoMerge()))
+      ) {
         await deps.recorder.audit('run.awaiting_review', {
           prNumber: state.prNumber,
           prUrl: state.prUrl,
           ...(state.kind === 'cd' ? { reason: 'cd_deploy_review' } : {}),
+          ...(state.kind === 'security' ? { reason: 'security_vulnerability_review' } : {}),
         })
         return { status: 'awaiting_hitl' }
       }

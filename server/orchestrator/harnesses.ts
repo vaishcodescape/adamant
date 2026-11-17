@@ -7,6 +7,7 @@ import { attachmentStore } from './attachments.ts'
 import { CliAgentHarness, RoutedAgentHarness } from './cli-harness.ts'
 import { type AgentHarness } from './contract.ts'
 import { DeepAgentsHarness } from './deep-harness.ts'
+import { openRouterHarness } from './openrouter.ts'
 
 /**
  * The harnesses a task may name. `deepagents` (the default) runs the host's own agent loop on the
@@ -66,5 +67,7 @@ export function defaultTaskHarnesses(
     const order = [provider, ...HEAL_PROVIDERS.filter((other) => other !== provider)]
     harnesses.set(provider, new RoutedAgentHarness(steps(order, own), limits))
   }
+  const openRouter = openRouterHarness(workspaceRoot, env)
+  if (openRouter) harnesses.set('openrouter', openRouter)
   return harnesses
 }

@@ -115,6 +115,30 @@
   }
 }
 
+/* The performance scan's pipeline rail while the ranker merges: short dashes travelling down
+   the line into it, read as the scanners' findings flowing in. The colour is the element's own
+   `currentColor`, so the caller picks the tone; `background-position` on a 1px line is cheap
+   enough to run for the minute a ranking takes. Under reduced motion the dashes stand still. */
+@keyframes perf-pipeline-flow {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 6px;
+  }
+}
+
+.perf-pipeline-flow {
+  background-image: repeating-linear-gradient(to bottom, currentColor 0 3px, transparent 3px 6px);
+  animation: perf-pipeline-flow 0.45s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .perf-pipeline-flow {
+    animation: none;
+  }
+}
+
 /* A compact dock chip acknowledging the thing it stands for changing - the
    first agent starting, the line counts moving. A ring radiating out of the
    chip and nothing else: `box-shadow` alone, so the chip's own background

@@ -137,3 +137,22 @@ export function worktreeRequest(
       return { workspacePath, branch, baseRef: null, checkout: 'new' }
   }
 }
+
+/**
+ * The options whose label contains every word of the query, ignoring case; all of them for an
+ * empty query. The order and the groups stay as they were given.
+ */
+export function filterWorktreeSourceOptions(
+  options: ReadonlyArray<WorktreeSourceOption>,
+  query: string,
+): ReadonlyArray<WorktreeSourceOption> {
+  const words = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word.length > 0)
+  if (words.length === 0) return options
+  return options.filter((option) => {
+    const label = option.label.toLowerCase()
+    return words.every((word) => label.includes(word))
+  })
+}

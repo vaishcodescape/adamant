@@ -9,6 +9,7 @@ import { ToolMessage } from '@langchain/core/messages'
 import { type TaskContext } from '../../server/orchestrator/contract.ts'
 import { stdioTool } from '../../server/agent/tool-session.ts'
 import { DeepAgentsHarness } from '../../server/orchestrator/deep-harness.ts'
+import { defaultTaskHarnesses } from '../../server/orchestrator/harnesses.ts'
 import { createTaskWorkspace } from '../../server/orchestrator/repository.ts'
 import { ScriptedDeepModel, call } from '../helpers/deep-model.ts'
 
@@ -83,6 +84,37 @@ const toolOutput = (model: ScriptedDeepModel) =>
     .map((message) => String(message.content))
 
 describe('local Deep Agents harness', () => {
+  it('routes an explicit OpenRouter task to its account and model', async (t) => {
+    const f = await fixture()
+    const apiKey = 'sk-or-v1-test-fixture-only'
+    const model = 'openai/gpt-4.1-mini'
+    const request = t.mock.method(
+      globalThis,
+      'fetch',
+      async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+        Response.json({ error: { message: 'Test request stopped' } }, { status: 401 }),
+    )
+    try {
+      const noCli = () => null
+      assert.equal(defaultTaskHarnesses(f.workspaceRoot, {}, noCli).has('openrouter'), false)
+      const harness = defaultTaskHarnesses(
+        f.workspaceRoot,
+        { OPENROUTER_API_KEY: apiKey, ADAMANT_OPENROUTER_MODEL: model },
+        noCli,
+      ).get('openrouter')
+      assert.ok(harness)
+      await assert.rejects(harness.execute(f.context))
+      assert.equal(request.mock.callCount(), 1)
+      const [url, init] = request.mock.calls[0]?.arguments ?? []
+      assert.equal(String(url), 'https://openrouter.ai/api/v1/chat/completions')
+      assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${apiKey}`)
+      assert.equal(JSON.parse(String(init?.body)).model, model)
+      assert.ok(!JSON.stringify(f.audits).includes(apiKey))
+    } finally {
+      await f.close()
+    }
+  })
+
   it('reads committed repository evidence and returns structured task_result without network calls', async () => {
     const f = await fixture()
     try {

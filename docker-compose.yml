@@ -21,8 +21,7 @@ services:
   # Applies the app's Drizzle migrations to Neon, then exits. The API and worker wait for it.
   migrate:
     <<: *server
-    command:
-      ['node', '../node_modules/drizzle-kit/bin.cjs', 'migrate', '--config', 'db/drizzle.config.ts']
+    command: ['node', 'db/drizzle-cli.mjs', 'migrate', '--config', 'db/drizzle.config.ts']
     restart: 'no'
 
   api:
