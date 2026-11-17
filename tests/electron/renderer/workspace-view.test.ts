@@ -232,6 +232,7 @@ describe('files: the lazy tree', () => {
 const worktree = (path: string): Worktree => ({
   path,
   branch: path.split('/').at(-1) ?? null,
+  sourceBranch: null,
   head: '1234abc1234abc1234abc1234abc1234abc1234a',
   isMain: false,
   managed: true,

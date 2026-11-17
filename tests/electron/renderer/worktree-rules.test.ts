@@ -28,6 +28,7 @@ const ROOT = '/Users/a/.adamant/worktrees'
 const worktree = (overrides: Record<string, unknown> = {}) => ({
   path: `${ROOT}/acme__app/fix-a`,
   branch: 'fix/a',
+  sourceBranch: null,
   head: '1234abc1234abc1234abc1234abc1234abc1234a',
   isMain: false,
   managed: true,
@@ -219,6 +220,14 @@ describe('the chip label', () => {
     assert.equal(label({ ...input, worktrees: [worktree({ prunable: true })] }).missing, true)
     // Before the listing arrives the folder name is shown, and nothing is called missing yet.
     assert.deepEqual([label(input).target, label(input).missing], ['fix-a', false])
+  })
+  it('shows where an existing worktree was made from, when git said so', () => {
+    const input = { mode: 'existing-worktree', worktreePath: worktree().path }
+    const made = worktree({ sourceBranch: 'origin/main' })
+    assert.equal(label({ ...input, worktrees: [made] }).source, 'origin/main')
+    assert.equal(label({ ...input, worktrees: [worktree()] }).source, null)
+    // Before the listing arrives nothing is known, so nothing is claimed.
+    assert.equal(label(input).source, null)
   })
 })
 

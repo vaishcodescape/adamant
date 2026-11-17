@@ -7,7 +7,10 @@ export interface WorkspaceChipLabel {
   readonly folder: string
   /** The branch the work happens on, or what stands in for it. */
   readonly target: string
-  /** The branch a new worktree starts from; null in every other mode. */
+  /**
+   * The branch the worktree starts from: the chosen base for a new one, and for an existing one
+   * the branch git's reflog says it was made from. Null in local mode and when it is not known.
+   */
   readonly source: string | null
   /** The chosen worktree is gone from git's list, or its folder is. */
   readonly missing: boolean
@@ -76,7 +79,7 @@ export function deriveWorkspaceChipLabel(input: WorkspaceChipLabelInput): Worksp
     icon: 'worktree',
     folder,
     target: worktreeBranchLabel(worktree),
-    source: null,
+    source: worktree.sourceBranch,
     missing: worktree.prunable,
   }
 }
