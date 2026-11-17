@@ -252,6 +252,7 @@ export interface RunSummary {
   targetBranch: string
   status: RunStatus
   kind?: RunKind
+  execution?: 'worker' | 'local'
   version: number
   createdAt: string
   updatedAt: string
@@ -359,6 +360,20 @@ export interface CreateRunRequest {
   repositoryId: string
   sourceSha: string
   modelSettings?: HealModelSettings
+  execution?: 'worker' | 'local'
+  repoPath?: string
+}
+
+export interface PublishLocalRunInput {
+  patch: string
+  candidateHash: string
+  diagnosis?: string
+  plan?: string
+}
+
+export interface IngestAuditEvent {
+  eventType: string
+  payload: Record<string, unknown>
 }
 
 /**

@@ -72,6 +72,7 @@ function runSummary(v: unknown): RunSummary {
     ...(isString(v.kind) && RUN_KINDS.includes(v.kind as RunKind)
       ? { kind: v.kind as RunKind }
       : { kind: 'ci' as const }),
+    ...(v.execution === 'local' || v.execution === 'worker' ? { execution: v.execution } : {}),
     version: v.version,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,

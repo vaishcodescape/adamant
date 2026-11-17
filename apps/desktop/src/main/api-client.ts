@@ -364,6 +364,31 @@ export async function createRun(input: CreateRunRequest): Promise<RunSummary> {
   return parse.createdRun(body)
 }
 
+/** Publishes a candidate patch from a local interactive healing run to the VPS API. */
+export async function publishLocalRun(
+  id: string,
+  input: { patch: string; candidateHash: string; diagnosis?: string; plan?: string },
+): Promise<RunSummary> {
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/publish`, {
+    method: 'POST',
+    body: input,
+  })
+  return parse.createdRun(body)
+}
+
+/** Ingests unprivileged audit events from a local interactive healing run into the VPS audit trail. */
+export async function ingestRunEvents(
+  id: string,
+  events: readonly { eventType: string; payload: Record<string, unknown> }[],
+): Promise<{ ingested: number }> {
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/events`, {
+    method: 'POST',
+    body: { events },
+  })
+  const rec = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {}
+  return { ingested: typeof rec.ingested === 'number' ? rec.ingested : events.length }
+}
+
 export async function listRepositories(): Promise<Repository[]> {
   return parse.repositoryList((await request('/github/repositories')).body)
 }
