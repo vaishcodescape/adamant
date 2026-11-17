@@ -195,12 +195,22 @@ export const ConflictRepairSchema = z
   .strict()
 export type ConflictRepair = z.infer<typeof ConflictRepairSchema>
 
+/** npm package names and versions reach shell commands and regexes, so only their own alphabets pass. */
+const NpmPackageNameSchema = z
+  .string()
+  .max(214)
+  .regex(/^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/)
+const PackageVersionSchema = z
+  .string()
+  .max(128)
+  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/)
+
 export const VulnerabilityRepairSchema = z
   .object({
     findingId: z.string().min(1),
-    packageName: z.string().min(1),
-    installedVersion: z.string().min(1),
-    fixedVersion: z.string().min(1),
+    packageName: NpmPackageNameSchema,
+    installedVersion: PackageVersionSchema,
+    fixedVersion: PackageVersionSchema,
     advisoryId: z.string().min(1),
     cveAliases: z.array(z.string()).default([]),
     severity: z.enum(['critical', 'high', 'moderate', 'low']),

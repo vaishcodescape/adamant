@@ -3,6 +3,9 @@ import { repositories, securityFindings, type Db } from '../db/client.ts'
 import { readRepoLockfile } from './lockfiles.ts'
 import { queryOsv, type OsvQueryResult, type VulnerabilitySeverity } from './osv.ts'
 
+/** Lockfiles from untrusted repositories are parsed in the worker, so cap what it will load. */
+const MAX_LOCKFILE_CHARS = 20 * 1024 * 1024
+
 export interface SecurityFinding {
   id: string
   repositoryId: string
@@ -306,15 +309,32 @@ export async function scanRepository(
     }
   }
 
-  const manifest = await readRepoLockfile((path) =>
-    getFileContents({
-      installationId: input.installationId,
-      owner: input.owner,
-      name: input.name,
-      path,
-      ref: headSha,
-    }),
-  )
+  let manifest: Awaited<ReturnType<typeof readRepoLockfile>>
+  try {
+    manifest = await readRepoLockfile(async (path) => {
+      const text = await getFileContents({
+        installationId: input.installationId,
+        owner: input.owner,
+        name: input.name,
+        path,
+        ref: headSha,
+      })
+      if (text !== null && text.length > MAX_LOCKFILE_CHARS) {
+        throw new Error(`${path} is larger than ${MAX_LOCKFILE_CHARS} characters`)
+      }
+      return text
+    })
+  } catch (error) {
+    // An unparseable or oversized lockfile is the repository's problem, not a reason to fail the job.
+    return {
+      status: 'incomplete',
+      error: `Lockfile could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      scannedSha: headSha,
+      newFindings: 0,
+      updatedFindings: 0,
+      fixedFindings: 0,
+    }
+  }
 
   if (!manifest) {
     return {
@@ -427,19 +447,27 @@ export async function securityScanStep(
   const allRepos = await deps.db.select().from(repositories)
   for (const repo of allRepos) {
     if (!repo.defaultBranch) continue
-    const result = await scanRepository(
-      {
+    // One repository failing must not stop the rest from being scanned.
+    try {
+      const result = await scanRepository(
+        {
+          repositoryId: repo.id,
+          installationId: repo.installationId,
+          owner: repo.owner,
+          name: repo.name,
+          defaultBranch: repo.defaultBranch,
+        },
+        { store, github: deps.github },
+      )
+      helpers.logger.info('security scan completed for repository', {
         repositoryId: repo.id,
-        installationId: repo.installationId,
-        owner: repo.owner,
-        name: repo.name,
-        defaultBranch: repo.defaultBranch,
-      },
-      { store, github: deps.github },
-    )
-    helpers.logger.info('security scan completed for repository', {
-      repositoryId: repo.id,
-      result,
-    })
+        result,
+      })
+    } catch (error) {
+      helpers.logger.info('security scan failed for repository', {
+        repositoryId: repo.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 }

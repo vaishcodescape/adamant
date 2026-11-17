@@ -13,6 +13,9 @@ export interface UpgradeOptions {
   ) => Promise<{ stdout: string; stderr: string }>
 }
 
+const PACKAGE_NAME = /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/
+const PACKAGE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+
 export interface UpgradeResult {
   readonly packageManager: 'npm' | 'pnpm'
   readonly diff: string
@@ -163,6 +166,14 @@ export function updatePackageLockJson(
 export async function upgradeDependency(options: UpgradeOptions): Promise<UpgradeResult> {
   const { workspacePath, packageName, targetVersion, runCommand } = options
 
+  // Both values come from lockfiles and advisories and are interpolated into a shell command.
+  if (!PACKAGE_NAME.test(packageName) || packageName.length > 214) {
+    throw new Error(`Refusing to upgrade invalid package name: ${JSON.stringify(packageName)}`)
+  }
+  if (!PACKAGE_VERSION.test(targetVersion) || targetVersion.length > 128) {
+    throw new Error(`Refusing to upgrade to invalid version: ${JSON.stringify(targetVersion)}`)
+  }
+
   const pnpmPath = path.join(workspacePath, 'pnpm-lock.yaml')
   const hasPnpm = await fs
     .access(pnpmPath)
@@ -172,7 +183,7 @@ export async function upgradeDependency(options: UpgradeOptions): Promise<Upgrad
   if (hasPnpm) {
     const oldPnpm = await fs.readFile(pnpmPath, 'utf8')
     if (runCommand) {
-      await runCommand(`pnpm add ${packageName}@${targetVersion}`, workspacePath)
+      await runCommand(`pnpm add ${packageName}@${targetVersion} --ignore-scripts`, workspacePath)
       const newPnpm = await fs.readFile(pnpmPath, 'utf8')
       const diff = createUnifiedDiff('pnpm-lock.yaml', oldPnpm, newPnpm)
       return { packageManager: 'pnpm', diff }
@@ -196,7 +207,7 @@ export async function upgradeDependency(options: UpgradeOptions): Promise<Upgrad
     const oldNpm = await fs.readFile(npmPath, 'utf8')
     if (runCommand) {
       await runCommand(
-        `npm install ${packageName}@${targetVersion} --package-lock-only`,
+        `npm install ${packageName}@${targetVersion} --package-lock-only --ignore-scripts`,
         workspacePath,
       )
       const newNpm = await fs.readFile(npmPath, 'utf8')

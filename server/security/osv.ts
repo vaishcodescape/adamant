@@ -149,7 +149,9 @@ export function resolveLowestFixedVersion(
     }
   }
 
-  const validFixes = fixedVersions.filter((fix) => compareSemver(fix, installedVersion) > 0)
+  const validFixes = fixedVersions.filter(
+    (fix) => parseSemver(fix) !== null && compareSemver(fix, installedVersion) > 0,
+  )
   if (validFixes.length === 0) return null
 
   validFixes.sort(compareSemver)
@@ -159,6 +161,7 @@ export function resolveLowestFixedVersion(
 const OSV_API_URL = 'https://api.osv.dev/v1/querybatch'
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
 const BATCH_SIZE = 1000
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 export interface OsvCacheEntry {
   timestamp: number
@@ -232,7 +235,15 @@ export async function queryOsv(
           }
         }
 
-        const data = (await response.json()) as OsvBatchResponse
+        const declared = Number(response.headers.get('content-length') ?? 0)
+        if (declared > MAX_RESPONSE_BYTES) {
+          return { status: 'incomplete', findings: [], error: 'OSV response too large' }
+        }
+        const text = await response.text()
+        if (text.length > MAX_RESPONSE_BYTES) {
+          return { status: 'incomplete', findings: [], error: 'OSV response too large' }
+        }
+        const data = JSON.parse(text) as OsvBatchResponse
         const results = data.results ?? []
 
         for (let j = 0; j < slice.length; j++) {
