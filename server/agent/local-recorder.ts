@@ -1,4 +1,4 @@
-import { PRIVILEGED_EVENT_TYPES } from '@adamant/contract'
+import { LOCAL_RUNNER_EVENT_TYPES } from '@adamant/contract'
 import {
   type PatchAttemptRecord,
   type PrPublicationRecord,
@@ -72,8 +72,9 @@ export class LocalRunRecorder implements RunRecorder {
       this.onProgress(event)
     }
 
-    // Only unprivileged events are synced to the VPS API
-    if (!PRIVILEGED_EVENT_TYPES.has(eventType)) {
+    // Only the heal-progress events the server accepts from a local runner are synced; one
+    // other type would get the whole batch refused.
+    if (LOCAL_RUNNER_EVENT_TYPES.has(eventType)) {
       this.syncQueue.push(event)
     }
   }
@@ -107,7 +108,7 @@ export class LocalRunRecorder implements RunRecorder {
   }
 
   /**
-   * Flushes unprivileged audit events to the VPS API via the supplied or configured sync function.
+   * Flushes the syncable audit events to the VPS API via the supplied or configured sync function.
    * Batches events in chunks of at most 50.
    */
   async flush(

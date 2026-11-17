@@ -7,7 +7,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { LocalHealRunner } from '../../server/agent/local-runner.ts'
 import { LocalRunRecorder } from '../../server/agent/local-recorder.ts'
-import { PRIVILEGED_EVENT_TYPES } from '@adamant/contract'
+import { LOCAL_RUNNER_EVENT_TYPES } from '@adamant/contract'
 import { type SandboxOutcome, type SandboxProvider } from '../../server/agent/deps.ts'
 
 import { ScriptedDeepModel, finalRepair } from '../helpers/deep-model.ts'
@@ -16,7 +16,7 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
 describe('LocalRunRecorder', () => {
-  it('buffers events and excludes privileged event types from sync', async () => {
+  it('buffers events and syncs only the events the server accepts from a local runner', async () => {
     const syncedBatches: { eventType: string; payload: Record<string, unknown> }[][] = []
     const recorder = new LocalRunRecorder({
       runId: 'test-rec-1',
@@ -42,14 +42,12 @@ describe('LocalRunRecorder', () => {
 
     assert.equal(syncedBatches.length, 1)
     const synced = syncedBatches[0] ?? []
-    assert.equal(synced.length, 3)
+    assert.equal(synced.length, 1)
     const syncedTypes = synced.map((e) => e.eventType)
-    assert.deepEqual(syncedTypes, ['run.retrieved', 'run.patching', 'agent.step'])
+    assert.deepEqual(syncedTypes, ['run.patching'])
 
-    // Confirm no privileged events were sent
-    for (const privileged of PRIVILEGED_EVENT_TYPES) {
-      assert.ok(!syncedTypes.includes(privileged))
-    }
+    // Everything sent is on the server's allowlist
+    for (const type of syncedTypes) assert.ok(LOCAL_RUNNER_EVENT_TYPES.has(type))
   })
 })
 
@@ -195,7 +193,6 @@ describe('LocalHealRunner', () => {
       assert.equal(published.candidateHash, result.candidateHash)
 
       // Confirm unprivileged events were synced
-      assert.ok(syncedEvents.includes('run.retrieved'))
       assert.ok(syncedEvents.includes('run.patching'))
 
       // Ensure worktree directory was cleaned up after run

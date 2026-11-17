@@ -126,11 +126,14 @@ export class LocalHealRunner {
     // 1. Validate repository
     const validatedRepo = await this.workspaceManager.validateRepository(repoPath, signal)
 
-    // 2. Pre-flight check: verify local Codex CLI availability & authentication
-    const auth = await this.checkAuth(this.env)
-    if (auth.status !== 'authenticated') {
-      const errMessage = `Local Codex unavailable (${auth.status}): ${auth.reason ?? 'Authentication required'}`
-      return { status: 'failed', error: errMessage }
+    // 2. Pre-flight check: verify local Codex CLI availability & authentication, when Codex is
+    // the chosen provider (another provider is checked by the heal graph itself)
+    if ((request.modelSettings?.provider ?? 'codex') === 'codex') {
+      const auth = await this.checkAuth(this.env)
+      if (auth.status !== 'authenticated') {
+        const errMessage = `Local Codex unavailable (${auth.status}): ${auth.reason ?? 'Authentication required'}`
+        return { status: 'failed', error: errMessage }
+      }
     }
 
     // 3. Create isolated detached worktree at sourceSha

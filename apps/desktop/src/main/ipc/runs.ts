@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { BrowserWindow } from 'electron'
 import { HealModelSettingsSchema } from '../../../../../packages/contract/src/heal-settings.ts'
 import { handle } from './handle'
@@ -28,19 +27,14 @@ function choiceOf(choice: {
   }
 }
 
+/**
+ * The renderer is untrusted, so a local heal runs only in a repository the user registered
+ * through the native picker. It never falls back to another repository or an arbitrary path.
+ */
 function resolveWorkspacePath(repoPath?: string): string {
   const registered = registeredWorkspacePaths()
-  if (repoPath && (registered.includes(repoPath) || existsSync(repoPath))) {
-    return repoPath
-  }
-  const first = registered[0]
-  if (first !== undefined) {
-    return first
-  }
-  if (repoPath) {
-    return repoPath
-  }
-  return process.cwd()
+  if (repoPath && registered.includes(repoPath)) return repoPath
+  throw new Error('Choose a repository you have added to Adamant to heal locally')
 }
 
 function createRunRequest(value: unknown): CreateRunRequest {
@@ -85,6 +79,8 @@ export function registerRunsIpc(): void {
   handle(IpcChannel.RunsGet, (_event, id: unknown) => api.getRun(runId(id)))
   handle(IpcChannel.RunsCreate, async (_event, request: unknown) => {
     const input = createRunRequest(request)
+    // Checked before the server records a run that nothing would then heal.
+    const targetPath = input.execution === 'local' ? resolveWorkspacePath(input.repoPath) : ''
     const run = await api.createRun(input)
 
     if (input.execution === 'local') {
@@ -105,7 +101,6 @@ export function registerRunsIpc(): void {
         },
       })
 
-      const targetPath = resolveWorkspacePath(input.repoPath)
       void runner
         .run({
           runId: run.id,
@@ -114,6 +109,10 @@ export function registerRunsIpc(): void {
           sourceSha: input.sourceSha,
           modelSettings: input.modelSettings,
           signal: controller.signal,
+        })
+        .then(async (result) => {
+          // Nothing else would end a run the runner gave up on: it would stay queued on the server.
+          if (result.status === 'failed' && !controller.signal.aborted) await api.stopRun(run.id)
         })
         .catch((error: unknown) => {
           console.error(`[local-runner] run ${run.id} failed:`, error)

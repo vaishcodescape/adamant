@@ -153,7 +153,11 @@ describe('LocalGitProvider', () => {
 
 describe('checkCodexAuth', () => {
   it('reports missing_cli when binary is not found', async () => {
-    const res = await checkCodexAuth({ PATH: '', ADAMANT_CODEX_CLI: '' })
+    const res = await checkCodexAuth({
+      PATH: '',
+      // A path that is not there, so a Codex installed on this machine is not found instead.
+      ADAMANT_CODEX_CLI: path.join(os.tmpdir(), 'adamant-no-such-codex'),
+    })
     assert.equal(res.status, 'missing_cli')
     assert.ok(res.reason?.includes('not installed'))
   })
