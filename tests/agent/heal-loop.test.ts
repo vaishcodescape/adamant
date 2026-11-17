@@ -589,4 +589,44 @@ describe('autonomous heal loop', () => {
     assert.equal((sandboxings[0]?.payload as Record<string, unknown>).attempt, 1)
     assert.equal((sandboxings[1]?.payload as Record<string, unknown>).attempt, 2)
   })
+
+  it('fails the run and audits run.merge_failed when mergePr encounters a merge conflict or failure', async () => {
+    const log = journal()
+    const recorder = createMemoryRecorder()
+    const mergeFailure = new Error('GitHub PUT /repos/acme/eval/pulls/77/merge failed: 405')
+    const graph = compileHealGraph({
+      git: fakeGit(log, {
+        mergePr: async () => {
+          log.calls.push('mergePr')
+          throw mergeFailure
+        },
+      }),
+      sandbox: sandboxScript([pass]),
+      llm: scriptedLlm(['diff']),
+      recorder,
+    })
+
+    const finalState = await graph.invoke({ runId: 'run-83', repository, baseSha: 'abc' })
+
+    assert.equal(finalState.status, 'failed')
+    assert.notEqual(finalState.status, 'completed')
+    assert.match(String(finalState.error), /405/)
+    assert.equal(log.merged.length, 0)
+
+    // Audits must record merge failure, and not report success
+    const mergeAudit = recorder.audits.find((row) => row.eventType === 'run.merge_failed')
+    assert.ok(mergeAudit, 'run.merge_failed audit event must be recorded')
+    assert.equal(mergeAudit?.payload.prNumber, 77)
+    assert.match(String(mergeAudit?.payload.error), /405/)
+    assert.equal(
+      recorder.audits.some((row) => row.eventType === 'run.merged'),
+      false,
+    )
+
+    // The merge tool invocation must record an error outcome
+    const mergeTool = recorder.tools.find((row) => row.tool === 'merge_pull_request')
+    assert.ok(mergeTool, 'merge_pull_request tool invocation must be recorded')
+    assert.equal(mergeTool.outcome, 'error')
+    assert.match(String(mergeTool.errorMessage), /405/)
+  })
 })
