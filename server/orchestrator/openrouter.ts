@@ -35,7 +35,22 @@ export function openRouterHarness(
             }),
           }),
       )
-      return (await harness).execute(context)
+      try {
+        return await (await harness).execute(context)
+      } catch (error) {
+        // A failed model-client load must not poison every later task on this host.
+        if (!(await harnessReady(harness))) harness = undefined
+        throw error
+      }
     },
+  }
+}
+
+async function harnessReady(harness: Promise<AgentHarness> | undefined): Promise<boolean> {
+  try {
+    await harness
+    return true
+  } catch {
+    return false
   }
 }
