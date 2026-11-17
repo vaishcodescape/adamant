@@ -7,6 +7,8 @@ import { and, eq, inArray, like, sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 
 import { createAuthRoute } from '../../server/api/routes/auth.ts'
+import { createServerApp } from '../../server/api/server.ts'
+import { visibleActivity } from '../../server/api/services/repositoryAccess.ts'
 import {
   authenticateSession,
   consumeOAuthState,
@@ -27,7 +29,10 @@ import {
 import {
   cliLogins,
   createDb,
+  githubInstallations,
   oauthStates,
+  repositories,
+  runs,
   sessions,
   userIdentities,
   users,
@@ -106,6 +111,126 @@ describe('auth on Postgres', { skip: url ? false : 'ADAMANT_TEST_DATABASE_URL is
     if (!row) throw new Error('No user was created')
     return row.id
   }
+
+  it('scopes installed repositories, settings, and webhook runs to the authenticated GitHub identity', async () => {
+    const database = db()
+    const alice = await addUser('alice')
+    const bob = await addUser('bob')
+    const google = await addUser('google')
+    const numeric = randomInt(1_000_000_000, 2_000_000_000)
+    const aliceOwner = `alice-${tag}`
+    const bobOwner = `bob-${tag}`
+    await database.insert(userIdentities).values([
+      { userId: alice, provider: 'github', providerUserId: String(numeric) },
+      { userId: bob, provider: 'github', providerUserId: String(numeric + 1) },
+      { userId: google, provider: 'google', providerUserId: String(numeric) },
+    ])
+    const installs = await database
+      .insert(githubInstallations)
+      .values([
+        {
+          githubInstallationId: numeric,
+          accountLogin: aliceOwner,
+          accountType: 'User',
+          accountGithubId: numeric,
+        },
+        {
+          githubInstallationId: numeric + 1,
+          accountLogin: bobOwner,
+          accountType: 'User',
+          accountGithubId: numeric + 1,
+        },
+      ])
+      .returning()
+    const [aliceInstall, bobInstall] = installs
+    assert.ok(aliceInstall && bobInstall)
+    try {
+      const [aliceRepo, bobRepo] = await database
+        .insert(repositories)
+        .values([
+          {
+            installationId: aliceInstall.id,
+            githubRepoId: numeric,
+            owner: aliceOwner,
+            name: 'example',
+          },
+          {
+            installationId: bobInstall.id,
+            githubRepoId: numeric + 1,
+            owner: bobOwner,
+            name: 'example',
+          },
+        ])
+        .returning()
+      assert.ok(aliceRepo && bobRepo)
+      const [run] = await database
+        .insert(runs)
+        .values({
+          repositoryId: bobRepo.id,
+          sourceSha: 'a'.repeat(40),
+          targetBranch: 'adamant/test',
+        })
+        .returning()
+      assert.ok(run)
+      try {
+        const app = createServerApp(undefined, { database })
+        const headers = async (user: string) => ({
+          Authorization: `Bearer ${(await createSession(database, user)).token}`,
+        })
+        const aliceHeaders = await headers(alice)
+        const bobHeaders = await headers(bob)
+        for (const [session, allowed] of [
+          [aliceHeaders, aliceRepo],
+          [bobHeaders, bobRepo],
+        ] as const) {
+          const response = await app.request('/github/repositories', { headers: session })
+          assert.equal(response.status, 200)
+          assert.deepEqual(await response.json(), {
+            repositories: [
+              { id: allowed.id, owner: allowed.owner, name: allowed.name, defaultBranch: 'main' },
+            ],
+          })
+        }
+        assert.deepEqual(
+          await (
+            await app.request('/github/repositories', { headers: await headers(google) })
+          ).json(),
+          { repositories: [] },
+        )
+        const lookup = `/github/installations/status?owner=${bobOwner}&name=example`
+        assert.equal((await app.request(lookup, { headers: aliceHeaders })).status, 404)
+        assert.equal((await app.request(lookup, { headers: bobHeaders })).status, 200)
+        const settings = `/github/repositories/${bobRepo.id}/heal-settings`
+        assert.equal((await app.request(settings, { headers: aliceHeaders })).status, 404)
+        assert.equal((await app.request(settings, { headers: bobHeaders })).status, 200)
+        assert.equal((await app.request(`/runs/${run.id}`, { headers: aliceHeaders })).status, 404)
+        const scopedEvents = [
+          {
+            id: 'sample',
+            type: 'audit:run.queued',
+            timestamp: new Date().toISOString(),
+            payload: { runId: run.id },
+          },
+        ]
+        assert.deepEqual(await visibleActivity(database, alice, scopedEvents), [])
+        assert.deepEqual(await visibleActivity(database, bob, scopedEvents), scopedEvents)
+        await database
+          .update(githubInstallations)
+          .set({ suspendedAt: new Date() })
+          .where(eq(githubInstallations.id, bobInstall.id))
+        assert.equal((await app.request(lookup, { headers: bobHeaders })).status, 404)
+      } finally {
+        await database.delete(runs).where(eq(runs.id, run.id))
+      }
+    } finally {
+      await database.delete(githubInstallations).where(
+        inArray(
+          githubInstallations.id,
+          installs.map(({ id }) => id),
+        ),
+      )
+    }
+  })
 
   async function issueState(provider: 'github' | 'google') {
     const { state } = await createOAuthState(db(), provider)
@@ -435,6 +560,7 @@ describe('auth on Postgres', { skip: url ? false : 'ADAMANT_TEST_DATABASE_URL is
         name: `renamed-${tag}`,
         email: null,
         providers: ['github'],
+        githubAccountIds: [providerUserId],
       })
       const owners = await db()
         .select()

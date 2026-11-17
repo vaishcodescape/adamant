@@ -322,6 +322,7 @@ export interface ApiUser {
   name: string
   email: string | null
   providers: string[]
+  githubAccountIds?: string[]
 }
 
 /** Mirrors `UserSettingsSchema`. */

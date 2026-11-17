@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   availableSource,
+  filterWorktreeSourceOptions,
   parseWorktreeSource,
   worktreeBranchFor,
   worktreeRequest,
@@ -147,5 +148,27 @@ describe('worktree sources', () => {
       name: 'a',
     })
     assert.deepEqual(parseWorktreeSource({ kind: 'carry' }), { kind: 'carry' })
+  })
+
+  it('filters the sources by what is typed, keeping their order', () => {
+    const options = worktreeSourceOptions({
+      currentBranch: 'main',
+      dirtyCount: null,
+      branches: ['main', 'feature/login', 'fix/typo'],
+      remoteBranches: ['origin/main', 'origin/feature/login', 'origin/release'],
+      checkedOut: new Set(['main']),
+    })
+    const ids = (query: string): string[] =>
+      filterWorktreeSourceOptions(options, query).map((option) => option.id)
+
+    assert.equal(filterWorktreeSourceOptions(options, ''), options)
+    assert.equal(filterWorktreeSourceOptions(options, '   '), options)
+    assert.deepEqual(ids('LOGIN'), [
+      'branch:feature/login',
+      'branch:origin/feature/login',
+      'existing:feature/login',
+    ])
+    assert.deepEqual(ids('origin rel'), ['branch:origin/release'])
+    assert.deepEqual(ids('no-such-branch'), [])
   })
 })

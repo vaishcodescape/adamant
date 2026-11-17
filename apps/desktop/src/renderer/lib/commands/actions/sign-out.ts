@@ -3,7 +3,7 @@
 import { type AuthStatus } from '@adamant/desktop-contract'
 import { desktopBridge } from '@/lib/api/data-client'
 import { queryClient } from '@/lib/query-client'
-import { queryKeys } from '@/lib/query-keys'
+import { accountQueryRoots, queryKeys } from '@/lib/query-keys'
 
 const SIGNED_OUT_API = 'http://localhost:8787'
 
@@ -23,7 +23,5 @@ export async function signOutOfSession(): Promise<void> {
     }
   }
   queryClient.setQueryData(queryKeys.authStatus(), status)
-  queryClient.removeQueries({ queryKey: ['runs'] })
-  queryClient.removeQueries({ queryKey: ['repositories'] })
-  queryClient.removeQueries({ queryKey: ['settings'] })
+  for (const root of accountQueryRoots) queryClient.removeQueries({ queryKey: [root] })
 }

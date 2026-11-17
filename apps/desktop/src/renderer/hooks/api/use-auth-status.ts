@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ApiUser, type AuthStatus } from '@adamant/desktop-contract'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
-import { mutationKeys, queryKeys } from '@/lib/query-keys'
+import { accountQueryRoots, mutationKeys, queryKeys } from '@/lib/query-keys'
 
 /** What main says when there is no main: a plain browser tab running the Vite preview. */
 const NO_BRIDGE_STATUS: AuthStatus = { state: 'signed-out', apiUrl: 'http://localhost:8787' }
@@ -132,9 +132,7 @@ export function useAuthSignOutMutation() {
     },
     onSuccess: (status) => {
       queryClient.setQueryData(queryKeys.authStatus(), status)
-      queryClient.removeQueries({ queryKey: ['runs'] })
-      queryClient.removeQueries({ queryKey: ['repositories'] })
-      queryClient.removeQueries({ queryKey: ['settings'] })
+      for (const root of accountQueryRoots) queryClient.removeQueries({ queryKey: [root] })
     },
   })
 }

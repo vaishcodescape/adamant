@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import {
   GithubInstallationStatusSchema,
   GithubRepositorySchema,
@@ -6,6 +6,7 @@ import {
   type GithubRepository,
 } from '@adamant/contract'
 import { repositories, type Db } from '../../db/client.ts'
+import { accessibleRepositories } from './repositoryAccess.ts'
 
 /**
  * Exact `owner` and `name`. Equality, not LIKE, so `_` and `%` are never
@@ -16,6 +17,7 @@ export async function findInstalledRepository(
   db: Db,
   owner: string,
   name: string,
+  userId: string,
 ): Promise<GithubInstallationStatus | null> {
   const rows = await db
     .select({
@@ -24,7 +26,13 @@ export async function findInstalledRepository(
       defaultBranch: repositories.defaultBranch,
     })
     .from(repositories)
-    .where(and(eq(repositories.owner, owner), eq(repositories.name, name)))
+    .where(
+      and(
+        eq(repositories.owner, owner),
+        eq(repositories.name, name),
+        inArray(repositories.id, accessibleRepositories(db, userId)),
+      ),
+    )
     .orderBy(desc(repositories.updatedAt))
     .limit(1)
 
@@ -35,10 +43,12 @@ export async function findInstalledRepository(
 }
 
 /**
- * Repositories the webhook has already written. No GitHub call and no user
- * token: a session only authorizes reading this table.
+ * Repositories installed for the GitHub identity attached to this session.
  */
-export async function listInstalledRepositories(db: Db): Promise<GithubRepository[]> {
+export async function listInstalledRepositories(
+  db: Db,
+  userId: string,
+): Promise<GithubRepository[]> {
   const rows = await db
     .select({
       id: repositories.id,
@@ -47,6 +57,7 @@ export async function listInstalledRepositories(db: Db): Promise<GithubRepositor
       defaultBranch: repositories.defaultBranch,
     })
     .from(repositories)
+    .where(inArray(repositories.id, accessibleRepositories(db, userId)))
     .orderBy(asc(repositories.owner), asc(repositories.name), desc(repositories.updatedAt))
 
   const listed: GithubRepository[] = []

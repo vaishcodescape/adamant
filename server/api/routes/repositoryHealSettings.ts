@@ -20,7 +20,8 @@ export function createRepositoryHealSettingsRoute(
   route.get('/repositories/:id/heal-settings', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'))
     if (!id.success) return c.json({ error: 'Invalid repository' }, 400)
-    return c.json(await store.read(c.get('userId'), id.data))
+    const settings = await store.read(c.get('userId'), id.data)
+    return settings ? c.json(settings) : c.json({ error: 'Repository not found' }, 404)
   })
   route.put('/repositories/:id/heal-settings', bodyLimit({ maxSize: 4096 }), async (c) => {
     const id = z.uuid().safeParse(c.req.param('id'))
@@ -30,7 +31,8 @@ export function createRepositoryHealSettingsRoute(
     if (!(await store.canManage(c.get('userId'), id.data)))
       return c.json({ error: NOT_MANAGER }, 403)
     await store.write(id.data, settings.data)
-    return c.json(await store.read(c.get('userId'), id.data))
+    const updated = await store.read(c.get('userId'), id.data)
+    return updated ? c.json(updated) : c.json({ error: 'Repository not found' }, 404)
   })
   return route
 }

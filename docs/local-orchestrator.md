@@ -151,6 +151,23 @@ headlessly, set the directory to Electron's `userData/orchestrator` and stop the
 desktop host first. Exclusive SQLite ownership prevents two hosts from recovering
 the same live tasks. The default directories are separate.
 
+### Choose OpenRouter for a local workflow
+
+Set `OPENROUTER_API_KEY` to a key from your OpenRouter account and
+`ADAMANT_OPENROUTER_MODEL` to a model ID from the
+[OpenRouter catalog](https://openrouter.ai/models) that supports tool calling.
+Set both in the local host's environment, or in the ignored root `.env.local`
+for development. Restart the host after editing the settings.
+
+Set `"harness": "openrouter"` on each task that should use the provider.
+OpenRouter bills eligible calls against its own account credits. Selecting this
+harness sends task prompts and the repository excerpts requested by its tools to
+OpenRouter. Use a key and routing settings appropriate for that repository.
+
+The existing `codex` harness can continue using the local CLI's ChatGPT sign-in.
+The OpenRouter harness is selectable through the local workflow API. It has no
+desktop provider picker or hosted CI repair integration.
+
 Every request has a nonempty string ID and a `request` object. Responses are
 `{"id":"...","result":...}` or `{"id":"...","error":"..."}`. IDs must be
 unique while a request is pending. Requests are bounded to 1 MiB per line, at most

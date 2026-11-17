@@ -92,10 +92,11 @@ describe('GitHub App install routes', () => {
   it('returns 404 until that exact repository is bound, then only owner, name, and branch', async () => {
     let calls = 0
     const app = routeFor(
-      async (owner, name) => {
+      async (owner, name, userId) => {
         calls += 1
         assert.equal(owner, 'acme')
         assert.equal(name, 'eval')
+        assert.equal(userId, seedUserId)
         return calls === 1 ? null : { owner, name, defaultBranch: 'develop' }
       },
       () => 'adamant',
@@ -123,8 +124,9 @@ describe('GitHub App install routes', () => {
     const app = routeFor(
       async () => null,
       () => 'adamant',
-      async () => {
+      async (userId) => {
         calls += 1
+        assert.equal(userId, seedUserId)
         return [{ id: 'repo-1', owner: 'acme', name: 'eval', defaultBranch: 'main' }]
       },
     )

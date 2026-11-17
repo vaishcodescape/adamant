@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
-import { Dices } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronsUpDown, Dices } from 'lucide-react'
 import { type Workspace, type Worktree } from '@adamant/desktop-contract'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Button } from '@/components/ui/button'
@@ -8,20 +8,20 @@ import { StartTruncatedText } from '@/components/ui/start-truncated-text'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { Label } from '@/components/ui/label'
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
 import { useWorktreeCreateMutation } from '@/hooks/api/use-workspaces'
 import { cn } from '@/lib/utils'
 import { managedWorktreeDir } from '@/lib/worktree/managed-worktree-dir'
 import { proposeWorktreeBranch, worktreeBranchNameError } from '@/lib/worktree/worktree-branch-name'
 import {
   availableSource,
+  filterWorktreeSourceOptions,
   worktreeBranchFor,
   worktreeRequest,
   worktreeSourceId,
@@ -220,56 +220,118 @@ export function NewWorktreeForm(props: NewWorktreeFormProps): ReactNode {
   )
 }
 
-/** Where the worktree starts, grouped: new branches, then existing ones checked out as they are. */
+/**
+ * Where the worktree starts, grouped: new branches, then existing ones checked out as they are.
+ * The list opens inside the form, under the button, with a search box over it, so there is no
+ * second popover on top of the one this form is already in.
+ */
 function WorktreeSourceSelect(props: {
   readonly options: ReadonlyArray<WorktreeSourceOption>
   readonly value: string
   readonly onChange: (option: WorktreeSourceOption) => void
 }): ReactNode {
   const labelId = useId()
-  const fresh = props.options.filter((option) => option.group === 'new')
-  const existing = props.options.filter((option) => option.group === 'existing')
+  const valueId = useId()
+  const listId = useId()
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (open) searchRef.current?.focus()
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    // The popover this form is in listens for Escape on the document, ahead of React, so the
+    // list takes it earlier still. It closes only the list and gives focus back to the button.
+    const closeOnEscape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setOpen(false)
+      setQuery('')
+      triggerRef.current?.focus()
+    }
+    window.addEventListener('keydown', closeOnEscape, true)
+    return () => window.removeEventListener('keydown', closeOnEscape, true)
+  }, [open])
+
+  const shown = filterWorktreeSourceOptions(props.options, query)
+  const fresh = shown.filter((option) => option.group === 'new')
+  const existing = shown.filter((option) => option.group === 'existing')
+  const selected = props.options.find((option) => option.id === props.value)
+
+  const close = (): void => {
+    setOpen(false)
+    setQuery('')
+  }
+  const choose = (option: WorktreeSourceOption): void => {
+    props.onChange(option)
+    close()
+  }
+  const row = (option: WorktreeSourceOption): ReactNode => (
+    <CommandItem
+      key={option.id}
+      value={option.id}
+      data-checked={option.id === props.value ? 'true' : 'false'}
+      onSelect={() => choose(option)}
+    >
+      <span className="min-w-0 flex-1 truncate">{option.label}</span>
+    </CommandItem>
+  )
+
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span id={labelId} className="pl-1 text-ui-xs font-medium text-muted-foreground">
         Start from
       </span>
-      <Select
-        value={props.value}
-        onValueChange={(id) => {
-          const option = props.options.find((candidate) => candidate.id === id)
-          if (option !== undefined) props.onChange(option)
-        }}
+      <Button
+        type="button"
+        ref={triggerRef}
+        variant="outline"
+        size="sm"
+        // The label and the chosen source, so a screen reader names the button and says its value.
+        aria-labelledby={`${labelId} ${valueId}`}
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        className="w-full min-w-0 justify-between"
+        data-testid="new-worktree-source"
+        onClick={() => (open ? close() : setOpen(true))}
       >
-        <SelectTrigger
-          aria-labelledby={labelId}
-          size="sm"
-          className="w-full min-w-0"
-          data-testid="new-worktree-source"
+        <span id={valueId} className="min-w-0 flex-1 truncate text-left">
+          {selected?.label ?? ''}
+        </span>
+        <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </Button>
+      {open ? (
+        <div
+          id={listId}
+          className="rounded-md border border-border bg-card"
+          data-testid="new-worktree-source-list"
         >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            <SelectLabel>New branch from</SelectLabel>
-            {fresh.map((option) => (
-              <SelectItem key={option.id} value={option.id}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-          {existing.length === 0 ? null : (
-            <SelectGroup>
-              <SelectLabel>Check out an existing branch</SelectLabel>
-              {existing.map((option) => (
-                <SelectItem key={option.id} value={option.id}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          )}
-        </SelectContent>
-      </Select>
+          <Command variant="embedded" selection="flat" shouldFilter={false}>
+            <CommandInput
+              ref={searchRef}
+              aria-label="Search branches"
+              value={query}
+              onValueChange={setQuery}
+              placeholder="Search branches…"
+              spellCheck={false}
+            />
+            <CommandList className="max-h-48 p-1">
+              {shown.length === 0 ? <CommandEmpty>No matching branches.</CommandEmpty> : null}
+              {fresh.length === 0 ? null : (
+                <CommandGroup heading="New branch from">{fresh.map(row)}</CommandGroup>
+              )}
+              {existing.length === 0 ? null : (
+                <CommandGroup heading="Check out an existing branch">
+                  {existing.map(row)}
+                </CommandGroup>
+              )}
+            </CommandList>
+          </Command>
+        </div>
+      ) : null}
     </div>
   )
 }

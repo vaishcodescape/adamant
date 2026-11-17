@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
+import { type AuthVariables } from '../middleware/auth.ts'
 import {
   createActivityService,
   type ActivityEvent,
@@ -19,6 +20,7 @@ export type ActivityRouteOptions = {
   heartbeatMs?: number
   /** How many recently sent event ids a connection remembers. */
   dedupeWindow?: number
+  filterEvents?: (userId: string, events: ActivityEvent[]) => Promise<ActivityEvent[]>
 }
 
 /**
@@ -27,12 +29,14 @@ export type ActivityRouteOptions = {
  * so clients receive chronological, deduplicated activity with graceful abort cleanup.
  */
 export function createActivityRoute(service?: ActivityService, options: ActivityRouteOptions = {}) {
-  const activity = new Hono()
+  const activity = new Hono<{ Variables: AuthVariables }>()
   const activityService = service ?? createActivityService()
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
   const dedupeWindow = options.dedupeWindow ?? DEFAULT_DEDUPE_WINDOW
 
   activity.get('/', async (c) => {
+    const userId = c.get('userId')
+    const filter = (events: ActivityEvent[]) => options.filterEvents?.(userId, events) ?? events
     const lastEventId = c.req.header('last-event-id') ?? c.req.query('lastEventId') ?? null
 
     c.header('Content-Type', 'text/event-stream')
@@ -92,14 +96,18 @@ export function createActivityRoute(service?: ActivityService, options: Activity
       const flushQueue = async () => {
         if (isFlushing || !historyLoaded || !active) return
         isFlushing = true
-        while (liveQueue.length > 0 && active) {
-          const nextEvt = liveQueue.shift()
-          if (nextEvt) {
-            const ok = await safeWrite(nextEvt)
-            if (!ok) break
+        try {
+          while (liveQueue.length > 0 && active) {
+            const events = await filter(liveQueue.splice(0))
+            for (const event of events) {
+              if (!(await safeWrite(event))) return
+            }
           }
+        } catch {
+          cleanup()
+        } finally {
+          isFlushing = false
         }
-        isFlushing = false
       }
 
       const listener = (event: ActivityEvent) => {
@@ -122,7 +130,7 @@ export function createActivityRoute(service?: ActivityService, options: Activity
       }
 
       try {
-        const history = await activityService.getHistory()
+        const history = await filter(await activityService.getHistory())
         let startIndex = 0
         if (lastEventId) {
           const foundIdx = history.findIndex((e) => e.id === lastEventId)

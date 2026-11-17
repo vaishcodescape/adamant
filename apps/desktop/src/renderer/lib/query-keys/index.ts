@@ -25,6 +25,18 @@ export const queryKeys = {
   settings: () => ['settings'] as const,
 }
 
+/** First key segment of every query whose answer belongs to the signed-in account. Sign-out drops them all. */
+export const accountQueryRoots = [
+  'runs',
+  'repositories',
+  'settings',
+  'repository-heal-policy',
+  'repository-heal-policies',
+  'repository-activity',
+  'repository-commit',
+  'repository-pull-request',
+] as const
+
 export const mutationKeys = {
   startGithubSignIn: () => ['mutation', 'auth', 'start-github'] as const,
   cancelSignIn: () => ['mutation', 'auth', 'cancel'] as const,
