@@ -231,6 +231,8 @@ function WorktreeSourceSelect(props: {
   readonly onChange: (option: WorktreeSourceOption) => void
 }): ReactNode {
   const labelId = useId()
+  const valueId = useId()
+  const listId = useId()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -288,17 +290,22 @@ function WorktreeSourceSelect(props: {
         ref={triggerRef}
         variant="outline"
         size="sm"
-        aria-labelledby={labelId}
+        // The label and the chosen source, so a screen reader names the button and says its value.
+        aria-labelledby={`${labelId} ${valueId}`}
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
         className="w-full min-w-0 justify-between"
         data-testid="new-worktree-source"
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? ''}</span>
+        <span id={valueId} className="min-w-0 flex-1 truncate text-left">
+          {selected?.label ?? ''}
+        </span>
         <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </Button>
       {open ? (
         <div
+          id={listId}
           className="rounded-md border border-border bg-card"
           data-testid="new-worktree-source-list"
         >
