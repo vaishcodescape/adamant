@@ -3,12 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { z } from 'zod'
-import {
-  HealEffortSchema,
-  HealModelIdSchema,
-  PROVIDER_DEFINITIONS,
-  type HealModelOption,
-} from '@adamant/contract'
+import { HealEffortSchema, HealModelIdSchema, type HealModelOption } from '@adamant/contract'
 import { type ModelContext, type ProviderAdapter } from '../adapter.ts'
 import { readLastMessageReply, resumeOf, trimmedModel, type CliMcpServer } from '../cli.ts'
 import { planOf, record, text, toolName, type CliEvent, type EventContext } from '../cli-events.ts'
@@ -232,7 +227,8 @@ export const codex: ProviderAdapter = {
   },
   cliAccess: {
     via: 'Codex CLI',
-    missing: `Sign in with the Codex CLI, or set ${PROVIDER_DEFINITIONS.codex.apiKeyEnv ?? 'an API key'}, to heal with Codex.`,
+    missing:
+      'Sign in with the Codex CLI to heal with your subscription, or configure a server provider on the worker.',
   },
   models: readModels,
 }

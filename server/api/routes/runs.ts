@@ -8,12 +8,19 @@ import { createAuthMiddleware, type AuthVariables } from '../middleware/auth.ts'
 import { createRateLimit } from '../middleware/rateLimit.ts'
 import {
   createDefaultRunApiStore,
+  IngestEventsError,
+  PublishLocalRunError,
   RunDecisionForbiddenError,
   RunNotAwaitingHitlError,
   RunNotFoundError,
   UnknownRepositoryError,
   type RunApiStore,
 } from '../services/runStore.ts'
+import {
+  HealExecutionTargetSchema,
+  IngestAuditEventsRequestSchema,
+  PublishLocalRunRequestSchema,
+} from '@adamant/contract'
 
 // The worker passes this to `git fetch` and `git checkout`. Anything but a full
 // hex object id could be read as an option, and a short one cannot be fetched.
@@ -90,12 +97,18 @@ export function createRunsRoute(
     const modelSettings = HealModelSettingsSchema.safeParse(body?.modelSettings ?? {})
     if (!modelSettings.success)
       return c.json({ error: 'Invalid heal model or reasoning effort' }, 400)
+    // execution defaults to 'worker' — existing callers that omit it keep current behaviour.
+    const executionParsed = HealExecutionTargetSchema.safeParse(body?.execution ?? 'worker')
+    if (!executionParsed.success) {
+      return c.json({ error: "execution must be 'worker' or 'local'" }, 400)
+    }
     try {
       const result = await store.create({
         repositoryId,
         sourceSha,
         idempotencyKey: key,
         userId: c.get('userId'),
+        execution: executionParsed.data,
         ...(body?.modelSettings === undefined ? {} : { modelSettings: modelSettings.data }),
       })
       return c.json({ run: result.run }, result.created ? 202 : 200)
@@ -139,6 +152,80 @@ export function createRunsRoute(
     const result = await store.resume(c.get('userId'), c.req.param('id'))
     return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
   })
+
+  /**
+   * POST /:id/publish — the local desktop runner submits its patch here.
+   *
+   * Security:
+   * - Caller must be authenticated and must own the run (the store checks both).
+   * - Run must have execution='local'; worker runs cannot use this path.
+   * - Patch integrity is verified server-side by recomputing SHA-256.
+   * - Local runs always go to awaiting_hitl; no auto-merge without server sandbox.
+   */
+  route.post(
+    '/:id/publish',
+    // The schema caps characters, not bytes: JSON escaping can write one character as up to six
+    // bytes (\u0000), so 224k characters of patch, diagnosis and plan fit in at most ~1.35 MB.
+    // The limit must not refuse a body the schema would accept.
+    bodyLimit({ maxSize: 1536 * 1024 }),
+    async (c) => {
+      const body = await c.req.json().catch(() => null)
+      const parsed = PublishLocalRunRequestSchema.safeParse(body)
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid publish request', details: parsed.error.issues }, 400)
+      }
+      try {
+        const { patch, candidateHash, diagnosis, plan } = parsed.data
+        const result = await store.publishLocal(c.get('userId'), c.req.param('id'), {
+          patch,
+          candidateHash,
+          ...(diagnosis !== undefined ? { diagnosis } : {}),
+          ...(plan !== undefined ? { plan } : {}),
+        })
+        if (!result) return c.json({ error: 'Run not found' }, 404)
+        return c.json(result)
+      } catch (error) {
+        if (error instanceof PublishLocalRunError) {
+          const status = error.reason === 'already_published' ? 409 : 400
+          return c.json({ error: error.message, reason: error.reason }, status)
+        }
+        throw error
+      }
+    },
+  )
+
+  /**
+   * POST /:id/events — the local runner syncs audit timeline events to the server.
+   *
+   * Security:
+   * - Caller must be authenticated and own the run.
+   * - Run must have execution='local'; the worker records its own trail.
+   * - Only LOCAL_RUNNER_EVENT_TYPES (heal progress) are accepted; run state events stay server-only.
+   * - Payloads are accepted as-is; redaction happens at read time (same as worker path).
+   */
+  route.post('/:id/events', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+    const body = await c.req.json().catch(() => null)
+    const parsed = IngestAuditEventsRequestSchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid events payload', details: parsed.error.issues }, 400)
+    }
+    try {
+      const result = await store.ingestEvents(
+        c.get('userId'),
+        c.req.param('id'),
+        parsed.data.events,
+      )
+      if (!result) return c.json({ error: 'Run not found' }, 404)
+      return c.json(result)
+    } catch (error) {
+      if (error instanceof IngestEventsError) {
+        const status = error.reason === 'not_local_run' ? 400 : 403
+        return c.json({ error: error.message, reason: error.reason }, status)
+      }
+      throw error
+    }
+  })
+
   route.get('/:id', async (c) => {
     const detail = await store.detail(c.get('userId'), c.req.param('id'))
     return detail ? c.json(detail) : c.json({ error: 'Run not found' }, 404)

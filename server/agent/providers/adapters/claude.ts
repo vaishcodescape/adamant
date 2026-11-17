@@ -190,7 +190,8 @@ export const claude: ProviderAdapter = {
   },
   cliAccess: {
     via: 'Claude Code login',
-    missing: `Install Claude Code and sign in, or set ${PROVIDER_DEFINITIONS.claude.apiKeyEnv ?? 'an API key'}, to heal with Claude.`,
+    missing:
+      'Install Claude Code and sign in to heal with your subscription, or configure a server provider on the worker.',
   },
   models: async () => [...CLAUDE_HEAL_MODELS],
 }

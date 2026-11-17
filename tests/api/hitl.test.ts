@@ -52,6 +52,12 @@ function makeStore(
     async resume() {
       return null
     },
+    async publishLocal() {
+      return null
+    },
+    async ingestEvents() {
+      return null
+    },
     hitlDecision,
   }
 }

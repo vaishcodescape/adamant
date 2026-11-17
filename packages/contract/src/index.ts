@@ -30,6 +30,16 @@ const PrNumberSchema = z.number().int().positive()
 const PrUrlSchema = z.url({ protocol: /^https$/ })
 
 /**
+ * Where a heal runs:
+ * - `'worker'`  — the VPS Graphile Worker (default; existing behaviour).
+ * - `'local'`   — the desktop Electron runner; the VPS stores the run but
+ *                 does not enqueue a job. The local runner calls POST /runs/:id/publish
+ *                 when it has a patch.
+ */
+export const HealExecutionTargetSchema = z.enum(['worker', 'local'])
+export type HealExecutionTarget = z.infer<typeof HealExecutionTargetSchema>
+
+/**
  * The PR fields, verdict and attempt count are absent until the run has rows
  * for them, and on a store that does not record them.
  */
@@ -50,6 +60,11 @@ export const RunSummarySchema = z
     sandboxVerdict: SandboxVerdictSchema.optional(),
     /** Patch attempts recorded, including ones that never reached the sandbox. */
     attempts: z.number().int().nonnegative().optional(),
+    /**
+     * Where this heal runs. Absent on runs created before this field existed
+     * (treated as 'worker' by callers). Present on newly created runs.
+     */
+    execution: HealExecutionTargetSchema.optional(),
   })
   .strict()
 
@@ -97,6 +112,92 @@ export type PrPublication = z.infer<typeof PrPublicationSchema>
 
 /** Past this the diff is cut and `truncated` is set; `files` still counts all of it. */
 export const PATCH_DIFF_MAX_LENGTH = 200_000
+
+// ---------------------------------------------------------------------------
+// Local-run publication
+// ---------------------------------------------------------------------------
+
+/**
+ * Maximum patch size for a locally-submitted diff. Matches PATCH_DIFF_MAX_LENGTH
+ * so that the same constant bounds storage and the publish endpoint.
+ */
+export const PUBLISH_PATCH_MAX_BYTES = PATCH_DIFF_MAX_LENGTH
+
+/**
+ * What the local runner sends to POST /runs/:id/publish.
+ * The server recomputes the candidateHash server-side from the patch bytes
+ * to ensure integrity; the client's assertion is cross-checked, not trusted.
+ */
+export const PublishLocalRunRequestSchema = z
+  .object({
+    /** Unified diff produced by the local repair agent. */
+    patch: z.string().min(1).max(PUBLISH_PATCH_MAX_BYTES),
+    /**
+     * SHA-256 hex digest of the patch bytes as the client computed it.
+     * The server recalculates and rejects any mismatch.
+     */
+    candidateHash: z
+      .string()
+      .length(64)
+      .regex(/^[0-9a-f]+$/i),
+    /** Optional LLM-generated diagnosis forwarded for the audit trail (bounded). */
+    diagnosis: z.string().max(12_000).optional(),
+    /** Optional LLM-generated repair plan forwarded for the audit trail (bounded). */
+    plan: z.string().max(12_000).optional(),
+  })
+  .strict()
+export type PublishLocalRunRequest = z.infer<typeof PublishLocalRunRequestSchema>
+
+// ---------------------------------------------------------------------------
+// Audit event ingestion
+// ---------------------------------------------------------------------------
+
+/** Hard cap per ingestion request to bound memory and prevent log-flooding. */
+export const INGEST_EVENTS_MAX = 50
+
+/**
+ * The only event types the local runner may record: heal progress the timeline shows.
+ * An allowlist, not a blocklist, because the server reads some events to decide things
+ * (`run.succeeded` marks a merge, `run.retrieved` and `run.deploy_*` steer deploy matching),
+ * and a new server-authored event must not become forgeable by default. Run state changes
+ * (queued, started, stopped, sandboxed, merged, …) are only ever written by the server.
+ */
+export const LOCAL_RUNNER_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'run.step',
+  'run.tool_call',
+  'run.diagnosing',
+  'run.diagnosed',
+  'run.investigated',
+  'run.planning',
+  'run.planned',
+  'run.plan_updated',
+  'run.agent_tried',
+  'run.provider_limited',
+  'run.provider_skipped',
+  'run.provider_switched',
+  'run.provider_unavailable',
+  'run.patching',
+  'run.patched',
+  'run.no_failure',
+  'run.not_reproduced',
+  'run.unfixable_failure',
+  'run.gave_up',
+])
+
+/** One event the local runner wants to sync to the server audit trail. */
+export const IngestAuditEventSchema = z
+  .object({
+    eventType: z.string().min(1).max(100),
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict()
+
+export const IngestAuditEventsRequestSchema = z
+  .object({
+    events: z.array(IngestAuditEventSchema).max(INGEST_EVENTS_MAX),
+  })
+  .strict()
+export type IngestAuditEventsRequest = z.infer<typeof IngestAuditEventsRequestSchema>
 
 export const PatchFileSchema = z
   .object({

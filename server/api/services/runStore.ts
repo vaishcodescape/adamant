@@ -1,13 +1,15 @@
 import { databaseUrl } from '../../db/url.ts'
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   AuditEventSchema,
   PATCH_DIFF_MAX_LENGTH,
+  LOCAL_RUNNER_EVENT_TYPES,
   PR_BODY_MAX_LENGTH,
   RunDetailSchema,
   RunSummarySchema,
   SandboxVerdictSchema,
+  type HealExecutionTarget,
   type HealModelSettings,
   type AuditEvent,
   type HitlDecisionBody,
@@ -47,6 +49,8 @@ export type CreateRunInput = {
   idempotencyKey: string
   userId: string
   modelSettings?: HealModelSettings
+  /** Where the heal executes. Defaults to 'worker' (Graphile Worker on VPS). */
+  execution?: HealExecutionTarget
 }
 
 /** The repository id is not a known repository. The route answers 404, not 500. */
@@ -62,6 +66,26 @@ export class RunNotFoundError extends Error {
   constructor() {
     super('Run not found')
     this.name = 'RunNotFoundError'
+  }
+}
+
+/**
+ * Reasons a local-run publication is rejected (HTTP 400 / 409 depending on caller).
+ * - `not_local_run`         — the run uses worker execution; only local runs may publish here.
+ * - `hash_mismatch`         — the candidateHash the client sent does not match the server's digest.
+ * - `already_published`     — a patch was already accepted for this run (409 idempotent replay).
+ * - `run_not_active`        — the run has already finished or was aborted; publication is closed.
+ * - `patch_too_large`       — the patch exceeds PATCH_DIFF_MAX_LENGTH bytes.
+ */
+export type PublishLocalRunErrorReason =
+  'not_local_run' | 'hash_mismatch' | 'already_published' | 'run_not_active' | 'patch_too_large'
+
+export class PublishLocalRunError extends Error {
+  readonly reason: PublishLocalRunErrorReason
+  constructor(reason: PublishLocalRunErrorReason, message: string) {
+    super(message)
+    this.name = 'PublishLocalRunError'
+    this.reason = reason
   }
 }
 
@@ -86,6 +110,56 @@ export class RunDecisionForbiddenError extends Error {
     )
     this.name = 'RunDecisionForbiddenError'
   }
+}
+
+/**
+ * Reasons an audit-event ingestion batch is rejected.
+ * - `privileged_event`  — the batch has an event type outside LOCAL_RUNNER_EVENT_TYPES; only
+ *                         the server may record it.
+ * - `not_local_run`     — the run executes on the worker, which records its own trail.
+ */
+export type IngestEventsErrorReason = 'privileged_event' | 'not_local_run'
+
+export class IngestEventsError extends Error {
+  readonly reason: IngestEventsErrorReason
+  constructor(reason: IngestEventsErrorReason, message: string) {
+    super(message)
+    this.name = 'IngestEventsError'
+    this.reason = reason
+  }
+}
+
+/** Rejects the whole batch before anything is written if one event is not the runner's to record. */
+function assertLocalRunnerEvents(events: readonly IngestEventInput[]): void {
+  for (const event of events) {
+    if (!LOCAL_RUNNER_EVENT_TYPES.has(event.eventType)) {
+      throw new IngestEventsError(
+        'privileged_event',
+        `Event type '${event.eventType}' may not be recorded by the local runner`,
+      )
+    }
+  }
+}
+
+function assertLocalRun(execution: string | undefined): void {
+  if (execution !== 'local') {
+    throw new IngestEventsError(
+      'not_local_run',
+      'Only runs with execution=local accept events from the local runner',
+    )
+  }
+}
+
+export type PublishLocalRunInput = {
+  patch: string
+  candidateHash: string
+  diagnosis?: string
+  plan?: string
+}
+
+export type IngestEventInput = {
+  eventType: string
+  payload: Record<string, unknown>
 }
 
 /** Newest first. The CLI pages nothing yet, so the list is bounded here. */
@@ -129,10 +203,32 @@ export interface RunApiStore {
    * `resumed: false` with the run as it is when it is not stopped or failed.
    */
   resume(userId: string, runId: string): Promise<{ run: RunSummary; resumed: boolean } | null>
+  /**
+   * Accepts a patch produced by the local desktop runner for a local-execution run.
+   * Throws `PublishLocalRunError` for any validation failure (hash mismatch, wrong run type, etc.).
+   * Null when the run does not exist or the caller cannot see it.
+   */
+  publishLocal(
+    userId: string,
+    runId: string,
+    input: PublishLocalRunInput,
+  ): Promise<{ run: RunSummary } | null>
+  /**
+   * Ingests audit events from the local runner into the server's audit trail.
+   * Throws `IngestEventsError` if any event type is privileged (only the worker may record those).
+   * Null when the run does not exist or the caller cannot see it.
+   */
+  ingestEvents(
+    userId: string,
+    runId: string,
+    events: IngestEventInput[],
+  ): Promise<{ ingested: number } | null>
 }
 
 /** The states a resume applies to: the heal ended without a result and can be picked up again. */
 const RESUMABLE = ['aborted', 'failed'] as const
+/** A local run accepts its patch only while it is still being healed. */
+const LOCAL_PUBLISHABLE = ['queued', 'running'] as const
 
 /** The states a stop applies to. A run waiting on its PR is settled on GitHub instead. */
 const STOPPABLE = ['queued', 'running'] as const
@@ -165,6 +261,7 @@ function toRunSummary(run: typeof runs.$inferSelect, progress: RunProgress = {})
     version: run.version,
     createdAt: run.createdAt.toISOString(),
     updatedAt: run.updatedAt.toISOString(),
+    ...(run.execution ? { execution: run.execution as HealExecutionTarget } : {}),
     ...progressFields(progress),
   })
 }
@@ -256,6 +353,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           .limit(1)
         if (permitted.length === 0) throw new UnknownRepositoryError()
         const runId = randomUUID()
+        const execution: HealExecutionTarget = input.execution ?? 'worker'
         const inserted = await tx
           .insert(runs)
           .values({
@@ -267,6 +365,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             idempotencyKey: input.idempotencyKey,
             status: 'queued',
             kind: input.idempotencyKey.startsWith('conflict:') ? 'conflict' : 'ci',
+            execution,
           })
           .onConflictDoNothing()
           .returning()
@@ -283,7 +382,11 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             .where(eq(repositoryHealSettings.repositoryId, input.repositoryId))
             .limit(1)
           const modelSettings = input.modelSettings ?? policy?.modelSettings
-          await enqueueGraphStep(tx, runId, modelSettings)
+          // Local runs do not enqueue a Graphile Worker job: the desktop runner
+          // picks up the run and calls POST /runs/:id/publish when it has a patch.
+          if (execution === 'worker') {
+            await enqueueGraphStep(tx, runId, modelSettings)
+          }
           // The webhook path records the same event. Without it a run started
           // here never reached `adamant watch`, and `adamant run` showed an
           // empty trail until the worker wrote something.
@@ -292,6 +395,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             eventType: 'run.queued',
             payload: {
               sourceSha: input.sourceSha,
+              execution,
               ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
             },
             actorUserId: input.userId,
@@ -410,7 +514,11 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             .from(repositoryHealSettings)
             .where(eq(repositoryHealSettings.repositoryId, run.repositoryId))
             .limit(1)
-          await enqueueGraphStep(tx, runId, policy?.modelSettings)
+          // A local run belongs to the desktop runner; handing it to the worker would have
+          // both of them heal it. The runner picks a queued local run up again on its own.
+          if (run.execution === 'worker') {
+            await enqueueGraphStep(tx, runId, policy?.modelSettings)
+          }
           await tx
             .insert(auditEvents)
             .values({ runId, eventType: 'run.resumed', actorUserId: userId, payload: {} })
@@ -666,6 +774,133 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         return { decisionId, action: body.action, runId }
       })
     },
+
+    async publishLocal(userId, runId, input) {
+      if (!UUID.test(runId)) return null
+
+      // Validate patch size (belt-and-suspenders; contract already limits it).
+      if (input.patch.length > PATCH_DIFF_MAX_LENGTH) {
+        throw new PublishLocalRunError('patch_too_large', 'Patch exceeds the maximum allowed size')
+      }
+
+      // Server-side hash verification: recalculate and compare.
+      const serverHash = createHash('sha256').update(input.patch).digest('hex')
+      if (serverHash !== input.candidateHash.toLowerCase()) {
+        throw new PublishLocalRunError(
+          'hash_mismatch',
+          'candidateHash does not match the server-computed SHA-256 of the patch',
+        )
+      }
+
+      return db.transaction(async (tx) => {
+        // Locked so a concurrent stop, abort or second publish queues behind this one
+        // instead of being overwritten by it.
+        const rows = await tx
+          .select()
+          .from(runs)
+          .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId)))
+          .limit(1)
+          .for('update')
+        const run = rows[0]
+        if (!run) return null
+
+        if (run.execution !== 'local') {
+          throw new PublishLocalRunError(
+            'not_local_run',
+            'Only runs with execution=local may publish via this endpoint',
+          )
+        }
+
+        // Checked before the status: a publish that succeeded has already moved the run to
+        // awaiting_hitl, so a retry must hear already_published (409), not run_not_active.
+        const existingPatches = await tx
+          .select({ outcome: patchAttempts.outcome })
+          .from(patchAttempts)
+          .where(and(eq(patchAttempts.runId, runId), eq(patchAttempts.outcome, 'success')))
+          .limit(1)
+        if (existingPatches.length > 0) {
+          throw new PublishLocalRunError(
+            'already_published',
+            'A passing patch has already been recorded for this run',
+          )
+        }
+
+        if (!LOCAL_PUBLISHABLE.some((status) => status === run.status)) {
+          throw new PublishLocalRunError(
+            'run_not_active',
+            `Run is in status '${run.status}' and no longer accepts publication`,
+          )
+        }
+
+        // Record the patch attempt.
+        const attemptNumber = 1
+        await tx.insert(patchAttempts).values({
+          runId,
+          attemptNumber,
+          candidateHash: serverHash,
+          outcome: 'success',
+          patchDiff: input.patch,
+        })
+
+        // Local runs always go to awaiting_hitl: a human must approve before anything
+        // merges, since we cannot verify tests ran in an isolated sandbox.
+        // Known gap (Milestone 2): nothing opens a PR from this patch yet, so there is no
+        // pr_publications row and approve answers 409 no_pr_publication; abort still works.
+        const updated = await tx
+          .update(runs)
+          .set({
+            status: 'awaiting_hitl',
+            updatedAt: new Date(),
+            version: sql`${runs.version} + 1`,
+          })
+          .where(and(eq(runs.id, runId), inArray(runs.status, LOCAL_PUBLISHABLE)))
+          .returning()
+        const updatedRun = updated[0]
+        if (!updatedRun) throw new Error(`publishLocal: run ${runId} vanished during status update`)
+
+        // Audit the publication.
+        await tx.insert(auditEvents).values({
+          runId,
+          eventType: 'run.local_patch_submitted',
+          payload: {
+            candidateHash: serverHash,
+            ...(input.diagnosis ? { diagnosis: input.diagnosis } : {}),
+            ...(input.plan ? { plan: input.plan } : {}),
+          },
+          actorUserId: userId,
+        })
+
+        return { run: toRunSummary(updatedRun) }
+      })
+    },
+
+    async ingestEvents(userId, runId, events) {
+      if (!UUID.test(runId)) return null
+
+      assertLocalRunnerEvents(events)
+
+      const rows = await db
+        .select({ execution: runs.execution })
+        .from(runs)
+        .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId)))
+        .limit(1)
+      const run = rows[0]
+      if (!run) return null
+      assertLocalRun(run.execution)
+
+      if (events.length === 0) return { ingested: 0 }
+
+      await db.insert(auditEvents).values(
+        events.map((event) => ({
+          runId,
+          eventType: event.eventType,
+          payload: event.payload,
+          actorUserId: userId,
+        })),
+      )
+
+      return { ingested: events.length }
+    },
   }
 }
 
@@ -739,6 +974,7 @@ export function createMemoryRunApiStore(
 
       const id = randomUUID()
       const now = new Date()
+      const execution = input.execution ?? 'worker'
       const run = RunSummarySchema.parse({
         id,
         repositoryId: input.repositoryId,
@@ -749,6 +985,7 @@ export function createMemoryRunApiStore(
         version: 1,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
+        execution,
       })
       const queued = {
         id: randomUUID(),
@@ -756,6 +993,7 @@ export function createMemoryRunApiStore(
         eventType: 'run.queued',
         payload: {
           sourceSha: input.sourceSha,
+          execution,
           ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
         },
         actorUserId: input.userId,
@@ -900,6 +1138,98 @@ export function createMemoryRunApiStore(
         headSha: record.headSha ?? null,
         body: record.body ?? null,
       }
+    },
+
+    async publishLocal(userId, runId, input) {
+      const entry = entries.get(runId)
+      if (!entry || entry.userId !== userId) return null
+
+      if (input.patch.length > PATCH_DIFF_MAX_LENGTH) {
+        throw new PublishLocalRunError('patch_too_large', 'Patch exceeds the maximum allowed size')
+      }
+
+      const serverHash = createHash('sha256').update(input.patch).digest('hex')
+      if (serverHash !== input.candidateHash.toLowerCase()) {
+        throw new PublishLocalRunError(
+          'hash_mismatch',
+          'candidateHash does not match the server-computed SHA-256 of the patch',
+        )
+      }
+
+      if (entry.run.execution !== 'local') {
+        throw new PublishLocalRunError(
+          'not_local_run',
+          'Only runs with execution=local may publish via this endpoint',
+        )
+      }
+
+      // Same order as the Postgres store: a retry after a successful publish is a 409.
+      const hasSuccess = entry.patches.some((p) => p.outcome === 'success')
+      if (hasSuccess) {
+        throw new PublishLocalRunError(
+          'already_published',
+          'A passing patch has already been recorded for this run',
+        )
+      }
+
+      if (!LOCAL_PUBLISHABLE.some((status) => status === entry.run.status)) {
+        throw new PublishLocalRunError(
+          'run_not_active',
+          `Run is in status '${entry.run.status}' and no longer accepts publication`,
+        )
+      }
+
+      entry.patches.push({ attemptNumber: 1, outcome: 'success', patchDiff: input.patch })
+
+      const now = new Date()
+      entry.run = RunSummarySchema.parse({
+        ...entry.run,
+        status: 'awaiting_hitl',
+        version: entry.run.version + 1,
+        updatedAt: now.toISOString(),
+      })
+
+      const event = {
+        id: randomUUID(),
+        runId,
+        eventType: 'run.local_patch_submitted',
+        payload: {
+          candidateHash: serverHash,
+          ...(input.diagnosis ? { diagnosis: input.diagnosis } : {}),
+          ...(input.plan ? { plan: input.plan } : {}),
+        },
+        actorUserId: userId,
+        createdAt: now,
+      }
+      entry.events.push(toAuditEvent(event))
+
+      return { run: memorySummary(entry) }
+    },
+
+    async ingestEvents(userId, runId, events) {
+      const entry = entries.get(runId)
+      if (!entry || entry.userId !== userId) return null
+
+      assertLocalRunnerEvents(events)
+      assertLocalRun(entry.run.execution)
+
+      if (events.length === 0) return { ingested: 0 }
+
+      const now = new Date()
+      for (const event of events) {
+        entry.events.push(
+          toAuditEvent({
+            id: randomUUID(),
+            runId,
+            eventType: event.eventType,
+            payload: event.payload,
+            actorUserId: userId,
+            createdAt: now,
+          }),
+        )
+      }
+
+      return { ingested: events.length }
     },
   }
 }

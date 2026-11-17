@@ -51,6 +51,13 @@ export const runs = pgTable(
     targetBranch: text('target_branch').notNull(),
     status: text('status').notNull().default('queued'),
     kind: text('kind').notNull().default('ci'),
+    /**
+     * Where this run executes.
+     * - 'worker': VPS Graphile Worker (default; existing behaviour).
+     * - 'local':  Desktop Electron runner; the VPS stores the row but does not
+     *             enqueue a Graphile Worker job.
+     */
+    execution: text('execution').notNull().default('worker'),
     version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -73,5 +80,6 @@ export const runs = pgTable(
       )`,
     ),
     check('runs_kind_check', sql`${table.kind} in ('ci', 'cd', 'security', 'conflict')`),
+    check('runs_execution_check', sql`${table.execution} in ('worker', 'local')`),
   ],
 )

@@ -178,6 +178,7 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
         throw new ProviderUnavailableError(
           provider,
           `The ${label} CLI is not installed on the worker.`,
+          { reasonCode: 'not_installed' },
         )
       }
       const startedAt = Date.now()

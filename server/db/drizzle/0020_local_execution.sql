@@ -1,0 +1,2 @@
+ALTER TABLE "runs" ADD COLUMN "execution" text DEFAULT 'worker' NOT NULL;--> statement-breakpoint
+ALTER TABLE "runs" ADD CONSTRAINT "runs_execution_check" CHECK ("runs"."execution" in ('worker', 'local'));

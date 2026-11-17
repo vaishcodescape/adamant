@@ -32,6 +32,8 @@ const store = {
     throw new Error('not implemented')
   },
   resume: async () => null,
+  publishLocal: async () => null,
+  ingestEvents: async () => null,
 } satisfies RunApiStore
 
 function authenticatedApp(runStore?: RunApiStore, options: ServerOptions = {}) {

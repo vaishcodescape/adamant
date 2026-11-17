@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { HEAL_PROVIDERS } from './providers.ts'
+import { HEAL_PROVIDERS, PROVIDER_DEFINITIONS } from './providers.ts'
 
 export const HealEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh'])
 export const HealModelIdSchema = z
@@ -98,6 +98,16 @@ export type HealModelOption = z.infer<typeof HealModelOptionSchema>
 export const HealTransportSchema = z.enum(['api', 'cli'])
 export type HealTransport = z.infer<typeof HealTransportSchema>
 
+export const ProviderUnavailableReasonSchema = z.enum([
+  'not_installed',
+  'signed_out',
+  'subscription_expired',
+  'worker_unconfigured',
+  'invalid_key',
+  'rate_limited',
+])
+export type ProviderUnavailableReason = z.infer<typeof ProviderUnavailableReasonSchema>
+
 /**
  * One provider's models, how the worker would run it, and why it cannot when it cannot. `limited`
  * is the reset time of a usage limit the worker last hit on it, while that limit holds.
@@ -109,11 +119,40 @@ export const HealProviderCatalogSchema = z.object({
   /** One line, safe to show: the credential it runs on, e.g. "Claude Code login". */
   via: z.string().max(120).optional(),
   reason: z.string().max(300).optional(),
+  reasonCode: ProviderUnavailableReasonSchema.optional(),
   limitedUntil: z.iso.datetime().optional(),
   models: z.array(HealModelOptionSchema).max(100),
 })
 export type HealProviderCatalog = z.infer<typeof HealProviderCatalogSchema>
 export const HealModelCatalogSchema = z.array(HealProviderCatalogSchema).max(4)
+
+/** Maps structured unavailability reasons to clear user-facing guidance. */
+export function describeUnavailableReason(
+  catalog:
+    { reason?: string | undefined; reasonCode?: ProviderUnavailableReason | undefined } | undefined,
+  provider: HealProvider,
+): string {
+  if (!catalog) return 'Not available'
+  if (catalog.reasonCode) {
+    const label = PROVIDER_DEFINITIONS[provider]?.shortLabel ?? provider
+    switch (catalog.reasonCode) {
+      case 'signed_out':
+        return `Sign in with the ${label} CLI`
+      case 'subscription_expired':
+        return 'Subscription expired'
+      case 'not_installed':
+        // The worker's reason names the binary and how to install it; keep that guidance.
+        return catalog.reason ?? 'CLI not installed'
+      case 'worker_unconfigured':
+        return 'Worker has no provider configured'
+      case 'invalid_key':
+        return 'Invalid API key'
+      case 'rate_limited':
+        return 'Rate limited'
+    }
+  }
+  return catalog.reason ?? 'Not available'
+}
 
 /** How many heals a repository may start in any rolling 24 hours, unless its owner changes it. */
 export const DEFAULT_MAX_HEALS_PER_DAY = 3

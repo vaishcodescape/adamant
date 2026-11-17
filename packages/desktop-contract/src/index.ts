@@ -40,6 +40,14 @@ export interface HealModelOption {
   efforts: HealEffort[]
 }
 
+export type ProviderUnavailableReason =
+  | 'not_installed'
+  | 'signed_out'
+  | 'subscription_expired'
+  | 'worker_unconfigured'
+  | 'invalid_key'
+  | 'rate_limited'
+
 /** Mirrors `HealProviderCatalogSchema`. */
 export interface HealProviderCatalog {
   provider: HealProvider
@@ -49,6 +57,7 @@ export interface HealProviderCatalog {
   /** The credential it runs on, e.g. "Claude Code login". */
   via?: string
   reason?: string
+  reasonCode?: ProviderUnavailableReason
   /** ISO time a usage limit the worker hit on it resets, while it holds. */
   limitedUntil?: string
   models: HealModelOption[]

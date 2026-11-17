@@ -107,6 +107,32 @@ function modelsFor(
   return [defaultModel(provider, catalog), ...listed]
 }
 
+/** Maps structured unavailability reasons to clear user-facing guidance. */
+export function describeUnavailableReason(
+  entry: HealProviderCatalog | undefined,
+  provider: HealProvider,
+): string {
+  if (!entry) return 'Not available'
+  if (entry.reasonCode) {
+    switch (entry.reasonCode) {
+      case 'signed_out':
+        return `Sign in with the ${HEAL_PROVIDER_LABEL[provider]} CLI`
+      case 'subscription_expired':
+        return 'Subscription expired'
+      case 'not_installed':
+        // The worker's reason names the binary and how to install it; keep that guidance.
+        return entry.reason ?? 'CLI not installed'
+      case 'worker_unconfigured':
+        return 'Worker has no provider configured'
+      case 'invalid_key':
+        return 'Invalid API key'
+      case 'rate_limited':
+        return 'Rate limited'
+    }
+  }
+  return entry.reason ?? 'Not available'
+}
+
 /** The Model chip and popover for a heal, controlled by the caller. */
 export function HealModelPicker(props: {
   readonly disabled: boolean
@@ -169,7 +195,7 @@ export function HealModelPicker(props: {
 
   const describe = (id: HealProvider): ProviderRailDescription => ({
     label: HEAL_PROVIDER_LABEL[id],
-    unavailable: entry(id)?.reason ?? 'Not available',
+    unavailable: describeUnavailableReason(entry(id), id),
   })
 
   // Moving to another model keeps the effort when that model takes it, else the nearest default.

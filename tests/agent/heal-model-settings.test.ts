@@ -84,7 +84,7 @@ describe('heal model configuration', () => {
       })
       assert.equal(claude?.provider, 'claude')
       assert.equal(claude?.available, false)
-      assert.match(claude?.reason ?? '', /Claude Code.*ANTHROPIC_API_KEY/)
+      assert.match(claude?.reason ?? '', /Claude Code/)
       assert.equal(cursor?.provider, 'cursor')
       assert.equal(cursor?.available, false)
       assert.match(cursor?.reason ?? '', /cursor-agent/)

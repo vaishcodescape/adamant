@@ -32,13 +32,21 @@ export async function readHealCatalog(
         runner: options.runner ?? runCli,
       })
       const until = limited.get(provider)
+      const isLimited = until !== undefined
       return {
         provider,
         available: reach.transport !== null,
         ...(reach.transport === null
-          ? { reason: reach.reason }
+          ? {
+              reason: reach.reason,
+              ...(isLimited
+                ? { reasonCode: 'rate_limited' as const }
+                : reach.reasonCode
+                  ? { reasonCode: reach.reasonCode }
+                  : {}),
+            }
           : { transport: reach.transport, via: reach.via }),
-        ...(until === undefined ? {} : { limitedUntil: until.toISOString() }),
+        ...(isLimited ? { limitedUntil: until.toISOString() } : {}),
         models,
       }
     }),

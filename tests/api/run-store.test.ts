@@ -103,7 +103,7 @@ describe('createMemoryRunApiStore', () => {
     const event = detail.auditEvents[0]
     assert.ok(event !== undefined)
     assert.equal(event.eventType, 'run.queued')
-    assert.deepEqual(event.payload, { sourceSha: 'abc123' })
+    assert.deepEqual(event.payload, { sourceSha: 'abc123', execution: 'worker' })
     assert.equal(event.actorUserId, 'user-1')
     assert.equal(event.runId, run.id)
   })
@@ -267,7 +267,7 @@ describe('createMemoryRunApiStore', () => {
     assert.equal(typeof event.timestamp, 'string')
     assert.equal(event.payload['eventType'], 'run.queued')
     assert.equal(event.payload['actorUserId'], 'user-1')
-    assert.deepEqual(event.payload['payload'], { sourceSha: 'abc123' })
+    assert.deepEqual(event.payload['payload'], { sourceSha: 'abc123', execution: 'worker' })
   })
 })
 
