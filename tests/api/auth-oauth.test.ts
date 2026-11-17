@@ -552,6 +552,7 @@ describe('OAuth identities', () => {
           name: 'octocat',
           email: null,
           providers: ['github'],
+          githubAccountIds: ['123'],
         },
       })
       assert.equal(fake.rows(userIdentities)[0]?.email, null)

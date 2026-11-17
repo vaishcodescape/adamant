@@ -469,6 +469,7 @@ export async function getUserAuthInfo(
   name: string
   email: string | null
   providers: OAuthProvider[]
+  githubAccountIds?: string[]
 } | null> {
   const userResult = await db
     .select({
@@ -490,6 +491,7 @@ export async function getUserAuthInfo(
   const identities = await db
     .select({
       provider: userIdentities.provider,
+      providerUserId: userIdentities.providerUserId,
     })
     .from(userIdentities)
     .where(eq(userIdentities.userId, userId))
@@ -497,6 +499,9 @@ export async function getUserAuthInfo(
   const providers = identities
     .map((identity) => identity.provider)
     .filter((provider): provider is OAuthProvider => provider === 'github' || provider === 'google')
+  const githubAccountIds = identities
+    .filter((identity) => identity.provider === 'github')
+    .map((identity) => identity.providerUserId)
 
   return {
     id: user.id,
@@ -504,5 +509,6 @@ export async function getUserAuthInfo(
     name: presentedAccountName(user.username, user.displayName),
     email: user.email,
     providers,
+    ...(githubAccountIds.length > 0 ? { githubAccountIds } : {}),
   }
 }

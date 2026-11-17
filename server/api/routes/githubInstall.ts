@@ -21,9 +21,10 @@ const QUERY_ERROR = 'Only owner and name are accepted.'
 export type FindInstalledRepository = (
   owner: string,
   name: string,
+  userId: string,
 ) => Promise<GithubInstallationStatus | null>
 
-export type ListInstalledRepositories = () => Promise<readonly GithubRepository[]>
+export type ListInstalledRepositories = (userId: string) => Promise<readonly GithubRepository[]>
 
 export type GithubInstallRouteOptions = {
   findRepository: FindInstalledRepository
@@ -93,7 +94,7 @@ export function createGithubInstallRoute(
       return c.json({ error: NAME_ERROR }, 400)
     }
 
-    const found = await options.findRepository(owner, name)
+    const found = await options.findRepository(owner, name, c.get('userId'))
     if (!found) {
       await options.requestSync?.().catch(() => {})
       return c.json({ error: 'Adamant is not installed on this repository.' }, 404)
@@ -109,7 +110,7 @@ export function createGithubInstallRoute(
   })
 
   route.get('/repositories', async (c) => {
-    const rows = await options.listRepositories()
+    const rows = await options.listRepositories(c.get('userId'))
     const repositories: GithubRepository[] = []
     for (const row of rows) {
       const parsed = GithubRepositorySchema.safeParse({

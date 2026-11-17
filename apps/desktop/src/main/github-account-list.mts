@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process'
 import { shell } from 'electron'
-import { type GithubAccountRepo, type GithubAccountRepoList } from '@adamant/desktop-contract'
+import {
+  type AuthStatus,
+  type GithubAccountRepo,
+  type GithubAccountRepoList,
+} from '@adamant/desktop-contract'
 import { getAuthStatus, getGithubInstall, listRepositories } from './api-client'
 import { githubLogin } from './avatar.mjs'
 import {
@@ -16,19 +20,17 @@ const GH_JQ =
 const GH_TIMEOUT_MS = 60_000
 
 /** The last list this process showed. Connect uses it, so a repo id from the renderer cannot name a repo we did not list. */
-let shown: ParsedGhRepo[] = []
+let shown: { account: string; repos: ParsedGhRepo[] } | undefined
 
-function runGh(): Promise<string> {
+function accountKey(status: AuthStatus): string | null {
+  return status.state === 'signed-in' ? JSON.stringify([status.apiUrl, status.user.id]) : null
+}
+
+function runGh(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'gh',
-      [
-        'api',
-        '--paginate',
-        '/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member',
-        '--jq',
-        GH_JQ,
-      ],
+      ['api', '--hostname', 'github.com', ...args],
       { timeout: GH_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
       (error, stdout) => {
         if (error) {
@@ -110,22 +112,42 @@ function toAccountRepos(
  * of the GitHub account they used to sign in to Adamant.
  */
 export async function listGithubAccountRepos(): Promise<GithubAccountRepoList> {
+  shown = undefined
+  const status = await getAuthStatus()
+  const account = accountKey(status)
+  const login =
+    status.state === 'signed-in' && status.user.providers.includes('github')
+      ? githubLogin(status.user.username)
+      : null
+  if (!account || !login || status.state !== 'signed-in')
+    throw new Error('Sign in with GitHub to list repositories.')
+  const githubAccountIds = status.user.githubAccountIds ?? []
+  const sameViewer = async () =>
+    githubAccountIds.length > 0 &&
+    githubAccountIds.includes((await runGh(['/user', '--jq', '.id'])).trim())
+
   let repos: ParsedGhRepo[]
   let source: GithubAccountRepoList['source']
   try {
-    repos = parseGhRepoLines(await runGh())
+    if (!(await sameViewer())) throw new Error('GitHub CLI is signed in to another account.')
+    repos = parseGhRepoLines(
+      await runGh([
+        '--paginate',
+        '/user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member',
+        '--jq',
+        GH_JQ,
+      ]),
+    )
+    if (!(await sameViewer())) throw new Error('The GitHub CLI account changed.')
     source = 'gh'
   } catch {
-    const status = await getAuthStatus()
-    const login = status.state === 'signed-in' ? githubLogin(status.user.username) : null
-    if (login === null) {
-      throw new Error('gh is not signed in. Run gh auth login to list private repositories.')
-    }
     repos = await listPublic(login)
     source = 'public'
   }
-  shown = repos
   const connected = await connectedIds()
+  if (accountKey(await getAuthStatus()) !== account)
+    throw new Error('The signed-in account changed.')
+  shown = { account, repos }
   return {
     source,
     repos: toAccountRepos(repos, connected.ids),
@@ -138,7 +160,11 @@ export async function listGithubAccountRepos(): Promise<GithubAccountRepoList> {
  * `listGithubAccountRepos` just returned. The App slug comes from the API, not from the renderer.
  */
 export async function openGithubAccountRepoInstall(githubRepoId: string): Promise<void> {
-  const repo = shown.find((candidate) => candidate.id === githubRepoId)
+  const account = accountKey(await getAuthStatus())
+  const repo =
+    account && shown?.account === account
+      ? shown.repos.find((candidate) => candidate.id === githubRepoId)
+      : undefined
   if (!repo) {
     throw new Error('Refresh the list, then connect that repository.')
   }

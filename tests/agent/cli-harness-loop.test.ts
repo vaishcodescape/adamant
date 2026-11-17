@@ -188,13 +188,14 @@ describe('the CLI runner', () => {
       binary: process.execPath,
       args: [
         '-e',
-        'let n = 0; const t = setInterval(() => { console.log(n); if (++n === 6) { clearInterval(t) } }, 100)',
+        'let n = 0; const t = setInterval(() => { console.log(n); if (++n === 40) { clearInterval(t) } }, 100)',
       ],
       cwd: tmpdir(),
       env: { PATH: process.env.PATH ?? '' },
       stdin: null,
       timeoutMs: 20_000,
-      idleTimeoutMs: 400,
+      // Leave room for Windows process startup under concurrent test load.
+      idleTimeoutMs: 3_000,
     })
     assert.equal(result.timedOut, false)
     assert.equal(result.code, 0)

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, or, sql } from 'drizzle-orm'
+import { and, gt, inArray } from 'drizzle-orm'
 import {
   DEFAULT_REPOSITORY_HEAL_SETTINGS,
   HEAL_WINDOW_MS,
@@ -7,14 +7,8 @@ import {
   type RepositoryHealSettings,
   type RepositoryHealStatus,
 } from '@adamant/contract'
-import {
-  githubInstallations,
-  repositories,
-  repositoryHealSettings,
-  runs,
-  userIdentities,
-  type Db,
-} from '../../db/client.ts'
+import { repositories, repositoryHealSettings, runs, type Db } from '../../db/client.ts'
+import { accessibleRepositories } from './repositoryAccess.ts'
 
 type SettingsRow = typeof repositoryHealSettings.$inferSelect
 
@@ -37,24 +31,12 @@ export function createRepositoryHealSettingsStore(db: Db) {
     const rows = await db
       .select({ id: repositories.id })
       .from(repositories)
-      .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
-      .innerJoin(
-        userIdentities,
+      .where(
         and(
-          eq(userIdentities.provider, 'github'),
-          or(
-            eq(
-              userIdentities.providerUserId,
-              sql<string>`${githubInstallations.accountGithubId}::text`,
-            ),
-            eq(
-              userIdentities.providerUserId,
-              sql<string>`${githubInstallations.installedByGithubId}::text`,
-            ),
-          ),
+          inArray(repositories.id, [...ids]),
+          inArray(repositories.id, accessibleRepositories(db, userId)),
         ),
       )
-      .where(and(inArray(repositories.id, [...ids]), eq(userIdentities.userId, userId)))
     return new Set(rows.map((row) => row.id))
   }
 
@@ -100,17 +82,14 @@ export function createRepositoryHealSettingsStore(db: Db) {
   }
 
   return {
-    async read(userId: string, repositoryId: string): Promise<RepositoryHealStatus> {
+    async read(userId: string, repositoryId: string): Promise<RepositoryHealStatus | null> {
+      if (!(await manageable(userId, [repositoryId])).has(repositoryId)) return null
       const [status] = await statuses(userId, [repositoryId])
-      if (!status) throw new Error('No status for the repository')
-      return status
+      return status ?? null
     },
     async readAll(userId: string): Promise<RepositoryHealStatus[]> {
-      const rows = await db.select({ id: repositories.id }).from(repositories)
-      return statuses(
-        userId,
-        rows.map((row) => row.id),
-      )
+      const rows = await accessibleRepositories(db, userId)
+      return statuses(userId, [...new Set(rows.map((row) => row.id))])
     },
     async canManage(userId: string, repositoryId: string): Promise<boolean> {
       return (await manageable(userId, [repositoryId])).has(repositoryId)
@@ -131,13 +110,8 @@ export function createRepositoryHealSettingsStore(db: Db) {
     },
     /** Switches healing off on every repository this user may manage; returns how many. */
     async stopAll(userId: string): Promise<number> {
-      const rows = await db.select({ id: repositories.id }).from(repositories)
-      const ids = [
-        ...(await manageable(
-          userId,
-          rows.map((row) => row.id),
-        )),
-      ]
+      const rows = await accessibleRepositories(db, userId)
+      const ids = [...new Set(rows.map((row) => row.id))]
       if (ids.length === 0) return 0
       await db
         .insert(repositoryHealSettings)
