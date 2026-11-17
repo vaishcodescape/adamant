@@ -453,6 +453,7 @@ describe('the workspace CLI harness', () => {
       let args: readonly string[] = []
       let prompt = ''
       let seenEnv: Record<string, string> = {}
+      let replacement = 'export const sum = (a, b) => a + b\n'
       const harness = new CliAgentHarness('claude', {
         workspaceRoot: root,
         binary: '/bin/claude',
@@ -466,6 +467,7 @@ describe('the workspace CLI harness', () => {
           args = input.args
           prompt = input.stdin ?? ''
           seenEnv = input.env
+          await writeFile(path.join(input.cwd, 'app.ts'), replacement)
           return emit(input, stream('Changed sum.'))
         },
       })
@@ -495,6 +497,7 @@ describe('the workspace CLI harness', () => {
       } as unknown as TaskContext
       const output = await harness.execute(context)
       assert.equal(output.summary, 'Changed sum.')
+      assert.match(output.patch, /^\+export const sum = \(a, b\) => a \+ b$/m)
       const joined = args.join('\n')
       assert.ok(args.includes('--dangerously-skip-permissions'))
       assert.ok(!args.includes('--settings'))
@@ -513,6 +516,8 @@ describe('the workspace CLI harness', () => {
         [{ name: 'edit_file', detail: 'app.ts', outcome: 'ok' }],
       )
       assert.ok(audits.some((a) => a.type === 'agent.plan'))
+      replacement = '// A large feature change\n'.repeat(10_000)
+      await assert.rejects(harness.execute(context), /proposed changes are too large to review/)
     } finally {
       await rm(repo, { recursive: true, force: true })
       await rm(root, { recursive: true, force: true })
