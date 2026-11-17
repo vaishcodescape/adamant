@@ -1,6 +1,7 @@
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-export const DEFAULT_API_URL = 'http://localhost:8787'
+/** The hosted Adamant API, which `pnpm dev` uses too unless `ADAMANT_API_URL` names another. */
+export const DEFAULT_API_URL = 'https://srv2150203.hstgr.cloud'
 
 /**
  * The API origin main talks to, from `ADAMANT_API_URL`: https, or http only on this

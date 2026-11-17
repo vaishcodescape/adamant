@@ -1,5 +1,5 @@
 {
-  "id": "f2066260-458f-4073-a0ec-34f0642479f7",
+  "id": "ca0e77c3-8c4e-4372-9481-d7c70bac5743",
   "prevId": "037248f6-3cea-4a17-8f59-6a01d5ff5b59",
   "version": "7",
   "dialect": "postgresql",
@@ -3027,99 +3027,39 @@
       },
       "isRLSEnabled": false
     },
-    "public.security_findings": {
-      "name": "security_findings",
+    "public.provider_credentials": {
+      "name": "provider_credentials",
       "schema": "",
       "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "repository_id": {
-          "name": "repository_id",
+        "user_id": {
+          "name": "user_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "package_name": {
-          "name": "package_name",
+        "provider": {
+          "name": "provider",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "installed_version": {
-          "name": "installed_version",
+        "sealed": {
+          "name": "sealed",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "advisory_id": {
-          "name": "advisory_id",
+        "hint": {
+          "name": "hint",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "cve_aliases": {
-          "name": "cve_aliases",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "severity": {
-          "name": "severity",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fixed_version": {
-          "name": "fixed_version",
+        "email": {
+          "name": "email",
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "summary": {
-          "name": "summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "scanned_sha": {
-          "name": "scanned_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "first_seen_at": {
-          "name": "first_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         },
         "created_at": {
           "name": "created_at",
@@ -3136,116 +3076,37 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "security_findings_repo_pkg_advisory_uidx": {
-          "name": "security_findings_repo_pkg_advisory_uidx",
-          "columns": [
-            {
-              "expression": "repository_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "package_name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "advisory_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "security_findings_repo_status_idx": {
-          "name": "security_findings_repo_status_idx",
-          "columns": [
-            {
-              "expression": "repository_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "security_findings_repo_last_seen_idx": {
-          "name": "security_findings_repo_last_seen_idx",
-          "columns": [
-            {
-              "expression": "repository_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "last_seen_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
-        "security_findings_repository_id_repositories_id_fk": {
-          "name": "security_findings_repository_id_repositories_id_fk",
-          "tableFrom": "security_findings",
-          "tableTo": "repositories",
+        "provider_credentials_user_id_users_id_fk": {
+          "name": "provider_credentials_user_id_users_id_fk",
+          "tableFrom": "provider_credentials",
+          "tableTo": "users",
           "columnsFrom": [
-            "repository_id"
+            "user_id"
           ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "security_findings_run_id_runs_id_fk": {
-          "name": "security_findings_run_id_runs_id_fk",
-          "tableFrom": "security_findings",
-          "tableTo": "runs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "provider_credentials_user_id_provider_pk": {
+          "name": "provider_credentials_user_id_provider_pk",
+          "columns": [
+            "user_id",
+            "provider"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "security_findings_status_check": {
-          "name": "security_findings_status_check",
-          "value": "\"security_findings\".\"status\" in ('open', 'fixing', 'fixed', 'ignored')"
-        },
-        "security_findings_severity_check": {
-          "name": "security_findings_severity_check",
-          "value": "\"security_findings\".\"severity\" in ('critical', 'high', 'moderate', 'low')"
+        "provider_credentials_provider_check": {
+          "name": "provider_credentials_provider_check",
+          "value": "\"provider_credentials\".\"provider\" in ('cursor')"
         }
       },
       "isRLSEnabled": false

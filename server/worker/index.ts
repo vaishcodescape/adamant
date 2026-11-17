@@ -35,6 +35,7 @@ import { deleteExpiredOAuthStates } from '../api/services/authService.ts'
 import { installationProblems, webhookProblems } from './doctor.ts'
 import { createGitHubClient, privateKeyProblem, readGitHubAppConfig } from './github.ts'
 import { createRunProviders } from './providers.ts'
+import { createPostgresCredentialStore, credentialEnv } from '../shared/provider-credentials.ts'
 import {
   claimForMerge,
   createRunStore,
@@ -91,6 +92,8 @@ export type GraphStepDependencies = {
   recordAttemptFailure?: (runId: string, attempt: number, reason: string) => Promise<void>
   /** Absent in tests that do not care; the graph then merges. */
   autoMerge?: (runId: string) => Promise<boolean>
+  /** The environment this run's repair uses: its owner's own Cursor key among it. */
+  providerEnv?: (runId: string) => Promise<NodeJS.ProcessEnv>
   /** Whether the run was stopped from the app. Absent in tests that never stop one. */
   isStopped?: (runId: string) => Promise<boolean>
   /** Back to `queued` until the limit resets. Absent: a limited heal fails like any error. */
@@ -312,10 +315,12 @@ export async function graphStep(
         ? payload.modelSettings
         : {},
     )
+    const providerEnv = deps.providerEnv ? await deps.providerEnv(runId) : undefined
     const graph = compileDeepHealGraph(
       { runId, ...runTools },
       {
         ...deps.repairOptions,
+        ...(providerEnv ? { env: providerEnv } : {}),
         settings: chosen,
         ...(deps.limits ? { limits: deps.limits } : {}),
         ...(tools.workspacePath ? { workspacePath: tools.workspacePath } : {}),
@@ -767,6 +772,7 @@ async function main() {
   // each heal also uses the pool for its recorder and checkpoints.
   const db = createWorkerDb(connectionString, concurrency * 2 + 4)
   const store = createRunStore(db)
+  const providerEnvFor = credentialEnv(createPostgresCredentialStore(db))
   const checkpointer = new PostgresSaver(db.$client)
   await checkpointer.setup()
 
@@ -783,6 +789,7 @@ async function main() {
       }),
     checkpointer,
     limits: createPostgresLimitStore(db),
+    providerEnv: async (runId) => providerEnvFor(await store.runOwner(runId)),
   }
   const syncStore = createPostgresSyncStore(db, createPostgresWebhookStore(db))
 

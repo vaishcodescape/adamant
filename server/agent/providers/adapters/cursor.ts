@@ -34,7 +34,9 @@ function mcpFile(servers: readonly CliMcpServer[]): string {
   return JSON.stringify({ mcpServers })
 }
 
-const LOGIN_ENV = ['CURSOR_API_KEY', 'CURSOR_CONFIG_DIR']
+/** Cursor runs on an API key only, never on a `cursor-agent login` left on the machine. */
+const API_KEY_ENV = 'CURSOR_API_KEY'
+const LOGIN_ENV = [API_KEY_ENV]
 
 /** Cursor's tool-call keys (`shellToolCall`…) in the app's words. */
 const TOOL_NAMES: Readonly<Record<string, string>> = {
@@ -79,8 +81,11 @@ export function parseCursorModels(output: string): HealModelOption[] {
 }
 
 async function readModels({ binary, env, runner }: ModelContext): Promise<HealModelOption[]> {
-  if (binary === null) return []
-  const cached = modelCache.get(binary)
+  const key = env[API_KEY_ENV]
+  if (binary === null || !key) return []
+  // A different key can be a different plan, with different models.
+  const cacheKey = `${binary}\n${key}`
+  const cached = modelCache.get(cacheKey)
   if (cached && Date.now() - cached.at < MODELS_TTL_MS) return cached.models
   let models: HealModelOption[] = []
   try {
@@ -96,7 +101,8 @@ async function readModels({ binary, env, runner }: ModelContext): Promise<HealMo
   } catch {
     // The CLI's own default still runs a heal; the list is a convenience.
   }
-  modelCache.set(binary, { at: Date.now(), models })
+  // An empty answer is not kept, so a key that just started working lists its models at once.
+  if (models.length > 0) modelCache.set(cacheKey, { at: Date.now(), models })
   return models
 }
 
@@ -107,7 +113,8 @@ export const cursor: ProviderAdapter = {
   // sandbox, so a command runs there instead of waiting for an approval nobody can give.
   cli: {
     loginEnv: LOGIN_ENV,
-    signIn: 'Run `cursor-agent login` in a terminal, then try again.',
+    requiredEnv: API_KEY_ENV,
+    signIn: 'Add a Cursor API key (CURSOR_API_KEY), then try again.',
     invocation: (input) => {
       const model = trimmedModel(input)
       const resume = resumeOf(input)
@@ -133,6 +140,22 @@ export const cursor: ProviderAdapter = {
       }
     },
     readReply: (outcome) => readJsonReply('Cursor', outcome),
+    // Cursor's account keeps its usage behind the editor's session, out of an API key's reach, so
+    // the final event's counts are the only reading of what a run spent.
+    readUsage: (event) => {
+      const usage = event.type === 'result' ? record(event.usage) : null
+      if (usage === null) return null
+      const tokens = (name: string): number => {
+        const value = usage[name]
+        return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+      }
+      return {
+        inputTokens: tokens('inputTokens'),
+        outputTokens: tokens('outputTokens') + tokens('reasoningTokens'),
+        cacheReadTokens: tokens('cacheReadTokens'),
+        cacheWriteTokens: tokens('cacheWriteTokens'),
+      }
+    },
     // Each call is reported once, when it completes, with its result in the same event.
     readEvent: (event, context) => {
       const events = context.session(event.session_id)
@@ -171,8 +194,8 @@ export const cursor: ProviderAdapter = {
   // Cursor has no model API a worker could call; it runs through its CLI only.
   api: null,
   cliAccess: {
-    via: 'Cursor CLI login',
-    missing: `Install the Cursor CLI (${PROVIDER_DEFINITIONS.cursor.binary}) and sign in to heal with Cursor.`,
+    via: 'Cursor API key',
+    missing: `Install the Cursor CLI (${PROVIDER_DEFINITIONS.cursor.binary}) and set ${API_KEY_ENV} to heal with Cursor.`,
   },
   models: readModels,
 }

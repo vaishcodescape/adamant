@@ -25,8 +25,9 @@ describe('provider adapters', () => {
       assert.doesNotMatch(args, /dangerously|--yolo|--force|bypass/)
     })
 
-    it(`${id}: says how to sign in with its own command`, () => {
-      assert.ok(adapter.cli.signIn.includes(PROVIDER_BINARIES[id]))
+    it(`${id}: says how to sign in, with its own command or the key it needs`, () => {
+      const required = adapter.cli.requiredEnv
+      assert.ok(adapter.cli.signIn.includes(required ?? PROVIDER_BINARIES[id]))
       assert.ok(adapter.cliAccess.missing.length > 0)
     })
 

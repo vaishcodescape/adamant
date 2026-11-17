@@ -210,7 +210,7 @@ describe('the CLI runner', () => {
           cwd,
           prompt: 'p',
           base: 'HEAD',
-          env: {},
+          env: { CURSOR_API_KEY: 'crsr_revoked' },
           timeoutMs: 1000,
           git: async () => '',
           unrecognised: (message) => new Error(message),
@@ -222,8 +222,37 @@ describe('the CLI runner', () => {
           }),
         }),
         (error: unknown) =>
-          error instanceof ProviderUnavailableError && /cursor-agent login/.test(error.message),
+          error instanceof ProviderUnavailableError && /CURSOR_API_KEY/.test(error.message),
       )
+    } finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('never runs Cursor on the machine’s own login when it has no API key', async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'adamant-signin-'))
+    let ran = false
+    try {
+      await assert.rejects(
+        runProviderCli({
+          provider: 'cursor',
+          binary: '/bin/cursor-agent',
+          cwd,
+          prompt: 'p',
+          base: 'HEAD',
+          env: { HOME: '/home/a' },
+          timeoutMs: 1000,
+          git: async () => '',
+          unrecognised: (message) => new Error(message),
+          runner: async () => {
+            ran = true
+            return { code: 0, stdout: '{"result":"ok"}', stderr: '', timedOut: false }
+          },
+        }),
+        (error: unknown) =>
+          error instanceof ProviderUnavailableError && /CURSOR_API_KEY/.test(error.message),
+      )
+      assert.equal(ran, false)
     } finally {
       await rm(cwd, { recursive: true, force: true })
     }

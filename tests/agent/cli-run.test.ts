@@ -82,6 +82,7 @@ describe('runProviderCli', () => {
         ...base(cwd, async () => ''),
         provider: 'cursor',
         binary: '/bin/cursor-agent',
+        env: { CURSOR_API_KEY: 'crsr_test' },
         runner,
       })
       assert.ok(seen.length > 0)
@@ -102,12 +103,67 @@ describe('runProviderCli', () => {
         ...base(cwd, async () => ''),
         provider: 'cursor',
         binary: '/bin/cursor-agent',
+        env: { CURSOR_API_KEY: 'crsr_test' },
         commandTools: true,
         runner,
       })
       assert.equal(seen, CURSOR_SANDBOX_PERMISSIONS)
       assert.equal(forced, true)
       await assert.rejects(access(path.join(cwd, CURSOR_PERMISSIONS_FILE)))
+    })
+  })
+})
+
+describe('the usage ledger', () => {
+  const result = JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    result: 'ok',
+    usage: { inputTokens: 900, outputTokens: 20, cacheReadTokens: 300, reasoningTokens: 5 },
+  })
+  const streaming: CliRunner = async ({ onLine }) => {
+    onLine?.('{"type":"system","subtype":"init","session_id":"s1"}')
+    onLine?.(result)
+    return { code: 0, stdout: result, stderr: '', timedOut: false }
+  }
+
+  it('records what a Cursor run reported spending, by model', async () => {
+    await inFolder(async (cwd) => {
+      const ledger = path.join(cwd, '..', `${path.basename(cwd)}.jsonl`)
+      try {
+        await runProviderCli({
+          ...base(cwd, async () => ''),
+          provider: 'cursor',
+          binary: '/bin/cursor-agent',
+          model: 'gpt-5',
+          env: { CURSOR_API_KEY: 'crsr_test', ADAMANT_USAGE_LEDGER: ledger },
+          runner: streaming,
+        })
+        const [entry, ...rest] = (await readFile(ledger, 'utf8')).trim().split('\n')
+        assert.equal(rest.length, 0)
+        const parsed = JSON.parse(entry ?? '{}')
+        assert.equal(parsed.provider, 'cursor')
+        assert.equal(parsed.model, 'gpt-5')
+        assert.equal(parsed.inputTokens, 900)
+        assert.equal(parsed.outputTokens, 25)
+        assert.equal(parsed.cacheReadTokens, 300)
+        assert.ok(!JSON.stringify(parsed).includes('crsr_test'))
+      } finally {
+        await rm(ledger, { force: true })
+      }
+    })
+  })
+
+  it('writes nothing without a ledger path', async () => {
+    await inFolder(async (cwd) => {
+      const result = await runProviderCli({
+        ...base(cwd, async () => ''),
+        provider: 'cursor',
+        binary: '/bin/cursor-agent',
+        env: { CURSOR_API_KEY: 'crsr_test' },
+        runner: streaming,
+      })
+      assert.equal(result.text, 'ok')
     })
   })
 })

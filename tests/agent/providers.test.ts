@@ -576,21 +576,27 @@ describe('provider CLIs', () => {
     )
   })
 
-  it('offers Claude Code and Cursor through their logins when no key is set', async () => {
+  it('offers Claude Code through its login, and Cursor only on an API key', async () => {
     const runner: CliRunner = async () => ({
       code: 0,
       stdout: 'Available models\n\ngpt-5 - GPT-5\n',
       stderr: '',
       timedOut: false,
     })
+    const find = (provider: string) => (provider === 'codex' ? null : `/bin/${provider}`)
+    const [, , signedInOnly] = await readHealCatalog({ HOME: '/home/a' }, { find, runner })
+    assert.equal(signedInOnly?.available, false)
+    assert.match(signedInOnly?.reason ?? '', /CURSOR_API_KEY/)
+    assert.deepEqual(signedInOnly?.models, [])
     const [, claude, cursor] = await readHealCatalog(
-      { HOME: '/home/a' },
-      { find: (provider) => (provider === 'codex' ? null : `/bin/${provider}`), runner },
+      { HOME: '/home/a', CURSOR_API_KEY: 'crsr_catalog' },
+      { find, runner },
     )
     assert.equal(claude?.available, true)
     assert.equal(claude?.transport, 'cli')
     assert.equal(claude?.via, 'Claude Code login')
     assert.equal(cursor?.available, true)
+    assert.equal(cursor?.via, 'Cursor API key')
     assert.deepEqual(
       cursor?.models.map((model) => model.id),
       ['gpt-5'],
@@ -659,6 +665,7 @@ describe('repairing through a CLI', () => {
       })
       const limited = createCliRepair({
         provider: 'cursor',
+        env: { ...process.env, CURSOR_API_KEY: 'crsr_test' },
         workspacePath: repo,
         recorder: createMemoryRecorder(),
         runner: limitedRunner,
@@ -667,6 +674,7 @@ describe('repairing through a CLI', () => {
       await assert.rejects(limited.repair(request), ProviderLimitError)
       const idle = createCliRepair({
         provider: 'cursor',
+        env: { ...process.env, CURSOR_API_KEY: 'crsr_test' },
         workspacePath: repo,
         recorder: createMemoryRecorder(),
         runner: async () => ({

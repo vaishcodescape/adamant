@@ -19,6 +19,8 @@ import { installErrorHandlers } from './errors.ts'
 import { createRunsRoute } from './routes/runs.ts'
 import { createPostgresLimitStore } from './services/providerLimits.ts'
 import { createSettingsRoute } from './routes/settings.ts'
+import { createProviderCredentialsRoute } from './routes/providerCredentials.ts'
+import { createPostgresCredentialStore, credentialEnv } from '../shared/provider-credentials.ts'
 import {
   createActivityService,
   listenForActivity,
@@ -121,7 +123,12 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
     createRunsRoute(
       resolvedRunStore,
       alreadyAuthenticated,
-      database ? { limits: createPostgresLimitStore(database) } : {},
+      database
+        ? {
+            limits: createPostgresLimitStore(database),
+            providerEnv: credentialEnv(createPostgresCredentialStore(database)),
+          }
+        : {},
     ),
   )
 
@@ -132,9 +139,21 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
   app.use('/github/*', authMiddleware)
   app.use('/settings', authMiddleware)
   app.use('/settings/*', authMiddleware)
+  app.use('/providers', authMiddleware)
+  app.use('/providers/*', authMiddleware)
   app.use('/repositories', authMiddleware)
   app.use('/repositories/*', authMiddleware)
   if (database) {
+    app.route(
+      '/providers',
+      createProviderCredentialsRoute(
+        createPostgresCredentialStore(database),
+        alreadyAuthenticated,
+        {
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+        },
+      ),
+    )
     app.route(
       '',
       createSecurityRoute({
@@ -175,6 +194,9 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
     // Without Postgres no heal runs, so there is no merge to decide.
     app.all('/settings', (c) =>
       c.json({ error: 'Settings need the hosted API with Postgres.' }, 503),
+    )
+    app.all('/providers/*', (c) =>
+      c.json({ error: 'Provider keys need the hosted API with Postgres.' }, 503),
     )
     createApp(undefined, app, resolvedActivityService, ['runs'])
   }
