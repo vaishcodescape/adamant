@@ -11,9 +11,9 @@
     "session:create": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local --experimental-strip-types api/create-session.ts",
     "test": "node --experimental-strip-types --test ../tests/api/*.test.ts ../tests/agent/*.test.ts ../tests/sandbox/*.test.ts ../tests/db/*.test.ts ../tests/worker/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "db:generate": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local ../node_modules/drizzle-kit/bin.cjs generate --config db/drizzle.config.ts",
-    "db:migrate": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local ../node_modules/drizzle-kit/bin.cjs migrate --config db/drizzle.config.ts",
-    "db:studio": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local ../node_modules/drizzle-kit/bin.cjs studio --config db/drizzle.config.ts",
+    "db:generate": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local db/drizzle-cli.mjs generate --config db/drizzle.config.ts",
+    "db:migrate": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local db/drizzle-cli.mjs migrate --config db/drizzle.config.ts",
+    "db:studio": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local db/drizzle-cli.mjs studio --config db/drizzle.config.ts",
     "start:local": "node --env-file-if-exists=../.env --env-file-if-exists=../.env.local --experimental-strip-types orchestrator/index.ts"
   },
   "dependencies": {

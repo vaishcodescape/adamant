@@ -149,12 +149,10 @@ code,
 
 :root[data-theme-sidebar-artwork]
   :is([data-epic-sidebar-panel], [data-slot='sidebar-inner'], [data-settings-sidebar]) {
-  background-image:
-    linear-gradient(
-      color-mix(in srgb, var(--sidebar) 92%, transparent),
-      color-mix(in srgb, var(--sidebar) 88%, transparent)
-    ),
-    url('../assets/brand/gradient-bg.jpg');
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--sidebar) 92%, transparent),
+    color-mix(in srgb, var(--sidebar) 88%, transparent)
+  );
   background-size: cover;
   background-position: center;
 }
