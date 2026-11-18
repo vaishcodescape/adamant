@@ -118,8 +118,13 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
 
   return (
     <ComposerFocusContext value={focusEditor}>
-      <div data-testid="home-composer" data-composer-mode={mode} className="flex flex-col gap-3">
-        <div className="flex justify-start">
+      <div
+        data-testid="home-composer"
+        data-tour="composer"
+        data-composer-mode={mode}
+        className="flex flex-col gap-3"
+      >
+        <div data-tour="modes" className="flex justify-start">
           <ComposerModeSwitcher
             mode={mode}
             disabled={false}
@@ -213,7 +218,9 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                 {chat.sendError}
               </p>
             ) : null}
-            <ComposerWorkspaceRow workspaceSlot={props.workspaceSlot} />
+            <div data-tour="workspace">
+              <ComposerWorkspaceRow workspaceSlot={props.workspaceSlot} />
+            </div>
           </>
         )}
       </div>

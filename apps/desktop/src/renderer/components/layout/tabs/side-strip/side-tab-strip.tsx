@@ -107,6 +107,7 @@ export function SideTabStrip(props: {
           ref={bindStrip}
           aria-label="Tabs"
           data-testid="side-tab-strip"
+          data-tour="navigation"
           data-edge={edge}
           data-collapsed={collapsed}
           onTransitionEnd={widthEasing.settle}
