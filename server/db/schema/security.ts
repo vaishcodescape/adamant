@@ -2,6 +2,7 @@ import {
   pgTable,
   uuid,
   text,
+  boolean,
   timestamp,
   uniqueIndex,
   index,
@@ -36,6 +37,10 @@ export const securityFindings = pgTable(
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    // M3-2: Code vulnerability fields
+    cweId: text('cwe_id'),
+    reproduced: boolean('reproduced').notNull().default(false),
+    oracleStatus: text('oracle_status'),
   },
   (table) => [
     uniqueIndex('security_findings_repo_pkg_advisory_uidx').on(
@@ -45,13 +50,20 @@ export const securityFindings = pgTable(
     ),
     index('security_findings_repo_status_idx').on(table.repositoryId, table.status),
     index('security_findings_repo_last_seen_idx').on(table.repositoryId, table.lastSeenAt),
+    index('security_findings_cwe_idx')
+      .on(table.repositoryId, table.cweId)
+      .where(sql`${table.cweId} IS NOT NULL`),
     check(
       'security_findings_status_check',
-      sql`${table.status} in ('open', 'fixing', 'fixed', 'ignored')`,
+      sql`${table.status} in ('open', 'fixing', 'fixed', 'ignored', 'scanner_error', 'reproduced')`,
     ),
     check(
       'security_findings_severity_check',
       sql`${table.severity} in ('critical', 'high', 'moderate', 'low')`,
+    ),
+    check(
+      'security_findings_oracle_status_check',
+      sql`${table.oracleStatus} is null or ${table.oracleStatus} in ('pending', 'passed', 'failed', 'inconclusive')`,
     ),
   ],
 )

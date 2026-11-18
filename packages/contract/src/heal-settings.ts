@@ -259,7 +259,14 @@ export const VulnerabilityRepairSchema = z
   .strict()
 export type VulnerabilityRepair = z.infer<typeof VulnerabilityRepairSchema>
 
-export const SecurityFindingStatusSchema = z.enum(['open', 'fixing', 'fixed', 'ignored'])
+export const SecurityFindingStatusSchema = z.enum([
+  'open',
+  'fixing',
+  'fixed',
+  'ignored',
+  'scanner_error',
+  'reproduced',
+])
 export type SecurityFindingStatus = z.infer<typeof SecurityFindingStatusSchema>
 
 export const SecurityFindingSeveritySchema = z.enum(['critical', 'high', 'moderate', 'low'])
@@ -283,6 +290,10 @@ export const SecurityFindingSchema = z
     lastSeenAt: z.string().datetime({ offset: true }),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
+    // M3-2: Code vulnerability fields (absent for OSV findings)
+    cweId: z.string().optional(),
+    reproduced: z.boolean().optional(),
+    oracleStatus: z.enum(['pending', 'passed', 'failed', 'inconclusive']).nullable().optional(),
   })
   .strict()
 export type SecurityFinding = z.infer<typeof SecurityFindingSchema>
