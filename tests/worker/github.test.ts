@@ -5,6 +5,7 @@ import {
   createGitHubClient,
   privateKeyProblem,
   readGitHubAppConfig,
+  GitHubApiError,
   type FetchLike,
 } from '../../server/worker/github.ts'
 
@@ -46,6 +47,15 @@ function stubFetch(routes: Record<string, unknown>) {
 
     if (payload === undefined) {
       return new Response('not found', { status: 404 })
+    }
+    if (payload instanceof Response) {
+      return payload.clone()
+    }
+    if (typeof payload === 'function') {
+      return (payload as (url: string, init?: RequestInit) => Promise<Response> | Response)(
+        url,
+        init,
+      )
     }
     if (typeof payload === 'string') {
       return new Response(payload, { status: 200, headers: { 'content-type': 'text/plain' } })
@@ -466,6 +476,69 @@ describe('GitHub App client', () => {
     // Order follows the job list, and the end of every log survives.
     assert.match(String(sections[0]), /^=== job: shard-0 ===/)
     assert.match(String(sections[9]), /the end .*\/jobs\/109\/logs$/)
+  })
+
+  it('reports a 405 error when a pull request is not mergeable', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      'GET /pulls/7': ourPr(),
+      'PUT /pulls/7/merge': new Response(
+        JSON.stringify({ message: 'Pull Request is not mergeable' }),
+        {
+          status: 405,
+          headers: { 'content-type': 'application/json' },
+        },
+      ),
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    await assert.rejects(
+      client.mergePullRequest({
+        installationId: '99',
+        owner: 'acme',
+        name: 'eval',
+        prNumber: 7,
+        headRef: 'adamant/run-1',
+        headSha: tested,
+        commitTitle: 'title',
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof GitHubApiError)
+        assert.equal(error.status, 405)
+        assert.match(error.message, /GitHub PUT \/repos\/acme\/eval\/pulls\/7\/merge failed: 405/)
+        return true
+      },
+    )
+  })
+
+  it('reports a 409 error when a pull request merge conflicts', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      'GET /pulls/7': ourPr(),
+      'PUT /pulls/7/merge': new Response(JSON.stringify({ message: 'Head branch was modified' }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      }),
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    await assert.rejects(
+      client.mergePullRequest({
+        installationId: '99',
+        owner: 'acme',
+        name: 'eval',
+        prNumber: 7,
+        headRef: 'adamant/run-1',
+        headSha: tested,
+        commitTitle: 'title',
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof GitHubApiError)
+        assert.equal(error.status, 409)
+        assert.match(error.message, /GitHub PUT \/repos\/acme\/eval\/pulls\/7\/merge failed: 409/)
+        return true
+      },
+    )
   })
 })
 
