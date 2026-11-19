@@ -945,3 +945,79 @@ describe('scanSourceCode: multiple files with findings at correct positions', ()
     }
   })
 })
+
+describe('detection: common sinks and sources beyond fs.*', () => {
+  it('flags a bare readFile imported from node:fs/promises', () => {
+    const findings = scanFileLines(
+      'server/routes/bare.ts',
+      `import { readFile } from 'node:fs/promises'\nexport async function get(req) {\n  const f = req.query.f\n  return readFile(f, 'utf8')\n}\n`,
+    )
+    assert.ok(
+      findings.some((f) => f.line === 4),
+      JSON.stringify(findings),
+    )
+  })
+
+  it('flags a Hono route parameter joined into a path', () => {
+    const findings = scanFileLines(
+      'server/routes/hono.ts',
+      `app.get('/f/:name', (c) => {\n  const p = path.join(root, c.req.param('name'))\n  return c.body(fs.readFileSync(p))\n})\n`,
+    )
+    assert.ok(
+      findings.some((f) => f.line === 2),
+      JSON.stringify(findings),
+    )
+  })
+
+  it('treats res.sendFile as a filesystem sink', () => {
+    const findings = scanFileLines(
+      'server/routes/send.ts',
+      `export function get(req, res) {\n  res.sendFile(req.params.f)\n}\n`,
+    )
+    assert.equal(findings[0]?.confidence, 'high', JSON.stringify(findings))
+  })
+})
+
+describe('containment guard: a guard on another value does not suppress', () => {
+  it('keeps the finding for a path the path.relative guard never checks', () => {
+    const findings = scanFileLines(
+      'server/routes/unrelated-guard.ts',
+      [
+        'export function get(req) {',
+        '  const full = path.join(root, safeName)',
+        '  const rel = path.relative(root, full)',
+        "  if (rel.startsWith('..')) throw new Error('outside')",
+        '  const other = path.join(root, req.query.f)',
+        '  return fs.readFileSync(other)',
+        '}',
+      ].join('\n'),
+    )
+    assert.ok(
+      findings.some((f) => f.line === 5),
+      JSON.stringify(findings),
+    )
+  })
+})
+
+describe('shouldSkipPath: traversal segments', () => {
+  it('skips paths with .. segments or NUL bytes', () => {
+    assert.equal(shouldSkipPath('../../etc/passwd.ts'), true)
+    assert.equal(shouldSkipPath('src/../../outside.ts'), true)
+    assert.equal(shouldSkipPath('src\\..\\outside.ts'), true)
+    assert.equal(shouldSkipPath('src/a\0.ts'), true)
+    assert.equal(shouldSkipPath('src/..hidden/a.ts'), false)
+  })
+})
+
+describe('scanSourceCode: every fetch failing', () => {
+  it('returns scanner_error rather than an empty result', async () => {
+    const result = await scanSourceCode({
+      filePaths: ['src/a.ts', 'src/b.ts'],
+      getFileContents: async () => {
+        throw new Error('GitHub unavailable')
+      },
+    })
+    assert.equal(result.status, 'scanner_error')
+    assert.equal(result.meta.filesScanned, 0)
+  })
+})

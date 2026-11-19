@@ -151,13 +151,42 @@ export interface CodeScanInput {
  * Matched as whole-word tokens inside expressions.
  */
 const USER_INPUT_TOKENS =
-  /\b(?:req|request|ctx|c|context)\.(?:params|query|body|headers?)\b|(?:params|query|searchParams|body)\[/
+  /\b(?:req|request|ctx|c|context)\.(?:params|query|body|headers?)\b|(?:params|query|searchParams|body)\[|\b(?:c|ctx|context)\.req\.(?:param|query|queries|header)\s*\(|\bsearchParams\.get\s*\(/
 
 /**
  * File-system operations that read or write arbitrary paths.
  */
 const FS_OPERATIONS =
-  /\b(?:fs|fsp|fsPromises|promises)\.(?:readFile|readFileSync|writeFile|writeFileSync|appendFile|appendFileSync|createReadStream|createWriteStream|access|accessSync|stat|statSync|lstat|lstatSync|open|openSync|copyFile|copyFileSync|rename|renameSync|unlink|unlinkSync|mkdir|mkdirSync|rmdir|rmdirSync|rm|rmSync|readdir|readdirSync)\s*\(/
+  /\b(?:fs|fsp|fsPromises|promises)\.(?:readFile|readFileSync|writeFile|writeFileSync|appendFile|appendFileSync|createReadStream|createWriteStream|access|accessSync|stat|statSync|lstat|lstatSync|open|openSync|copyFile|copyFileSync|rename|renameSync|unlink|unlinkSync|mkdir|mkdirSync|rmdir|rmdirSync|rm|rmSync|readdir|readdirSync)\s*\(|(?<![\w$])(?:[\w$]+\.)?(?:readFile|readFileSync|writeFile|writeFileSync|appendFile|appendFileSync|createReadStream|createWriteStream|copyFile|copyFileSync|unlink|unlinkSync|readdir|readdirSync|sendFile|sendfile|download)\s*\(/
+
+/**
+ * The value a `path.relative(base, value)` call measures. Only a guard on the same value as
+ * the suspicious line counts as containment for it.
+ */
+const RELATIVE_GUARD_SUBJECT = /\bpath\.relative\s*\(\s*([^,()]+),\s*([A-Za-z_$][\w$]*)\s*\)/
+
+const IDENTIFIER = /(?<![\w$.])[A-Za-z_$][\w$]*/g
+
+/** Names too common to tie a guard to a value: modules, keywords and globals. */
+const NOT_A_VALUE = new Set([
+  'path',
+  'fs',
+  'fsp',
+  'fsPromises',
+  'promises',
+  'const',
+  'let',
+  'var',
+  'return',
+  'await',
+  'new',
+  'require',
+  'process',
+  '__dirname',
+  '__filename',
+])
+
+const ASSIGNMENT = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.*)$/
 
 /**
  * Path-construction APIs that build a file path from their arguments.
@@ -252,7 +281,9 @@ function windowAny(
  *   - startsWith alone, normalize, resolve, join, includes — all insufficient.
  *
  * NOTE: This function searches a line window and CANNOT perform data-flow analysis.
- * It cannot verify that the guard variable is the same one passed to the fs operation.
+ * It only accepts a guard whose `path.relative` subject is named on the suspicious line, or
+ * assigned in the window from a value named there, so a guard on an unrelated value nearby
+ * does not silence it.
  * Pattern 1 (same-line user input + fs) is therefore NEVER suppressed by this function;
  * only Patterns 2–4 use it for suppression.
  */
@@ -260,16 +291,28 @@ function detectSafeContainment(lines: readonly string[], center: number): 'relat
   const lo = Math.max(0, center - CONTEXT_WINDOW)
   const hi = Math.min(lines.length - 1, center + CONTEXT_WINDOW)
 
-  let hasRelative = false
-  let hasBoundaryCheck = false
+  const window = lines.slice(lo, hi + 1)
+  const guards = window.flatMap((l) => {
+    const m = RELATIVE_GUARD_SUBJECT.exec(l)
+    return m?.[1] !== undefined && m[2] !== undefined ? [{ base: m[1].trim(), subject: m[2] }] : []
+  })
+  const bases = new Set(guards.map((g) => g.base))
 
-  for (let j = lo; j <= hi; j++) {
-    const l = lines[j] ?? ''
-    if (/\bpath\.relative\s*\(/.test(l)) hasRelative = true
-    // Boundary check: the result of path.relative must be tested against '..' or isAbsolute
-    if (/\.startsWith\s*\(\s*['"`]\.\./.test(l) || /\bpath\.isAbsolute\s*\(/.test(l))
-      hasBoundaryCheck = true
+  // The values the suspicious line names (less the guards' base directories), plus any
+  // value the window derives from one of them, such as `abs = realpathSync(target)`.
+  const names = new Set((lines[center] ?? '').match(IDENTIFIER) ?? [])
+  for (const name of [...bases, ...NOT_A_VALUE]) names.delete(name)
+  for (const l of window) {
+    const m = ASSIGNMENT.exec(l)
+    if (m?.[1] === undefined || m[2] === undefined) continue
+    if ((m[2].match(IDENTIFIER) ?? []).some((name) => names.has(name))) names.add(m[1])
   }
+
+  const hasRelative = guards.some((g) => names.has(g.subject))
+  const hasBoundaryCheck = window.some(
+    // The result of path.relative must be tested against '..' or isAbsolute
+    (l) => /\.startsWith\s*\(\s*['"`]\.\./.test(l) || /\bpath\.isAbsolute\s*\(/.test(l),
+  )
 
   return hasRelative && hasBoundaryCheck ? 'relative' : 'none'
 }
@@ -324,7 +367,7 @@ export function scanFileLines(filePath: string, source: string): CodeScanFinding
         snippet: safeSnippet(line),
         confidence,
         description: safeDescription(
-          'Filesystem read with user-controlled path',
+          'Filesystem operation with user-controlled path',
           hasUnsafeGuard
             ? 'A guard is nearby but may not reliably prevent traversal (e.g. startsWith, normalize, resolve, or realpath+startsWith alone are insufficient). Verify that path containment is correct.'
             : 'User-controlled input passed directly to a filesystem operation without visible path containment.',
@@ -446,10 +489,11 @@ export function shouldSkipPath(filePath: string): boolean {
   // Reject absolute paths (Unix-style or Windows drive-letter style)
   if (filePath.startsWith('/') || /^[A-Za-z]:[/\\]/.test(filePath)) return true
 
-  // Reject paths that contain traversal segments
+  // Reject paths that contain traversal segments, and skipped directories
+  if (filePath.includes('\0')) return true
   const segments = filePath.split(/[/\\]/)
   for (const seg of segments) {
-    if (SKIP_DIR_SEGMENTS.has(seg)) return true
+    if (seg === '..' || SKIP_DIR_SEGMENTS.has(seg)) return true
   }
 
   // Check extension
@@ -500,6 +544,7 @@ export async function scanSourceCode(input: CodeScanInput): Promise<CodeScanResu
 
   let filesScanned = 0
   let fetchSkipped = 0
+  let fetchErrors = 0
   const allFindings: CodeScanFinding[] = []
   let hadSkips = preFilteredSkips > 0 || beyondCapSkips > 0
 
@@ -538,6 +583,7 @@ export async function scanSourceCode(input: CodeScanInput): Promise<CodeScanResu
 
     for (const result of results) {
       if (result.fetchError !== undefined || result.content === null) {
+        if (result.fetchError !== undefined) fetchErrors += 1
         fetchSkipped += 1
         hadSkips = true
         continue
@@ -563,6 +609,22 @@ export async function scanSourceCode(input: CodeScanInput): Promise<CodeScanResu
   }
 
   const totalSkipped = preFilteredSkips + beyondCapSkips + fetchSkipped
+
+  // Every fetch failing is no result at all, not a clean one.
+  if (toFetch.length > 0 && fetchErrors === toFetch.length) {
+    return {
+      status: 'scanner_error',
+      findings: [],
+      reason: 'None of the source files could be fetched.',
+      meta: {
+        filesDiscovered: totalDiscovered,
+        filesScanned,
+        filesSkipped: totalSkipped,
+        findingsGenerated: 0,
+        durationMs: Date.now() - startMs,
+      },
+    }
+  }
 
   return {
     status: hadSkips ? 'incomplete' : 'complete',
