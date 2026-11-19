@@ -1,11 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import {
-  basePersistOptions,
-  localSettingsStorage,
-  persistKey,
-  STORE_KEYS,
-} from '@/lib/persist'
+import { basePersistOptions, localSettingsStorage, persistKey, STORE_KEYS } from '@/lib/persist'
 
 interface OnboardingState {
   completed: boolean

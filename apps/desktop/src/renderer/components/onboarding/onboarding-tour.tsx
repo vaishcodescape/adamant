@@ -48,7 +48,7 @@ const STEPS: readonly TourStep[] = [
   {
     title: 'Replay this introduction anytime',
     description:
-      'Use the Tutorial button in the header whenever you want a refresher. You can also press Escape or choose Skip tutorial at any point.',
+      'Use the tutorial button in the bottom-right corner whenever you want a refresher. You can also press Escape or choose Skip tutorial at any point.',
     target: 'tutorial',
   },
 ]
@@ -71,38 +71,40 @@ export function OnboardingTour(props: OnboardingTourProps): ReactNode {
   const step = STEPS[stepIndex]
   const complete = useOnboardingStore((state) => state.complete)
 
+  // Every close goes through here, so a replay starts from the first step.
   const finish = (): void => {
+    setStepIndex(0)
     complete()
     props.onClose()
   }
 
-  useEffect(() => {
-    if (props.open) setStepIndex(0)
-  }, [props.open])
-
+  const targetName = step?.target
   useEffect(() => {
     if (!props.open) return undefined
-    const update = (): void => {
-      const target = step.target
-        ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`)
-        : null
+    const find = (): HTMLElement | null =>
+      targetName ? document.querySelector<HTMLElement>(`[data-tour="${targetName}"]`) : null
+    // Measuring only: scrolling from here would fire the scroll listener and scroll again.
+    const measure = (): void => {
+      const target = find()
       if (target === null) {
         setSpotlight(null)
         return
       }
-      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
       const rect = target.getBoundingClientRect()
       setSpotlight({ top: rect.top, left: rect.left, width: rect.width, height: rect.height })
     }
-    const frame = window.requestAnimationFrame(update)
-    window.addEventListener('resize', update)
-    window.addEventListener('scroll', update, true)
+    const frame = window.requestAnimationFrame(() => {
+      find()?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+      measure()
+    })
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure, true)
     return () => {
       window.cancelAnimationFrame(frame)
-      window.removeEventListener('resize', update)
-      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
     }
-  }, [props.open, step.target])
+  }, [props.open, targetName])
 
   useEffect(() => {
     if (!props.open) return undefined

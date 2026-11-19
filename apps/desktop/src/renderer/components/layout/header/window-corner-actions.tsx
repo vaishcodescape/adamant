@@ -74,7 +74,7 @@ export function WindowCorner(): ReactNode {
         aria-label="Open tutorial"
         title="Open tutorial"
         onClick={() => setTutorialOpen(true)}
-        className="absolute top-190 right-3"
+        className="fixed right-3 bottom-3"
       >
         <BookOpen className="size-4" />
       </Button>
