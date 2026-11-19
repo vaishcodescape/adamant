@@ -1419,6 +1419,9 @@ function Overview(props: {
                             },
                           })
                         },
+                        onError: (err) => {
+                          toast.error(`Could not start fix: ${err.message}`)
+                        },
                       })
                     }}
                   >
