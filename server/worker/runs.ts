@@ -1,4 +1,8 @@
-import { type ConflictRepair, type VulnerabilityRepair } from '@adamant/contract'
+import {
+  type ConflictRepair,
+  type VulnerabilityRepair,
+  type CodeVulnerabilityRepair,
+} from '@adamant/contract'
 import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { redactText } from '../agent/recorder.ts'
 import {
@@ -29,6 +33,8 @@ export type HealRun = {
   kind?: 'ci' | 'cd' | 'security' | 'conflict'
   conflictRepair?: ConflictRepair
   vulnerabilityRepair?: VulnerabilityRepair
+  /** Set when this run repairs a source-code vulnerability found by the CWE scanner. */
+  codeVulnerabilityRepair?: CodeVulnerabilityRepair
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
   previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
 }
