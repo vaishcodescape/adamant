@@ -245,7 +245,10 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
           const ciResult = await sandbox.runValidation(input)
           if (ciResult.verdict !== 'pass') return ciResult
           const oracle = await runTraversalOracle(workspacePath, HELD_OUT_INPUTS)
-          if (oracle.verdict === 'passed') return { verdict: 'pass', commands: [], output: '' }
+          if (oracle.verdict === 'passed') {
+            // Keep CI's commands and output: they are the validation this heal is recorded with.
+            return { ...ciResult, commands: [...ciResult.commands, 'traversal oracle'] }
+          }
           if (oracle.verdict === 'error') {
             return {
               verdict: 'error',
@@ -272,7 +275,10 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
             : sandbox.runValidation({ attemptNumber: 1, ...input }))
           if (ciResult.verdict !== 'pass') return ciResult
           const oracle = await runTraversalOracle(workspacePath, HELD_OUT_INPUTS)
-          if (oracle.verdict === 'passed') return { verdict: 'pass', commands: [], output: '' }
+          if (oracle.verdict === 'passed') {
+            // Keep CI's commands and output: they are the validation this heal is recorded with.
+            return { ...ciResult, commands: [...ciResult.commands, 'traversal oracle'] }
+          }
           if (oracle.verdict === 'error' || oracle.verdict === 'inconclusive') {
             return {
               verdict: 'error',
