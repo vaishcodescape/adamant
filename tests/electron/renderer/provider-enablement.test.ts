@@ -23,12 +23,12 @@ beforeEach(() => useProviderSettingsStore.setState({ disabledProviderIds: [] }))
 
 describe('which providers are on', () => {
   it('lists every provider while none is switched off', () => {
-    assert.deepEqual(enabledProviderIds([]), ['claude', 'codex', 'cursor'])
+    assert.deepEqual(enabledProviderIds([]), ['claude', 'codex', 'cursor', 'openrouter'])
     assert.equal(isProviderEnabled('codex', []), true)
   })
 
   it('leaves a switched-off provider out, in provider order', () => {
-    assert.deepEqual(enabledProviderIds(['codex']), ['claude', 'cursor'])
+    assert.deepEqual(enabledProviderIds(['codex']), ['claude', 'cursor', 'openrouter'])
     assert.equal(isProviderEnabled('codex', ['codex']), false)
   })
 
@@ -39,7 +39,7 @@ describe('which providers are on', () => {
   })
 
   it('refuses to switch off the last provider that is on', () => {
-    const disabled = ['claude', 'cursor']
+    const disabled = ['claude', 'cursor', 'openrouter']
     assert.equal(providerDisableBlockedReason('codex', disabled), PROVIDER_ENABLEMENT_FLOOR_HINT)
     assert.deepEqual(withProviderEnabled(disabled, 'codex', false), disabled)
     // The ones already off have nothing to refuse, and one more can still be turned on.
@@ -67,7 +67,7 @@ describe('reading the saved list back', () => {
   })
 
   it('reads a list that switches everything off as nothing switched off', () => {
-    assert.deepEqual(readDisabledProviderIds(['claude', 'codex', 'cursor']), [])
+    assert.deepEqual(readDisabledProviderIds(['claude', 'codex', 'cursor', 'openrouter']), [])
   })
 })
 
@@ -76,10 +76,22 @@ describe('the provider settings store', () => {
     const { setProviderEnabled } = useProviderSettingsStore.getState()
     setProviderEnabled('claude', false)
     setProviderEnabled('cursor', false)
-    assert.deepEqual(useProviderSettingsStore.getState().disabledProviderIds, ['claude', 'cursor'])
+    setProviderEnabled('openrouter', false)
+    assert.deepEqual(useProviderSettingsStore.getState().disabledProviderIds, [
+      'claude',
+      'cursor',
+      'openrouter',
+    ])
     setProviderEnabled('codex', false)
-    assert.deepEqual(useProviderSettingsStore.getState().disabledProviderIds, ['claude', 'cursor'])
+    assert.deepEqual(useProviderSettingsStore.getState().disabledProviderIds, [
+      'claude',
+      'cursor',
+      'openrouter',
+    ])
     setProviderEnabled('claude', true)
-    assert.deepEqual(useProviderSettingsStore.getState().disabledProviderIds, ['cursor'])
+    assert.deepEqual(useProviderSettingsStore.getState().disabledProviderIds, [
+      'cursor',
+      'openrouter',
+    ])
   })
 })

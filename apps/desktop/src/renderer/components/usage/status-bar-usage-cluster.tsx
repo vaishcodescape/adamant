@@ -190,7 +190,11 @@ function StatusBarProviderSegment(props: {
           ))}
           {windows.length === 0 ? (
             <span aria-hidden="true" data-testid="status-bar-usage-unavailable">
-              {UNAVAILABLE_DASH}
+              {usage.credits
+                ? usage.credits.remaining === null
+                  ? '$' + usage.credits.used.toFixed(2) + ' used'
+                  : '$' + usage.credits.remaining.toFixed(2) + ' left'
+                : UNAVAILABLE_DASH}
             </span>
           ) : null}
         </span>

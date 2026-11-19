@@ -157,8 +157,8 @@ describe('provider sign-in', () => {
     assert.equal(profileLabel('  Work   account '), 'Work account')
     assert.throws(() => profileLabel(''), /required/)
     assert.throws(() => profileLabel('x'.repeat(61)), /60/)
-    assert.throws(() => apiKey('short'), /Cursor API key/)
-    assert.throws(() => apiKey('key with spaces in it, quite long'), /Cursor API key/)
+    assert.throws(() => apiKey('short'), /API key/)
+    assert.throws(() => apiKey('key with spaces in it, quite long'), /API key/)
     assert.equal(apiKey('  key_0123456789abcdef  '), 'key_0123456789abcdef')
   })
 

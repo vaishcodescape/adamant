@@ -96,14 +96,14 @@ describe('local Deep Agents harness', () => {
     )
     try {
       const noCli = () => null
-      assert.equal(defaultTaskHarnesses(f.workspaceRoot, {}, noCli).has('openrouter'), false)
+      assert.equal(defaultTaskHarnesses(f.workspaceRoot, {}, noCli).has('openrouter'), true)
       const harness = defaultTaskHarnesses(
         f.workspaceRoot,
-        { OPENROUTER_API_KEY: apiKey, ADAMANT_OPENROUTER_MODEL: model },
+        { OPENROUTER_API_KEY: apiKey, ADAMANT_OPENROUTER_MODEL: 'other/incorrect-default' },
         noCli,
       ).get('openrouter')
       assert.ok(harness)
-      await assert.rejects(harness.execute(f.context))
+      await assert.rejects(harness.execute({ ...f.context, task: { ...f.context.task, model } }))
       assert.equal(request.mock.callCount(), 1)
       const [url, init] = request.mock.calls[0]?.arguments ?? []
       assert.equal(String(url), 'https://openrouter.ai/api/v1/chat/completions')

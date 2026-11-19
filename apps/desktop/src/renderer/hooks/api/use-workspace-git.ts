@@ -66,6 +66,22 @@ export function useStageFiles(folder: string) {
   })
 }
 
+export function useUndoWorkspaceChanges(folder: string) {
+  return useMutation<string, Error, string[]>({
+    mutationFn: (paths) =>
+      fromMain(() => bridge().undoWorkspaceChanges(folder, paths), 'Could not undo the changes.'),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(folder) })
+    },
+    onSuccess: (backup) =>
+      toast.success('Changes undone', {
+        description: `Saved a recoverable Git stash backup: ${backup}.`,
+        duration: 10000,
+      }),
+    onError: (error) => toast.error(error.message),
+  })
+}
+
 export function useApplyHunk(folder: string) {
   return useMutation<void, Error, Omit<GitHunkRequest, 'folder'>>({
     mutationFn: (request) =>

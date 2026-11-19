@@ -59,6 +59,7 @@ const DEFAULT_MODELS: ProviderModels = {
   claude: DEFAULT_MODEL_ID,
   codex: DEFAULT_MODEL_ID,
   cursor: DEFAULT_MODEL_ID,
+  openrouter: DEFAULT_MODEL_ID,
 }
 
 const DEFAULT_CHOICES: ComposerChoices = {

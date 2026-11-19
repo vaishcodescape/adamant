@@ -19,7 +19,7 @@ import { desktopControlActions } from './agent-control-actions.mjs'
 import { startAgentControl, type AgentControl } from './agent-control.mjs'
 import { pruneAgentAttachments } from './agent-attachments'
 import { LocalHostClient } from './local-host-client'
-import { onCursorKeyChange, stopProviderSignIns } from './provider-profiles'
+import { onCursorKeyChange, onOpenRouterKeyChange, stopProviderSignIns } from './provider-profiles'
 import { usageLedgerPath } from './provider-usage-reader'
 import { USAGE_LEDGER_ENV } from '../../../../server/agent/providers/usage-ledger.ts'
 
@@ -76,6 +76,7 @@ if (!app.requestSingleInstanceLock()) {
       [USAGE_LEDGER_ENV]: usageLedgerPath(),
     })
     onCursorKeyChange((key) => host.setEnv({ CURSOR_API_KEY: key }))
+    onOpenRouterKeyChange((key) => host.setEnv({ OPENROUTER_API_KEY: key }))
     registerIpcHandlers(host)
     // Attachments of prompts that were never sent, or sent long ago, do not pile up.
     void pruneAgentAttachments().catch(() => undefined)

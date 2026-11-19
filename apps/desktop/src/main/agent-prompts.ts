@@ -3,6 +3,10 @@
 // folder is one the user added, finds or registers it with the host, and returns that turn.
 import { realpath } from 'node:fs/promises'
 import { z } from 'zod'
+import {
+  HealModelIdSchema,
+  HealEffortSchema,
+} from '../../../../packages/contract/src/heal-settings.ts'
 import { PublicError } from '../../../../packages/contract/src/errors.ts'
 import {
   isAgentAccessMode,
@@ -273,6 +277,14 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   if (!isProviderId(request.provider)) {
     throw new PublicError('invalid', 'Pick a coding provider first.')
   }
+  const selection = {
+    ...(request.model === undefined || request.model === 'default'
+      ? {}
+      : { model: HealModelIdSchema.parse(request.model) }),
+    ...(request.effort === undefined ? {} : { effort: HealEffortSchema.parse(request.effort) }),
+  }
+  if (request.provider === 'openrouter' && !selection.model)
+    throw new PublicError('invalid', 'Choose an OpenRouter model first.')
   const mode = request.mode
   const access = request.access
   const provider = request.provider
@@ -320,6 +332,7 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
           idempotencyKey: `agent:${messageId}`,
           prompt,
           provider,
+          ...selection,
         }),
       }),
     )
@@ -399,6 +412,12 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
           tasks: plan,
           access: request.access,
           provider: request.provider,
+          ...(request.model === undefined || request.model === 'default'
+            ? {}
+            : { model: HealModelIdSchema.parse(request.model) }),
+          ...(request.effort === undefined
+            ? {}
+            : { effort: HealEffortSchema.parse(request.effort) }),
           context: contextByMessage.get(messageId),
           attachments: attachmentsByMessage.get(messageId),
           review: request.review === true,

@@ -3,6 +3,7 @@ import { type ApiAdapter, type ProviderAdapter } from './adapter.ts'
 import { claude } from './adapters/claude.ts'
 import { codex } from './adapters/codex.ts'
 import { cursor } from './adapters/cursor.ts'
+import { openrouter } from './adapters/openrouter.ts'
 import {
   cliEnvironmentFor,
   type CliInvocation,
@@ -21,6 +22,7 @@ export const PROVIDER_ADAPTERS: Readonly<Record<HealProvider, ProviderAdapter>> 
   claude,
   codex,
   cursor,
+  openrouter,
 }
 
 export function providerAdapter(provider: HealProvider): ProviderAdapter {

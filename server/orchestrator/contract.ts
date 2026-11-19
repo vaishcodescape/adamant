@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { HealModelIdSchema, HealEffortSchema, type HealProvider } from '@adamant/contract'
 import { attachmentLines, type PromptAttachment } from './attachments.ts'
 
 export const MAX_TASK_PATCH_LENGTH = 200_000
@@ -13,6 +14,8 @@ export type TaskOutput = z.infer<typeof TaskOutput>
 const MAX_TASK_PROMPT_CHARS = 16_000
 
 export const TaskSpec = z.object({
+  model: HealModelIdSchema.optional(),
+  effort: HealEffortSchema.optional(),
   name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
   prompt: z.string().min(1).max(MAX_TASK_PROMPT_CHARS),
   dependsOn: z.array(z.string().max(64)).max(32).default([]),
@@ -73,6 +76,8 @@ export const RepositorySettings = z
 export type RepositorySettings = z.infer<typeof RepositorySettings>
 
 export const Task = z.object({
+  model: HealModelIdSchema.nullish(),
+  effort: HealEffortSchema.nullish(),
   id: z.uuid(),
   runId: z.uuid(),
   name: z.string(),
@@ -371,7 +376,9 @@ export function agentPromptWorkflow(input: {
   repositoryId: string
   idempotencyKey: string
   prompt: string
-  provider: 'claude' | 'codex' | 'cursor' | 'deepagents'
+  provider: HealProvider | 'deepagents'
+  model?: string | undefined
+  effort?: z.infer<typeof HealEffortSchema> | undefined
 }) {
   return WorkflowInput.parse({
     repositoryId: input.repositoryId,
@@ -381,6 +388,8 @@ export function agentPromptWorkflow(input: {
         name: AGENT_PROMPT_TASK,
         prompt: input.prompt,
         harness: input.provider,
+        model: input.model,
+        effort: input.effort,
       },
     ],
   })
@@ -392,7 +401,9 @@ export function agentTasksWorkflow(input: {
   idempotencyKey: string
   tasks: readonly PlanTask[]
   access: 'supervised' | 'auto_accept_edits' | 'full_access'
-  provider: 'claude' | 'codex' | 'cursor' | 'deepagents'
+  provider: HealProvider | 'deepagents'
+  model?: string | undefined
+  effort?: z.infer<typeof HealEffortSchema> | undefined
   context?: PromptContext | undefined
   /** The files attached to the prompt the plan came from; each task gets them too. */
   attachments?: readonly PromptAttachment[] | undefined
@@ -410,6 +421,8 @@ export function agentTasksWorkflow(input: {
     }),
     dependsOn: task.dependsOn,
     harness: input.provider,
+    model: input.model,
+    effort: input.effort,
   }))
   const reviewer = reviewTaskName(input.tasks)
   return WorkflowInput.parse({
@@ -423,6 +436,8 @@ export function agentTasksWorkflow(input: {
             prompt: planReviewPrompt(input.tasks),
             dependsOn: input.tasks.map((task) => task.name),
             harness: input.provider,
+            model: input.model,
+            effort: input.effort,
           },
         ]
       : tasks,

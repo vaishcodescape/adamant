@@ -6,7 +6,7 @@ const directory = process.argv[2]
 if (!directory || !process.parentPort) throw new Error('Desktop host must be launched by Electron')
 const parent = process.parentPort
 /** The only variables the app may change in a running host: the credentials its runs use. */
-const SETTABLE_ENV = new Set(['CURSOR_API_KEY'])
+const SETTABLE_ENV = new Set(['CURSOR_API_KEY', 'OPENROUTER_API_KEY'])
 async function start() {
   const { localHostSettings } = await import('../../../../server/orchestrator/settings.ts')
   const host = await createLocalHost({

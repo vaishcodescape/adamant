@@ -15,7 +15,7 @@ import {
 const MAX_ATTEMPTS = 3
 const REPO = `r.id, r.path, r.max_agents AS "maxAgents", r.paused`
 const FLOW = `w.id, w.repository_id AS "repositoryId", w.base_sha AS "baseSha", w.status`
-const TASK_META = `t.id, t.run_id AS "runId", t.name, t.harness, t.status, t.attempt, t.error`
+const TASK_META = `t.id, t.run_id AS "runId", t.name, t.harness, t.model, t.effort, t.status, t.attempt, t.error`
 const TASK = `${TASK_META}, t.prompt, t.output`
 export type ClaimedTask = Task & { repositoryId: string }
 export type TaskMetadata = Omit<Task, 'output' | 'prompt'>
@@ -203,7 +203,7 @@ export class PostgresStore {
       const ids = new Map(input.tasks.map((task) => [task.name, randomUUID()]))
       for (const task of input.tasks)
         await tx.query(
-          `INSERT INTO orchestrator.tasks(id,run_id,name,prompt,harness,status) VALUES($1,$2,$3,$4,$5,$6)`,
+          `INSERT INTO orchestrator.tasks(id,run_id,name,prompt,harness,status,model,effort) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
           [
             ids.get(task.name),
             id,
@@ -211,6 +211,8 @@ export class PostgresStore {
             redactText(task.prompt),
             task.harness,
             task.dependsOn.length ? 'waiting' : 'queued',
+            task.model ?? null,
+            task.effort ?? null,
           ],
         )
       for (const task of input.tasks)

@@ -176,6 +176,7 @@ export const IpcChannel = {
   WorkspacePathTrash: 'files:trash-path',
   GitStage: 'git:stage',
   GitUnstage: 'git:unstage',
+  GitUndoChanges: 'git:undo-changes',
   GitHunk: 'git:hunk',
   GitCommit: 'git:commit',
   GitBranches: 'git:branches',
@@ -652,6 +653,8 @@ export type ProviderUsageState = 'ready' | 'not-installed' | 'no-data' | 'unavai
  * the CLI's local state files; it never reads a credential and never calls the provider.
  */
 export interface ProviderUsage {
+  /** OpenRouter credits in USD; no percentage is implied when the key has no hard limit. */
+  credits?: { used: number; limit: number | null; remaining: number | null }
   id: ProviderId
   state: ProviderUsageState
   /** One sentence, safe to show, when `state` is not `ready`. */
@@ -1401,6 +1404,8 @@ export interface AdamantApi {
   stageWorkspacePaths(folder: string, paths: string[]): Promise<void>
   /** Takes files back out of the index. Their content on disk is untouched. */
   unstageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Saves the listed uncommitted changes in a Git stash and restores those paths to HEAD. */
+  undoWorkspaceChanges(folder: string, paths: string[]): Promise<string>
   /** Stages or unstages one hunk of a file. Only the index changes. */
   applyWorkspaceHunk(request: GitHunkRequest): Promise<void>
   /** Commits what is staged, running the repository's hooks. Refuses when nothing is staged. */
@@ -1580,6 +1585,8 @@ export interface SlashCommandsRequest {
 }
 
 export interface AgentPromptRequest {
+  model?: string
+  effort?: ProviderEffort
   folderPath: string
   /** Stable id of the queued message; reused as the workflow idempotency key. */
   messageId: string
@@ -1651,6 +1658,8 @@ export interface AgentTaskRun {
 
 /** Confirms the plan the agent proposed for one message. The tasks are the ones main kept. */
 export interface AgentTasksRequest {
+  model?: string
+  effort?: ProviderEffort
   folderPath: string
   messageId: string
   provider: ProviderId

@@ -14,6 +14,8 @@ import {
   type CursorLineGroup,
   type CursorScoredCommit,
 } from './provider-usage.mjs'
+import { openRouterKey } from './provider-profiles'
+import { checkOpenRouterKey } from '../../../../server/shared/openrouter.ts'
 import { app, powerMonitor } from 'electron'
 import {
   BATTERY_COOLDOWN_MS,
@@ -59,6 +61,7 @@ const PROVIDER_NAMES: Readonly<Record<ProviderId, string>> = {
   claude: 'Claude Code',
   codex: 'Codex',
   cursor: 'Cursor',
+  openrouter: 'OpenRouter',
 }
 
 let cached: { at: number; reading: Promise<ProviderUsage[]> } | null = null
@@ -443,6 +446,35 @@ async function localUsage(
   env: NodeJS.ProcessEnv,
   home: string,
 ): Promise<ProviderUsage> {
+  if (id === 'openrouter') {
+    const key = await openRouterKey()
+    if (!key)
+      return withoutReading(id, 'no-data', 'Add an OpenRouter API key in Settings › Providers.')
+    try {
+      const info = await checkOpenRouterKey(key)
+      const remaining = info.limit_remaining
+      const reason =
+        '$' +
+        info.usage.toFixed(2) +
+        ' used' +
+        (remaining === null
+          ? ' · No key spending limit'
+          : ' · $' + remaining.toFixed(2) + ' remaining')
+      return {
+        ...withoutReading(id, 'no-data', reason),
+        state: 'ready',
+        live: true,
+        capturedAt: Date.now(),
+        credits: { used: info.usage, limit: info.limit, remaining },
+      }
+    } catch {
+      return withoutReading(
+        id,
+        'unavailable',
+        'OpenRouter credits could not be read. Check your connection and API key.',
+      )
+    }
+  }
   if (id === 'cursor') {
     // The tracking database is the editor's, so it is read whether or not the CLI is installed.
     try {
@@ -491,7 +523,15 @@ async function collectProviderUsage(force: boolean): Promise<ProviderUsage[]> {
  * unreadable or malformed, or a CLI that cannot answer, is a `no-data` reading, never a rejected
  * call. The answer is reused for `CACHE_MS` unless `force` asks for a new one.
  */
-export function readProviderUsage(options: { force?: boolean } = {}): Promise<ProviderUsage[]> {
+let lastOpenRouterKey: string | null = null
+export async function readProviderUsage(
+  options: { force?: boolean } = {},
+): Promise<ProviderUsage[]> {
+  const currentKey = await openRouterKey()
+  if (currentKey !== lastOpenRouterKey) {
+    cached = null
+    lastOpenRouterKey = currentKey
+  }
   const now = Date.now()
   const force = options.force === true
   if (!force && cached !== null && now - cached.at < CACHE_MS) return cached.reading
