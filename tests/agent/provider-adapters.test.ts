@@ -18,6 +18,13 @@ describe('provider adapters', () => {
     })
 
     it(`${id}: runs a heal turn headless, streaming, with the prompt and no unsandboxed shell`, () => {
+      if (id === 'openrouter') {
+        assert.throws(
+          () => adapter.cli.invocation({ prompt: 'fix it', lastMessageFile: '/tmp/m' }),
+          /not a CLI/,
+        )
+        return
+      }
       const turn = adapter.cli.invocation({ prompt: 'fix it', lastMessageFile: '/tmp/m' })
       assert.ok(turn.stdin === 'fix it' || turn.args.at(-1) === 'fix it')
       const args = turn.args.join(' ')

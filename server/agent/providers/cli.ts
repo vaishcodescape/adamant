@@ -42,6 +42,7 @@ export function findCli(
   env: NodeJS.ProcessEnv = process.env,
   exists: (path: string) => boolean = executable,
 ): string | null {
+  if (provider === 'openrouter') return null
   const configured = env[`ADAMANT_${provider.toUpperCase()}_CLI`]?.trim()
   if (configured) return exists(configured) ? configured : null
   const platform = process.platform

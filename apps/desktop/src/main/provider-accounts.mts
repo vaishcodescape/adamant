@@ -15,6 +15,12 @@ const ALL_EFFORTS: ProviderEffort[] = [...EFFORT_ORDER]
 export const DEFAULT_MODEL_ID = 'default'
 
 const DEFAULT_MODEL: Readonly<Record<ProviderId, ProviderModel>> = {
+  openrouter: {
+    id: 'default',
+    label: 'Choose a model',
+    description: 'Load the OpenRouter model catalog',
+    efforts: [],
+  },
   claude: {
     id: DEFAULT_MODEL_ID,
     label: 'Default',
@@ -67,7 +73,11 @@ export const CLAUDE_MODELS: readonly ProviderModel[] = [
 
 /** What the picker offers when a CLI's own list cannot be read. */
 export function fallbackModels(providerId: ProviderId): ProviderModel[] {
-  return providerId === 'claude' ? [...CLAUDE_MODELS] : [DEFAULT_MODEL[providerId]]
+  return providerId === 'openrouter'
+    ? []
+    : providerId === 'claude'
+      ? [...CLAUDE_MODELS]
+      : [DEFAULT_MODEL[providerId]]
 }
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]=,-]{0,127}$/
@@ -286,7 +296,7 @@ export function apiKey(value: unknown): string {
   if (typeof value !== 'string') throw new Error('An API key is required')
   const key = value.trim()
   if (key.length < 16 || key.length > 512 || /\s/.test(key) || !/^[\x21-\x7e]+$/.test(key)) {
-    throw new Error('That does not look like a Cursor API key')
+    throw new Error('That does not look like an API key')
   }
   return key
 }

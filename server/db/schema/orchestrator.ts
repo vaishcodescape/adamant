@@ -68,6 +68,8 @@ export const orchestrationTasks = orchestration.table(
     name: text('name').notNull(),
     prompt: text('prompt').notNull(),
     harness: text('harness').notNull(),
+    model: text('model'),
+    effort: text('effort'),
     status: text('status').notNull(),
     attempt: integer('attempt').notNull().default(0),
     availableAt: bigint('available_at', { mode: 'number' }).notNull().default(0),

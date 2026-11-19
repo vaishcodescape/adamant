@@ -155,6 +155,13 @@
       "when": 1795088915491,
       "tag": "0021_traversal_oracle",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795091166510,
+      "tag": "0022_openrouter_task_models",
+      "breakpoints": true
     }
   ]
 }
