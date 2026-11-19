@@ -33,6 +33,7 @@ export const filesApi: Pick<
   | 'trashWorkspacePath'
   | 'stageWorkspacePaths'
   | 'unstageWorkspacePaths'
+  | 'undoWorkspaceChanges'
   | 'applyWorkspaceHunk'
   | 'commitWorkspace'
   | 'listWorkspaceBranches'
@@ -85,6 +86,8 @@ export const filesApi: Pick<
     ipcRenderer.invoke(IpcChannel.GitStage, folder, [...paths]) as Promise<void>,
   unstageWorkspacePaths: (folder, paths) =>
     ipcRenderer.invoke(IpcChannel.GitUnstage, folder, [...paths]) as Promise<void>,
+  undoWorkspaceChanges: (folder, paths) =>
+    ipcRenderer.invoke(IpcChannel.GitUndoChanges, folder, [...paths]) as Promise<string>,
   applyWorkspaceHunk: (request) =>
     ipcRenderer.invoke(IpcChannel.GitHunk, {
       folder: request.folder,

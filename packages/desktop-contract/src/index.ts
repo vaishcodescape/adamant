@@ -176,6 +176,7 @@ export const IpcChannel = {
   WorkspacePathTrash: 'files:trash-path',
   GitStage: 'git:stage',
   GitUnstage: 'git:unstage',
+  GitUndoChanges: 'git:undo-changes',
   GitHunk: 'git:hunk',
   GitCommit: 'git:commit',
   GitBranches: 'git:branches',
@@ -1401,6 +1402,8 @@ export interface AdamantApi {
   stageWorkspacePaths(folder: string, paths: string[]): Promise<void>
   /** Takes files back out of the index. Their content on disk is untouched. */
   unstageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Saves the listed uncommitted changes in a Git stash and restores those paths to HEAD. */
+  undoWorkspaceChanges(folder: string, paths: string[]): Promise<string>
   /** Stages or unstages one hunk of a file. Only the index changes. */
   applyWorkspaceHunk(request: GitHunkRequest): Promise<void>
   /** Commits what is staged, running the repository's hooks. Refuses when nothing is staged. */

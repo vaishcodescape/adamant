@@ -13,13 +13,16 @@ import {
   parseBranches,
   type GitWrite,
 } from './workspace-git-rules.mjs'
-import { resolveFolder } from './workspace-files'
+import { getWorkspaceStatus, resolveFolder } from './workspace-files'
+import { stashChanges, undoPaths } from './workspace-undo.mjs'
+import { randomUUID } from 'node:crypto'
 import { readGitOutput, writeGitOutput } from './workspaces'
 
 /**
  * The Changes panel's git writes: stage, unstage, move one hunk in or out of the index, commit,
  * and switch branch. These are the only git commands that change anything from the workspace
- * view, and each is named here; nothing resets, cleans, stashes, discards or pushes.
+ * view, and each is named here. Undo all saves a stash before restoring the listed changes.
+ * Nothing resets, cleans or pushes.
  *
  * The folder rules are the reads': a saved workspace or one of its worktrees, and paths that are
  * plain paths inside it. Paths go to git after `--` with `--literal-pathspecs`, so a name is
@@ -29,6 +32,40 @@ import { readGitOutput, writeGitOutput } from './workspaces'
 const MAX_PATHS = 2000
 const SMALL_OUTPUT_BYTES = 256 * 1024
 const PATH_FLAGS = ['--literal-pathspecs', '-c', 'core.fsmonitor=false'] as const
+const undoing = new Set<string>()
+
+export async function undoWorkspaceChanges(
+  folder: string,
+  paths: readonly string[],
+): Promise<string> {
+  const { root } = await resolveFolder(folder)
+  const checked = checkedPaths(paths)
+  if (undoing.has(root)) throw new Error('An undo is already running in this folder.')
+  undoing.add(root)
+  try {
+    if (!(await hasCommits(root))) throw new Error('Make a first commit before undoing changes.')
+    const status = await getWorkspaceStatus(folder)
+    const label = `Adamant Undo all ${randomUUID()}`
+    await stashChanges(checked, status, label, async (args, input) => {
+      const result = await writeGitOutput(root, args, input)
+      if (!result.ok || result.exitCode !== 0) {
+        throw new Error(
+          `Git could not finish Undo all. Check Git stash for a backup named ${label} before retrying.`,
+        )
+      }
+      return result.stdout
+    })
+    const remaining = undoPaths(await getWorkspaceStatus(folder))
+    if (remaining.some((path) => checked.includes(path))) {
+      throw new Error(
+        `Some changes remain, possibly in a submodule or from another process. Check Git stash for backup ${label}.`,
+      )
+    }
+    return label
+  } finally {
+    undoing.delete(root)
+  }
+}
 
 function checkedPaths(paths: readonly string[]): string[] {
   if (paths.length === 0 || paths.length > MAX_PATHS) throw new Error('Choose files to change.')
