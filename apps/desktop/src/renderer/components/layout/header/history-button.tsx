@@ -31,7 +31,7 @@ export function HistoryButton() {
   return (
     <TooltipWrapper
       label={tooltip}
-      side={placement?.side ?? 'top'}
+      side={placement?.side ?? 'bottom'}
       sideOffset={6}
       align={placement?.align}
     >

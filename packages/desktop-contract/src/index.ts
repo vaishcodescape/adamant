@@ -424,6 +424,7 @@ export const LOCAL_SETTINGS_KEYS = [
   'adamant:notifications',
   'adamant:providers',
   'adamant:performance',
+  'adamant:onboarding',
 ] as const
 
 export type LocalSettingsKey = (typeof LOCAL_SETTINGS_KEYS)[number]

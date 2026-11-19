@@ -5,6 +5,7 @@ import { AdamantMark } from '@/components/brand/adamant-mark'
 import { CommandPalette } from '@/components/command-palette/command-palette'
 import { AppShell } from '@/components/layout/app-shell'
 import { SystemTabModalHost } from '@/components/layout/dialogs/system-tab-modal-host'
+import { OnboardingTour } from '@/components/onboarding/onboarding-tour'
 import { HealNotificationWatcher } from '@/components/notifications/heal-notification-watcher'
 import { PreventSleepController } from '@/components/root/prevent-sleep-controller'
 import { TrayBridge } from '@/components/root/tray-bridge'
@@ -20,6 +21,7 @@ import { isHomePath } from '@/stores/tabs/kinds/home'
 import { settingsSectionFromPath } from '@/stores/tabs/kinds/settings'
 import { tabRefForPath } from '@/stores/tabs/registry'
 import { useTabsStore } from '@/stores/tabs/store'
+import { useOnboardingStore } from '@/stores/onboarding/onboarding-store'
 
 /**
  * The window's root: the boot screen while main answers who is signed in, the sign-in page
@@ -47,6 +49,12 @@ function SessionSurface(props: { readonly session: Session }): ReactNode {
 
 function SignedInApp(): ReactNode {
   useActivitySubscription()
+  const completed = useOnboardingStore((state) => state.completed)
+  const open = useOnboardingStore((state) => state.open)
+  const setOpen = useOnboardingStore((state) => state.setOpen)
+  useEffect(() => {
+    if (!completed) setOpen(true)
+  }, [completed, setOpen])
   return (
     <KeybindingProvider>
       <CommandPaletteProvider>
@@ -59,6 +67,7 @@ function SignedInApp(): ReactNode {
         </AppShell>
         <SystemTabModalHost />
         <CommandPalette />
+        <OnboardingTour open={open} onClose={() => setOpen(false)} />
       </CommandPaletteProvider>
     </KeybindingProvider>
   )

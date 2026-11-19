@@ -91,6 +91,7 @@ export function CurrentHealsSection(): ReactNode {
     <section
       ref={sectionRef}
       data-testid="current-heals-section"
+      data-tour="activity"
       aria-labelledby={headingId}
       className="mt-7 flex min-h-0 flex-col"
     >
