@@ -472,11 +472,6 @@ export async function runReproductionCheck(
 // Fixture path utilities (used by fixture files and tests)
 // ---------------------------------------------------------------------------
 
-export const FIXTURE_ROOT = path.join(
-  import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname),
-  '../../tests/security/fixtures/traversal-target',
-)
-
 /**
  * Checks whether a user-provided file path is safe to serve from the given root.
  * This is the reference implementation used by `server-safe.ts`.
