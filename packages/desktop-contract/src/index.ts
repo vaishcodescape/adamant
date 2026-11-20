@@ -414,6 +414,7 @@ export const LOCAL_SETTINGS_KEYS = [
   'adamant:command-palette',
   'adamant:settings-section',
   'adamant:heal-reads',
+  'adamant:hidden-heals',
   'adamant:composer',
   'adamant:resource-monitor',
   'adamant:usage',
