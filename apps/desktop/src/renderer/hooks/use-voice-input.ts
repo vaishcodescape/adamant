@@ -78,6 +78,8 @@ export function useVoiceInput(callbacks: {
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [level, setLevel] = useState(0)
   const session = useRef<Session | null>(null)
+  // False once unmounted, so a microphone granted or a transcript returned afterwards is dropped.
+  const alive = useRef(true)
   // The latest callbacks, so a recording started under one render reports to the current one.
   const latest = useRef(callbacks)
   useEffect(() => {
@@ -88,7 +90,8 @@ export function useVoiceInput(callbacks: {
     cancelAnimationFrame(current.frame)
     window.clearTimeout(current.limit)
     for (const track of current.stream.getTracks()) track.stop()
-    void current.context.close()
+    // Unmounting releases before the recorder's stop event does, so this can run twice.
+    current.context.close().catch(() => undefined)
     if (session.current === current) session.current = null
     setLevel(0)
     setStartedAt(null)
@@ -111,9 +114,12 @@ export function useVoiceInput(callbacks: {
         try {
           const wav = await toWav(new Blob(current.chunks, { type: current.recorder.mimeType }))
           const text = await bridge.transcribeVoice(wav)
+          // Left mid-transcription: the caret now belongs to another prompt, so type nothing.
+          if (!alive.current) return
           if (text === '') latest.current.onError("Didn't catch anything. Try again.")
           else latest.current.onTranscript(text)
         } catch (error) {
+          if (!alive.current) return
           latest.current.onError(bridgeMessage(error, 'The recording could not be transcribed.'))
         } finally {
           setPhase('idle')
@@ -136,7 +142,12 @@ export function useVoiceInput(callbacks: {
         })
       } catch (error) {
         setPhase('idle')
-        latest.current.onError(microphoneError(error))
+        if (alive.current) latest.current.onError(microphoneError(error))
+        return
+      }
+      // Left while the system was asked: nothing would ever stop this microphone.
+      if (!alive.current) {
+        for (const track of stream.getTracks()) track.stop()
         return
       }
       const context = new AudioContext()
@@ -199,16 +210,17 @@ export function useVoiceInput(callbacks: {
   }, [finish])
 
   // Leaving the composer mid-recording turns the microphone off and keeps nothing.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
       const current = session.current
       if (current === null) return
       current.discard = true
       if (current.recorder.state === 'recording') current.recorder.stop()
       release(current)
-    },
-    [release],
-  )
+    }
+  }, [release])
 
   return { phase, startedAt, level, start, stop, cancel }
 }
