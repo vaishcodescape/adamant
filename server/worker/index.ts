@@ -3,6 +3,7 @@ import {
   ConflictRepairSchema,
   HealModelSettingsSchema,
   VulnerabilityRepairSchema,
+  CodeVulnerabilityRepairSchema,
 } from '@adamant/contract'
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
@@ -22,6 +23,7 @@ import {
 import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
 import {
   SandboxUnavailableError,
+  sandboxResumeDelay,
   UntestedCandidateSchema,
   type UntestedCandidate,
 } from '../agent/sandbox-unavailable.ts'
@@ -33,7 +35,12 @@ import { type RunRecorder } from '../agent/recorder.ts'
 import { type GitProvider, type SandboxProvider } from '../agent/deps.ts'
 import { deleteExpiredOAuthStates } from '../api/services/authService.ts'
 import { installationProblems, webhookProblems } from './doctor.ts'
-import { createGitHubClient, privateKeyProblem, readGitHubAppConfig } from './github.ts'
+import {
+  createGitHubClient,
+  privateKeyProblem,
+  readGitHubAppConfig,
+  type GitHubClient,
+} from './github.ts'
 import { createRunProviders } from './providers.ts'
 import { createPostgresCredentialStore, credentialEnv } from '../shared/provider-credentials.ts'
 import {
@@ -50,7 +57,19 @@ import {
   type HitlMergeInput,
 } from './runs.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
-import { securityScanStep } from '../security/scan.ts'
+import {
+  createGitHubCodeScan,
+  createPostgresSecurityStore,
+  securityScanStep,
+  type SecurityStore,
+} from '../security/scan.ts'
+import {
+  logFindingStatusError,
+  runWorkerReproductionCheck,
+  type WorkerReproductionOptions,
+  type WorkerReproductionResult,
+} from '../security/worker-reproduction.ts'
+import { type DockerSandbox } from '../sandbox/docker-sandbox.ts'
 
 /**
  * `graph_step` loads the run and invokes `compileDeepHealGraph`. That helper
@@ -65,7 +84,11 @@ import { securityScanStep } from '../security/scan.ts'
  * the dead worker's checkpoint must not leak into it.
  */
 export type GraphStepHelpers = {
-  logger: { info: (message: string, meta?: Record<string, unknown>) => void }
+  logger: {
+    info: (message: string, meta?: Record<string, unknown>) => void
+    warn?: (message: string, meta?: Record<string, unknown>) => void
+    error?: (message: string, meta?: Record<string, unknown>) => void
+  }
   job?: { attempts: number; max_attempts: number }
   /** graphile-worker's; queues the heal again when every provider it may use is limited. */
   addJob?: (
@@ -109,6 +132,18 @@ export type GraphStepDependencies = {
   createTools: (run: HealRun) => RunTools
   repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find' | 'env'>
   checkpointer?: BaseCheckpointSaver
+  /** Reproduction runner hook. Defaults to runWorkerReproductionCheck. */
+  runReproductionCheck?: (options: WorkerReproductionOptions) => Promise<WorkerReproductionResult>
+  /** Security finding store for lifecycle tracking. Defaults to PostgresSecurityStore in production. */
+  securityStore?: SecurityStore
+  /** Docker sandbox instance. */
+  docker?: Pick<DockerSandbox, 'run' | 'unavailable' | 'removeRunContainers'>
+  /** GitHub client for installation token generation. */
+  github?: GitHubClient | null
+  /** Host workspace root for reproduction check. */
+  workspaceRoot?: string
+  /** Host package cache root for reproduction check. */
+  cacheRoot?: string | null
 }
 
 const OAUTH_STATE_BATCH_SIZE = 1_000
@@ -284,6 +319,173 @@ export async function graphStep(
         : undefined
     if (vulnerabilityRepair && vulnerabilityRepair.targetSha !== run.baseSha)
       throw new Error('Vulnerability repair target does not match the queued run')
+    const codeVulnerabilityRepair =
+      typeof payload === 'object' && payload !== null && 'codeVulnerabilityRepair' in payload
+        ? CodeVulnerabilityRepairSchema.parse(payload.codeVulnerabilityRepair)
+        : undefined
+    if (codeVulnerabilityRepair && codeVulnerabilityRepair.targetSha !== run.baseSha)
+      throw new Error('Code vulnerability repair targetSha does not match the queued run baseSha')
+    if (vulnerabilityRepair && codeVulnerabilityRepair)
+      throw new Error(
+        'Ambiguous payload: vulnerabilityRepair and codeVulnerabilityRepair are mutually exclusive',
+      )
+
+    // Reproduction gate for code vulnerability repair:
+    if (codeVulnerabilityRepair) {
+      const reproFn = deps.runReproductionCheck ?? runWorkerReproductionCheck
+      let reproResult: WorkerReproductionResult
+      try {
+        reproResult = await reproFn({
+          runId,
+          finding: {
+            findingId: codeVulnerabilityRepair.findingId,
+            advisoryId: codeVulnerabilityRepair.advisoryId,
+            affectedFile: codeVulnerabilityRepair.affectedFile,
+            targetSha: codeVulnerabilityRepair.targetSha,
+            targetBranch: codeVulnerabilityRepair.targetBranch,
+            ...(codeVulnerabilityRepair.cweId ? { cweId: codeVulnerabilityRepair.cweId } : {}),
+            ...(typeof codeVulnerabilityRepair.affectedLine === 'number'
+              ? { affectedLine: codeVulnerabilityRepair.affectedLine }
+              : {}),
+          },
+          repository: {
+            owner: run.owner,
+            name: run.name,
+            token: async () =>
+              deps.github ? deps.github.installationToken(run.installationId) : '',
+          },
+          ...(deps.workspaceRoot ? { workspaceRoot: deps.workspaceRoot } : {}),
+          ...(deps.cacheRoot ? { cacheDir: path.join(deps.cacheRoot, run.repositoryId) } : {}),
+          ...(deps.securityStore ? { securityStore: deps.securityStore } : {}),
+          ...(deps.docker ? { docker: deps.docker } : {}),
+          ...(helpers.logger ? { logger: helpers.logger } : {}),
+        })
+      } catch (reproErr: unknown) {
+        if (deps.securityStore) {
+          await deps.securityStore
+            .markFindingStatus(codeVulnerabilityRepair.findingId, 'open')
+            .catch((statusErr: unknown) => {
+              logFindingStatusError(helpers.logger, {
+                runId,
+                findingId: codeVulnerabilityRepair.findingId,
+                targetStatus: 'open',
+                error: statusErr,
+              })
+            })
+        }
+        const msg = reproErr instanceof Error ? reproErr.message : String(reproErr)
+        reproResult = {
+          status: 'execution_error',
+          reproduced: false,
+          reason: `Reproduction check failed with exception: ${msg}`,
+          error: msg,
+        }
+      }
+
+      if (reproResult && reproResult.status === 'reproduced' && reproResult.reproduced) {
+        if (deps.securityStore) {
+          await deps.securityStore.markFindingStatus(
+            codeVulnerabilityRepair.findingId,
+            'reproduced',
+          )
+        }
+        helpers.logger.info('graph_step vulnerability reproduced; proceeding to heal graph', {
+          runId,
+          findingId: codeVulnerabilityRepair.findingId,
+        })
+      } else if (reproResult && reproResult.status === 'not_reproduced') {
+        if (deps.securityStore) {
+          await deps.securityStore
+            .markFindingStatus(codeVulnerabilityRepair.findingId, 'open')
+            .catch((statusErr: unknown) => {
+              logFindingStatusError(helpers.logger, {
+                runId,
+                findingId: codeVulnerabilityRepair.findingId,
+                targetStatus: 'open',
+                error: statusErr,
+              })
+            })
+        }
+        helpers.logger.info('graph_step vulnerability reproduction failed: not reproduced', {
+          runId,
+          reason: reproResult.reason,
+        })
+        await deps.markFinished(
+          runId,
+          'failed',
+          reproResult.reason || 'The vulnerability could not be reproduced on unchanged code.',
+        )
+        return
+      } else if (reproResult && reproResult.status === 'inconclusive') {
+        if (deps.securityStore) {
+          await deps.securityStore
+            .markFindingStatus(codeVulnerabilityRepair.findingId, 'open')
+            .catch((statusErr: unknown) => {
+              logFindingStatusError(helpers.logger, {
+                runId,
+                findingId: codeVulnerabilityRepair.findingId,
+                targetStatus: 'open',
+                error: statusErr,
+              })
+            })
+        }
+        helpers.logger.info('graph_step vulnerability reproduction inconclusive', {
+          runId,
+          reason: reproResult.reason,
+        })
+        await deps.markFinished(
+          runId,
+          'failed',
+          reproResult.reason || 'The vulnerability reproduction check was inconclusive.',
+        )
+        return
+      } else if (reproResult && reproResult.status === 'execution_error') {
+        if (deps.securityStore) {
+          await deps.securityStore
+            .markFindingStatus(codeVulnerabilityRepair.findingId, 'open')
+            .catch((statusErr: unknown) => {
+              logFindingStatusError(helpers.logger, {
+                runId,
+                findingId: codeVulnerabilityRepair.findingId,
+                targetStatus: 'open',
+                error: statusErr,
+              })
+            })
+        }
+        const reason =
+          reproResult.reason || reproResult.error || 'Reproduction infrastructure error'
+        helpers.logger.info('graph_step vulnerability reproduction infrastructure error', {
+          runId,
+          reason,
+        })
+        const resumeAt = new Date(Date.now() + sandboxResumeDelay(reason))
+        throw new SandboxUnavailableError(reason, resumeAt)
+      } else {
+        // Unknown or malformed result: fail closed
+        if (deps.securityStore) {
+          await deps.securityStore
+            .markFindingStatus(codeVulnerabilityRepair.findingId, 'open')
+            .catch((statusErr: unknown) => {
+              logFindingStatusError(helpers.logger, {
+                runId,
+                findingId: codeVulnerabilityRepair.findingId,
+                targetStatus: 'open',
+                error: statusErr,
+              })
+            })
+        }
+        helpers.logger.info('graph_step vulnerability reproduction returned unexpected result', {
+          runId,
+          reproResult,
+        })
+        await deps.markFinished(
+          runId,
+          'failed',
+          'Vulnerability reproduction check returned an unexpected or malformed result.',
+        )
+        return
+      }
+    }
     const executionRun = conflictRepair
       ? { ...run, defaultBranch: conflictRepair.sourceBranch, conflictRepair }
       : vulnerabilityRepair
@@ -293,7 +495,14 @@ export async function graphStep(
             kind: 'security' as const,
             vulnerabilityRepair,
           }
-        : run
+        : codeVulnerabilityRepair
+          ? {
+              ...run,
+              defaultBranch: codeVulnerabilityRepair.targetBranch,
+              kind: 'security' as const,
+              codeVulnerabilityRepair,
+            }
+          : run
     tools = deps.createTools(executionRun)
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
@@ -340,6 +549,26 @@ export async function graphStep(
   } catch (error) {
     // Stopped from the app: the run is already aborted and must not be retried or failed.
     if (error instanceof RunStoppedError) {
+      if (
+        typeof payload === 'object' &&
+        payload !== null &&
+        'codeVulnerabilityRepair' in payload &&
+        deps.securityStore
+      ) {
+        const parsed = CodeVulnerabilityRepairSchema.safeParse(payload.codeVulnerabilityRepair)
+        if (parsed.success) {
+          await deps.securityStore
+            .markFindingStatus(parsed.data.findingId, 'open')
+            .catch((statusErr: unknown) => {
+              logFindingStatusError(helpers.logger, {
+                runId,
+                findingId: parsed.data.findingId,
+                targetStatus: 'open',
+                error: statusErr,
+              })
+            })
+        }
+      }
       helpers.logger.info('graph_step stopped by the user', { runId })
       return
     }
@@ -790,6 +1019,10 @@ async function main() {
     checkpointer,
     limits: createPostgresLimitStore(db),
     providerEnv: async (runId) => providerEnvFor(await store.runOwner(runId)),
+    securityStore: createPostgresSecurityStore(db),
+    workspaceRoot,
+    cacheRoot,
+    ...(github ? { github } : {}),
   }
   const syncStore = createPostgresSyncStore(db, createPostgresWebhookStore(db))
 
@@ -815,7 +1048,11 @@ async function main() {
           helpers.logger.info('security scan skipped: GitHub App is not configured')
           return
         }
-        await securityScanStep(payload, helpers, { db, github })
+        await securityScanStep(payload, helpers, {
+          db,
+          github,
+          codeScan: createGitHubCodeScan(github),
+        })
       },
       cleanup_oauth_states: async (_payload, helpers) => {
         const deleted = await drainExpiredOAuthStates(() => deleteExpiredOAuthStates(db))
