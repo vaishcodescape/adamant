@@ -116,7 +116,7 @@ describe('async PostgreSQL local host', { skip: !testDatabaseUrl }, () => {
         directory: f.directory,
         maxAgents: 3,
       })) as { id: string; path: string; maxAgents: number; paused: boolean }
-      assert.equal(registered.path, realpathSync(f.directory))
+      assert.equal(registered.path, realpathSync.native(f.directory))
       assert.equal(registered.maxAgents, 3)
       assert.equal(registered.paused, false)
       const configured = (await f.host.request({
@@ -233,7 +233,7 @@ describe('async PostgreSQL local host', { skip: !testDatabaseUrl }, () => {
           runId: workflow.id,
           payload: { large: 'x'.repeat(20000) },
         }),
-        /Unknown|payload/i,
+        /Unknown|payload|discriminator/i,
       )
     } finally {
       await f.close()

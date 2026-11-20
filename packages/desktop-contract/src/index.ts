@@ -95,6 +95,10 @@ export const IpcChannel = {
   RepositoryHealStopAll: 'repos:heal-stop-all',
   RepositoryVulnerabilitiesGet: 'repos:vulnerabilities-get',
   RepositoryVulnerabilityFix: 'repos:vulnerability-fix',
+  RepositoryConflictsGet: 'repos:conflicts-get',
+  RepositoryConflictResolve: 'repos:conflict-resolve',
+  RepositoryConflictSettingsGet: 'repos:conflict-settings-get',
+  RepositoryConflictSettingsSet: 'repos:conflict-settings-set',
   ReposList: 'repos:list',
   SettingsGet: 'settings:get',
   SettingsSetAutoMerge: 'settings:set-auto-merge',
@@ -176,6 +180,7 @@ export const IpcChannel = {
   WorkspacePathTrash: 'files:trash-path',
   GitStage: 'git:stage',
   GitUnstage: 'git:unstage',
+  GitUndoChanges: 'git:undo-changes',
   GitHunk: 'git:hunk',
   GitCommit: 'git:commit',
   GitBranches: 'git:branches',
@@ -209,7 +214,8 @@ export const IpcChannel = {
   AgentAttachmentsPick: 'agent:pick-attachments',
   AgentAttachmentAdd: 'agent:add-attachment',
   AgentAttachmentRemove: 'agent:remove-attachment',
-  StartDictation: 'app:start-dictation',
+  MicrophoneRequest: 'app:request-microphone',
+  VoiceTranscribe: 'app:transcribe-voice',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -413,6 +419,7 @@ export const LOCAL_SETTINGS_KEYS = [
   'adamant:command-palette',
   'adamant:settings-section',
   'adamant:heal-reads',
+  'adamant:hidden-heals',
   'adamant:composer',
   'adamant:resource-monitor',
   'adamant:usage',
@@ -652,6 +659,8 @@ export type ProviderUsageState = 'ready' | 'not-installed' | 'no-data' | 'unavai
  * the CLI's local state files; it never reads a credential and never calls the provider.
  */
 export interface ProviderUsage {
+  /** OpenRouter credits in USD; no percentage is implied when the key has no hard limit. */
+  credits?: { used: number; limit: number | null; remaining: number | null }
   id: ProviderId
   state: ProviderUsageState
   /** One sentence, safe to show, when `state` is not `ready`. */
@@ -1241,6 +1250,21 @@ export interface AdamantApi {
     repositoryId: string,
     findingId: string,
   ): Promise<{ runId: string; status: string }>
+  /** Merge-conflict requests on this repository, the sync's own included, newest first. */
+  getRepositoryConflicts(repositoryId: string): Promise<ConflictResolution[]>
+  /**
+   * Asks for a pull request's conflicts, or two branches', to be resolved by a heal. Resolves at
+   * once with the request (`requested`); the worker then queues the heal or refuses with a reason.
+   */
+  resolveRepositoryConflict(
+    repositoryId: string,
+    request: ResolveConflictRequest,
+  ): Promise<ConflictResolution>
+  getRepositoryConflictSettings(repositoryId: string): Promise<ConflictSettingsStatus>
+  setRepositoryConflictSettings(
+    repositoryId: string,
+    settings: ConflictSettings,
+  ): Promise<ConflictSettingsStatus>
 
   getSettings(): Promise<UserSettings>
   setAutoMerge(autoMerge: boolean): Promise<UserSettings>
@@ -1401,6 +1425,8 @@ export interface AdamantApi {
   stageWorkspacePaths(folder: string, paths: string[]): Promise<void>
   /** Takes files back out of the index. Their content on disk is untouched. */
   unstageWorkspacePaths(folder: string, paths: string[]): Promise<void>
+  /** Saves the listed uncommitted changes in a Git stash and restores those paths to HEAD. */
+  undoWorkspaceChanges(folder: string, paths: string[]): Promise<string>
   /** Stages or unstages one hunk of a file. Only the index changes. */
   applyWorkspaceHunk(request: GitHunkRequest): Promise<void>
   /** Commits what is staged, running the repository's hooks. Refuses when nothing is staged. */
@@ -1468,10 +1494,15 @@ export interface AdamantApi {
   removeAgentAttachment(id: string): Promise<void>
 
   /**
-   * Starts the system's dictation in whatever text field has the caret. False where the system
-   * offers no way to start it (anything but macOS).
+   * Asks the system for the microphone before voice input opens it. False when the user or the
+   * system's privacy settings refuse it.
    */
-  startDictation(): Promise<boolean>
+  requestMicrophone(): Promise<boolean>
+  /**
+   * Turns a recording from the composer (16 kHz mono WAV, under two minutes) into text with
+   * OpenRouter's speech-to-text, on the key from Settings → Providers.
+   */
+  transcribeVoice(recording: Uint8Array): Promise<string>
 }
 
 declare global {
@@ -1580,6 +1611,8 @@ export interface SlashCommandsRequest {
 }
 
 export interface AgentPromptRequest {
+  model?: string
+  effort?: ProviderEffort
   folderPath: string
   /** Stable id of the queued message; reused as the workflow idempotency key. */
   messageId: string
@@ -1651,6 +1684,8 @@ export interface AgentTaskRun {
 
 /** Confirms the plan the agent proposed for one message. The tasks are the ones main kept. */
 export interface AgentTasksRequest {
+  model?: string
+  effort?: ProviderEffort
   folderPath: string
   messageId: string
   provider: ProviderId
@@ -1810,6 +1845,66 @@ export interface RepositoryActivity {
   }[]
   errors: string[]
   checkedAt: string
+}
+
+/** Mirrors `ResolveConflictRequestSchema`: a pull request, or two branches with none between them. */
+export type ResolveConflictRequest =
+  | { prNumber: number }
+  | {
+      /** The branch the resolution lands on, through a fix pull request into it. */
+      sourceBranch: string
+      /** The branch merged into it. */
+      targetBranch: string
+    }
+
+/** Mirrors `ConflictRefusalReasonSchema`. Show `ConflictResolution.message` rather than these. */
+export type ConflictRefusalReason =
+  | 'not_found'
+  | 'not_open'
+  | 'cross_repository'
+  | 'unsupported'
+  | 'no_conflict'
+  | 'checking'
+  | 'healing_off'
+  | 'daily_limit'
+  | 'unavailable'
+
+/** Mirrors `ConflictResolutionSchema` in `@adamant/contract`. */
+export interface ConflictResolution {
+  id: string
+  repositoryId: string
+  /** `automatic` when the background sync found the conflicting pull request itself. */
+  trigger: 'manual' | 'automatic'
+  /** `requested` until the worker has read GitHub; then `queued` (see `run`) or `refused`. */
+  status: 'requested' | 'queued' | 'refused'
+  /** Null for two branches with no pull request between them. */
+  prNumber: number | null
+  sourceBranch: string | null
+  targetBranch: string | null
+  sourceSha: string | null
+  targetSha: string | null
+  reason: ConflictRefusalReason | null
+  /** Why it was refused, written to be shown as it is; null unless refused. */
+  message: string | null
+  /** The conflict heal; follow it like any heal (getRun, the activity stream). */
+  run: {
+    id: string
+    status: RunStatus
+    /** The fix pull request into `sourceBranch`, once opened. */
+    prNumber: number | null
+    prUrl: string | null
+  } | null
+  requestedAt: string
+  updatedAt: string
+}
+
+/** Mirrors `ConflictSettingsSchema`: whether the sync resolves conflicting pull requests itself. */
+export interface ConflictSettings {
+  autoResolve: boolean
+}
+
+export interface ConflictSettingsStatus extends ConflictSettings {
+  canManage: boolean
 }
 
 export interface DesktopSecurityFinding {

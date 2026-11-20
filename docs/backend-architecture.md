@@ -106,6 +106,9 @@ created.
 | `GET /activity`                     | Session               | CLI watch (deliveries + audit, newest first)        |
 | `GET /github/install`               | Session               | Public install URL from `GITHUB_APP_SLUG`           |
 | `GET /github/installations/status`  | Session               | Exact `repositories` owner and name, or 404         |
+| `GET /repositories/:id/conflicts`   | Session               | Merge-conflict requests and their heals (below)     |
+| `POST …/conflicts/resolve`          | Session, rate-limited | Ask for a PR's or two branches' conflicts resolved  |
+| `GET/PUT …/conflicts/settings`      | Session               | Whether the sync resolves conflicting PRs itself    |
 | `GET /auth/{github,google}`         | None, rate-limited    | Browser sign-in: state + PKCE, redirect             |
 | `POST /auth/github/cli/start`       | None, rate-limited    | Start a terminal sign-in (below)                    |
 | `GET /auth/github/cli/begin`        | None, rate-limited    | The terminal's browser link to GitHub               |
@@ -119,6 +122,15 @@ those rows exist; the page reads each table once for all its runs. `GET /runs/:i
 20 000 characters (null on rows from before the body was stored), and the newest passing
 `patch_attempts` diff, redacted, cut at 200 000 characters with `truncated: true`, and counted
 per file over the whole diff.
+
+A merge-conflict request names a pull request (`{ prNumber }`) or two branches with none between
+them (`{ sourceBranch, targetBranch }`, merging the target into the source). The API holds no
+installation token, so it records the request in `conflict_resolutions` as `requested`, queues a
+`conflict_request` job and answers 202. The worker reads the heads from GitHub and either queues a
+`conflict` heal (`queued`, with `run_id`) or records why not (`refused`, with a `reason` the API
+turns into a message). The heal opens a fix PR into the source branch and never merges either
+branch. The sync's own conflict heals are listed there too (`trigger: automatic`), and a
+repository's `resolve_conflicts` setting switches those off without stopping its other heals.
 
 A session is a random token sent as `Authorization: Bearer` (or the
 `adamant_session` cookie for a browser); Postgres keeps its SHA-256 only. A

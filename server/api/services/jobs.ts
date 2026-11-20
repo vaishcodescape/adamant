@@ -66,6 +66,18 @@ export async function enqueueGraphStep(
 }
 
 /**
+ * Asks the worker to read GitHub for a merge-conflict request and queue its heal. The API holds
+ * no installation token, so the branch heads are read there. Call it inside the transaction that
+ * inserted the request, so a request never waits on a job that does not exist.
+ */
+export async function enqueueConflictRequest(executor: Executor, requestId: string): Promise<void> {
+  await executor.execute(sql`select graphile_worker.add_job(
+    'conflict_request', ${JSON.stringify({ requestId })}::json,
+    job_key := ${'conflict_request:' + requestId}, max_attempts := 1
+  )`)
+}
+
+/**
  * Enqueues the dedicated HITL merge job for a run. Call it inside the same
  * transaction that upserts the approvals row, so an approval never exists
  * without a job to act on it.

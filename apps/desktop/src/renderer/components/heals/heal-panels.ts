@@ -3,6 +3,7 @@ import {
   FlaskConical,
   GitPullRequest,
   ListTree,
+  Rocket,
   ScrollText,
   Share2,
   type LucideIcon,
@@ -21,6 +22,7 @@ export const HEAL_PANEL_META: Readonly<Record<HealPanelId, HealViewMeta>> = {
   changes: { title: 'Changes', icon: FileDiff },
   sandbox: { title: 'Sandbox', icon: FlaskConical },
   'pull-request': { title: 'Pull request', icon: GitPullRequest },
+  deploy: { title: 'Deploy', icon: Rocket },
   sharing: { title: 'Sharing', icon: Share2 },
 }
 

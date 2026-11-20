@@ -109,6 +109,40 @@ describe('CLI run routes', () => {
     assert.equal(created, 0)
   })
 
+  it('keeps the conflict and security key prefixes for runs the server queues itself', async () => {
+    let created = 0
+    const store = {
+      create: async () => {
+        created += 1
+        return { run, created: true }
+      },
+      list: async () => [],
+      detail: async () => null,
+      stop: async () => null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
+      resume: async () => null,
+      publishLocal: async () => null,
+      ingestEvents: async () => null,
+    } satisfies RunApiStore
+    const route = routeFor(store)
+
+    for (const key of [`conflict:12:${'a'.repeat(40)}:${'b'.repeat(40)}`, 'security:f-1:abc']) {
+      const response = await route.request('/', {
+        method: 'POST',
+        headers: {
+          ADAMANT_SESSION: session,
+          'content-type': 'application/json',
+          'idempotency-key': key,
+        },
+        body: JSON.stringify({ repositoryId: 'repo-1', sourceSha: 'a'.repeat(40) }),
+      })
+      assert.equal(response.status, 400, key)
+    }
+    assert.equal(created, 0)
+  })
+
   it('rejects fields that are not strings, even when they coerce to a valid SHA', async () => {
     let created = 0
     const store = {

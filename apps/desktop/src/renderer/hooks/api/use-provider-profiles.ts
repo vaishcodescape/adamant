@@ -72,7 +72,10 @@ export function useProviderModels(providerId: ProviderId): {
     enabled: desktopBridge() !== null,
   })
   return {
-    models: list.data?.models ?? FALLBACK_MODELS[providerId],
+    models:
+      providerId === 'openrouter'
+        ? [...FALLBACK_MODELS.openrouter, ...(list.data?.models ?? [])]
+        : (list.data?.models ?? FALLBACK_MODELS[providerId]),
     error: list.data?.error ?? (list.error ? list.error.message : null),
     loading: list.isPending && list.fetchStatus === 'fetching',
   }

@@ -104,7 +104,9 @@ function AccountRow(props: {
                 ? account.auth === 'api-key'
                   ? 'Add its API key to use it.'
                   : 'Not signed in yet.'
-                : `Whatever ${PROVIDER_META[account.providerId].binary} is signed in to in your terminal.`}
+                : account.providerId === 'openrouter'
+                  ? 'Using OPENROUTER_API_KEY from this computer’s environment.'
+                  : `Whatever ${PROVIDER_META[account.providerId].binary} is signed in to in your terminal.`}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -207,7 +209,7 @@ function SignInProgress(props: {
     'flex flex-col gap-2 rounded-lg border border-border/60 bg-foreground/3 p-3 text-ui-sm'
 
   if (account.auth === 'api-key') {
-    if (account.signedIn === true) return null
+    if (account.signedIn === true && account.providerId !== 'openrouter') return null
     return (
       <form
         className={box}
@@ -218,15 +220,23 @@ function SignInProgress(props: {
       >
         <label className="flex flex-col gap-1.5">
           <span className="text-muted-foreground">
-            A Cursor API key from the Cursor dashboard. It is checked with cursor-agent, then kept
-            encrypted on this computer.
+            {account.providerId === 'openrouter'
+              ? 'Create a key at openrouter.ai/settings/keys. It is checked with OpenRouter, then encrypted on this computer. A stored account takes priority over OPENROUTER_API_KEY.'
+              : 'A Cursor API key from the Cursor dashboard. It is checked with cursor-agent, then kept encrypted on this computer.'}
           </span>
           <Input
             type="password"
             autoComplete="off"
             spellCheck={false}
             value={key}
-            placeholder="key_…"
+            placeholder={
+              account.providerId === 'openrouter'
+                ? account.signedIn
+                  ? 'Replace stored key…'
+                  : 'sk-or-…'
+                : 'key_…'
+            }
+            aria-label={`${PROVIDER_META[account.providerId].label} API key`}
             onChange={(event) => setKey(event.target.value)}
           />
         </label>
@@ -328,9 +338,11 @@ function AddAccount(props: {
         <span className="text-ui-xs text-muted-foreground">
           {props.disabled
             ? `Install ${meta.binary} to add accounts.`
-            : providerId === 'cursor'
-              ? 'Cursor runs on an API key from cursor.com › Dashboard › Integrations. Agents here and your heals use it.'
-              : `Another account signs in to ${meta.binary} separately and shares your skills, settings and instructions.`}
+            : providerId === 'openrouter'
+              ? 'Use your own OpenRouter key. Calls are billed to its credits; removing the account removes its saved key.'
+              : providerId === 'cursor'
+                ? 'Cursor runs on an API key from cursor.com › Dashboard › Integrations. Agents here and your heals use it.'
+                : `Another account signs in to ${meta.binary} separately and shares your skills, settings and instructions.`}
         </span>
         <Button
           type="button"
@@ -368,7 +380,7 @@ function AddAccount(props: {
         onChange={(event) => setLabel(event.target.value)}
       />
       <Button type="submit" size="sm" disabled={label.trim().length === 0 || add.isPending}>
-        {providerId === 'cursor' ? 'Add' : 'Add and sign in'}
+        {providerId === 'cursor' || providerId === 'openrouter' ? 'Add' : 'Add and sign in'}
       </Button>
       <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
         Cancel

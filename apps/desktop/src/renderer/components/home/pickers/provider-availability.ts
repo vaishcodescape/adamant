@@ -19,5 +19,10 @@ export function providerAvailability(
     if (entry === undefined) return 'unknown'
     return entry.installed ? 'installed' : 'missing'
   }
-  return { claude: answer('claude'), codex: answer('codex'), cursor: answer('cursor') }
+  return {
+    claude: answer('claude'),
+    codex: answer('codex'),
+    cursor: answer('cursor'),
+    openrouter: answer('openrouter'),
+  }
 }

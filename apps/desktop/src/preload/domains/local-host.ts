@@ -66,6 +66,10 @@ export const localHostApi: Pick<
       folderPath: request.folderPath,
       messageId: request.messageId,
       provider: request.provider,
+      model: request.model,
+      effort: request.effort,
+      skip: request.skip,
+      review: request.review,
       access: request.access,
     }) as Promise<AgentTaskRun>,
   getAgentTasks: (folderPath, messageId) =>

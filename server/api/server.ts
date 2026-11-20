@@ -2,6 +2,8 @@ import { databaseUrl, directDatabaseUrl } from '../db/url.ts'
 import { createRepositoryHealSettingsRoute } from './routes/repositoryHealSettings.ts'
 import { createRepositoryHealSettingsStore } from './services/repositoryHealSettings.ts'
 import { createSecurityRoute } from './routes/security.ts'
+import { createConflictsRoute } from './routes/conflicts.ts'
+import { createPostgresConflictStore } from './services/conflictStore.ts'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { createNeonApp } from '../neon/app.ts'
 
@@ -162,6 +164,7 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
         webhookStore: createPostgresWebhookStore(database),
       }),
     )
+    app.route('', createConflictsRoute(createPostgresConflictStore(database)))
     app.route(
       '/github',
       createRepositoryHealSettingsRoute(createRepositoryHealSettingsStore(database)),
@@ -193,6 +196,7 @@ export function createServerApp(runStore?: RunApiStore, options: ServerOptions =
   } else {
     app.route('/github', createGithubInstallUnavailableRoute(alreadyAuthenticated))
     app.route('', createSecurityRoute({}))
+    app.route('', createConflictsRoute(undefined))
     // Without Postgres no heal runs, so there is no merge to decide.
     app.all('/settings', (c) =>
       c.json({ error: 'Settings need the hosted API with Postgres.' }, 503),

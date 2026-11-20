@@ -1,5 +1,9 @@
 import { create } from 'zustand'
-import { type AgentAttachment, type AgentMode } from '@adamant/desktop-contract'
+import {
+  type AgentAttachment,
+  type AgentMode,
+  type AgentPromptRequest,
+} from '@adamant/desktop-contract'
 
 /** The chat key for Home's prompt; a workspace's chat is keyed by its workspace key. */
 export const HOME_CHAT_KEY = 'home'
@@ -8,6 +12,7 @@ export const HOME_CHAT_KEY = 'home'
 export const MAX_QUEUED_MESSAGES = 50
 
 export interface QueuedMessage {
+  readonly selection?: Pick<AgentPromptRequest, 'provider' | 'model' | 'effort' | 'access'>
   readonly id: string
   readonly text: string
   /** The mode it was sent in; changing the composer's mode later does not change it. */
@@ -37,6 +42,7 @@ interface MessageQueueState {
     text: string,
     mode: AgentMode,
     attachments?: ReadonlyArray<AgentAttachment>,
+    selection?: QueuedMessage['selection'],
   ) => boolean
   readonly update: (chatKey: string, id: string, text: string) => void
   readonly remove: (chatKey: string, id: string) => void
@@ -89,11 +95,17 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
   queues: {},
   paused: {},
   pauseReasons: {},
-  enqueue: (chatKey, text, mode, attachments = []) => {
+  enqueue: (chatKey, text, mode, attachments = [], selection) => {
     const trimmed = text.trim()
     const queue = queueOf(get().queues, chatKey)
     if (trimmed.length === 0 || queue.length >= MAX_QUEUED_MESSAGES) return false
-    const message: QueuedMessage = { id: crypto.randomUUID(), text: trimmed, mode, attachments }
+    const message: QueuedMessage = {
+      id: crypto.randomUUID(),
+      text: trimmed,
+      mode,
+      attachments,
+      ...(selection ? { selection } : {}),
+    }
     set((state) => ({ queues: withQueue(state.queues, chatKey, [...queue, message]) }))
     return true
   },

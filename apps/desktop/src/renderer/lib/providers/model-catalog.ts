@@ -48,6 +48,14 @@ export const FALLBACK_MODELS: Readonly<Record<ProviderId, ReadonlyArray<ModelOpt
   ],
   codex: [{ ...DEFAULT_MODEL, efforts: ['low', 'medium', 'high', 'xhigh'] }],
   cursor: [{ ...DEFAULT_MODEL, efforts: [] }],
+  openrouter: [
+    {
+      id: 'default',
+      label: 'Choose model',
+      description: 'Select a model from the OpenRouter catalog',
+      efforts: [],
+    },
+  ],
 }
 
 export function isProviderId(value: unknown): value is ProviderId {

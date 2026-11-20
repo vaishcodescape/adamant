@@ -10,12 +10,13 @@ import {
   TaskOutput,
   Workflow,
   WorkflowInput,
+  WorkflowSummary,
 } from './contract.ts'
 
 const MAX_ATTEMPTS = 3
 const REPO = `r.id, r.path, r.max_agents AS "maxAgents", r.paused`
 const FLOW = `w.id, w.repository_id AS "repositoryId", w.base_sha AS "baseSha", w.status`
-const TASK_META = `t.id, t.run_id AS "runId", t.name, t.harness, t.status, t.attempt, t.error`
+const TASK_META = `t.id, t.run_id AS "runId", t.name, t.harness, t.model, t.effort, t.status, t.attempt, t.error`
 const TASK = `${TASK_META}, t.prompt, t.output`
 export type ClaimedTask = Task & { repositoryId: string }
 export type TaskMetadata = Omit<Task, 'output' | 'prompt'>
@@ -203,7 +204,7 @@ export class PostgresStore {
       const ids = new Map(input.tasks.map((task) => [task.name, randomUUID()]))
       for (const task of input.tasks)
         await tx.query(
-          `INSERT INTO orchestrator.tasks(id,run_id,name,prompt,harness,status) VALUES($1,$2,$3,$4,$5,$6)`,
+          `INSERT INTO orchestrator.tasks(id,run_id,name,prompt,harness,status,model,effort) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
           [
             ids.get(task.name),
             id,
@@ -211,6 +212,8 @@ export class PostgresStore {
             redactText(task.prompt),
             task.harness,
             task.dependsOn.length ? 'waiting' : 'queued',
+            task.model ?? null,
+            task.effort ?? null,
           ],
         )
       for (const task of input.tasks)
@@ -238,6 +241,43 @@ export class PostgresStore {
         [repositoryId, this.hostId],
       )
     ).rows.map((row) => Workflow.parse(row))
+  }
+  /** The newest workflow whose idempotency key starts with `keyPrefix`; one indexed query. */
+  async latestWorkflow(repositoryId: string, keyPrefix: string): Promise<Workflow | null> {
+    const result = await this.pool.query(
+      `SELECT ${FLOW} FROM orchestrator.workflows w JOIN orchestrator.repositories r ON r.id=w.repository_id WHERE r.id=$1 AND r.host_id=$2 AND starts_with(w.request_key,$3) ORDER BY w.created_at DESC,w.id LIMIT 1`,
+      [repositoryId, this.hostId, keyPrefix],
+    )
+    return result.rows[0] ? Workflow.parse(result.rows[0]) : null
+  }
+  /**
+   * A workflow's state without its events, in two queries sent together: the workflow with its
+   * first and last event times (read by sequence, so the index answers them), and the tasks'
+   * metadata with only the named tasks' outputs.
+   */
+  async summary(runId: string, outputsOf: readonly string[]): Promise<WorkflowSummary> {
+    const [flow, tasks] = await Promise.all([
+      this.pool.query(
+        `SELECT ${FLOW},
+          (SELECT e.at FROM orchestrator.events e WHERE e.run_id=w.id ORDER BY e.sequence LIMIT 1) AS "startedAt",
+          (SELECT e.at FROM orchestrator.events e WHERE e.run_id=w.id ORDER BY e.sequence DESC LIMIT 1) AS "finishedAt"
+        FROM orchestrator.workflows w JOIN orchestrator.repositories r ON r.id=w.repository_id WHERE w.id=$1 AND r.host_id=$2`,
+        [runId, this.hostId],
+      ),
+      this.pool.query(
+        `SELECT ${TASK_META}, CASE WHEN t.name = ANY($3::text[]) THEN t.output END AS output FROM orchestrator.tasks t JOIN orchestrator.workflows w ON w.id=t.run_id JOIN orchestrator.repositories r ON r.id=w.repository_id WHERE w.id=$1 AND r.host_id=$2 ORDER BY t.created_at,t.name`,
+        [runId, this.hostId, [...outputsOf]],
+      ),
+    ])
+    const row = flow.rows[0]
+    if (!row) throw new Error('Workflow not found')
+    const at = z.coerce.number().nullable()
+    return WorkflowSummary.parse({
+      workflow: Workflow.parse(row),
+      tasks: tasks.rows,
+      startedAt: at.parse(row.startedAt),
+      finishedAt: at.parse(row.finishedAt),
+    })
   }
   async tasks(runId: string): Promise<Task[]> {
     return (

@@ -36,6 +36,7 @@ export function detectProviders(
 ): DetectedProvider[] {
   const join = platform === 'win32' ? '\\' : '/'
   return ids.map((id) => {
+    if (id === 'openrouter') return { id, installed: true, path: null }
     for (const dir of dirs) {
       for (const name of providerBinaryNames(id, platform)) {
         const candidate = `${dir}${join}${name}`

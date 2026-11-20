@@ -31,6 +31,42 @@ const waitFor = async (predicate: () => Promise<boolean>, timeout = 5000) => {
 }
 
 describe('async PostgreSQL repository orchestration', { skip: !testDatabaseUrl }, () => {
+  it('persists the selected provider model through task claiming', async () => {
+    await migrateTestDatabase()
+    const f = await openTestStore()
+    try {
+      const repo = await f.store.registerRepository('/tmp/adamant-model-choice')
+      const runtime = new RepositoryOrchestrator(
+        f.store,
+        new Map([
+          [
+            'openrouter',
+            {
+              async execute(context: TaskContext) {
+                assert.equal(context.task.model, 'vendor/chosen')
+                assert.equal(context.task.effort, 'high')
+                return { summary: 'selected model received', patch: '' }
+              },
+            },
+          ],
+        ]),
+      )
+      const run = await runtime.start(
+        input(repo.id, 'model-choice', [
+          { ...task('inspect'), harness: 'openrouter', model: 'vendor/chosen', effort: 'high' },
+        ]),
+        SHA,
+      )
+      await waitFor(async () => (await f.store.workflow(run.id)).status === 'succeeded')
+      const saved = await f.store.tasks(run.id)
+      assert.equal(saved[0]?.model, 'vendor/chosen')
+      await runtime.stop()
+    } finally {
+      await f.store.close()
+      await f.cleanup()
+    }
+  })
+
   it('validates missing dependencies and cycles before creating a workflow', async () => {
     await migrateTestDatabase()
     const f = await openTestStore()

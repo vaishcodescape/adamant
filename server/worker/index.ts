@@ -41,6 +41,11 @@ import {
   readGitHubAppConfig,
   type GitHubClient,
 } from './github.ts'
+import {
+  conflictGitHubOf,
+  conflictRequestStep,
+  createPostgresConflictRequestStore,
+} from './conflicts.ts'
 import { createRunProviders } from './providers.ts'
 import { createPostgresCredentialStore, credentialEnv } from '../shared/provider-credentials.ts'
 import {
@@ -1025,6 +1030,8 @@ async function main() {
     ...(github ? { github } : {}),
   }
   const syncStore = createPostgresSyncStore(db, createPostgresWebhookStore(db))
+  const conflictRequests = createPostgresConflictRequestStore(db)
+  const conflictGitHub = conflictGitHubOf(github)
 
   const runner = await run({
     pgPool: db.$client,
@@ -1061,6 +1068,14 @@ async function main() {
       reap_abandoned_runs: async (_payload, helpers) => {
         const ended = await failAbandonedRuns(db)
         if (ended > 0) helpers.logger.info('abandoned runs failed', { ended })
+      },
+      conflict_request: async (payload, helpers) => {
+        const outcome = await conflictRequestStep(payload, {
+          store: conflictRequests,
+          github: conflictGitHub,
+          logger: helpers.logger,
+        })
+        if (outcome) helpers.logger.info('conflict request answered', { ...outcome })
       },
       sync_github: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })

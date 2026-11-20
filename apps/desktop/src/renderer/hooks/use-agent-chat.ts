@@ -6,6 +6,8 @@ import {
   type AgentPromptTurn,
 } from '@adamant/desktop-contract'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
+import { queryClient } from '@/lib/query-client'
+import { filesQueryKeys } from '@/lib/query-keys/files'
 import { activeProviderId } from '@/lib/providers/provider-enablement'
 import { useAgentContextStore } from '@/stores/composer/agent-context-store'
 import { draftAttachmentsOf, useComposerAttachmentStore } from '@/stores/composer/attachment-store'
@@ -17,6 +19,8 @@ import {
   useMessageQueueStore,
   type QueuedMessage,
 } from '@/stores/composer/message-queue-store'
+import { useProviderModels } from '@/hooks/api/use-provider-profiles'
+import { findModel, effectiveEffort } from '@/lib/providers/model-catalog'
 import { useComposerStore } from '@/stores/composer/composer-store'
 import { useProviderSettingsStore } from '@/stores/providers/provider-settings-store'
 
@@ -90,6 +94,7 @@ export function useAgentChat(
   const chosenProvider = useComposerStore((state) => state.provider)
   const disabledProviderIds = useProviderSettingsStore((state) => state.disabledProviderIds)
   const provider = activeProviderId(chosenProvider, disabledProviderIds)
+  const modelList = useProviderModels(provider)
   const [sendError, setSendError] = useState<string | null>(null)
   // The message handed to the agent whose first answer has not come back yet.
   const [startingId, setStartingId] = useState<string | null>(null)
@@ -122,6 +127,7 @@ export function useAgentChat(
             mode: message.mode,
             provider,
             access,
+            ...message.selection,
             ...contextOf(chatKey),
             history: recentHistory(chatKey, message.id),
             // Ids only: main keeps the files and decides what each id is.
@@ -141,7 +147,12 @@ export function useAgentChat(
             plan: null,
           }
         }
-        recordSent(chatKey, { ...message, provider }, started, folder)
+        recordSent(
+          chatKey,
+          { ...message, provider: message.selection?.provider ?? provider },
+          started,
+          folder,
+        )
         return started
       },
       get: async (messageId) => {
@@ -166,6 +177,12 @@ export function useAgentChat(
       onTurn: (next) => {
         setStartingId(null)
         setTurn(chatKey, next)
+        // A finished turn may have written files. The folder watch normally reports them; this
+        // covers a folder main could not watch, so the changes list (and Undo all) is never
+        // left behind the checkout.
+        if (next.state !== 'running') {
+          void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(folder) })
+        }
         if (next.error !== null) setSendError(next.error)
         else setSendError(null)
       },
@@ -184,6 +201,8 @@ export function useAgentChat(
     if (folderPath === null && !folderPending) return NO_FOLDER
     if (draft.trim().length === 0) return EMPTY_PROMPT
     if (queueLength >= MAX_QUEUED_MESSAGES) return QUEUE_FULL
+    if (provider === 'openrouter' && useComposerStore.getState().models.openrouter === 'default')
+      return 'Choose an OpenRouter model first.'
     return null
   }
 
@@ -215,7 +234,18 @@ export function useAgentChat(
     if (reason !== null) return false
     // The files on the draft go with the prompt, and the draft starts again without them.
     const attachments = draftAttachmentsOf(useComposerAttachmentStore.getState().drafts, chatKey)
-    if (!enqueue(chatKey, draft, mode, attachments)) return false
+    const choices = useComposerStore.getState()
+    const model = choices.models[provider]
+    const selectedEffort = effectiveEffort(findModel(modelList.models, model), choices.effort)
+    if (
+      !enqueue(chatKey, draft, mode, attachments, {
+        provider,
+        access,
+        ...(model === 'default' ? {} : { model }),
+        ...(provider === 'openrouter' && selectedEffort !== null ? { effort: selectedEffort } : {}),
+      })
+    )
+      return false
     useComposerAttachmentStore.getState().clear(chatKey)
     releaseHold()
     setSendError(null)

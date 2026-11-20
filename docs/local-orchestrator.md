@@ -153,20 +153,30 @@ the same live tasks. The default directories are separate.
 
 ### Choose OpenRouter for a local workflow
 
-Set `OPENROUTER_API_KEY` to a key from your OpenRouter account and
-`ADAMANT_OPENROUTER_MODEL` to a model ID from the
-[OpenRouter catalog](https://openrouter.ai/models) that supports tool calling.
-Set both in the local host's environment, or in the ignored root `.env.local`
-for development. Restart the host after editing the settings.
+In Settings → Providers → OpenRouter, add an account and save its API key.
+Adamant checks the key without making a paid model call, encrypts it with the
+operating system, and keeps it on this computer. A usable stored account takes
+priority over OPENROUTER_API_KEY in the app's environment. Disable or remove
+stored accounts to return to the environment key.
 
-Set `"harness": "openrouter"` on each task that should use the provider.
-OpenRouter bills eligible calls against its own account credits. Selecting this
-harness sends task prompts and the repository excerpts requested by its tools to
-OpenRouter. Use a key and routing settings appropriate for that repository.
+Choose OpenRouter in the composer's model picker, search by vendor or model,
+and select a tool-capable model. The picker loads OpenRouter's catalog rather
+than guessing a default. Model and supported reasoning effort are saved with
+each queued prompt and task. Saving, replacing, disabling, or removing an account
+updates the local host without a restart. Explicit OpenRouter tasks do not
+fall back to another provider. The usage reading shows USD spend and remaining
+key credit, when the key has a spending limit.
 
-The existing `codex` harness can continue using the local CLI's ChatGPT sign-in.
-The OpenRouter harness is selectable through the local workflow API. It has no
-desktop provider picker or hosted CI repair integration.
+For a standalone local host, set OPENROUTER_API_KEY and optionally
+ADAMANT_OPENROUTER_MODEL, and set "harness": "openrouter" plus "model" on
+the task. A task's model wins over the environment default. Run the checked-in
+database migrations before starting the updated host; migration
+0022_openrouter_task_models adds the task model and effort columns.
+
+OpenRouter calls use that account's credits and send task prompts and requested
+repository excerpts to OpenRouter. This is an explicit API provider choice; the
+Codex and Claude CLI subscription routes remain available. Desktop keys are not
+uploaded to the hosted CI repair service.
 
 Every request has a nonempty string ID and a `request` object. Responses are
 `{"id":"...","result":...}` or `{"id":"...","error":"..."}`. IDs must be

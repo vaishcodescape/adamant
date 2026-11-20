@@ -1,4 +1,8 @@
 import { RepositoryHealSettingsSchema } from '../../../../../packages/contract/src/heal-settings.ts'
+import {
+  ConflictSettingsSchema,
+  ResolveConflictRequestSchema,
+} from '../../../../../packages/contract/src/conflicts.ts'
 import { z } from 'zod'
 import { loadRepositoryActivity } from '../repository-activity.mjs'
 import { BrowserWindow } from 'electron'
@@ -19,6 +23,13 @@ async function connectedRepository(id: unknown): Promise<{ owner: string; name: 
   const repository = (await api.listRepositories()).find((repo) => repo.id === id)
   if (!repository) throw new Error('Repository is not connected')
   return githubRepositoryRef(repository.owner, repository.name)
+}
+
+/** The API's id of a connected repository, as the renderer sent it; the API checks access. */
+function repositoryIdOf(id: unknown): string {
+  if (typeof id !== 'string' || id.length === 0 || id.length > 200)
+    throw new Error('Choose a connected repository')
+  return id
 }
 
 function pullNumber(value: unknown): number {
@@ -81,6 +92,24 @@ export function registerGithubIpc(): void {
       return api.fixRepositoryVulnerability(repoId, findingId)
     },
   )
+  handle(IpcChannel.RepositoryConflictsGet, (_event, id: unknown) =>
+    api.getRepositoryConflicts(repositoryIdOf(id)),
+  )
+  handle(IpcChannel.RepositoryConflictResolve, (_event, id: unknown, input: unknown) => {
+    const repositoryId = repositoryIdOf(id)
+    const target = ResolveConflictRequestSchema.safeParse(input)
+    if (!target.success) throw new Error('Choose a pull request, or two different branches')
+    return api.resolveRepositoryConflict(repositoryId, target.data)
+  })
+  handle(IpcChannel.RepositoryConflictSettingsGet, (_event, id: unknown) =>
+    api.getRepositoryConflictSettings(repositoryIdOf(id)),
+  )
+  handle(IpcChannel.RepositoryConflictSettingsSet, (_event, id: unknown, input: unknown) => {
+    const repositoryId = repositoryIdOf(id)
+    const settings = ConflictSettingsSchema.safeParse(input)
+    if (!settings.success) throw new Error('Choose whether conflicts are resolved automatically')
+    return api.setRepositoryConflictSettings(repositoryId, settings.data)
+  })
   handle(IpcChannel.GithubInstallGet, () => api.getGithubInstall())
   // Takes nothing from the renderer: which page opens is the API's answer, checked in main.
   handle(IpcChannel.GithubInstallOpen, () => api.openGithubInstall())

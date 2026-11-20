@@ -5,12 +5,14 @@ import { queryClient } from '@/lib/query-client'
 import { filesQueryKeys } from '@/lib/query-keys/files'
 import { staleReads } from '@/lib/workspace/watch-invalidation'
 
-// Folders main is watching for this window. An open editor whose folder is not here (main could
-// not watch it) falls back to checking its file on an interval.
-const watched = new Set<string>()
+// Folders main is watching for this window, with how many views asked. An open editor whose
+// folder is not here (main could not watch it) falls back to checking its file on an interval.
+// Counted, because a workspace and its chat's composer strip can watch the same folder: the one
+// that goes away first must not mark the folder unwatched for the other.
+const watched = new Map<string, number>()
 
 export function isWorkspaceFolderWatched(folder: string): boolean {
-  return watched.has(folder)
+  return (watched.get(folder) ?? 0) > 0
 }
 
 /** Reads again what a batch of disk changes made stale, and nothing else. */
@@ -55,10 +57,14 @@ export function useWorkspaceWatch(folder: string | null): void {
     listeners += 1
     listening ??= bridge.onWorkspaceFilesChanged(applyChange)
     let active = true
+    let counted = false
     void bridge
       .watchWorkspaceFolder(folder)
       .then((result) => {
-        if (active && result.watching) watched.add(folder)
+        if (active && result.watching) {
+          watched.set(folder, (watched.get(folder) ?? 0) + 1)
+          counted = true
+        }
         // Whatever changed before the watch began is read once now.
         // Reads already on their way are left to finish rather than started twice.
         if (active) {
@@ -73,7 +79,12 @@ export function useWorkspaceWatch(folder: string | null): void {
       })
     return () => {
       active = false
-      watched.delete(folder)
+      if (counted) {
+        const left = (watched.get(folder) ?? 1) - 1
+        if (left > 0) watched.set(folder, left)
+        else watched.delete(folder)
+      }
+      // Main counts watches per folder too, so this releases only this view's.
       bridge.unwatchWorkspaceFolder(folder)
       listeners -= 1
       if (listeners === 0) {

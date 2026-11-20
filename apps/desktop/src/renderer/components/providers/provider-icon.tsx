@@ -37,7 +37,16 @@ export function ProviderIcon(props: ProviderIconProps): ReactNode {
   }
   return (
     <svg {...shared} fill="currentColor" fillRule="evenodd">
-      <path d={providerId === 'codex' ? CODEX_PATH : CURSOR_PATH} clipRule="evenodd" />
+      <path
+        d={
+          providerId === 'openrouter'
+            ? 'M3 11h6l5-6h6v4h-4l-3 3 3 3h4v4h-6l-5-6H3z'
+            : providerId === 'codex'
+              ? CODEX_PATH
+              : CURSOR_PATH
+        }
+        clipRule="evenodd"
+      />
     </svg>
   )
 }

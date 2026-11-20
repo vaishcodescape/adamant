@@ -9,8 +9,17 @@ export const PROVIDERS = defineSettingsSection('providers', {
   page: {
     availableWhen: alwaysAvailable,
     label: 'Providers',
-    description: 'The coding agents on this computer that local agent work runs through.',
-    keywords: ['claude', 'claude code', 'codex', 'cursor', 'cli', 'coding agent', 'harness'],
+    description: 'Coding agents and model providers for local repository work.',
+    keywords: [
+      'claude',
+      'claude code',
+      'codex',
+      'cursor',
+      'cli',
+      'coding agent',
+      'harness',
+      'openrouter',
+    ],
   },
   // The switch sits in the provider's header, beside its name, and carries this anchor there.
   enabled: {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { HealModelIdSchema, HealEffortSchema, type HealProvider } from '@adamant/contract'
 import { attachmentLines, type PromptAttachment } from './attachments.ts'
 
 export const MAX_TASK_PATCH_LENGTH = 200_000
@@ -13,6 +14,8 @@ export type TaskOutput = z.infer<typeof TaskOutput>
 const MAX_TASK_PROMPT_CHARS = 16_000
 
 export const TaskSpec = z.object({
+  model: HealModelIdSchema.optional(),
+  effort: HealEffortSchema.optional(),
   name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
   prompt: z.string().min(1).max(MAX_TASK_PROMPT_CHARS),
   dependsOn: z.array(z.string().max(64)).max(32).default([]),
@@ -73,6 +76,8 @@ export const RepositorySettings = z
 export type RepositorySettings = z.infer<typeof RepositorySettings>
 
 export const Task = z.object({
+  model: HealModelIdSchema.nullish(),
+  effort: HealEffortSchema.nullish(),
   id: z.uuid(),
   runId: z.uuid(),
   name: z.string(),
@@ -92,6 +97,18 @@ export const Workflow = z.object({
   status: z.enum(['running', 'succeeded', 'failed', 'cancelled']),
 })
 export type Workflow = z.infer<typeof Workflow>
+
+/** The `summary` host request's answer. Times are the first and last event's, in milliseconds. */
+export const WorkflowSummary = z.object({
+  workflow: Workflow,
+  tasks: z.array(Task.omit({ prompt: true }).extend({ output: TaskOutput.nullable() })),
+  startedAt: z.number().nullable(),
+  finishedAt: z.number().nullable(),
+})
+export type WorkflowSummary = z.infer<typeof WorkflowSummary>
+
+/** Every performance scan's idempotency key starts with this; nothing else's does. */
+export const PERFORMANCE_KEY_PREFIX = 'perf:'
 
 export interface TaskContext {
   task: Task
@@ -371,7 +388,9 @@ export function agentPromptWorkflow(input: {
   repositoryId: string
   idempotencyKey: string
   prompt: string
-  provider: 'claude' | 'codex' | 'cursor' | 'deepagents'
+  provider: HealProvider | 'deepagents'
+  model?: string | undefined
+  effort?: z.infer<typeof HealEffortSchema> | undefined
 }) {
   return WorkflowInput.parse({
     repositoryId: input.repositoryId,
@@ -381,6 +400,8 @@ export function agentPromptWorkflow(input: {
         name: AGENT_PROMPT_TASK,
         prompt: input.prompt,
         harness: input.provider,
+        model: input.model,
+        effort: input.effort,
       },
     ],
   })
@@ -392,7 +413,9 @@ export function agentTasksWorkflow(input: {
   idempotencyKey: string
   tasks: readonly PlanTask[]
   access: 'supervised' | 'auto_accept_edits' | 'full_access'
-  provider: 'claude' | 'codex' | 'cursor' | 'deepagents'
+  provider: HealProvider | 'deepagents'
+  model?: string | undefined
+  effort?: z.infer<typeof HealEffortSchema> | undefined
   context?: PromptContext | undefined
   /** The files attached to the prompt the plan came from; each task gets them too. */
   attachments?: readonly PromptAttachment[] | undefined
@@ -410,6 +433,8 @@ export function agentTasksWorkflow(input: {
     }),
     dependsOn: task.dependsOn,
     harness: input.provider,
+    model: input.model,
+    effort: input.effort,
   }))
   const reviewer = reviewTaskName(input.tasks)
   return WorkflowInput.parse({
@@ -423,6 +448,8 @@ export function agentTasksWorkflow(input: {
             prompt: planReviewPrompt(input.tasks),
             dependsOn: input.tasks.map((task) => task.name),
             harness: input.provider,
+            model: input.model,
+            effort: input.effort,
           },
         ]
       : tasks,
@@ -467,6 +494,20 @@ export const HostRequest = z.discriminatedUnion('method', [
     idempotencyKey: z.string().min(1).max(128),
   }),
   z.object({ method: z.literal('workflows'), repositoryId: z.uuid() }),
+  // The newest workflow whose idempotency key starts with `keyPrefix`, or null: one query where
+  // finding it among `workflows` took a snapshot of each.
+  z.object({
+    method: z.literal('latestWorkflow'),
+    repositoryId: z.uuid(),
+    keyPrefix: z.string().min(1).max(64),
+  }),
+  // A workflow's state without its events: task metadata, the outputs of the tasks named in
+  // `outputsOf` only, and when its first and last events happened.
+  z.object({
+    method: z.literal('summary'),
+    runId: z.uuid(),
+    outputsOf: z.array(z.string().min(1).max(64)).max(16).default([]),
+  }),
   z.object({
     method: z.literal('snapshot'),
     runId: z.uuid(),

@@ -199,8 +199,18 @@ function ProviderDetail(props: {
       <div className="border-b border-border/60 pb-4">
         <SettingsDetailHeader
           title={meta.label}
-          badge={<ProviderFoundBadge availability={availability} />}
-          description={`The ${meta.binary} command on this computer. Adamant offers it in the composer’s model picker and reads the usage it records.`}
+          badge={
+            providerId === 'openrouter' ? (
+              <Badge variant="outline">API</Badge>
+            ) : (
+              <ProviderFoundBadge availability={availability} />
+            )
+          }
+          description={
+            providerId === 'openrouter'
+              ? 'Connect your OpenRouter account, then choose a model for repository tasks. Calls use your OpenRouter credits.'
+              : `The ${meta.binary} command on this computer. Adamant offers it in the composer’s model picker and reads the usage it records.`
+          }
           footer={
             enabled ? null : (
               <p
@@ -217,42 +227,48 @@ function ProviderDetail(props: {
       </div>
       {/* From `md` up the scroll owner, so the rail and the provider's header stay put. */}
       <div className="-mx-5 flex flex-col gap-4 px-5 pt-4 pb-5 md:min-h-0 md:flex-1 md:overflow-y-auto">
-        <SettingsGroup
-          group={PROVIDERS.definitions.cli}
-          showTitle
-          tone="default"
-          dataTestId="settings-provider-cli"
-          fill={false}
-        >
-          <SettingsRow
-            row={PROVIDERS.definitions.detected}
-            status={
-              <DetectionStatus
-                providerId={providerId}
-                availability={availability}
-                path={props.path}
-                error={props.detectionError}
-              />
-            }
-            control={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={props.checking}
-                data-testid="settings-provider-check"
-                onClick={props.onCheckAgain}
-              >
-                {props.checking ? (
-                  <AgentSpinningDots className={undefined} testId={undefined} variant={undefined} />
-                ) : (
-                  <RefreshCw />
-                )}
-                Check again
-              </Button>
-            }
-          />
-        </SettingsGroup>
+        {providerId !== 'openrouter' ? (
+          <SettingsGroup
+            group={PROVIDERS.definitions.cli}
+            showTitle
+            tone="default"
+            dataTestId="settings-provider-cli"
+            fill={false}
+          >
+            <SettingsRow
+              row={PROVIDERS.definitions.detected}
+              status={
+                <DetectionStatus
+                  providerId={providerId}
+                  availability={availability}
+                  path={props.path}
+                  error={props.detectionError}
+                />
+              }
+              control={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={props.checking}
+                  data-testid="settings-provider-check"
+                  onClick={props.onCheckAgain}
+                >
+                  {props.checking ? (
+                    <AgentSpinningDots
+                      className={undefined}
+                      testId={undefined}
+                      variant={undefined}
+                    />
+                  ) : (
+                    <RefreshCw />
+                  )}
+                  Check again
+                </Button>
+              }
+            />
+          </SettingsGroup>
+        ) : null}
         <ProviderAccountsGroup providerId={providerId} installed={availability === 'installed'} />
         <ProviderDefaultsGroup providerId={providerId} />
         <ProviderUsageGroup providerId={providerId} enabled={enabled} />
@@ -370,7 +386,9 @@ function ProviderDefaultsGroup(props: { readonly providerId: ProviderId }): Reac
         row={PROVIDERS.definitions.model}
         status={
           list.error !== null
-            ? `${list.error} Until then ${meta.label} runs its default model.`
+            ? providerId === 'openrouter'
+              ? list.error
+              : `${list.error} Until then ${meta.label} runs its default model.`
             : onlyModel
               ? `${meta.label} offers one choice: ${model.description.toLowerCase()}.`
               : undefined
@@ -513,7 +531,7 @@ function UsageReading(props: {
     if (props.loading) return 'Reading…'
     return props.error ?? 'Usage is read from this computer, in the desktop app.'
   }
-  if (usage.state !== 'ready') return usageReason(usage)
+  if (usage.state !== 'ready' || usage.credits) return usageReason(usage)
   const windows = usageWindowReadings(usage, now)
   const tokens = windows.length === 0 ? tokenReading(usage, now) : null
   if (windows.length === 0 && tokens === null) return usageReason(usage)

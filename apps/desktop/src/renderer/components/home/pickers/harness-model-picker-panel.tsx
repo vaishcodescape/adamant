@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Settings } from 'lucide-react'
 import { type ProviderId } from '@adamant/desktop-contract'
 import { useFocusComposerEditor } from '@/components/home/composer/composer-focus-context'
@@ -8,6 +8,7 @@ import {
   type ProviderAvailabilityMap,
 } from '@/components/home/pickers/provider-availability'
 import { ProviderAccountSwitch } from '@/components/providers/provider-account-switch'
+import { Input } from '@/components/ui/input'
 import { ProviderIcon } from '@/components/providers/provider-icon'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { PopoverContent } from '@/components/ui/popover'
@@ -65,6 +66,12 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
   // back to the prompt, which sits behind the Settings surface the gear just opened.
   const openingSettingsRef = useRef(false)
   const list = useProviderModels(browsedProvider)
+  const [search, setSearch] = useState('')
+  const filtered = list.models.filter(
+    (model) =>
+      browsedProvider !== 'openrouter' ||
+      `${model.id} ${model.label}`.toLowerCase().includes(search.toLowerCase()),
+  )
   const browsedModel = findModel(list.models, browsedModelId)
   const browsedAvailability = availability[browsedProvider]
   const missing = browsedAvailability === 'missing'
@@ -129,6 +136,16 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
               {list.error}
             </p>
           ) : null}
+          {browsedProvider === 'openrouter' ? (
+            <div className="shrink-0 border-b p-2">
+              <Input
+                aria-label="Search OpenRouter models"
+                placeholder="Search models or vendors…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+          ) : null}
           <div className="min-h-0 flex-1 overflow-hidden">
             <div
               role="listbox"
@@ -136,15 +153,31 @@ export function HarnessModelPickerPanel(props: HarnessModelPickerPanelProps): Re
               className="flex h-full flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
               onKeyDown={(event) => moveFocus(event, '[role="option"]')}
             >
-              {list.models.map((model) => (
-                <HarnessModelPickerItem
-                  key={model.id}
-                  model={model}
-                  selected={browsedProvider === selectedProvider && model.id === browsedModelId}
-                  disabled={missing}
-                  onSelect={(next) => props.onSelectModel(browsedProvider, next)}
-                />
+              {filtered.map((model, index) => (
+                <div key={model.id} role="presentation">
+                  {browsedProvider === 'openrouter' &&
+                  model.id !== 'default' &&
+                  model.id.split('/')[0] !== filtered[index - 1]?.id.split('/')[0] ? (
+                    <div className="px-2 pt-3 pb-1 text-ui-xs font-medium text-muted-foreground">
+                      {model.id.split('/')[0]}
+                    </div>
+                  ) : null}
+                  <HarnessModelPickerItem
+                    key={model.id}
+                    model={model}
+                    selected={browsedProvider === selectedProvider && model.id === browsedModelId}
+                    disabled={
+                      missing || (browsedProvider === 'openrouter' && model.id === 'default')
+                    }
+                    onSelect={(next) => props.onSelectModel(browsedProvider, next)}
+                  />
+                </div>
               ))}
+              {filtered.length === 0 ? (
+                <p role="status" className="p-3 text-ui-sm text-muted-foreground">
+                  No models match your search.
+                </p>
+              ) : null}
             </div>
           </div>
           <EffortFooter

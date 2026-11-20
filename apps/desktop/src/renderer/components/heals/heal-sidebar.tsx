@@ -1,10 +1,11 @@
-import { type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import {
   HealDuration,
   HealLiveElapsed,
   HealStageGlyph,
   SandboxVerdictPill,
 } from '@/components/heals/heal-glyphs'
+import { HealDeployPanel } from '@/components/heals/heal-deploy-panel'
 import { HEAL_PANEL_META } from '@/components/heals/heal-panels'
 import { HEAL_STATUS_LABEL, SANDBOX_VERDICT_LABEL } from '@/components/heals/heal-status'
 import {
@@ -18,6 +19,7 @@ import { healSummaryMarkdown } from '@/components/workspace-shell/sharing-summar
 import { ShellSidebar } from '@/components/workspace-shell/shell-sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
+import { deployJourneyOf } from '@/lib/heals/deploy-journey'
 import { cn } from '@/lib/utils'
 import { healTitle, useRepositoryEntry } from '@/stores/heals/heal-directory-store'
 import { useHealViewStore, type HealPanelId } from '@/stores/heals/heal-view-store'
@@ -129,9 +131,26 @@ function PanelBody(props: {
       return <SandboxPanel runId={props.runId} detail={props.detail} />
     case 'pull-request':
       return <PullRequestPanel runId={props.runId} detail={props.detail} />
+    case 'deploy':
+      return <DeployPanel detail={props.detail} />
     case 'sharing':
       return <HealSharingPanel detail={props.detail} />
   }
+}
+
+/** A CD heal's deploy, read from its audit trail. Other heals never reach here. */
+function DeployPanel(props: { readonly detail: RunDetail }): ReactNode {
+  const { detail } = props
+  const repository = useRepositoryEntry(detail.run.repositoryId)
+  const journey = useMemo(() => deployJourneyOf(detail), [detail])
+  if (journey === null) return <p className={EMPTY_CLASS}>This heal is not a deploy.</p>
+  return (
+    <HealDeployPanel
+      journey={journey}
+      repository={repository === null ? null : `${repository.owner}/${repository.name}`}
+      branch={detail.run.targetBranch}
+    />
+  )
 }
 
 /**
