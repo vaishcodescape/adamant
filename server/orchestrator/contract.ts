@@ -98,6 +98,18 @@ export const Workflow = z.object({
 })
 export type Workflow = z.infer<typeof Workflow>
 
+/** The `summary` host request's answer. Times are the first and last event's, in milliseconds. */
+export const WorkflowSummary = z.object({
+  workflow: Workflow,
+  tasks: z.array(Task.omit({ prompt: true }).extend({ output: TaskOutput.nullable() })),
+  startedAt: z.number().nullable(),
+  finishedAt: z.number().nullable(),
+})
+export type WorkflowSummary = z.infer<typeof WorkflowSummary>
+
+/** Every performance scan's idempotency key starts with this; nothing else's does. */
+export const PERFORMANCE_KEY_PREFIX = 'perf:'
+
 export interface TaskContext {
   task: Task
   workflow: Workflow
@@ -482,6 +494,20 @@ export const HostRequest = z.discriminatedUnion('method', [
     idempotencyKey: z.string().min(1).max(128),
   }),
   z.object({ method: z.literal('workflows'), repositoryId: z.uuid() }),
+  // The newest workflow whose idempotency key starts with `keyPrefix`, or null: one query where
+  // finding it among `workflows` took a snapshot of each.
+  z.object({
+    method: z.literal('latestWorkflow'),
+    repositoryId: z.uuid(),
+    keyPrefix: z.string().min(1).max(64),
+  }),
+  // A workflow's state without its events: task metadata, the outputs of the tasks named in
+  // `outputsOf` only, and when its first and last events happened.
+  z.object({
+    method: z.literal('summary'),
+    runId: z.uuid(),
+    outputsOf: z.array(z.string().min(1).max(64)).max(16).default([]),
+  }),
   z.object({
     method: z.literal('snapshot'),
     runId: z.uuid(),

@@ -10,6 +10,7 @@ import {
   TaskOutput,
   Workflow,
   WorkflowInput,
+  WorkflowSummary,
 } from './contract.ts'
 
 const MAX_ATTEMPTS = 3
@@ -240,6 +241,43 @@ export class PostgresStore {
         [repositoryId, this.hostId],
       )
     ).rows.map((row) => Workflow.parse(row))
+  }
+  /** The newest workflow whose idempotency key starts with `keyPrefix`; one indexed query. */
+  async latestWorkflow(repositoryId: string, keyPrefix: string): Promise<Workflow | null> {
+    const result = await this.pool.query(
+      `SELECT ${FLOW} FROM orchestrator.workflows w JOIN orchestrator.repositories r ON r.id=w.repository_id WHERE r.id=$1 AND r.host_id=$2 AND starts_with(w.request_key,$3) ORDER BY w.created_at DESC,w.id LIMIT 1`,
+      [repositoryId, this.hostId, keyPrefix],
+    )
+    return result.rows[0] ? Workflow.parse(result.rows[0]) : null
+  }
+  /**
+   * A workflow's state without its events, in two queries sent together: the workflow with its
+   * first and last event times (read by sequence, so the index answers them), and the tasks'
+   * metadata with only the named tasks' outputs.
+   */
+  async summary(runId: string, outputsOf: readonly string[]): Promise<WorkflowSummary> {
+    const [flow, tasks] = await Promise.all([
+      this.pool.query(
+        `SELECT ${FLOW},
+          (SELECT e.at FROM orchestrator.events e WHERE e.run_id=w.id ORDER BY e.sequence LIMIT 1) AS "startedAt",
+          (SELECT e.at FROM orchestrator.events e WHERE e.run_id=w.id ORDER BY e.sequence DESC LIMIT 1) AS "finishedAt"
+        FROM orchestrator.workflows w JOIN orchestrator.repositories r ON r.id=w.repository_id WHERE w.id=$1 AND r.host_id=$2`,
+        [runId, this.hostId],
+      ),
+      this.pool.query(
+        `SELECT ${TASK_META}, CASE WHEN t.name = ANY($3::text[]) THEN t.output END AS output FROM orchestrator.tasks t JOIN orchestrator.workflows w ON w.id=t.run_id JOIN orchestrator.repositories r ON r.id=w.repository_id WHERE w.id=$1 AND r.host_id=$2 ORDER BY t.created_at,t.name`,
+        [runId, this.hostId, [...outputsOf]],
+      ),
+    ])
+    const row = flow.rows[0]
+    if (!row) throw new Error('Workflow not found')
+    const at = z.coerce.number().nullable()
+    return WorkflowSummary.parse({
+      workflow: Workflow.parse(row),
+      tasks: tasks.rows,
+      startedAt: at.parse(row.startedAt),
+      finishedAt: at.parse(row.finishedAt),
+    })
   }
   async tasks(runId: string): Promise<Task[]> {
     return (

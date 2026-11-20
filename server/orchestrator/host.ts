@@ -74,6 +74,10 @@ export async function createLocalHost(options: LocalHostOptions) {
       }
       case 'workflows':
         return store.workflows(request.repositoryId)
+      case 'latestWorkflow':
+        return store.latestWorkflow(request.repositoryId, request.keyPrefix)
+      case 'summary':
+        return store.summary(request.runId, request.outputsOf)
       case 'snapshot': {
         const events = await store.events(request.runId, request.after)
         return {
