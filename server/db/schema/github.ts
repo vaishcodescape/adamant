@@ -95,6 +95,8 @@ export const repositoryHealSettings = pgTable(
     automatic: boolean('automatic').notNull().default(true),
     modelSettings: jsonb('model_settings').$type<HealModelSettings>().notNull().default({}),
     maxHealsPerDay: integer('max_heals_per_day').notNull().default(3),
+    /** Whether the sync resolves conflicting pull requests on its own. Not part of the heal settings. */
+    resolveConflicts: boolean('resolve_conflicts').notNull().default(true),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

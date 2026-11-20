@@ -225,7 +225,8 @@ export function healAllowance(
 
 export const ConflictRepairSchema = z
   .object({
-    prNumber: z.number().int().positive(),
+    /** Absent when two branches are merged with no pull request between them. */
+    prNumber: z.number().int().positive().optional(),
     sourceBranch: z.string().min(1).max(255),
     sourceSha: z.string().regex(/^[a-f0-9]{40}$/i),
     targetBranch: z.string().min(1).max(255),
