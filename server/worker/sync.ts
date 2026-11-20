@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, sql } from 'drizzle-orm'
-import { type VulnerabilityRepair } from '@adamant/contract'
+import { type ConflictRepair, type VulnerabilityRepair } from '@adamant/contract'
 import { type WebhookStore } from '../api/services/webhookStore.ts'
 import {
   auditEvents,
+  conflictResolutions,
   githubInstallations,
   prPublications,
   repositories,
@@ -83,6 +84,14 @@ export interface SyncStore extends Pick<
   countOpenSecurityRuns?(repositoryId: string): Promise<number>
   /** Marks a finding fixing and links it to the queued run. */
   markFindingFixing?(findingId: string, runId: string): Promise<void>
+  /** Whether the sync resolves this repository's conflicting pull requests on its own. */
+  resolvesConflicts?(repositoryId: string): Promise<boolean>
+  /** Lists a conflict heal the sync queued beside the ones people asked for. */
+  recordAutomaticConflict?(
+    repositoryId: string,
+    runId: string,
+    repair: ConflictRepair,
+  ): Promise<void>
 }
 
 export interface SyncReport {
@@ -144,7 +153,9 @@ export async function syncGithub(
             defaultBranch: repo.defaultBranch,
           })
           if (runId) report.queued.push(runId)
-          if (github.conflictingPullRequests) {
+          // Switched off per repository; a person can still ask for one.
+          const resolveConflicts = (await store.resolvesConflicts?.(repositoryRowId)) ?? true
+          if (github.conflictingPullRequests && resolveConflicts) {
             for (const conflictRepair of await github.conflictingPullRequests({
               installationId: String(installation.id),
               owner: repo.owner,
@@ -166,7 +177,10 @@ export async function syncGithub(
                   })
                 return queued
               })
-              if (conflictRun) report.queued.push(conflictRun)
+              if (conflictRun) {
+                report.queued.push(conflictRun)
+                await store.recordAutomaticConflict?.(repositoryRowId, conflictRun, conflictRepair)
+              }
             }
           }
 
@@ -339,6 +353,29 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
     upsertRepository: (input) => webhookStore.upsertRepository(input),
     createQueuedRun: (input) => webhookStore.createQueuedRun(input),
     recordAudit: (runId, eventType, payload) => webhookStore.recordAudit(runId, eventType, payload),
+
+    async resolvesConflicts(repositoryId) {
+      const [row] = await db
+        .select({ resolveConflicts: repositoryHealSettings.resolveConflicts })
+        .from(repositoryHealSettings)
+        .where(eq(repositoryHealSettings.repositoryId, repositoryId))
+        .limit(1)
+      return row?.resolveConflicts ?? true
+    },
+
+    async recordAutomaticConflict(repositoryId, runId, repair) {
+      await db.insert(conflictResolutions).values({
+        repositoryId,
+        trigger: 'automatic',
+        status: 'queued',
+        runId,
+        prNumber: repair.prNumber ?? null,
+        sourceBranch: repair.sourceBranch,
+        targetBranch: repair.targetBranch,
+        sourceSha: repair.sourceSha,
+        targetSha: repair.targetSha,
+      })
+    },
 
     async awaitingReview() {
       const rows = await db

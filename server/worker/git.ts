@@ -290,7 +290,11 @@ export class GitWorkspace {
       { allowedExitCodes: [1] },
     )
     if (merged.code === 0)
-      throw new Error('The PR no longer has merge conflicts. Refresh repository activity.')
+      throw new Error(
+        repair.prNumber === undefined
+          ? 'These branches no longer have merge conflicts.'
+          : 'The PR no longer has merge conflicts. Refresh repository activity.',
+      )
     const tree = merged.stdout.split('\n')[0]?.trim() ?? ''
     assertCommitSha(tree)
     const kinds = [...merged.stdout.matchAll(/CONFLICT \(([^)]+)\):/g)].map((match) => match[1])
