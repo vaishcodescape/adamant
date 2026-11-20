@@ -11,7 +11,8 @@ import {
 } from './window-placement'
 
 const preloadScript = join(__dirname, '../preload/index.js')
-const rendererEntry = join(__dirname, '../renderer/index.html')
+/** The bundled renderer page, also how the permission policy recognises the app's own pages. */
+export const rendererEntry = join(__dirname, '../renderer/index.html')
 
 // The dark shell, used until the renderer has reported its theme once.
 const FALLBACK_COLOR = '#0b0b0d'

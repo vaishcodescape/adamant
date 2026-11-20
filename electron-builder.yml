@@ -42,6 +42,11 @@ mac:
       arch: [arm64, x64]
   hardenedRuntime: true
   gatekeeperAssess: false
+  # The defaults plus the microphone, which voice input in the composer records with.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Adamant uses the microphone for voice input in the chat box.
 
 win:
   target:
