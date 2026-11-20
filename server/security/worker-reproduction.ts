@@ -1239,6 +1239,9 @@ export function generateSupervisorScript(
  */
 'use strict';
 
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 const http = require('node:http');
 const fs = require('node:fs');
 const crypto = require('node:crypto');

@@ -58,9 +58,12 @@
 
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs/promises'
+import * as fsSync from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { describe, it, before, after } from 'node:test'
+import { DockerSandbox } from '../../server/sandbox/docker-sandbox.ts'
 import type { SandboxExecutionOptions, ExtraMount } from '../../server/sandbox/types.ts'
 import {
   extractRouteContract,
@@ -935,6 +938,96 @@ describe('Worker Reproduction: Route Contract & Probe Harness (Step C.2)', () =>
       assert.doesNotMatch(script, /buildRequestPath\(canaryToken\)/)
     })
 
+    it('4.b supervisor script includes ESM compatibility bridge for .mjs execution', () => {
+      const script = generateSupervisorScript(dummyContract, {
+        canaryFileName: 'proof-xyz.txt',
+        canaryRelativePayload: '../../adamant-canary/proof-xyz.txt',
+        legitimateResource: 'index.html',
+        canaryToken: 'canary-secret-123',
+      })
+
+      assert.match(script, /import\s*\{\s*createRequire\s*\}\s*from\s*['"]node:module['"]/)
+      assert.match(script, /const\s+require\s*=\s*createRequire\(import\.meta\.url\)/)
+
+      // Verify syntax via node --input-type=module --check
+      assert.doesNotThrow(() => {
+        execFileSync(process.execPath, ['--input-type=module', '--check'], {
+          input: script,
+          encoding: 'utf8',
+        })
+      })
+    })
+
+    it('4.c supervisor script startup or syntax crash causes fail-closed execution_error', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'sup-crash-repo-'))
+      const code = `
+        import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);
+      `
+      await fs.writeFile(path.join(fixtureDir, 'server.js'), code)
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+
+      let findingStatusSet: string | null = null
+      const mockSecurityStore = {
+        markFindingStatus: async (_id: string, status: 'open' | 'reproduced') => {
+          findingStatusSet = status
+        },
+      }
+
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (opts.networkContainer) {
+            return {
+              success: false,
+              exitCode: 1,
+              stdout: '',
+              stderr: 'ReferenceError: require is not defined in ES module scope',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: 'c-1',
+            stderr: '',
+            timedOut: false,
+            durationMs: 50,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-sup-crash',
+        finding: {
+          findingId: 'f-sup-crash',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+        securityStore: mockSecurityStore,
+      })
+
+      assert.equal(result.status, 'execution_error')
+      assert.equal(result.reproduced, false)
+      assert.match(result.reason ?? '', /ReferenceError: require is not defined/i)
+      assert.equal(findingStatusSet, 'open')
+    })
+
     it('5. runWorkerReproductionCheck rejects invalid or missing targetSha', async () => {
       const result = await runWorkerReproductionCheck({
         runId: 'run-invalid-sha',
@@ -1686,6 +1779,319 @@ app.listen(3000);`,
       assert.ok(!JSON.stringify(logged[0]?.meta).includes('pass@db.internal'))
       assert.ok(!JSON.stringify(logged[0]?.meta).includes('insert into findings'))
       assert.ok(JSON.stringify(logged[0]?.meta).includes('[redacted-db-url]'))
+    })
+  })
+
+  describe('Step C.4: Real Docker Engine Live Integration Tests', () => {
+    const TARGET_SHA = '1234567890abcdef1234567890abcdef12345678'
+    let liveDocker: DockerSandbox
+    let isDockerAvailable = false
+    let unavailableReason = 'Docker availability check pending'
+
+    before(async () => {
+      // Ensure Docker Desktop CLI is discoverable on Windows host if installed
+      if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+        const winDockerPath = path.join(
+          process.env.LOCALAPPDATA,
+          'Programs',
+          'DockerDesktop',
+          'resources',
+          'bin',
+        )
+        if (fsSync.existsSync(winDockerPath) && !process.env.PATH?.includes(winDockerPath)) {
+          process.env.PATH = `${winDockerPath}${path.delimiter}${process.env.PATH ?? ''}`
+        }
+      }
+      liveDocker = new DockerSandbox()
+      const unavail = await liveDocker.unavailable()
+      if (!unavail) {
+        isDockerAvailable = true
+        unavailableReason = ''
+      } else {
+        unavailableReason = unavail
+      }
+    })
+
+    it('1. live Docker: validates repro-supervisor.mjs syntax inside Linux container', async (t) => {
+      if (!isDockerAvailable) {
+        t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+
+      const script = generateSupervisorScript(
+        {
+          method: 'GET',
+          framework: 'express',
+          path: '/download',
+          paramType: 'query',
+          paramName: 'file',
+          port: 8080,
+          docRoot: 'public',
+          startCommand: 'npm start',
+        },
+        {
+          canaryFileName: 'proof-syntax-check.txt',
+          canaryRelativePayload: '../../adamant-canary/proof-syntax-check.txt',
+          legitimateResource: 'index.html',
+          canaryToken: 'canary-token-syntax-check',
+        },
+      )
+
+      const liveSupDir = await fs.mkdtemp(path.join(tempDir, 'live-sup-syntax-'))
+      const scriptFile = path.join(liveSupDir, 'repro-supervisor.mjs')
+      await fs.writeFile(scriptFile, script, 'utf8')
+
+      const runId = `live-syntax-${Date.now()}`
+      const res = await liveDocker.run({
+        runId,
+        workspacePath: liveSupDir,
+        command: 'node --check repro-supervisor.mjs',
+        readOnlyWorkspace: true,
+        timeoutMs: 15_000,
+      })
+
+      await liveDocker.removeRunContainers(runId).catch(() => {})
+      await fs.rm(liveSupDir, { recursive: true, force: true }).catch(() => {})
+
+      assert.equal(res.success, true, `Node --check in container failed: ${res.stderr}`)
+      assert.equal(res.exitCode, 0)
+    })
+
+    it('2. live Docker: vulnerable fixture reproduces CWE-22 traversal and extracts canary token', async (t) => {
+      if (!isDockerAvailable) {
+        t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'live-vuln-fixture-'))
+      const runId = `live-repro-vuln-${Date.now()}`
+
+      const pkgJson = {
+        name: 'live-vuln-app',
+        version: '1.0.0',
+        type: 'module',
+        scripts: { start: 'node server.js' },
+      }
+      await fs.writeFile(path.join(fixtureDir, 'package.json'), JSON.stringify(pkgJson, null, 2))
+
+      const lockJson = {
+        name: 'live-vuln-app',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: { '': { name: 'live-vuln-app', version: '1.0.0' } },
+      }
+      await fs.writeFile(
+        path.join(fixtureDir, 'package-lock.json'),
+        JSON.stringify(lockJson, null, 2),
+      )
+
+      const serverCode = `
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const routes = [];
+const app = {
+  get: (routePath, handler) => routes.push({ routePath, handler }),
+  listen: (port, cb) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://' + (req.headers.host || '127.0.0.1'));
+      if (url.pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end('ROOT_OK');
+        return;
+      }
+      for (const route of routes) {
+        if (route.routePath === url.pathname) {
+          const reqObj = { query: Object.fromEntries(url.searchParams.entries()) };
+          const resObj = {
+            send: (data) => {
+              res.writeHead(res.statusCode || 200, { 'Content-Type': 'text/plain' });
+              res.end(data);
+            },
+            status: (code) => {
+              res.statusCode = code;
+              return resObj;
+            },
+          };
+          return route.handler(reqObj, resObj);
+        }
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    });
+    server.listen(port, '0.0.0.0', cb);
+  },
+};
+
+app.get('/download', (req, res) => {
+  const file = req.query.file;
+  const fullPath = path.join(__dirname, 'public', file);
+  fs.readFile(fullPath, 'utf8', (err, data) => {
+    if (err) {
+      res.status(404).send('Not Found');
+      return;
+    }
+    res.send(data);
+  });
+});
+
+app.listen(8080);
+`
+      await fs.writeFile(path.join(fixtureDir, 'server.js'), serverCode)
+      await fs.mkdir(path.join(fixtureDir, 'public'), { recursive: true })
+      await fs.writeFile(path.join(fixtureDir, 'public', 'index.html'), '<h1>Legitimate Page</h1>')
+
+      let findingStatus: string | null = null
+      const securityStore = {
+        markFindingStatus: async (_id: string, status: 'open' | 'reproduced') => {
+          findingStatus = status
+        },
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId,
+        finding: {
+          findingId: 'f-live-vuln',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: liveDocker,
+        securityStore,
+      })
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+
+      assert.equal(result.status, 'reproduced')
+      assert.equal(result.reproduced, true)
+      assert.equal(result.evidence?.proofType, 'canary')
+      assert.equal(result.evidence?.traversalStatus, 200)
+      assert.equal(findingStatus, 'reproduced')
+    })
+
+    it('3. live Docker: patched fixture returns not_reproduced and leaves finding open', async (t) => {
+      if (!isDockerAvailable) {
+        t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'live-patched-fixture-'))
+      const runId = `live-repro-patched-${Date.now()}`
+
+      const pkgJson = {
+        name: 'live-patched-app',
+        version: '1.0.0',
+        type: 'module',
+        scripts: { start: 'node server.js' },
+      }
+      await fs.writeFile(path.join(fixtureDir, 'package.json'), JSON.stringify(pkgJson, null, 2))
+
+      const lockJson = {
+        name: 'live-patched-app',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: { '': { name: 'live-patched-app', version: '1.0.0' } },
+      }
+      await fs.writeFile(
+        path.join(fixtureDir, 'package-lock.json'),
+        JSON.stringify(lockJson, null, 2),
+      )
+
+      const serverCode = `
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const routes = [];
+const app = {
+  get: (routePath, handler) => routes.push({ routePath, handler }),
+  listen: (port, cb) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://' + (req.headers.host || '127.0.0.1'));
+      if (url.pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.end('ROOT_OK');
+        return;
+      }
+      for (const route of routes) {
+        if (route.routePath === url.pathname) {
+          const reqObj = { query: Object.fromEntries(url.searchParams.entries()) };
+          const resObj = {
+            send: (data) => {
+              res.writeHead(res.statusCode || 200, { 'Content-Type': 'text/plain' });
+              res.end(data);
+            },
+            status: (code) => {
+              res.statusCode = code;
+              return resObj;
+            },
+          };
+          return route.handler(reqObj, resObj);
+        }
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    });
+    server.listen(port, '0.0.0.0', cb);
+  },
+};
+
+app.get('/download', (req, res) => {
+  const file = req.query.file;
+  const fullPath = path.join(__dirname, 'public', file);
+  if (file && file.includes('..')) {
+    res.status(404).send('File Not Found');
+    return;
+  }
+  fs.readFile(fullPath, 'utf8', (err, data) => {
+    if (err) {
+      res.status(404).send('Not Found');
+      return;
+    }
+    res.send(data);
+  });
+});
+
+app.listen(8080);
+`
+      await fs.writeFile(path.join(fixtureDir, 'server.js'), serverCode)
+      await fs.mkdir(path.join(fixtureDir, 'public'), { recursive: true })
+      await fs.writeFile(path.join(fixtureDir, 'public', 'index.html'), '<h1>Legitimate Page</h1>')
+
+      let findingStatus: string | null = null
+      const securityStore = {
+        markFindingStatus: async (_id: string, status: 'open' | 'reproduced') => {
+          findingStatus = status
+        },
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId,
+        finding: {
+          findingId: 'f-live-patched',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: liveDocker,
+        securityStore,
+      })
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+
+      assert.equal(result.status, 'not_reproduced')
+      assert.equal(result.reproduced, false)
+      assert.equal(result.evidence?.canaryStatus, 404)
+      assert.equal(findingStatus, 'open')
     })
   })
 })
