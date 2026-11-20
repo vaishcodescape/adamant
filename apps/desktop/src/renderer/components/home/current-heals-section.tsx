@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { X } from 'lucide-react'
 import { type RunStatus } from '@adamant/desktop-contract'
 import { HEAL_STATUS_LABEL, healTone } from '@/components/heals/heal-status'
 import {
@@ -11,6 +12,7 @@ import { StatusGlyph } from '@/components/notifications/status-glyph'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { Kbd } from '@/components/ui/kbd'
 import { ShortcutHint } from '@/components/ui/shortcut-hint'
+import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { useRunsQuery } from '@/hooks/api/use-runs'
 import { formatChordForDisplay } from '@/lib/keybindings/chord'
 import { useCompactRelativeTime } from '@/lib/relative-time'
@@ -20,6 +22,7 @@ import {
   type HealEntry,
   type RepositoryEntry,
 } from '@/stores/heals/heal-directory-store'
+import { useHiddenHealsStore, withoutHidden } from '@/stores/heals/hidden-heals-store'
 import { useBindingForAction } from '@/stores/settings/keybinding-store'
 import { useSystemTabModalActions } from '@/stores/tabs/use-system-tab-modal'
 
@@ -61,6 +64,8 @@ export function CurrentHealsSection(): ReactNode {
   const heals = useHealDirectoryStore((state) => state.heals)
   const repositories = useHealDirectoryStore((state) => state.repositories)
   const loaded = useHealDirectoryStore((state) => state.loaded)
+  const hidden = useHiddenHealsStore((state) => state.hidden)
+  const hide = useHiddenHealsStore((state) => state.hide)
   // The directory is a copy of this query's answer; the query is read only for what the copy
   // cannot say, which is that the first load failed.
   const runs = useRunsQuery()
@@ -70,8 +75,10 @@ export function CurrentHealsSection(): ReactNode {
   const headingId = useId()
   const sectionRef = useRef<HTMLElement>(null)
 
-  const groups = groupHeals(order, heals)
+  const visibleOrder = withoutHidden(order, hidden)
+  const groups = groupHeals(visibleOrder, heals)
   const isEmpty = order.length === 0
+  const allCleared = !isEmpty && visibleOrder.length === 0
   const openHeal = (runId: string): void =>
     navigateToTabIntent(navigate, healTabIntent(runId), undefined)
   const onRowKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
@@ -85,7 +92,7 @@ export function CurrentHealsSection(): ReactNode {
     const delta = event.key === 'ArrowDown' ? 1 : -1
     targets[Math.max(0, Math.min(index + delta, targets.length - 1))]?.focus()
   }
-  const groupProps = { repositories, onOpen: openHeal, onRowKeyDown }
+  const groupProps = { repositories, onOpen: openHeal, onHide: hide, onRowKeyDown }
 
   return (
     <section
@@ -120,6 +127,10 @@ export function CurrentHealsSection(): ReactNode {
           loaded={loaded}
           errorMessage={runs.isError ? runs.error.message : null}
         />
+      ) : allCleared ? (
+        <p className="px-4 py-9 text-center text-ui-xs text-pretty text-muted-foreground">
+          You cleared every heal from this list. They are still under All heals.
+        </p>
       ) : (
         <>
           <CurrentHealGroup title="Needs you" items={groups.needsYou} {...groupProps} />
@@ -162,6 +173,7 @@ function CurrentHealGroup(props: {
   readonly items: ReadonlyArray<HealEntry>
   readonly repositories: Readonly<Record<string, RepositoryEntry>>
   readonly onOpen: (runId: string) => void
+  readonly onHide: (runId: string) => void
   readonly onRowKeyDown: (event: KeyboardEvent<HTMLElement>) => void
 }): ReactNode {
   const headingId = useId()
@@ -187,6 +199,7 @@ function CurrentHealGroup(props: {
             heal={heal}
             repository={props.repositories[heal.repositoryId] ?? null}
             onOpen={props.onOpen}
+            onHide={props.onHide}
             onRowKeyDown={props.onRowKeyDown}
           />
         ))}
@@ -200,12 +213,13 @@ function CurrentHealGroup(props: {
   )
 }
 
-// The whole row is the button: a heal row has no second control inside it, so it needs none of
-// the absolutely positioned target a row with pin and delete buttons lays under them.
+// The row is a button with the remove control beside it, not inside it: a button cannot hold
+// another button.
 function CurrentHealRow(props: {
   readonly heal: HealEntry
   readonly repository: RepositoryEntry | null
   readonly onOpen: (runId: string) => void
+  readonly onHide: (runId: string) => void
   readonly onRowKeyDown: (event: KeyboardEvent<HTMLElement>) => void
 }): ReactNode {
   const { heal, repository } = props
@@ -231,6 +245,22 @@ function CurrentHealRow(props: {
         </span>
         <HealRowTime updatedAt={heal.updatedAt} />
       </button>
+      <TooltipWrapper
+        label="Remove from this list"
+        side="top"
+        sideOffset={undefined}
+        align={undefined}
+      >
+        <button
+          type="button"
+          aria-label={`Remove ${heal.title} from this list`}
+          data-testid="current-heal-remove"
+          onClick={() => props.onHide(heal.runId)}
+          className="inline-flex w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/list-row:opacity-100 hover:bg-accent/40 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring active:press-scrim"
+        >
+          <X className="size-3.5" aria-hidden />
+        </button>
+      </TooltipWrapper>
     </li>
   )
 }
