@@ -454,11 +454,16 @@ export class GitWorkspace {
       )
     }
     // Read before the push, from the same HEAD the push sends.
-    const head = (await this.run(['rev-parse', '--verify', 'HEAD'])).stdout.trim()
-    assertCommitSha(head)
+    const head = await this.getHeadSha()
     await this.run(['push', '--quiet', 'origin', `HEAD:refs/heads/${this.agentBranch}`], {
       authenticated: true,
     })
+    return head
+  }
+
+  async getHeadSha(): Promise<string> {
+    const head = (await this.run(['rev-parse', '--verify', 'HEAD'])).stdout.trim()
+    assertCommitSha(head)
     return head
   }
 
