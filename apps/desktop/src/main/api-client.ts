@@ -4,6 +4,11 @@ import {
   RepositoryHealStatusSchema,
   type RepositoryHealSettings,
 } from '../../../../packages/contract/src/heal-settings.ts'
+import {
+  ConflictResolutionListSchema,
+  ConflictResolutionSchema,
+  ConflictSettingsStatusSchema,
+} from '../../../../packages/contract/src/conflicts.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { BrowserWindow, shell } from 'electron'
@@ -14,11 +19,15 @@ import {
   type ApiHealth,
   type ApiRunDetail,
   type AuthStatus,
+  type ConflictResolution,
+  type ConflictSettings,
+  type ConflictSettingsStatus,
   type CreateRunRequest,
   type DesktopSecurityFinding,
   type GithubInstall,
   type GithubInstallationStatus,
   type Repository,
+  type ResolveConflictRequest,
   type RunSummary,
   type UserSettings,
 } from '@adamant/desktop-contract'
@@ -412,6 +421,44 @@ export async function fixRepositoryVulnerability(
     { method: 'POST' },
   )
   return body as { runId: string; status: string }
+}
+
+const repositoryPath = (repositoryId: string, rest: string) =>
+  `/repositories/${encodeURIComponent(repositoryId)}/${rest}`
+
+export async function getRepositoryConflicts(repositoryId: string): Promise<ConflictResolution[]> {
+  const { body } = await request(repositoryPath(repositoryId, 'conflicts'))
+  return ConflictResolutionListSchema.parse(body).conflicts
+}
+
+/** 202 with the new request, or 200 with the one already waiting for these branches. */
+export async function resolveRepositoryConflict(
+  repositoryId: string,
+  input: ResolveConflictRequest,
+): Promise<ConflictResolution> {
+  const { body } = await request(repositoryPath(repositoryId, 'conflicts/resolve'), {
+    method: 'POST',
+    body: input,
+  })
+  return ConflictResolutionSchema.parse(body)
+}
+
+export async function getRepositoryConflictSettings(
+  repositoryId: string,
+): Promise<ConflictSettingsStatus> {
+  const { body } = await request(repositoryPath(repositoryId, 'conflicts/settings'))
+  return ConflictSettingsStatusSchema.parse(body)
+}
+
+export async function setRepositoryConflictSettings(
+  repositoryId: string,
+  settings: ConflictSettings,
+): Promise<ConflictSettingsStatus> {
+  const { body } = await request(repositoryPath(repositoryId, 'conflicts/settings'), {
+    method: 'PUT',
+    body: settings,
+  })
+  return ConflictSettingsStatusSchema.parse(body)
 }
 
 /**

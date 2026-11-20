@@ -3,6 +3,8 @@ import {
   IpcChannel,
   type AdamantApi,
   type CommitDetail,
+  type ConflictResolution,
+  type ConflictSettingsStatus,
   type DesktopSecurityFinding,
   type GithubAccountRepoList,
   type GithubInstall,
@@ -30,6 +32,10 @@ export const githubApi: Pick<
   | 'connectGithubAccountRepo'
   | 'getRepositoryVulnerabilities'
   | 'fixRepositoryVulnerability'
+  | 'getRepositoryConflicts'
+  | 'resolveRepositoryConflict'
+  | 'getRepositoryConflictSettings'
+  | 'setRepositoryConflictSettings'
 > = {
   getRepositoryHealSettings: (id) => ipcRenderer.invoke(IpcChannel.RepositoryHealSettingsGet, id),
   setRepositoryHealSettings: (id, settings) =>
@@ -81,4 +87,25 @@ export const githubApi: Pick<
       runId: string
       status: string
     }>,
+  getRepositoryConflicts: (repositoryId) =>
+    ipcRenderer.invoke(IpcChannel.RepositoryConflictsGet, repositoryId) as Promise<
+      ConflictResolution[]
+    >,
+  resolveRepositoryConflict: (repositoryId, request) =>
+    ipcRenderer.invoke(
+      IpcChannel.RepositoryConflictResolve,
+      repositoryId,
+      request,
+    ) as Promise<ConflictResolution>,
+  getRepositoryConflictSettings: (repositoryId) =>
+    ipcRenderer.invoke(
+      IpcChannel.RepositoryConflictSettingsGet,
+      repositoryId,
+    ) as Promise<ConflictSettingsStatus>,
+  setRepositoryConflictSettings: (repositoryId, settings) =>
+    ipcRenderer.invoke(
+      IpcChannel.RepositoryConflictSettingsSet,
+      repositoryId,
+      settings,
+    ) as Promise<ConflictSettingsStatus>,
 }

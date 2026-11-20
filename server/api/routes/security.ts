@@ -6,14 +6,9 @@ import {
   type VulnerabilityRepair,
   type SecurityFinding as ContractSecurityFinding,
 } from '@adamant/contract'
-import {
-  repositories,
-  repositoryHealSettings,
-  runs,
-  securityFindings,
-  type Db,
-} from '../../db/client.ts'
+import { repositories, runs, securityFindings, type Db } from '../../db/client.ts'
 import { type AuthVariables } from '../middleware/auth.ts'
+import { explainQueueRefusal } from '../services/queueRefusal.ts'
 import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
 
@@ -204,31 +199,18 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       return c.json({ runId: queued, status: 'queued' }, 201)
     }
 
-    // The store refuses a run without saying why. Each reason is the repository's state, not a
-    // server fault, so it is answered as such instead of a 500 the app can only call "try again".
-    const [existing] = await db
-      .select({ id: runs.id, status: runs.status })
-      .from(runs)
-      .where(and(eq(runs.repositoryId, repositoryId), eq(runs.idempotencyKey, idempotencyKey)))
-      .limit(1)
-    if (existing) {
+    const refusal = await explainQueueRefusal(db, repositoryId, idempotencyKey)
+    if (refusal.kind === 'existing') {
       // This finding at this commit already has its heal (a second click, say): hand that one back.
-      await markFixing(existing.id)
-      return c.json({ runId: existing.id, status: existing.status }, 200)
+      await markFixing(refusal.runId)
+      return c.json({ runId: refusal.runId, status: refusal.status }, 200)
     }
-
-    const [policy] = await db
-      .select({ automatic: repositoryHealSettings.automatic })
-      .from(repositoryHealSettings)
-      .where(eq(repositoryHealSettings.repositoryId, repositoryId))
-      .limit(1)
-    if (policy && !policy.automatic) {
+    if (refusal.kind === 'healing_off') {
       return c.json(
         { error: 'Healing is turned off for this repository. Turn it on to fix vulnerabilities.' },
         409,
       )
     }
-
     return c.json({ error: 'This repository has used its heals for today. Try again later.' }, 429)
   })
 

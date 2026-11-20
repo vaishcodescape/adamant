@@ -105,8 +105,18 @@ export function createGitHubGitProvider(
     },
 
     async getFailureLogs() {
-      if (context.conflictRepair)
-        return `Error: merge conflicts in PR #${context.conflictRepair.prNumber}. The private checkout is the three-way merge of ${context.conflictRepair.sourceBranch} (${context.conflictRepair.sourceSha}) and ${context.conflictRepair.targetBranch} (${context.conflictRepair.targetSha}). Read the conflicted files, resolve all <<<<<<< and >>>>>>> markers while preserving both branches' intended behavior, and return the smallest complete diff against this snapshot. Do not change tests or CI to hide failures. The verified fix PR targets ${context.conflictRepair.sourceBranch}; the original PR is never merged by this run.`
+      if (context.conflictRepair) {
+        const repair = context.conflictRepair
+        const what =
+          repair.prNumber === undefined
+            ? `merging ${repair.targetBranch} into ${repair.sourceBranch}`
+            : `PR #${String(repair.prNumber)}`
+        const untouched =
+          repair.prNumber === undefined
+            ? `neither branch is changed by this run`
+            : `the original PR is never merged by this run`
+        return `Error: merge conflicts in ${what}. The private checkout is the three-way merge of ${repair.sourceBranch} (${repair.sourceSha}) and ${repair.targetBranch} (${repair.targetSha}). Read the conflicted files, resolve all <<<<<<< and >>>>>>> markers while preserving both branches' intended behavior, and return the smallest complete diff against this snapshot. Do not change tests or CI to hide failures. The verified fix PR targets ${repair.sourceBranch}; ${untouched}.`
+      }
       if (context.vulnerabilityRepair)
         return `Error: vulnerability in ${context.vulnerabilityRepair.packageName}. Advisory ${context.vulnerabilityRepair.advisoryId} reports installed version ${context.vulnerabilityRepair.installedVersion} is vulnerable. Upgrade ${context.vulnerabilityRepair.packageName} to at least ${context.vulnerabilityRepair.fixedVersion}. Return the minimal diff fixing the dependency lockfile and related manifests.`
       if (context.codeVulnerabilityRepair) {
