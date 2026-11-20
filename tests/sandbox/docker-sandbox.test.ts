@@ -608,4 +608,144 @@ describe('DockerSandbox', () => {
     assert.notStrictEqual(wIndex2, -1)
     assert.strictEqual(capturedArgs[wIndex2 + 1], '/workspace')
   })
+
+  it('mounts workspace readonly when readOnlyWorkspace is set', async () => {
+    let capturedArgs: string[] = []
+    const mockSpawn: SpawnFunction = (_cmd, args) => {
+      capturedArgs = args
+      return closeSoon(createMockProcess())
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    await sandbox.run({
+      workspacePath: process.cwd(),
+      command: 'true',
+      readOnlyWorkspace: true,
+    })
+    const wsMount = capturedArgs.find((arg) => arg.includes('dst=/workspace'))
+    assert.strictEqual(wsMount, `type=bind,src=${process.cwd()},dst=/workspace,readonly`)
+  })
+
+  it('mounts cache readonly when readOnlyCache is set', async () => {
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adamant-cache-test-'))
+    let capturedArgs: string[] = []
+    const mockSpawn: SpawnFunction = (_cmd, args) => {
+      capturedArgs = args
+      return closeSoon(createMockProcess())
+    }
+    try {
+      const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+      await sandbox.run({
+        workspacePath: process.cwd(),
+        command: 'true',
+        cacheDir,
+        readOnlyCache: true,
+      })
+      const cacheMount = capturedArgs.find((arg) => arg.includes('dst=/adamant-cache'))
+      assert.strictEqual(cacheMount, `type=bind,src=${cacheDir},dst=/adamant-cache,readonly`)
+    } finally {
+      fs.rmSync(cacheDir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates containerName and networkContainer identifiers', async () => {
+    const sandbox = new DockerSandbox()
+    const badNameResult = await sandbox.run({
+      workspacePath: process.cwd(),
+      command: 'true',
+      containerName: 'bad;injection',
+    })
+    assert.strictEqual(badNameResult.reason, 'INVALID_ARGUMENT')
+
+    const badNetResult = await sandbox.run({
+      workspacePath: process.cwd(),
+      command: 'true',
+      networkContainer: '--privileged',
+    })
+    assert.strictEqual(badNetResult.reason, 'INVALID_ARGUMENT')
+
+    let capturedArgs: string[] = []
+    const mockSpawn: SpawnFunction = (_cmd, args) => {
+      capturedArgs = args
+      return closeSoon(createMockProcess())
+    }
+    const validSandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    await validSandbox.run({
+      workspacePath: process.cwd(),
+      command: 'true',
+      containerName: 'adamant-app-run1-12345',
+      networkContainer: 'adamant-target-container',
+    })
+    assert.ok(capturedArgs.includes('adamant-app-run1-12345'))
+    assert.ok(capturedArgs.includes('container:adamant-target-container'))
+  })
+
+  it('validates and enforces extraMounts security boundaries', async () => {
+    const sandbox = new DockerSandbox()
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adamant-extra-test-'))
+
+    try {
+      // 1. Rejects unapproved container destination
+      const unapprovedRes = await sandbox.run({
+        workspacePath: process.cwd(),
+        command: 'true',
+        extraMounts: [{ hostPath: tempDir, containerPath: '/etc/shadow' }],
+      })
+      assert.strictEqual(unapprovedRes.reason, 'INVALID_MOUNT')
+      assert.match(unapprovedRes.stderr, /Unapproved container mount destination/)
+
+      // 2. Rejects writable canary mount
+      const writableCanary = await sandbox.run({
+        workspacePath: process.cwd(),
+        command: 'true',
+        extraMounts: [{ hostPath: tempDir, containerPath: '/adamant-canary', readonly: false }],
+      })
+      assert.strictEqual(writableCanary.reason, 'INVALID_MOUNT')
+      assert.match(writableCanary.stderr, /must be readonly/)
+
+      // 3. Rejects duplicate/collision destination
+      const collisionRes = await sandbox.run({
+        workspacePath: process.cwd(),
+        command: 'true',
+        extraMounts: [{ hostPath: tempDir, containerPath: '/workspace' }],
+      })
+      assert.strictEqual(collisionRes.reason, 'INVALID_MOUNT')
+      assert.match(collisionRes.stderr, /Mount collision/)
+
+      // 4. Accepts valid canary mount within temp root
+      let capturedArgs: string[] = []
+      const mockSpawn: SpawnFunction = (_cmd, args) => {
+        capturedArgs = args
+        return closeSoon(createMockProcess())
+      }
+      const validSandbox = new DockerSandbox({ spawnFn: mockSpawn })
+      const realTemp = fs.realpathSync(tempDir)
+      await validSandbox.run({
+        workspacePath: process.cwd(),
+        command: 'true',
+        extraMounts: [{ hostPath: tempDir, containerPath: '/adamant-canary', readonly: true }],
+      })
+      const canaryMount = capturedArgs.find((arg) => arg.includes('dst=/adamant-canary'))
+      assert.strictEqual(canaryMount, `type=bind,src=${realTemp},dst=/adamant-canary,readonly`)
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('passes -d instead of --rm when detached is true', async () => {
+    let capturedArgs: string[] = []
+    const mockSpawn: SpawnFunction = (_cmd, args) => {
+      capturedArgs = args
+      return closeSoon(createMockProcess())
+    }
+    const sandbox = new DockerSandbox({ spawnFn: mockSpawn })
+    await sandbox.run({
+      workspacePath: process.cwd(),
+      command: 'npm start',
+      detached: true,
+    })
+
+    assert.strictEqual(capturedArgs[0], 'run')
+    assert.strictEqual(capturedArgs[1], '-d')
+    assert.ok(!capturedArgs.includes('--rm'))
+  })
 })
