@@ -3,6 +3,7 @@ import {
   HEAL_WINDOW_MS,
   RepositoryHealSettingsSchema,
   healAllowance,
+  type CodeVulnerabilityRepair,
   type ConflictRepair,
   type VulnerabilityRepair,
 } from '@adamant/contract'
@@ -65,6 +66,7 @@ export interface QueuedRunInput {
   readonly conflictRepair?: ConflictRepair
   readonly vulnerabilityRepair?: VulnerabilityRepair
   readonly upgradeDiff?: string
+  readonly codeVulnerabilityRepair?: CodeVulnerabilityRepair
 }
 
 export interface AwaitingDeployInput {
@@ -293,7 +295,8 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             status: 'queued',
             kind: input.idempotencyKey.startsWith('conflict:')
               ? 'conflict'
-              : input.idempotencyKey.startsWith('security:')
+              : input.idempotencyKey.startsWith('security:') ||
+                  input.idempotencyKey.startsWith('code-security:')
                 ? 'security'
                 : 'ci',
           })
@@ -309,6 +312,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
           input.conflictRepair,
           input.vulnerabilityRepair,
           input.upgradeDiff,
+          input.codeVulnerabilityRepair,
         )
         return runId
       })
@@ -474,7 +478,8 @@ export function createMemoryWebhookStore(): MemoryWebhookStore {
         input.runId,
         input.idempotencyKey.startsWith('conflict:')
           ? 'conflict'
-          : input.idempotencyKey.startsWith('security:')
+          : input.idempotencyKey.startsWith('security:') ||
+              input.idempotencyKey.startsWith('code-security:')
             ? 'security'
             : 'ci',
       )
