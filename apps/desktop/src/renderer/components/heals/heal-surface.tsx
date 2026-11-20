@@ -55,6 +55,10 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
   // The Deploy panel is a CD heal's alone. One remembered from a CD heal opens the timeline here.
   const panels = kind === 'cd' ? HEAL_PANEL_IDS : HEAL_PANEL_IDS.filter((id) => id !== 'deploy')
   const panel = storedPanel === 'deploy' && kind !== 'cd' ? 'timeline' : storedPanel
+  // Clicking the panel on show toggles the one stored, so a Timeline standing in for Deploy
+  // still collapses on a click as the open panel does.
+  const selectPanel = (id: HealPanelId): void =>
+    togglePanel(id === panel && storedPanel !== null ? storedPanel : id)
   const journey = useMemo(() => (detail === null ? null : deployJourneyOf(detail)), [detail])
   const layout = useHealLayout(runId)
   useHealKeybindings(runId)
@@ -119,7 +123,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
               activePanel={panel}
               panels={panels}
               counts={{}}
-              onSelect={togglePanel}
+              onSelect={selectPanel}
               dividesSidebar={panel !== null}
             />
           }
@@ -186,7 +190,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
               activePanel={panel}
               panels={panels}
               counts={counts}
-              onSelect={togglePanel}
+              onSelect={selectPanel}
               dividesSidebar={panel !== null}
             />
           }

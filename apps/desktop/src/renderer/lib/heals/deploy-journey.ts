@@ -67,6 +67,10 @@ function githubUrl(value: string | null): string | null {
 
 const ACTIVE = new Set(['queued', 'running', 'publishing'])
 const STOPPED = new Set(['failed', 'aborted', 'report_only'])
+// A CD fix is never merged by the heal itself, so `run.merged` alone would miss it: a person
+// merges it in the app (`run.succeeded`) or on GitHub (`pull_request.merged`). The server reads
+// the same three when it waits for the next deploy.
+const MERGE_EVENTS = ['run.merged', 'run.succeeded', 'pull_request.merged']
 
 /**
  * A CD heal read as the deploy it is repairing: the deploy that broke, the fix, the person's
@@ -88,7 +92,7 @@ export function deployJourneyOf(
 
   const opened = last(events, ['run.pr_opened'])
   const review = last(events, ['run.awaiting_review'])
-  const merged = last(events, ['run.merged'])
+  const merged = last(events, MERGE_EVENTS)
   const mergeFailed = last(events, ['run.merge_failed'])
   const deployed = last(events, ['run.deploy_recovered', 'run.deploy_failed'])
   const stoppedEvent = last(events, [

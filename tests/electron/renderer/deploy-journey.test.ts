@@ -115,6 +115,17 @@ describe('deployJourneyOf', () => {
     assert.equal(journey?.steps[3]?.detail, 'Waiting for the next run of Deploy')
   })
 
+  it('counts a merge by a person, in the app or on GitHub, as merged', () => {
+    for (const merge of ['pull_request.merged', 'run.succeeded']) {
+      const journey = deployJourneyOf(
+        detail('succeeded', [RETRIEVED, OPENED, REVIEW, event(merge, { prNumber: 42 })]),
+      )
+      assert.equal(journey?.outcome, 'awaiting-deploy', merge)
+      assert.equal(journey?.steps[2]?.state, 'done', merge)
+      assert.equal(journey?.steps[3]?.state, 'running', merge)
+    }
+  })
+
   it('reports a recovered deploy with the run link', () => {
     const recovered = event('run.deploy_recovered', {
       workflowName: 'Deploy',
