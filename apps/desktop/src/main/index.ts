@@ -1,7 +1,8 @@
+import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, session, shell } from 'electron'
 import { applySavedAppIcon } from './app-icon'
 import { governBrowserTab } from './browser/tabs'
-import { denyPermissions, guardNavigation } from './harden.mjs'
+import { allowMicrophoneOnly, appPageMatcher, guardNavigation } from './harden.mjs'
 import { registerIpcHandlers } from './ipc'
 import { flushLocalSettings } from './local-settings-file'
 import { installLogFile } from './log-file'
@@ -14,7 +15,8 @@ import {
 } from './performance'
 import { installPowerMonitor, releaseSleepBlockers } from './system-power'
 import { createTray, disposeTray } from './tray'
-import { createMainWindow } from './window'
+import { devServerUrl } from './dev-server.mjs'
+import { createMainWindow, rendererEntry } from './window'
 import { desktopControlActions } from './agent-control-actions.mjs'
 import { startAgentControl, type AgentControl } from './agent-control.mjs'
 import { pruneAgentAttachments } from './agent-attachments'
@@ -59,7 +61,12 @@ if (!app.requestSingleInstanceLock()) {
     configureCodeCache()
     installPowerMonitor()
     startRendererMemorySampler()
-    denyPermissions(session.defaultSession)
+    // Voice input records from the composer, so the app's own pages may use the microphone;
+    // every other permission stays refused, and browser tabs keep their own deny-all session.
+    allowMicrophoneOnly(
+      session.defaultSession,
+      appPageMatcher(devServerUrl(process.env, app.isPackaged), pathToFileURL(rendererEntry).href),
+    )
     // The agent's CLI calls back here for heals and settings. If it cannot listen, the app still
     // opens and the turns run without those tools.
     let control: AgentControl | null = null

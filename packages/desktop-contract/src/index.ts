@@ -210,7 +210,8 @@ export const IpcChannel = {
   AgentAttachmentsPick: 'agent:pick-attachments',
   AgentAttachmentAdd: 'agent:add-attachment',
   AgentAttachmentRemove: 'agent:remove-attachment',
-  StartDictation: 'app:start-dictation',
+  MicrophoneRequest: 'app:request-microphone',
+  VoiceTranscribe: 'app:transcribe-voice',
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -1474,10 +1475,15 @@ export interface AdamantApi {
   removeAgentAttachment(id: string): Promise<void>
 
   /**
-   * Starts the system's dictation in whatever text field has the caret. False where the system
-   * offers no way to start it (anything but macOS).
+   * Asks the system for the microphone before voice input opens it. False when the user or the
+   * system's privacy settings refuse it.
    */
-  startDictation(): Promise<boolean>
+  requestMicrophone(): Promise<boolean>
+  /**
+   * Turns a recording from the composer (16 kHz mono WAV, under two minutes) into text with
+   * OpenRouter's speech-to-text, on the key from Settings → Providers.
+   */
+  transcribeVoice(recording: Uint8Array): Promise<string>
 }
 
 declare global {

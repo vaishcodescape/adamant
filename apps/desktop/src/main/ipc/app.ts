@@ -1,6 +1,6 @@
 import { accessSync, constants } from 'node:fs'
 import { cpus, freemem, homedir, totalmem } from 'node:os'
-import { app, Menu, shell } from 'electron'
+import { app, shell } from 'electron'
 import { handle } from './handle'
 import {
   IpcChannel,
@@ -20,6 +20,7 @@ import { getLocalSettingsSnapshot, setLocalSettingValue } from '../local-setting
 import { localSettingEntry } from '../local-settings.mjs'
 import { getHardwareAcceleration, setHardwareAcceleration } from '../performance'
 import { setSleepBlocked } from '../system-power'
+import { requestMicrophoneAccess, transcribeRecording } from '../voice-input'
 
 function isExecutable(path: string): boolean {
   try {
@@ -80,13 +81,10 @@ export function registerAppIpc(): void {
   // The renderer is untrusted: only an id from the fixed list reaches the file system.
   handle(IpcChannel.AppIconSet, (_event, id: unknown) => setAppIcon(requireAppIconId(id)))
 
-  // The same action as Edit → Start Dictation: the system types into whatever field has the
-  // caret. Only macOS has an action to send; elsewhere the answer is no and nothing happens.
-  handle(IpcChannel.StartDictation, (): boolean => {
-    if (process.platform !== 'darwin') return false
-    Menu.sendActionToFirstResponder('startDictation:')
-    return true
-  })
+  // Voice input in the composer, on every platform: the system is asked for the microphone, and
+  // the recording is turned into text here, on the user's OpenRouter key, which never leaves main.
+  handle(IpcChannel.MicrophoneRequest, () => requestMicrophoneAccess())
+  handle(IpcChannel.VoiceTranscribe, (_event, recording: unknown) => transcribeRecording(recording))
 
   handle(IpcChannel.GetLogTail, () => readLogTail())
   handle(IpcChannel.RevealLogFile, () => {
