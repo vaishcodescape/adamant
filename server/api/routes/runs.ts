@@ -34,6 +34,9 @@ const MAX_RUN_REQUEST_BYTES = 16 * 1024
 // retry; a client-chosen value has no reason to be longer than this.
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255
 
+/** Server-side triggers; POST /repositories/:id/conflicts/resolve is the way to ask for one. */
+const RESERVED_KEY_PREFIXES = ['conflict:', 'security:']
+
 // Every new run is paid for: model tokens, a sandbox container, GitHub API
 // calls. A person starts a handful; a script with a session started any number,
 // each with a fresh idempotency key. Per user, not per address, so a shared
@@ -93,6 +96,11 @@ export function createRunsRoute(
     }
     if (!COMMIT_SHA.test(sourceSha)) {
       return c.json({ error: 'sourceSha must be a full commit SHA' }, 400)
+    }
+    // These keys mark a run as a conflict or vulnerability repair, which only the server queues
+    // with the repair it needs. Here one became a `conflict` run that was really a plain heal.
+    if (RESERVED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      return c.json({ error: 'That Idempotency-Key prefix is reserved for Adamant.' }, 400)
     }
     const modelSettings = HealModelSettingsSchema.safeParse(body?.modelSettings ?? {})
     if (!modelSettings.success)
