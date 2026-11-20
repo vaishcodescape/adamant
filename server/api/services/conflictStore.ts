@@ -49,13 +49,23 @@ type Row = typeof conflictResolutions.$inferSelect
 function toResolution(
   row: Row,
   run: { status: string; prNumber: number | null; prUrl: string | null } | null,
+  now: Date,
 ): ConflictResolution {
-  const reason = row.reason === null ? null : ConflictRefusalReasonSchema.parse(row.reason)
+  // A request the worker never answered (its job was lost) reads as refused, not as a spinner
+  // that never ends.
+  const lost =
+    row.status === 'requested' &&
+    now.getTime() - row.createdAt.getTime() > PENDING_REQUEST_WINDOW_MS
+  const reason = lost
+    ? 'unavailable'
+    : row.reason === null
+      ? null
+      : ConflictRefusalReasonSchema.parse(row.reason)
   return {
     id: row.id,
     repositoryId: row.repositoryId,
     trigger: row.trigger === 'automatic' ? 'automatic' : 'manual',
-    status: ConflictResolutionStatusSchema.parse(row.status),
+    status: lost ? 'refused' : ConflictResolutionStatusSchema.parse(row.status),
     prNumber: row.prNumber,
     sourceBranch: row.sourceBranch,
     targetBranch: row.targetBranch,
@@ -120,12 +130,14 @@ export function createPostgresConflictStore(
         .where(eq(conflictResolutions.repositoryId, repositoryId))
         .orderBy(desc(conflictResolutions.createdAt))
         .limit(CONFLICT_LIST_LIMIT)
+      const at = now()
       return rows.map((row) =>
         toResolution(
           row.resolution,
           row.runStatus === null
             ? null
             : { status: row.runStatus, prNumber: row.prNumber, prUrl: row.prUrl },
+          at,
         ),
       )
     },
@@ -147,7 +159,7 @@ export function createPostgresConflictStore(
         )
         .orderBy(desc(conflictResolutions.createdAt))
         .limit(1)
-      return row ? toResolution(row, null) : null
+      return row ? toResolution(row, null, now()) : null
     },
 
     async request({ repositoryId, userId, target }) {
@@ -165,7 +177,7 @@ export function createPostgresConflictStore(
           .returning()
         if (!row) throw new Error('The conflict request was not recorded')
         await enqueueConflictRequest(tx, row.id)
-        return toResolution(row, null)
+        return toResolution(row, null, now())
       })
     },
 

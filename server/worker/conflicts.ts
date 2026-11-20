@@ -180,7 +180,16 @@ export async function conflictRequestStep(
   }
 
   if ('reason' in resolved) return refuse(resolved.reason, resolved.known)
-  return deps.store.queue(request, resolved.repair, conflictIdempotencyKey(resolved.repair))
+  try {
+    return await deps.store.queue(request, resolved.repair, conflictIdempotencyKey(resolved.repair))
+  } catch (error) {
+    // The job is not retried, so a failed queue must still answer the request.
+    deps.logger?.error('conflict request could not be queued', {
+      requestId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return refuse('unavailable')
+  }
 }
 
 function knownColumns(known: Known = {}) {

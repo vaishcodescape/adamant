@@ -203,6 +203,24 @@ describe('conflict request job', () => {
     assert.equal(errors.length, 1)
   })
 
+  it('records unavailable when the heal cannot be queued, instead of leaving it requested', async () => {
+    const { store, refused } = fakeStore(pending())
+    store.queue = async () => {
+      throw new Error('deadlock detected')
+    }
+    const errors: string[] = []
+    const { github } = fakeGitHub()
+
+    const outcome = await conflictRequestStep(
+      { requestId: REQUEST_ID },
+      { store, github, logger: { error: (message) => errors.push(message) } },
+    )
+
+    assert.deepEqual(outcome, { status: 'refused', reason: 'unavailable' })
+    assert.equal(refused[0]?.reason, 'unavailable')
+    assert.equal(errors.length, 1)
+  })
+
   it('records unavailable when the GitHub App is not configured', async () => {
     const { store, refused } = fakeStore(pending())
     await conflictRequestStep({ requestId: REQUEST_ID }, { store, github: null })
