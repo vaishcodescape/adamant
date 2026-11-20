@@ -55,6 +55,8 @@ function fakeHost(
     latest?: string | null
     status?: 'running' | 'succeeded'
     failStartOnce?: boolean
+    startError?: string
+    forgotten?: string
   } = {},
 ) {
   const methods: string[] = []
@@ -76,12 +78,15 @@ function fakeHost(
         case 'start':
           if (failStart) {
             failStart = false
-            throw new Error('Repository not found')
+            throw new Error(options.startError ?? 'Repository not found')
           }
           return { id: NEW_SCAN, repositoryId: REPO, baseSha: HEAD, status: 'running' }
         case 'cancel':
           return { cancelled: true }
         case 'summary': {
+          if ((request as { runId: string }).runId === options.forgotten) {
+            throw new Error('Workflow not found')
+          }
           const status = options.status ?? 'succeeded'
           return {
             workflow: { id: SCAN, repositoryId: REPO, baseSha: HEAD, status },
@@ -200,6 +205,33 @@ describe('performance scan reader', () => {
     assert.equal(scan.runId, NEW_SCAN)
     assert.deepEqual(methods, ['latestWorkflow', 'start', 'repositories', 'start', 'summary'])
     assert.equal(cache.repositoryIds.get(folder.folder), REPO)
+  })
+
+  it('does not start a second scan when a start fails for another reason', async () => {
+    const { host, methods } = fakeHost({
+      latest: null,
+      failStartOnce: true,
+      startError: 'Repository host request timed out',
+    })
+    const cache = createScanCache()
+    cache.repositoryIds.set(folder.folder, REPO)
+
+    await assert.rejects(startScan(host, cache, folder), /timed out/)
+    assert.deepEqual(methods, ['latestWorkflow', 'start'])
+  })
+
+  it('finds the scan again when the host forgot the one it remembered', async () => {
+    const forgotten = '00000000-0000-4000-8000-0000000000ee'
+    const { host, methods } = fakeHost({ latest: SCAN, forgotten })
+    const cache = createScanCache()
+    cache.repositoryIds.set(folder.folder, REPO)
+    cache.latestRun.set(folder.folder, forgotten)
+
+    const scan = await readScan(host, cache, folder)
+
+    assert.equal(scan.runId, SCAN)
+    assert.deepEqual(methods, ['summary', 'repositories', 'latestWorkflow', 'summary'])
+    assert.equal(cache.latestRun.get(folder.folder), SCAN)
   })
 
   it('cancels a running scan and reads it once more', async () => {

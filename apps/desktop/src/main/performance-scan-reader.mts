@@ -28,7 +28,7 @@ export interface ScanFolder {
 
 /**
  * What is remembered between reads for the life of the host. Each fact can only go stale by the
- * host forgetting a repository, which `startScan` recovers from.
+ * host forgetting a repository or a scan, which both reads recover from.
  */
 export interface ScanCache {
   /** The host's repository id for each folder, so the full repository list is read once. */
@@ -63,6 +63,16 @@ async function repositoryIdOf(
   if (!known) return null
   cache.repositoryIds.set(target.folder, known.id)
   return known.id
+}
+
+/** The host's answer for a repository or workflow it does not have. */
+function isNotFound(error: unknown): boolean {
+  return error instanceof Error && /(Repository|Workflow) not found/.test(error.message)
+}
+
+function forget(cache: ScanCache, folder: string): void {
+  cache.repositoryIds.delete(folder)
+  cache.latestRun.delete(folder)
 }
 
 function noScan(headSha: string | null): PerformanceScan {
@@ -123,18 +133,29 @@ export async function readScan(
   const repositoryId = await repositoryIdOf(host, cache, target, false)
   if (repositoryId === null) return noScan(target.headSha)
   let runId = cache.latestRun.get(target.folder)
-  if (!runId) {
-    const latest = z.nullable(Workflow).parse(
+  if (runId !== undefined) {
+    try {
+      return await scanOf(host, runId, target.headSha)
+    } catch (error) {
+      // A remembered scan the host no longer knows (its database was reset, say): forget what
+      // this folder remembers and look it up once more from scratch.
+      if (!isNotFound(error)) throw error
+      forget(cache, target.folder)
+      return readScan(host, cache, target)
+    }
+  }
+  const latest = z
+    .nullable(Workflow)
+    .parse(
       await call(host, {
         method: 'latestWorkflow',
         repositoryId,
         keyPrefix: PERFORMANCE_KEY_PREFIX,
       }),
     )
-    if (latest === null) return noScan(target.headSha)
-    runId = latest.id
-    cache.latestRun.set(target.folder, runId)
-  }
+  if (latest === null) return noScan(target.headSha)
+  runId = latest.id
+  cache.latestRun.set(target.folder, runId)
   return scanOf(host, runId, target.headSha)
 }
 
@@ -163,7 +184,9 @@ export async function startScan(
     started = await start()
   } catch (error) {
     // A remembered id the host no longer knows (its database was reset, say): look it up again.
-    if (!cache.repositoryIds.delete(target.folder)) throw error
+    // Only on that error, so a lost response to a start that did commit never starts a second scan.
+    if (!isNotFound(error) || !cache.repositoryIds.has(target.folder)) throw error
+    forget(cache, target.folder)
     started = await start()
   }
   cache.latestRun.set(target.folder, started.id)
