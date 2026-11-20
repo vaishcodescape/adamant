@@ -75,7 +75,7 @@ export function CurrentHealsSection(): ReactNode {
   const headingId = useId()
   const sectionRef = useRef<HTMLElement>(null)
 
-  const visibleOrder = withoutHidden(order, hidden)
+  const visibleOrder = withoutHidden(order, heals, hidden)
   const groups = groupHeals(visibleOrder, heals)
   const isEmpty = order.length === 0
   const allCleared = !isEmpty && visibleOrder.length === 0
@@ -92,7 +92,16 @@ export function CurrentHealsSection(): ReactNode {
     const delta = event.key === 'ArrowDown' ? 1 : -1
     targets[Math.max(0, Math.min(index + delta, targets.length - 1))]?.focus()
   }
-  const groupProps = { repositories, onOpen: openHeal, onHide: hide, onRowKeyDown }
+  // Focus moves to the row after the cleared one (or before it, at the end), so a keyboard user
+  // is not dropped on the page when the X they pressed goes away.
+  const hideHeal = (heal: HealEntry): void => {
+    const rows = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>(ROW_SELECTOR) ?? [])
+    const index = rows.findIndex((row) => row.dataset.currentHealId === heal.runId)
+    const next = index < 0 ? undefined : (rows[index + 1] ?? rows[index - 1])
+    hide(heal.runId, heal.status)
+    next?.focus()
+  }
+  const groupProps = { repositories, onOpen: openHeal, onHide: hideHeal, onRowKeyDown }
 
   return (
     <section
@@ -173,7 +182,7 @@ function CurrentHealGroup(props: {
   readonly items: ReadonlyArray<HealEntry>
   readonly repositories: Readonly<Record<string, RepositoryEntry>>
   readonly onOpen: (runId: string) => void
-  readonly onHide: (runId: string) => void
+  readonly onHide: (heal: HealEntry) => void
   readonly onRowKeyDown: (event: KeyboardEvent<HTMLElement>) => void
 }): ReactNode {
   const headingId = useId()
@@ -219,7 +228,7 @@ function CurrentHealRow(props: {
   readonly heal: HealEntry
   readonly repository: RepositoryEntry | null
   readonly onOpen: (runId: string) => void
-  readonly onHide: (runId: string) => void
+  readonly onHide: (heal: HealEntry) => void
   readonly onRowKeyDown: (event: KeyboardEvent<HTMLElement>) => void
 }): ReactNode {
   const { heal, repository } = props
@@ -255,7 +264,7 @@ function CurrentHealRow(props: {
           type="button"
           aria-label={`Remove ${heal.title} from this list`}
           data-testid="current-heal-remove"
-          onClick={() => props.onHide(heal.runId)}
+          onClick={() => props.onHide(heal)}
           className="inline-flex w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/list-row:opacity-100 hover:bg-accent/40 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring active:press-scrim"
         >
           <X className="size-3.5" aria-hidden />
