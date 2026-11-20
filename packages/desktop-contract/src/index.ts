@@ -95,6 +95,10 @@ export const IpcChannel = {
   RepositoryHealStopAll: 'repos:heal-stop-all',
   RepositoryVulnerabilitiesGet: 'repos:vulnerabilities-get',
   RepositoryVulnerabilityFix: 'repos:vulnerability-fix',
+  RepositoryConflictsGet: 'repos:conflicts-get',
+  RepositoryConflictResolve: 'repos:conflict-resolve',
+  RepositoryConflictSettingsGet: 'repos:conflict-settings-get',
+  RepositoryConflictSettingsSet: 'repos:conflict-settings-set',
   ReposList: 'repos:list',
   SettingsGet: 'settings:get',
   SettingsSetAutoMerge: 'settings:set-auto-merge',
@@ -1245,6 +1249,21 @@ export interface AdamantApi {
     repositoryId: string,
     findingId: string,
   ): Promise<{ runId: string; status: string }>
+  /** Merge-conflict requests on this repository, the sync's own included, newest first. */
+  getRepositoryConflicts(repositoryId: string): Promise<ConflictResolution[]>
+  /**
+   * Asks for a pull request's conflicts, or two branches', to be resolved by a heal. Resolves at
+   * once with the request (`requested`); the worker then queues the heal or refuses with a reason.
+   */
+  resolveRepositoryConflict(
+    repositoryId: string,
+    request: ResolveConflictRequest,
+  ): Promise<ConflictResolution>
+  getRepositoryConflictSettings(repositoryId: string): Promise<ConflictSettingsStatus>
+  setRepositoryConflictSettings(
+    repositoryId: string,
+    settings: ConflictSettings,
+  ): Promise<ConflictSettingsStatus>
 
   getSettings(): Promise<UserSettings>
   setAutoMerge(autoMerge: boolean): Promise<UserSettings>
@@ -1820,6 +1839,66 @@ export interface RepositoryActivity {
   }[]
   errors: string[]
   checkedAt: string
+}
+
+/** Mirrors `ResolveConflictRequestSchema`: a pull request, or two branches with none between them. */
+export type ResolveConflictRequest =
+  | { prNumber: number }
+  | {
+      /** The branch the resolution lands on, through a fix pull request into it. */
+      sourceBranch: string
+      /** The branch merged into it. */
+      targetBranch: string
+    }
+
+/** Mirrors `ConflictRefusalReasonSchema`. Show `ConflictResolution.message` rather than these. */
+export type ConflictRefusalReason =
+  | 'not_found'
+  | 'not_open'
+  | 'cross_repository'
+  | 'unsupported'
+  | 'no_conflict'
+  | 'checking'
+  | 'healing_off'
+  | 'daily_limit'
+  | 'unavailable'
+
+/** Mirrors `ConflictResolutionSchema` in `@adamant/contract`. */
+export interface ConflictResolution {
+  id: string
+  repositoryId: string
+  /** `automatic` when the background sync found the conflicting pull request itself. */
+  trigger: 'manual' | 'automatic'
+  /** `requested` until the worker has read GitHub; then `queued` (see `run`) or `refused`. */
+  status: 'requested' | 'queued' | 'refused'
+  /** Null for two branches with no pull request between them. */
+  prNumber: number | null
+  sourceBranch: string | null
+  targetBranch: string | null
+  sourceSha: string | null
+  targetSha: string | null
+  reason: ConflictRefusalReason | null
+  /** Why it was refused, written to be shown as it is; null unless refused. */
+  message: string | null
+  /** The conflict heal; follow it like any heal (getRun, the activity stream). */
+  run: {
+    id: string
+    status: RunStatus
+    /** The fix pull request into `sourceBranch`, once opened. */
+    prNumber: number | null
+    prUrl: string | null
+  } | null
+  requestedAt: string
+  updatedAt: string
+}
+
+/** Mirrors `ConflictSettingsSchema`: whether the sync resolves conflicting pull requests itself. */
+export interface ConflictSettings {
+  autoResolve: boolean
+}
+
+export interface ConflictSettingsStatus extends ConflictSettings {
+  canManage: boolean
 }
 
 export interface DesktopSecurityFinding {
