@@ -9,6 +9,8 @@ interface HealRailProps {
   readonly scopeId: string
   /** The panel the sidebar shows; null while the sidebar is collapsed. */
   readonly activePanel: HealPanelId | null
+  /** The panels this heal offers, in rail order. */
+  readonly panels: ReadonlyArray<HealPanelId>
   /** How many things a panel lists, drawn on its icon. Zero and absent draw nothing. */
   readonly counts: Readonly<Partial<Record<HealPanelId, number>>>
   /** Clicked a panel's icon: the owner opens it, or collapses the sidebar if it is the open one. */
@@ -20,8 +22,9 @@ interface HealRailProps {
 /** A heal's panels as the shell's rail draws them. */
 export function healShellPanels(
   counts: Readonly<Partial<Record<HealPanelId, number>>>,
+  panels: ReadonlyArray<HealPanelId> = HEAL_PANEL_IDS,
 ): ReadonlyArray<ShellPanel<HealPanelId>> {
-  return HEAL_PANEL_IDS.map((id) => ({
+  return panels.map((id) => ({
     id,
     title: HEAL_PANEL_META[id].title,
     icon: HEAL_PANEL_META[id].icon,
@@ -37,7 +40,7 @@ export function HealRail(props: HealRailProps): ReactNode {
       testId="heal"
       label="Heal panels"
       surface="heal"
-      panels={healShellPanels(props.counts)}
+      panels={healShellPanels(props.counts, props.panels)}
       activePanel={props.activePanel}
       onSelect={props.onSelect}
       dividesSidebar={props.dividesSidebar}

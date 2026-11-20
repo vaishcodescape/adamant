@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
 import { GitPullRequest } from 'lucide-react'
 import { externalUrl, type RunKind, type RunStatus } from '@adamant/desktop-contract'
+import { DeployEnvironmentChip } from '@/components/heals/heal-deploy-panel'
 import { HealKindBadge, HealStatusBadge } from '@/components/heals/heal-status-badge'
 import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-corner-actions'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,8 @@ interface HealHeaderProps {
   /** Null until the run or the heal directory has answered. */
   readonly status: RunStatus | null
   readonly kind?: RunKind | null
+  /** A CD heal's deploy environment ("production"), shown beside its kind. */
+  readonly environment?: string | null
   /** The run is still being read, so a missing status is a placeholder and not a gap. */
   readonly loading: boolean
   readonly repository: { readonly owner: string; readonly name: string } | null
@@ -33,6 +36,7 @@ export function HealHeader(props: HealHeaderProps): ReactNode {
     >
       <h1 className="min-w-0 truncate text-ui-sm font-medium">{props.title}</h1>
       {props.kind ? <HealKindBadge kind={props.kind} className={undefined} /> : null}
+      {props.environment ? <DeployEnvironmentChip environment={props.environment} /> : null}
       {props.status !== null ? (
         <HealStatusBadge status={props.status} className={undefined} />
       ) : props.loading ? (
