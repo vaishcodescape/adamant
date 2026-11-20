@@ -6,6 +6,8 @@ import {
   type AgentPromptTurn,
 } from '@adamant/desktop-contract'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
+import { queryClient } from '@/lib/query-client'
+import { filesQueryKeys } from '@/lib/query-keys/files'
 import { activeProviderId } from '@/lib/providers/provider-enablement'
 import { useAgentContextStore } from '@/stores/composer/agent-context-store'
 import { draftAttachmentsOf, useComposerAttachmentStore } from '@/stores/composer/attachment-store'
@@ -175,6 +177,12 @@ export function useAgentChat(
       onTurn: (next) => {
         setStartingId(null)
         setTurn(chatKey, next)
+        // A finished turn may have written files. The folder watch normally reports them; this
+        // covers a folder main could not watch, so the changes list (and Undo all) is never
+        // left behind the checkout.
+        if (next.state !== 'running') {
+          void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(folder) })
+        }
         if (next.error !== null) setSendError(next.error)
         else setSendError(null)
       },

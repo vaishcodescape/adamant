@@ -45,6 +45,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { TreeChevron } from '@/components/ui/tree-chevron'
 import { useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
+import { useWorkspaceWatch } from '@/hooks/api/use-workspace-watch'
 import { useUndoWorkspaceChanges } from '@/hooks/api/use-workspace-git'
 import { dirtyPathsIn, useEditorBuffers } from '@/stores/editor/editor-buffers'
 import { cn } from '@/lib/utils'
@@ -97,6 +98,12 @@ interface ChangedEntry {
  */
 export function ComposerStrip(props: ComposerStripProps): ReactNode {
   const status = useWorkspaceStatusQuery(props.folderPath)
+  // The strip's list must match the checkout when Undo all sends it: main refuses a list that
+  // has gone stale. The home composer has no workspace view watching the folder for it, so the
+  // agent's next turn left the list behind and the first Undo all failed. Watching here keeps it
+  // in step wherever the strip is shown; main counts watches, so a workspace watching the same
+  // folder is unaffected.
+  useWorkspaceWatch(props.folderPath)
   const sent = useMessageQueueStore((state) => queueOf(state.queues, props.chatKey))
   const queue = useMemo(
     () => sent.filter((message) => message.id !== props.runningId),
