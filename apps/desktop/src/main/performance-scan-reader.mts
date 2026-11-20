@@ -144,15 +144,13 @@ export async function readScan(
       return readScan(host, cache, target)
     }
   }
-  const latest = z
-    .nullable(Workflow)
-    .parse(
-      await call(host, {
-        method: 'latestWorkflow',
-        repositoryId,
-        keyPrefix: PERFORMANCE_KEY_PREFIX,
-      }),
-    )
+  const latest = z.nullable(Workflow).parse(
+    await call(host, {
+      method: 'latestWorkflow',
+      repositoryId,
+      keyPrefix: PERFORMANCE_KEY_PREFIX,
+    }),
+  )
   if (latest === null) return noScan(target.headSha)
   runId = latest.id
   cache.latestRun.set(target.folder, runId)
