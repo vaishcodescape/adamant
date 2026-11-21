@@ -2431,7 +2431,8 @@ app.listen(3000);`,
         unavailable: async () => null,
         run: async (opts: SandboxExecutionOptions) => {
           if (!opts.networkContainer && !opts.detached) {
-            // Delete fixtureDir during execution to cause chmod restoration failure in finally
+            // Restore directory write permissions so recursive removal succeeds on Linux.
+            await fs.chmod(fixtureDir, 0o700)
             await fs.rm(fixtureDir, { recursive: true, force: true })
             return {
               success: false,
