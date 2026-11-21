@@ -41,6 +41,7 @@ export function createUnavailableGitProvider(): GitProvider {
     resetToBase: async () => unavailable('git_reset'),
     listFiles: async () => unavailable('git_list_files'),
     search: async () => unavailable('git_search'),
+    conflictStillActive: async () => unavailable('conflict_still_active'),
   }
 }
 

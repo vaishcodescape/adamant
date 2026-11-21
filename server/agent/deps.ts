@@ -28,6 +28,17 @@ export interface GitProvider {
   baseBranchHead?(): Promise<string | null>
   /** Logs of the failed jobs only, never the whole workflow run. */
   getFailureLogs(): Promise<string>
+
+  /**
+   * Re-validates that the PR this run is repairing still has merge conflicts.
+   * Only conflict runs call this; it exists so the graph can re-check GitHub
+   * before each attempt instead of trusting conflict data captured at queue
+   * time, which may have gone stale while the run was waiting.
+   *
+   * Returns true when the PR is still CONFLICTING, false when GitHub reports it
+   * clean or merged, and throws when GitHub state is unknown or unavailable.
+   */
+  conflictStillActive(): Promise<boolean>
   /**
    * A file from the run's checkout, located by a path as a CI log prints it.
    * Confined to the worktree; null when nothing there matches.

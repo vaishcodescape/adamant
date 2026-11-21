@@ -392,6 +392,7 @@ describe('GitHub App client', () => {
       headRef: 'adamant/run-1',
       headSha: tested,
       headRepoFullName: 'acme/eval',
+      mergeable: undefined,
     })
   })
 
@@ -539,6 +540,45 @@ describe('GitHub App client', () => {
         return true
       },
     )
+  })
+
+  it('returns the mergeable flag from the pull request state', async () => {
+    for (const [mergeable, expected] of [
+      [true, true],
+      [false, false],
+    ] as const) {
+      const { fetchImpl } = stubFetch({
+        '/access_tokens': { token: 'ghs_minted' },
+        'GET /pulls/7': ourPr({ mergeable }),
+      })
+      const client = createGitHubClient(config, fetchImpl)
+
+      const state = await client.pullRequestState({
+        installationId: '99',
+        owner: 'acme',
+        name: 'eval',
+        prNumber: 7,
+      })
+
+      assert.equal(state.mergeable, expected)
+    }
+  })
+
+  it('treats an absent mergeable flag as unknown and fails closed', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      'GET /pulls/7': ourPr(),
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    const state = await client.pullRequestState({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      prNumber: 7,
+    })
+
+    assert.equal(state.mergeable, undefined)
   })
 })
 

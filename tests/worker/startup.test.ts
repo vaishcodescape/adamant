@@ -40,6 +40,9 @@ const git = {
   resetToBase: async () => {},
   listFiles: async () => [],
   search: async () => '',
+  conflictStillActive: async () => {
+    throw new Error('conflictStillActive is not supported for this test double')
+  },
 } as GitProvider
 
 const sandbox = {

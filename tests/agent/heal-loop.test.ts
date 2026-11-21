@@ -64,6 +64,7 @@ function fakeGit(journal: Journal, overrides: Partial<GitProvider> = {}): GitPro
       journal.mergedHeads.push(headSha)
     },
     getFailureLogs: async () => failingLog,
+    conflictStillActive: async () => true,
     readFile: async (fromLog) =>
       fromLog === 'src/sum.ts'
         ? { path: 'src/sum.ts', text: 'export function sum(a, b) {\n  return a - b\n}\n' }
@@ -628,5 +629,94 @@ describe('autonomous heal loop', () => {
     assert.ok(mergeTool, 'merge_pull_request tool invocation must be recorded')
     assert.equal(mergeTool.outcome, 'error')
     assert.match(String(mergeTool.errorMessage), /405/)
+  })
+
+  it('completes the run without fetch or checkout when a conflict repair is no longer active', async () => {
+    const log = journal()
+    const recorder = createMemoryRecorder()
+    let checkedActive = false
+    let fetchCalled = false
+    let checkoutCalled = false
+
+    const graph = compileHealGraph({
+      git: fakeGit(log, {
+        conflictStillActive: async () => {
+          checkedActive = true
+          return false
+        },
+        fetch: async () => {
+          fetchCalled = true
+        },
+        checkout: async () => {
+          checkoutCalled = true
+        },
+      }),
+      sandbox: sandboxScript([pass]),
+      llm: scriptedLlm(['diff']),
+      recorder,
+    })
+
+    const finalState = await graph.invoke({
+      runId: 'run-conflict-resolved',
+      repository,
+      kind: 'conflict',
+      baseSha: 'abc',
+    })
+
+    assert.equal(finalState.status, 'completed')
+    assert.match(String(finalState.error), /Conflict was resolved externally/)
+    assert.equal(checkedActive, true, 'must check conflictStillActive')
+    assert.equal(fetchCalled, false, 'must not call fetch')
+    assert.equal(checkoutCalled, false, 'must not call checkout')
+
+    const audit = recorder.audits.find((row) => row.eventType === 'run.conflict_resolved')
+    assert.ok(audit, 'must record run.conflict_resolved audit event')
+    assert.equal(audit?.payload.stage, 'retrieve')
+  })
+
+  it('fails the run gracefully and audits run.conflict_check_failed when conflictStillActive is missing', async () => {
+    const recorder = createMemoryRecorder()
+    let fetchCalled = false
+    let checkoutCalled = false
+
+    // Git provider without the conflictStillActive method
+    const git = fakeGit(journal(), {
+      fetch: async () => {
+        fetchCalled = true
+      },
+      checkout: async () => {
+        checkoutCalled = true
+      },
+    })
+    delete (git as any).conflictStillActive
+
+    const graph = compileHealGraph({
+      git,
+      sandbox: sandboxScript([pass]),
+      llm: scriptedLlm(['diff']),
+      recorder,
+    })
+
+    const finalState = await graph.invoke({
+      runId: 'run-conflict-missing',
+      repository,
+      kind: 'conflict',
+      baseSha: 'abc',
+    })
+
+    assert.equal(finalState.status, 'failed')
+    assert.match(String(finalState.error), /Conflict run initialized without conflictStillActive support/)
+    assert.equal(fetchCalled, false, 'must not call fetch')
+    assert.equal(checkoutCalled, false, 'must not call checkout')
+    assert.equal(
+      recorder.audits.some((row) => row.eventType === 'run.conflict_resolved'),
+      false,
+      'must not emit run.conflict_resolved',
+    )
+
+    const audit = recorder.audits.find((row) => row.eventType === 'run.conflict_check_failed')
+    assert.ok(audit, 'must record run.conflict_check_failed audit event')
+    assert.equal(audit?.payload.stage, 'retrieve')
+    assert.match(String(audit?.payload.error), /Conflict run initialized without conflictStillActive support/)
   })
 })

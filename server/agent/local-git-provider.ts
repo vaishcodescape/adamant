@@ -124,6 +124,12 @@ export class LocalGitProvider implements GitProvider {
     // Local runs never auto-merge directly; merging is governed by the VPS HITL gate.
   }
 
+  async conflictStillActive(): Promise<boolean> {
+    // Local runs never repair a remote pull request, so there is no GitHub
+    // merge state to re-check. Fail closed rather than silently returning true.
+    throw new Error('conflictStillActive is not supported for local runs')
+  }
+
   async baseBranchHead(): Promise<string | null> {
     if (!this.repoPath) return null
     try {

@@ -32,8 +32,11 @@ const mockGit = (overrides: Partial<GitProvider> = {}): GitProvider => ({
   resetToBase: async () => {},
   listFiles: async () => [],
   search: async () => '',
-  ...overrides,
-})
+    conflictStillActive: async () => {
+      throw new Error('conflictStillActive is not supported for this test double')
+    },
+    ...overrides,
+  })
 
 describe('Agent System LangGraph Core', () => {
   const createMockDeps = (): AgentDependencies & {

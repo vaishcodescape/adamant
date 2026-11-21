@@ -21,6 +21,7 @@ export const ALLOWED_GIT_TOOLS = [
   'git_list_files',
   'git_search',
   'git_reset',
+  'conflict_still_active',
 ] as const
 
 export type GitToolName = (typeof ALLOWED_GIT_TOOLS)[number]
@@ -196,6 +197,10 @@ export class SecureGitClient {
   /** The text is logged; matches are not, as file contents are not. */
   async search(text: string): Promise<string> {
     return this.guarded('git_search', { text }, () => this.git.search(text))
+  }
+
+  async conflictStillActive(): Promise<boolean> {
+    return this.guarded('conflict_still_active', {}, () => this.git.conflictStillActive!())
   }
 
   /** Named dispatch for anything that reaches the gateway by name. Fails closed. */
