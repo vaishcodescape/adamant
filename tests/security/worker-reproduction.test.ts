@@ -72,6 +72,7 @@ import {
   calculateCanaryPath,
   discoverLegitimateResource,
   runWorkerReproductionCheck,
+  selectNonOwnerUser,
   type RouteContract,
   HARNESS_RESULT_START,
   HARNESS_RESULT_END,
@@ -83,6 +84,7 @@ describe('Worker Reproduction: Route Contract & Probe Harness (Step C.2)', () =>
 
   before(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'adamant-repro-test-'))
+    await fs.chmod(tempDir, 0o755)
   })
 
   after(async () => {
@@ -1780,6 +1782,954 @@ app.listen(3000);`,
       assert.ok(!JSON.stringify(logged[0]?.meta).includes('insert into findings'))
       assert.ok(JSON.stringify(logged[0]?.meta).includes('[redacted-db-url]'))
     })
+
+    it('17. enforces Linux-compatible non-owner UID permissions across workspace, cache, supervisor, and canary', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'perm-check-repo-'))
+      const initialMode = 0o755
+      await fs.chmod(fixtureDir, initialMode)
+      const code = `
+        import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);
+      `
+      await fs.writeFile(path.join(fixtureDir, 'server.js'), code)
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+
+      let installUser: string | undefined
+      let installWorkspaceMode: number | null = null
+      let nodeModulesMode: number | null = null
+      let cacheMode: number | null = null
+      let supervisorDirMode: number | null = null
+      let supervisorScriptMode: number | null = null
+      let canaryDirMode: number | null = null
+      let canaryFileMode: number | null = null
+      let supervisorReadOnlyWorkspace: boolean | undefined
+
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (!opts.networkContainer && !opts.detached) {
+            // Stage 1: Dependency Installation Container
+            installUser = opts.user
+            if (opts.workspacePath) {
+              const wsStat = await fs.stat(opts.workspacePath)
+              installWorkspaceMode = wsStat.mode & 0o777
+              const nmStat = await fs.stat(path.join(opts.workspacePath, 'node_modules'))
+              nodeModulesMode = nmStat.mode & 0o777
+            }
+            if (opts.cacheDir) {
+              const cStat = await fs.stat(opts.cacheDir)
+              cacheMode = cStat.mode & 0o777
+            }
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: '',
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          if (opts.detached) {
+            // Stage 2: Application Container
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: 'app-c1',
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          if (opts.networkContainer) {
+            // Stage 2: Probe Supervisor Container
+            supervisorReadOnlyWorkspace = opts.readOnlyWorkspace
+            if (opts.workspacePath) {
+              const sStat = await fs.stat(opts.workspacePath)
+              supervisorDirMode = sStat.mode & 0o777
+              const scriptStat = await fs.stat(
+                path.join(opts.workspacePath, 'repro-supervisor.mjs'),
+              )
+              supervisorScriptMode = scriptStat.mode & 0o777
+            }
+            const canaryMount = opts.extraMounts?.find((m) => m.containerPath === '/adamant-canary')
+            if (canaryMount) {
+              const canDirStat = await fs.stat(canaryMount.hostPath)
+              canaryDirMode = canDirStat.mode & 0o777
+              const files = await fs.readdir(canaryMount.hostPath).catch(async () => {
+                // If directory is 0111, readdir fails with EACCES on POSIX. Temporarily chmod 0700 to inspect file
+                await fs.chmod(canaryMount.hostPath, 0o700)
+                const f = await fs.readdir(canaryMount.hostPath)
+                await fs.chmod(canaryMount.hostPath, 0o111)
+                return f
+              })
+              if (files && files[0]) {
+                const canFileStat = await fs.stat(path.join(canaryMount.hostPath, files[0]))
+                canaryFileMode = canFileStat.mode & 0o777
+              }
+            }
+            const supervisorStdout = [
+              HARNESS_RESULT_START,
+              JSON.stringify({ status: 'reproduced', evidence: { proofType: 'canary' } }),
+              HARNESS_RESULT_END,
+            ].join('\n')
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: supervisorStdout,
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-perm-check',
+        finding: {
+          findingId: 'f-perm-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.equal(result.status, 'reproduced')
+      assert.strictEqual(supervisorReadOnlyWorkspace, true)
+      assert.ok(installUser === '10001:10001' || installUser === '10002:10002')
+
+      if (process.platform !== 'win32') {
+        // Sanitized workspace root has NO write permissions for owner, group, or other (mode 0555)
+        assert.ok(installWorkspaceMode !== null)
+        assert.strictEqual(installWorkspaceMode & 0o200, 0, 'No owner write')
+        assert.strictEqual(installWorkspaceMode & 0o020, 0, 'No group write')
+        assert.strictEqual(installWorkspaceMode & 0o002, 0, 'No other write')
+        assert.strictEqual(installWorkspaceMode & 0o777, 0o555)
+        // Dedicated node_modules directory IS writable by container UID 1000 (mode 0777)
+        assert.strictEqual(nodeModulesMode, 0o777)
+        assert.strictEqual(cacheMode, 0o777)
+        assert.strictEqual(supervisorDirMode, 0o755)
+        assert.strictEqual(supervisorScriptMode, 0o644)
+        assert.strictEqual(canaryDirMode, 0o111)
+        assert.strictEqual(canaryFileMode, 0o444)
+
+        const restoredStat = await fs.stat(fixtureDir)
+        assert.strictEqual(restoredStat.mode & 0o777, initialMode)
+      }
+    })
+
+    it('18. fail-closed: stops execution before launching Docker when permission preparation fails', async () => {
+      let dockerRunCalled = false
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async () => {
+          dockerRunCalled = true
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const nonExistentWorkspace = path.join(tempDir, 'non-existent-workspace-path')
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-fail-closed-perm',
+        finding: {
+          findingId: 'f-perm-fail',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: nonExistentWorkspace,
+        docker: mockDocker,
+      })
+
+      assert.equal(result.status, 'execution_error')
+      assert.equal(result.reproduced, false)
+      assert.match(result.reason ?? '', /Failed to prepare reproduction workspace permissions/i)
+      assert.strictEqual(dockerRunCalled, false)
+    })
+
+    it('19. root files immutability: package.json, package-lock.json and source files remain unchanged', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'immutability-check-repo-'))
+      await fs.chmod(fixtureDir, 0o755)
+
+      const serverCode = `
+        import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);
+      `
+      const pkgJson = JSON.stringify(
+        { name: 'immutable-app', version: '1.0.0', scripts: { start: 'node server.js' } },
+        null,
+        2,
+      )
+      const lockJson = JSON.stringify(
+        {
+          name: 'immutable-app',
+          version: '1.0.0',
+          lockfileVersion: 3,
+          requires: true,
+          packages: { '': { name: 'immutable-app', version: '1.0.0' } },
+        },
+        null,
+        2,
+      )
+
+      await fs.writeFile(path.join(fixtureDir, 'server.js'), serverCode, 'utf8')
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>', 'utf8')
+      await fs.writeFile(path.join(fixtureDir, 'package.json'), pkgJson, 'utf8')
+      await fs.writeFile(path.join(fixtureDir, 'package-lock.json'), lockJson, 'utf8')
+
+      const supervisorStdout = [
+        HARNESS_RESULT_START,
+        JSON.stringify({ status: 'reproduced', evidence: { proofType: 'canary' } }),
+        HARNESS_RESULT_END,
+      ].join('\n')
+
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (opts.networkContainer) {
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: supervisorStdout,
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 50,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-immutable-test',
+        finding: {
+          findingId: 'f-immutable-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.equal(result.status, 'reproduced')
+
+      // Verify files remain byte-identical
+      const afterServer = await fs.readFile(path.join(fixtureDir, 'server.js'), 'utf8')
+      const afterPkg = await fs.readFile(path.join(fixtureDir, 'package.json'), 'utf8')
+      const afterLock = await fs.readFile(path.join(fixtureDir, 'package-lock.json'), 'utf8')
+
+      assert.strictEqual(afterServer, serverCode)
+      assert.strictEqual(afterPkg, pkgJson)
+      assert.strictEqual(afterLock, lockJson)
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+    })
+
+    it('20. rejects node_modules when it is a symbolic link to an external directory', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'symlink-repo-'))
+      const externalDir = await fs.mkdtemp(path.join(tempDir, 'external-dir-'))
+      const initialExternalMode = (await fs.stat(externalDir)).mode & 0o777
+
+      await fs.symlink(
+        externalDir,
+        path.join(fixtureDir, 'node_modules'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      )
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'server.js'),
+        `import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);`,
+      )
+
+      let dockerRunCalled = false
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async () => {
+          dockerRunCalled = true
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-symlink-test',
+        finding: {
+          findingId: 'f-symlink-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.strictEqual(result.status, 'execution_error')
+      assert.strictEqual(result.reproduced, false)
+      assert.match(result.reason ?? '', /symbolic link/i)
+      assert.strictEqual(dockerRunCalled, false)
+
+      // Ensure symlink target external directory was NOT modified or chmod'd to 0777
+      const afterExternalMode = (await fs.stat(externalDir)).mode & 0o777
+      assert.strictEqual(afterExternalMode, initialExternalMode)
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(externalDir, { recursive: true, force: true }).catch(() => {})
+    })
+
+    it('21. rejects node_modules when it is an unexpected filesystem object (regular file)', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'file-object-repo-'))
+      await fs.writeFile(path.join(fixtureDir, 'node_modules'), 'not a directory')
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'server.js'),
+        `import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);`,
+      )
+
+      let dockerRunCalled = false
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async () => {
+          dockerRunCalled = true
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-file-object-test',
+        finding: {
+          findingId: 'f-file-object-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.strictEqual(result.status, 'execution_error')
+      assert.strictEqual(result.reproduced, false)
+      assert.match(result.reason ?? '', /not a directory/i)
+      assert.strictEqual(dockerRunCalled, false)
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+    })
+
+    it('22. preserves and restores permissions when an existing legitimate node_modules directory is reused', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'existing-nm-repo-'))
+      const nmDir = path.join(fixtureDir, 'node_modules')
+      await fs.mkdir(nmDir, { recursive: true })
+      const initialNmMode = 0o750
+      await fs.chmod(nmDir, initialNmMode)
+
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'server.js'),
+        `import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);`,
+      )
+
+      let tempNmModeDuringInstall: number | null = null
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (!opts.networkContainer && !opts.detached) {
+            tempNmModeDuringInstall = (await fs.stat(nmDir)).mode & 0o777
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: '',
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          if (opts.detached) {
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: 'app-c1',
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          if (opts.networkContainer) {
+            const supervisorStdout = [
+              HARNESS_RESULT_START,
+              JSON.stringify({ status: 'reproduced', evidence: { proofType: 'canary' } }),
+              HARNESS_RESULT_END,
+            ].join('\n')
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: supervisorStdout,
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-existing-nm-test',
+        finding: {
+          findingId: 'f-existing-nm-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.strictEqual(result.status, 'reproduced')
+      if (process.platform !== 'win32') {
+        assert.strictEqual(tempNmModeDuringInstall, 0o777)
+        const restoredNmStat = await fs.stat(nmDir)
+        assert.strictEqual(restoredNmStat.mode & 0o777, initialNmMode)
+      }
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+    })
+
+    it('23. safely removes newly created node_modules directory on persistent workspace after reproduction', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'new-nm-repo-'))
+      const nmDir = path.join(fixtureDir, 'node_modules')
+      // Ensure node_modules does NOT exist initially
+      await assert.rejects(fs.stat(nmDir))
+
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'server.js'),
+        `import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);`,
+      )
+
+      let nmExistedDuringInstall = false
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (!opts.networkContainer && !opts.detached) {
+            nmExistedDuringInstall = await fs
+              .stat(nmDir)
+              .then(() => true)
+              .catch(() => false)
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: '',
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          if (opts.detached) {
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: 'app-c1',
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          if (opts.networkContainer) {
+            const supervisorStdout = [
+              HARNESS_RESULT_START,
+              JSON.stringify({ status: 'reproduced', evidence: { proofType: 'canary' } }),
+              HARNESS_RESULT_END,
+            ].join('\n')
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: supervisorStdout,
+              stderr: '',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-new-nm-test',
+        finding: {
+          findingId: 'f-new-nm-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.strictEqual(result.status, 'reproduced')
+      assert.strictEqual(nmExistedDuringInstall, true)
+      // Verify node_modules was cleanly removed in finally block
+      await assert.rejects(fs.stat(nmDir))
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+    })
+
+    it('24. logs structured warning when permission restoration encounters an error in finally without throwing', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'restore-warn-repo-'))
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'server.js'),
+        `import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);`,
+      )
+
+      const loggedWarnings: Array<{ msg: string; meta?: Record<string, unknown> }> = []
+      const logger = {
+        debug: () => {},
+        info: () => {},
+        warn: (msg: string, meta?: Record<string, unknown>) => {
+          if (meta !== undefined) {
+            loggedWarnings.push({ msg, meta })
+          } else {
+            loggedWarnings.push({ msg })
+          }
+        },
+        error: () => {},
+      }
+
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (!opts.networkContainer && !opts.detached) {
+            // Delete fixtureDir during execution to cause chmod restoration failure in finally
+            await fs.rm(fixtureDir, { recursive: true, force: true })
+            return {
+              success: false,
+              exitCode: 1,
+              stdout: '',
+              stderr: 'Simulated install failure',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-restore-warn-test',
+        finding: {
+          findingId: 'f-restore-warn-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+        logger,
+      })
+
+      assert.strictEqual(result.status, 'execution_error')
+      // Structured warning must have been logged without throwing in finally
+      assert.ok(loggedWarnings.length > 0)
+      assert.ok(
+        loggedWarnings.some(
+          (w) =>
+            w.msg.includes('Failed to restore workspace permissions') ||
+            w.msg.includes('Failed to remove newly created node_modules'),
+        ),
+      )
+    })
+
+    it('25. sanitizes workspace root to mode 0555 across all initial modes [0700, 0755, 0775, 0777] and restores original mode', async () => {
+      const testModes = [0o700, 0o755, 0o775, 0o777]
+
+      for (const initialMode of testModes) {
+        const fixtureDir = await fs.mkdtemp(
+          path.join(tempDir, `mode-test-${initialMode.toString(8)}-`),
+        )
+        await fs.chmod(fixtureDir, initialMode)
+
+        await fs.writeFile(
+          path.join(fixtureDir, 'package.json'),
+          JSON.stringify({ scripts: { start: 'node server.js' } }),
+        )
+        await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+        await fs.writeFile(
+          path.join(fixtureDir, 'server.js'),
+          `import express from 'express';
+          import fs from 'node:fs';
+          const app = express();
+          app.get('/download', (req, res) => {
+            fs.readFile(req.query.file, () => res.send('ok'));
+          });
+          app.listen(3000);`,
+        )
+
+        let stage1WorkspaceMode: number | null = null
+        let stage1NodeModulesMode: number | null = null
+
+        const mockDocker = {
+          unavailable: async () => null,
+          run: async (opts: SandboxExecutionOptions) => {
+            if (!opts.networkContainer && !opts.detached) {
+              const wsStat = await fs.stat(opts.workspacePath)
+              stage1WorkspaceMode = wsStat.mode & 0o777
+              const nmStat = await fs.stat(path.join(opts.workspacePath, 'node_modules'))
+              stage1NodeModulesMode = nmStat.mode & 0o777
+              return {
+                success: true,
+                exitCode: 0,
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                durationMs: 50,
+                reason: 'COMPLETED' as const,
+              }
+            }
+            if (opts.detached) {
+              return {
+                success: true,
+                exitCode: 0,
+                stdout: 'app-c1',
+                stderr: '',
+                timedOut: false,
+                durationMs: 50,
+                reason: 'COMPLETED' as const,
+              }
+            }
+            if (opts.networkContainer) {
+              const supervisorStdout = [
+                HARNESS_RESULT_START,
+                JSON.stringify({ status: 'reproduced', evidence: { proofType: 'canary' } }),
+                HARNESS_RESULT_END,
+              ].join('\n')
+              return {
+                success: true,
+                exitCode: 0,
+                stdout: supervisorStdout,
+                stderr: '',
+                timedOut: false,
+                durationMs: 50,
+                reason: 'COMPLETED' as const,
+              }
+            }
+            return {
+              success: true,
+              exitCode: 0,
+              stdout: '',
+              stderr: '',
+              timedOut: false,
+              durationMs: 0,
+              reason: 'COMPLETED' as const,
+            }
+          },
+          removeRunContainers: async () => {},
+        }
+
+        const result = await runWorkerReproductionCheck({
+          runId: `run-mode-${initialMode.toString(8)}`,
+          finding: {
+            findingId: `f-mode-${initialMode.toString(8)}`,
+            affectedFile: 'server.js',
+            targetSha: TARGET_SHA,
+          },
+          workspacePath: fixtureDir,
+          docker: mockDocker,
+        })
+
+        assert.strictEqual(result.status, 'reproduced')
+
+        if (process.platform !== 'win32') {
+          // Verify Stage 1 has NO write bits for owner, group, or other
+          assert.ok(stage1WorkspaceMode !== null)
+          assert.strictEqual(
+            stage1WorkspaceMode & 0o200,
+            0,
+            `Initial mode ${initialMode.toString(8)}: owner write must be cleared`,
+          )
+          assert.strictEqual(
+            stage1WorkspaceMode & 0o020,
+            0,
+            `Initial mode ${initialMode.toString(8)}: group write must be cleared`,
+          )
+          assert.strictEqual(
+            stage1WorkspaceMode & 0o002,
+            0,
+            `Initial mode ${initialMode.toString(8)}: other write must be cleared`,
+          )
+          assert.strictEqual(
+            stage1WorkspaceMode & 0o777,
+            0o555,
+            `Initial mode ${initialMode.toString(8)}: effective mode must be exactly 0555`,
+          )
+
+          // Verify node_modules was writable during Stage 1
+          assert.strictEqual(stage1NodeModulesMode, 0o777)
+
+          // Verify original workspace mode was restored after completion
+          const afterStat = await fs.stat(fixtureDir)
+          assert.strictEqual(
+            afterStat.mode & 0o777,
+            initialMode,
+            `Initial mode ${initialMode.toString(8)} must be restored`,
+          )
+        }
+
+        await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+      }
+    })
+
+    it('26. verifies unprivileged non-owner container UID selection across host owner UIDs [1000, 1001, 10001, 10002] and group bypass elimination', () => {
+      const testOwnerUids = [1000, 1001, 10001, 10002]
+
+      for (const ownerUid of testOwnerUids) {
+        const userStr = selectNonOwnerUser(ownerUid)
+        const parts = userStr.split(':')
+        const containerUid = Number(parts[0])
+        const containerGid = Number(parts[1])
+
+        // Strict invariant: Container UID must never match host workspace owner UID
+        assert.notStrictEqual(
+          containerUid,
+          ownerUid,
+          `Container UID (${containerUid}) must not match host owner UID (${ownerUid})`,
+        )
+        // Must be unprivileged non-root
+        assert.ok(
+          containerUid >= 10000,
+          `Container UID must be an unprivileged UID: ${containerUid}`,
+        )
+        assert.ok(
+          containerGid >= 10000,
+          `Container GID must be an unprivileged GID: ${containerGid}`,
+        )
+      }
+
+      // Default when owner UID is unknown (e.g. non-numeric or undefined)
+      const defaultUser = selectNonOwnerUser(undefined)
+      assert.strictEqual(defaultUser, '10001:10001')
+
+      // Group bypass verification:
+      // Even if original workspace mode had group write (e.g. 0775 or 0777),
+      // the calculation (origMode & ~0o222) | 0o555 guarantees group write (0o020) is 0
+      for (const m of [0o770, 0o775, 0o777]) {
+        const sanitized = (m & ~0o222) | 0o555
+        assert.strictEqual(
+          sanitized & 0o020,
+          0,
+          `Group write bit must be 0 for original mode ${m.toString(8)}`,
+        )
+      }
+    })
+
+    it('27. restores original workspace permissions even when dependency installation fails', async () => {
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'fail-restore-mode-'))
+      const initialMode = 0o775
+      await fs.chmod(fixtureDir, initialMode)
+
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ scripts: { start: 'node server.js' } }),
+      )
+      await fs.writeFile(path.join(fixtureDir, 'index.html'), '<html>ok</html>')
+      await fs.writeFile(
+        path.join(fixtureDir, 'server.js'),
+        `import express from 'express';
+        import fs from 'node:fs';
+        const app = express();
+        app.get('/download', (req, res) => {
+          fs.readFile(req.query.file, () => res.send('ok'));
+        });
+        app.listen(3000);`,
+      )
+
+      const mockDocker = {
+        unavailable: async () => null,
+        run: async (opts: SandboxExecutionOptions) => {
+          if (!opts.networkContainer && !opts.detached) {
+            // Stage 1 install fails
+            return {
+              success: false,
+              exitCode: 1,
+              stdout: '',
+              stderr: 'Simulated npm ci failure',
+              timedOut: false,
+              durationMs: 50,
+              reason: 'COMPLETED' as const,
+            }
+          }
+          return {
+            success: true,
+            exitCode: 0,
+            stdout: '',
+            stderr: '',
+            timedOut: false,
+            durationMs: 0,
+            reason: 'COMPLETED' as const,
+          }
+        },
+        removeRunContainers: async () => {},
+      }
+
+      const result = await runWorkerReproductionCheck({
+        runId: 'run-fail-restore-test',
+        finding: {
+          findingId: 'f-fail-restore-1',
+          affectedFile: 'server.js',
+          targetSha: TARGET_SHA,
+        },
+        workspacePath: fixtureDir,
+        docker: mockDocker,
+      })
+
+      assert.strictEqual(result.status, 'execution_error')
+      if (process.platform !== 'win32') {
+        const restoredStat = await fs.stat(fixtureDir)
+        assert.strictEqual(restoredStat.mode & 0o777, initialMode)
+      }
+
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+    })
   })
 
   describe('Step C.4: Real Docker Engine Live Integration Tests', () => {
@@ -1838,8 +2788,9 @@ app.listen(3000);`,
       )
 
       const liveSupDir = await fs.mkdtemp(path.join(tempDir, 'live-sup-syntax-'))
+      await fs.chmod(liveSupDir, 0o755)
       const scriptFile = path.join(liveSupDir, 'repro-supervisor.mjs')
-      await fs.writeFile(scriptFile, script, 'utf8')
+      await fs.writeFile(scriptFile, script, { mode: 0o644, encoding: 'utf8' })
 
       const runId = `live-syntax-${Date.now()}`
       const res = await liveDocker.run({
@@ -1864,6 +2815,7 @@ app.listen(3000);`,
       }
 
       const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'live-vuln-fixture-'))
+      await fs.chmod(fixtureDir, 0o755)
       const runId = `live-repro-vuln-${Date.now()}`
 
       const pkgJson = {
@@ -1981,6 +2933,7 @@ app.listen(8080);
       }
 
       const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'live-patched-fixture-'))
+      await fs.chmod(fixtureDir, 0o755)
       const runId = `live-repro-patched-${Date.now()}`
 
       const pkgJson = {
@@ -2092,6 +3045,156 @@ app.listen(8080);
       assert.equal(result.reproduced, false)
       assert.equal(result.evidence?.canaryStatus, 404)
       assert.equal(findingStatus, 'open')
+    })
+
+    it('4. live Docker: validates container UID 1000 cannot delete package.json or create root symlinks under Option E', async (t) => {
+      if (!isDockerAvailable) {
+        t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'live-sec-test-'))
+      await fs.chmod(fixtureDir, 0o755)
+      const runId = `live-sec-check-${Date.now()}`
+
+      await fs.writeFile(
+        path.join(fixtureDir, 'package.json'),
+        JSON.stringify({ name: 'sec-app', version: '1.0.0' }),
+      )
+      const nmDir = path.join(fixtureDir, 'node_modules')
+      await fs.mkdir(nmDir, { recursive: true })
+      await fs.chmod(nmDir, 0o777)
+
+      // Test 1: Container UID 1000 attempts to unlink package.json
+      const unlinkRes = await liveDocker.run({
+        runId,
+        workspacePath: fixtureDir,
+        command: 'rm package.json',
+        timeoutMs: 15_000,
+      })
+
+      // Test 2: Container UID 1000 attempts to create a root symlink
+      const symlinkRes = await liveDocker.run({
+        runId,
+        workspacePath: fixtureDir,
+        command: 'ln -s /etc/passwd passwd_link',
+        timeoutMs: 15_000,
+      })
+
+      // Test 3: Container UID 1000 CAN write inside node_modules
+      const nmWriteRes = await liveDocker.run({
+        runId,
+        workspacePath: fixtureDir,
+        command: 'touch node_modules/installed_package.txt',
+        timeoutMs: 15_000,
+      })
+
+      await liveDocker.removeRunContainers(runId).catch(() => {})
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+
+      // In Linux environment, unlink and symlink must fail with EACCES/Permission denied
+      if (process.platform !== 'win32') {
+        assert.equal(unlinkRes.success, false)
+        assert.match(unlinkRes.stderr, /Permission denied|Operation not permitted/i)
+        assert.equal(symlinkRes.success, false)
+        assert.match(symlinkRes.stderr, /Permission denied|Operation not permitted/i)
+      }
+      // Writing inside node_modules must always succeed
+      assert.equal(nmWriteRes.success, true)
+    })
+
+    it('5. live Docker: validates unprivileged non-owner UID 10001 isolation and dependency installation', async (t) => {
+      if (!isDockerAvailable) {
+        t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+
+      const fixtureDir = await fs.mkdtemp(path.join(tempDir, 'live-uid10001-test-'))
+      const cacheDir = await fs.mkdtemp(path.join(tempDir, 'live-uid10001-cache-'))
+      await fs.chmod(cacheDir, 0o777)
+      const runId = `live-uid10001-check-${Date.now()}`
+
+      const pkgJson = {
+        name: 'uid10001-app',
+        version: '1.0.0',
+        dependencies: { ms: '^2.1.3' },
+      }
+      await fs.writeFile(path.join(fixtureDir, 'package.json'), JSON.stringify(pkgJson, null, 2))
+
+      const lockJson = {
+        name: 'uid10001-app',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'uid10001-app', version: '1.0.0', dependencies: { ms: '^2.1.3' } },
+          'node_modules/ms': {
+            version: '2.1.3',
+            resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz',
+            integrity:
+              'sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==',
+          },
+        },
+      }
+      await fs.writeFile(
+        path.join(fixtureDir, 'package-lock.json'),
+        JSON.stringify(lockJson, null, 2),
+      )
+
+      const nmDir = path.join(fixtureDir, 'node_modules')
+      await fs.mkdir(nmDir, { recursive: true })
+      await fs.chmod(nmDir, 0o777)
+
+      // Sanitize workspace root to 0555 (owner, group, other write bits cleared)
+      await fs.chmod(fixtureDir, 0o555)
+
+      // Test 1: Container UID 10001 installs dependencies via npm ci
+      const installRes = await liveDocker.run({
+        runId,
+        workspacePath: fixtureDir,
+        command: 'npm ci --ignore-scripts --no-audit --no-fund',
+        user: '10001:10001',
+        env: { HOME: '/tmp' },
+        network: 'bridge',
+        cacheDir,
+        timeoutMs: 60_000,
+      })
+
+      assert.strictEqual(installRes.success, true, `npm ci failed: ${installRes.stderr}`)
+      assert.strictEqual(installRes.exitCode, 0)
+
+      // Test 2: Container UID 10001 attempts chmod on workspace root
+      const chmodRes = await liveDocker.run({
+        runId,
+        workspacePath: fixtureDir,
+        command: 'chmod 0777 /workspace',
+        user: '10001:10001',
+        env: { HOME: '/tmp' },
+        timeoutMs: 15_000,
+      })
+
+      // Test 3: Container UID 10001 attempts unlink on package.json
+      const unlinkRes = await liveDocker.run({
+        runId,
+        workspacePath: fixtureDir,
+        command: 'rm /workspace/package.json',
+        user: '10001:10001',
+        env: { HOME: '/tmp' },
+        timeoutMs: 15_000,
+      })
+
+      await liveDocker.removeRunContainers(runId).catch(() => {})
+      await fs.chmod(fixtureDir, 0o700).catch(() => {})
+      await fs.rm(fixtureDir, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(cacheDir, { recursive: true, force: true }).catch(() => {})
+
+      // In Linux environment, non-owner UID 10001 must receive Permission denied / Operation not permitted
+      if (process.platform !== 'win32') {
+        assert.strictEqual(chmodRes.success, false)
+        assert.match(chmodRes.stderr, /Operation not permitted|Permission denied/i)
+        assert.strictEqual(unlinkRes.success, false)
+        assert.match(unlinkRes.stderr, /Permission denied|Operation not permitted/i)
+      }
     })
   })
 })

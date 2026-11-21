@@ -1738,6 +1738,15 @@ export function logFindingStatusError(
  * baseline differential verification, legitimate resource verification, and exact cryptographic
  * canary content verification.
  */
+/**
+ * Deterministically select an unprivileged container user identity (UID:GID)
+ * that is guaranteed never to match the host workspace owner UID.
+ * This ensures the container process is strictly a non-owner with respect to the workspace root.
+ */
+export function selectNonOwnerUser(wsOwnerUid: number | undefined): string {
+  return wsOwnerUid === 10001 ? '10002:10002' : '10001:10001'
+}
+
 export async function runWorkerReproductionCheck(
   options: WorkerReproductionOptions,
 ): Promise<WorkerReproductionResult> {
@@ -1755,6 +1764,10 @@ export async function runWorkerReproductionCheck(
   let canaryHostDir: string | null = null
   let supervisorHostDir: string | null = null
   let ephemeralCacheDir: string | null = null
+  let originalWorkspaceMode: number | null = null
+  let targetWorkspace: string | null = null
+  let nodeModulesDir: string | null = null
+  let originalNodeModulesMode: number | null = null
 
   const docker = options.docker ?? new DockerSandbox()
 
@@ -1770,9 +1783,9 @@ export async function runWorkerReproductionCheck(
     }
 
     // 2. Prepare dedicated disposable reproduction workspace
-    let targetWorkspace: string
+    let activeWorkspace: string
     if (options.workspacePath && !options.repository) {
-      targetWorkspace = path.resolve(options.workspacePath)
+      activeWorkspace = path.resolve(options.workspacePath)
     } else {
       if (!options.repository) {
         return {
@@ -1805,7 +1818,76 @@ export async function runWorkerReproductionCheck(
           reason: `Checked-out HEAD commit (${headSha}) does not match targetSha (${targetSha}).`,
         }
       }
-      targetWorkspace = reproWorkspace
+      activeWorkspace = reproWorkspace
+    }
+    targetWorkspace = activeWorkspace
+
+    // Option E Hardened: Prepare workspace permissions with fail-closed semantics and non-owner isolation.
+    // 1. Ensure targetWorkspace is a valid directory and capture its original mode and owner UID.
+    // 2. Prepare node_modules FIRST (strictly validating filesystem object, verifying path containment,
+    //    and pre-creating with mode 0777) while the host process still has original write permissions.
+    // 3. Restrict workspace root permissions by clearing ALL write bits (owner, group, other) and ensuring
+    //    read and search/execute access (mode 0555: r-xr-xr-x).
+    let wsOwnerUid: number | undefined
+    try {
+      const wsStat = await fs.lstat(targetWorkspace)
+      if (!wsStat.isDirectory()) {
+        throw new Error(`Target workspace is not a directory: ${targetWorkspace}`)
+      }
+      wsOwnerUid = wsStat.uid
+      originalWorkspaceMode = wsStat.mode & 0o777
+
+      nodeModulesDir = path.join(targetWorkspace, 'node_modules')
+
+      // Path containment check: verify node_modules is directly inside targetWorkspace
+      const normalizedTarget = path.resolve(targetWorkspace)
+      const normalizedNm = path.resolve(nodeModulesDir)
+      if (
+        normalizedNm !== path.join(normalizedTarget, 'node_modules') ||
+        path.dirname(normalizedNm) !== normalizedTarget
+      ) {
+        throw new Error(`Invalid node_modules path outside target workspace: ${nodeModulesDir}`)
+      }
+
+      try {
+        const nmStat = await fs.lstat(nodeModulesDir)
+        if (nmStat.isSymbolicLink()) {
+          throw new Error(`node_modules is a symbolic link: ${nodeModulesDir}`)
+        }
+        if (!nmStat.isDirectory()) {
+          throw new Error(`node_modules exists but is not a directory: ${nodeModulesDir}`)
+        }
+        originalNodeModulesMode = nmStat.mode & 0o777
+      } catch (err: unknown) {
+        if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
+          originalNodeModulesMode = null
+        } else {
+          throw err
+        }
+      }
+
+      if (originalNodeModulesMode === null) {
+        await fs.mkdir(nodeModulesDir, { recursive: true })
+      }
+      await fs.chmod(nodeModulesDir, 0o777)
+
+      // Sanitize workspace root permissions:
+      // Clear all write bits (owner 0200, group 0020, other 0002) and ensure read + execute (0555: r-xr-xr-x).
+      // Regardless of whether original mode was 0700, 0755, 0775, or 0777, the effective root mode is 0555.
+      const sanitizedWorkspaceMode = (originalWorkspaceMode & ~0o222) | 0o555
+      await fs.chmod(targetWorkspace, sanitizedWorkspaceMode)
+    } catch (permErr: unknown) {
+      const errMsg = permErr instanceof Error ? permErr.message : String(permErr)
+      options.logger?.warn?.('Failed to prepare reproduction workspace permissions', {
+        runId: options.runId,
+        findingId: options.finding.findingId,
+        error: errMsg,
+      })
+      return {
+        status: 'execution_error',
+        reproduced: false,
+        reason: `Failed to prepare reproduction workspace permissions: ${errMsg}`,
+      }
     }
 
     // 3. Statically extract route contract from source file
@@ -1855,6 +1937,7 @@ export async function runWorkerReproductionCheck(
     ephemeralCacheDir = await fs.mkdtemp(
       path.join(os.tmpdir(), `adamant-repro-cache-${options.runId}-`),
     )
+    await fs.chmod(ephemeralCacheDir, 0o777)
     if (options.cacheDir) {
       try {
         await fs.cp(options.cacheDir, ephemeralCacheDir, { recursive: true, dereference: false })
@@ -1863,6 +1946,13 @@ export async function runWorkerReproductionCheck(
       }
     }
 
+    // In POSIX environments, if the host workspace owner matches the container execution UID,
+    // the container process would possess owner privileges (rwx on 0755 root), enabling deletion
+    // or modification of package.json. To strictly eliminate this same-UID vulnerability across both
+    // host UID 1000 and CI host UID 1001 environments, the container process runs as an unprivileged UID
+    // distinct from wsOwnerUid (defaulting to 10001:10001, or 10002:10002 if wsOwnerUid is 10001).
+    const installUser = selectNonOwnerUser(wsOwnerUid)
+
     const installResult = await docker.run({
       runId: options.runId,
       workspacePath: targetWorkspace,
@@ -1870,7 +1960,8 @@ export async function runWorkerReproductionCheck(
       network: 'bridge',
       timeoutMs: 120_000,
       cacheDir: ephemeralCacheDir,
-      user: 'node',
+      user: installUser,
+      env: { HOME: '/tmp' },
     })
 
     if (!installResult.success) {
@@ -1891,6 +1982,7 @@ export async function runWorkerReproductionCheck(
     await fs.chmod(canaryHostDir, 0o111)
 
     supervisorHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-sup-${options.runId}-`))
+    await fs.chmod(supervisorHostDir, 0o755)
     const supervisorScriptFile = path.join(supervisorHostDir, 'repro-supervisor.mjs')
     const supervisorScriptSource = generateSupervisorScript(contract, {
       canaryFileName,
@@ -1898,7 +1990,7 @@ export async function runWorkerReproductionCheck(
       legitimateResource,
       canaryToken,
     })
-    await fs.writeFile(supervisorScriptFile, supervisorScriptSource, { mode: 0o600 })
+    await fs.writeFile(supervisorScriptFile, supervisorScriptSource, { mode: 0o644 })
 
     const appContainerName = `adamant-app-${options.runId}-${Date.now()}`.replace(
       /[^a-zA-Z0-9_.-]/g,
@@ -1936,6 +2028,7 @@ export async function runWorkerReproductionCheck(
       runId: options.runId,
       containerName: supContainerName,
       workspacePath: supervisorHostDir,
+      readOnlyWorkspace: true,
       networkContainer: appContainerName,
       extraMounts: [{ hostPath: canaryHostDir, containerPath: '/adamant-canary', readonly: true }],
       command: 'node repro-supervisor.mjs',
@@ -2033,21 +2126,79 @@ export async function runWorkerReproductionCheck(
       error: errorMsg,
     }
   } finally {
-    // Guaranteed cleanup
+    // Guaranteed cleanup and permission restoration with structured logging
+    if (originalWorkspaceMode !== null && targetWorkspace && targetWorkspace !== reproWorkspace) {
+      await fs.chmod(targetWorkspace, originalWorkspaceMode).catch((err: unknown) => {
+        options.logger?.warn?.('Failed to restore workspace permissions', {
+          runId: options.runId,
+          targetWorkspace,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }
+    if (nodeModulesDir && targetWorkspace && targetWorkspace !== reproWorkspace) {
+      if (originalNodeModulesMode !== null) {
+        await fs.chmod(nodeModulesDir, originalNodeModulesMode).catch((err: unknown) => {
+          options.logger?.warn?.('Failed to restore node_modules permissions', {
+            runId: options.runId,
+            nodeModulesDir,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
+      } else {
+        await fs.rm(nodeModulesDir, { recursive: true, force: true }).catch((err: unknown) => {
+          options.logger?.warn?.('Failed to remove newly created node_modules directory', {
+            runId: options.runId,
+            nodeModulesDir,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
+      }
+    }
     if (canaryHostDir) {
       await fs.chmod(canaryHostDir, 0o700).catch(() => {})
-      await fs.rm(canaryHostDir, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(canaryHostDir, { recursive: true, force: true }).catch((err: unknown) => {
+        options.logger?.warn?.('Failed to remove canary host directory', {
+          runId: options.runId,
+          canaryHostDir,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
     }
     if (supervisorHostDir) {
-      await fs.rm(supervisorHostDir, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(supervisorHostDir, { recursive: true, force: true }).catch((err: unknown) => {
+        options.logger?.warn?.('Failed to remove supervisor host directory', {
+          runId: options.runId,
+          supervisorHostDir,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
     }
     if (ephemeralCacheDir) {
-      await fs.rm(ephemeralCacheDir, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(ephemeralCacheDir, { recursive: true, force: true }).catch((err: unknown) => {
+        options.logger?.warn?.('Failed to remove ephemeral cache directory', {
+          runId: options.runId,
+          ephemeralCacheDir,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
     }
     if (reproWorkspace) {
+      await fs.chmod(reproWorkspace, 0o700).catch(() => {})
       await git?.cleanup().catch(() => {})
-      await fs.rm(reproWorkspace, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(reproWorkspace, { recursive: true, force: true }).catch((err: unknown) => {
+        options.logger?.warn?.('Failed to remove disposable reproduction workspace', {
+          runId: options.runId,
+          reproWorkspace,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
     }
-    await docker.removeRunContainers?.(options.runId).catch(() => {})
+    await docker.removeRunContainers?.(options.runId).catch((err: unknown) => {
+      options.logger?.warn?.('Failed to remove run containers', {
+        runId: options.runId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    })
   }
 }
