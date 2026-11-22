@@ -3172,7 +3172,9 @@ app.listen(8080);
       const installRes = await liveDocker.run({
         runId,
         workspacePath: fixtureDir,
-        command: 'npm ci --ignore-scripts --no-audit --no-fund',
+        // As in runWorkerReproductionCheck: without a permissive umask, npm's 0755 directories
+        // belong to uid 10001 and the host cannot empty them when the suite cleans up.
+        command: 'umask 0000 && npm ci --ignore-scripts --no-audit --no-fund',
         user: '10001:10001',
         env: { HOME: '/tmp' },
         network: 'bridge',
