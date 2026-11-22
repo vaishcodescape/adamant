@@ -17,7 +17,9 @@ import {
 import { type HealRun } from './runs.ts'
 import { type Db } from '../db/client.ts'
 import { isVulnerablePackageInWorkspace } from '../security/upgrade.ts'
-import { runTraversalOracle, HELD_OUT_INPUTS } from '../security/oracle.ts'
+import { runPatchedWorkspaceOracle } from '../security/worker-reproduction.ts'
+import { createPostgresSecurityStore, type SecurityStore } from '../security/scan.ts'
+import type { DockerSandbox } from '../sandbox/docker-sandbox.ts'
 
 function unavailable(tool: string): never {
   throw new Error(`${tool} is unavailable: the GitHub App is not configured in this worker`)
@@ -75,6 +77,8 @@ export interface RunProviderOptions {
   readonly cacheRoot?: string | null
   readonly github?: GitHubClient | null
   readonly sandboxSettings?: SandboxSettings
+  readonly securityStore?: SecurityStore
+  readonly docker?: DockerSandbox
 }
 
 /**
@@ -88,6 +92,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     runId: run.runId,
     repositoryId: run.repositoryId,
   })
+  const securityStore = options.securityStore ?? createPostgresSecurityStore(db)
 
   const config = readGitHubAppConfig()
   const github = options.github ?? (config ? createGitHubClient(config) : null)
@@ -238,60 +243,133 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         }
       : validation
 
-  // Oracle sandbox: CI-first, then traversal oracle over the held-out input set.
+  // Oracle sandbox: CI-first, then live dual-container oracle on the patched candidate workspace.
   // `codeVuln` was captured above from run.codeVulnerabilityRepair.
   const activeSandbox: SandboxProvider = codeVuln
     ? {
         async runValidation(input) {
+          // Gate 1: CI test suite
           const ciResult = await sandbox.runValidation(input)
           if (ciResult.verdict !== 'pass') return ciResult
-          const oracle = await runTraversalOracle(workspacePath, HELD_OUT_INPUTS)
-          if (oracle.verdict === 'passed') {
-            // Keep CI's commands and output: they are the validation this heal is recorded with.
-            return { ...ciResult, commands: [...ciResult.commands, 'traversal oracle'] }
+
+          // Gate 2: Patched workspace oracle
+          const oracle = await runPatchedWorkspaceOracle({
+            runId: run.runId,
+            finding: {
+              findingId: codeVuln.findingId,
+              affectedFile: codeVuln.affectedFile,
+              ...(codeVuln.cweId ? { cweId: codeVuln.cweId } : {}),
+              ...(codeVuln.advisoryId ? { advisoryId: codeVuln.advisoryId } : {}),
+              ...(typeof codeVuln.affectedLine === 'number'
+                ? { affectedLine: codeVuln.affectedLine }
+                : {}),
+              ...(codeVuln.targetSha ? { targetSha: codeVuln.targetSha } : {}),
+            },
+            workspacePath,
+            ...(options.docker ? { docker: options.docker } : {}),
+          })
+
+          if (oracle.status === 'not_reproduced') {
+            await securityStore
+              .markFindingOracleStatus(codeVuln.findingId, 'passed')
+              .catch(() => {})
+            await recorder
+              .audit('run.oracle_evaluated', {
+                stage: 'sandbox',
+                attempt: input.attemptNumber,
+                candidateHash: input.candidateHash,
+                oracleVerdict: 'passed',
+                proofType: oracle.evidence?.proofType,
+                canaryStatus: oracle.evidence?.canaryStatus,
+              })
+              .catch(() => {})
+            return {
+              ...ciResult,
+              commands: [...ciResult.commands, 'traversal oracle'],
+              output: ciResult.output,
+              oracleStatus: 'passed',
+            }
           }
-          if (oracle.verdict === 'error') {
+
+          if (oracle.status === 'execution_error') {
+            // Infrastructure error: preserve status, do not mark finding as failed
+            await recorder
+              .audit('run.oracle_evaluated', {
+                stage: 'sandbox',
+                attempt: input.attemptNumber,
+                candidateHash: input.candidateHash,
+                oracleVerdict: 'error',
+                reason: oracle.reason,
+              })
+              .catch(() => {})
             return {
               verdict: 'error',
               commands: ['traversal oracle'],
-              output: `Oracle infrastructure error`,
+              output: `Oracle infrastructure error: ${oracle.reason ?? 'unknown'}`,
+              oracleStatus: null,
             }
           }
-          if (oracle.verdict === 'inconclusive') {
+
+          if (oracle.status === 'inconclusive') {
+            await securityStore
+              .markFindingOracleStatus(codeVuln.findingId, 'inconclusive')
+              .catch(() => {})
+            await recorder
+              .audit('run.oracle_evaluated', {
+                stage: 'sandbox',
+                attempt: input.attemptNumber,
+                candidateHash: input.candidateHash,
+                oracleVerdict: 'inconclusive',
+                reason: oracle.reason,
+              })
+              .catch(() => {})
+
+            if (
+              oracle.reason?.includes('Could not extract deterministic route contract') ||
+              oracle.reason?.includes('No legitimate test resource discovered')
+            ) {
+              return {
+                ...ciResult,
+                commands: [...ciResult.commands, 'traversal oracle (unverified)'],
+                output: `Oracle inconclusive (unsupported framework or missing static resource): ${oracle.reason}`,
+                unverifiedSecurity: true,
+                oracleStatus: 'inconclusive',
+              }
+            }
+
             return {
-              verdict: 'error',
+              verdict: 'fail',
               commands: ['traversal oracle'],
-              output: 'Oracle inconclusive: cannot verify path containment on this platform',
+              output: `Security candidate validation failed: ${oracle.reason ?? 'endpoint broken'}`,
+              oracleStatus: 'inconclusive',
             }
           }
+
+          // oracle.status === 'reproduced':
+          await securityStore.markFindingOracleStatus(codeVuln.findingId, 'failed').catch(() => {})
+          await recorder
+            .audit('run.oracle_evaluated', {
+              stage: 'sandbox',
+              attempt: input.attemptNumber,
+              candidateHash: input.candidateHash,
+              oracleVerdict: 'failed',
+              proofType: oracle.evidence?.proofType,
+              traversalStatus: oracle.evidence?.traversalStatus,
+            })
+            .catch(() => {})
+
           return {
             verdict: 'fail',
             commands: ['traversal oracle'],
-            output: `Traversal oracle failed on input: ${oracle.firstFailedInput ?? 'unknown'}`,
+            output: `Security vulnerability CWE-22 still active: canary token disclosed via ${oracle.contract?.path ?? 'endpoint'}`,
+            oracleStatus: 'failed',
           }
         },
         async quickCheck(input) {
-          const ciResult = await (sandbox.quickCheck
+          // Option B: quickCheck is lightweight regression testing only (NO dual-container oracle)
+          return sandbox.quickCheck
             ? sandbox.quickCheck(input)
-            : sandbox.runValidation({ attemptNumber: 1, ...input }))
-          if (ciResult.verdict !== 'pass') return ciResult
-          const oracle = await runTraversalOracle(workspacePath, HELD_OUT_INPUTS)
-          if (oracle.verdict === 'passed') {
-            // Keep CI's commands and output: they are the validation this heal is recorded with.
-            return { ...ciResult, commands: [...ciResult.commands, 'traversal oracle'] }
-          }
-          if (oracle.verdict === 'error' || oracle.verdict === 'inconclusive') {
-            return {
-              verdict: 'error',
-              commands: ['traversal oracle'],
-              output: `Oracle ${oracle.verdict}`,
-            }
-          }
-          return {
-            verdict: 'fail',
-            commands: ['traversal oracle'],
-            output: `Traversal oracle failed on input: ${oracle.firstFailedInput ?? 'unknown'}`,
-          }
+            : sandbox.runValidation({ attemptNumber: 1, ...input })
         },
         prepare: () => sandbox.prepare?.() ?? Promise.resolve(),
         check: (focus) => sandbox.check?.(focus) ?? Promise.resolve(null),
@@ -311,6 +389,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         installationId: run.installationId,
         baseSha: run.baseSha,
         defaultBranch: run.defaultBranch,
+        ...(run.kind ? { kind: run.kind } : {}),
         ...(run.conflictRepair ? { conflictRepair: run.conflictRepair } : {}),
         ...(run.vulnerabilityRepair ? { vulnerabilityRepair: run.vulnerabilityRepair } : {}),
         ...(run.codeVulnerabilityRepair

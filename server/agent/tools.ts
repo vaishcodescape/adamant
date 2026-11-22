@@ -1,6 +1,11 @@
 import { type GitProvider, type PullRequestRef } from './deps.ts'
 import { patchPolicyViolations, settingsFilesIn, settingsViolations } from './patch-policy.ts'
 import { type RunRecorder } from './recorder.ts'
+import {
+  validateBoundedPatch,
+  DEFAULT_BOUNDED_PATCH_LIMITS,
+  type BoundedPatchLimits,
+} from '../security/bounded-patch-policy.ts'
 
 /**
  * The gateway between the graph and anything that touches GitHub. Every call
@@ -42,18 +47,32 @@ function refuseIfAny(reasons: readonly string[]): void {
   )
 }
 
+export interface SecureGitClientOptions {
+  readonly kind?: string | undefined
+  readonly limits?: BoundedPatchLimits | undefined
+}
+
 export class SecureGitClient {
   private readonly git: GitProvider
   private readonly runId: string
   private readonly recorder: RunRecorder
+  readonly kind?: string | undefined
+  readonly limits?: BoundedPatchLimits | undefined
 
-  constructor(git: GitProvider, runId: string, recorder: RunRecorder) {
+  constructor(
+    git: GitProvider,
+    runId: string,
+    recorder: RunRecorder,
+    options: SecureGitClientOptions = {},
+  ) {
     if (!runId) {
       throw new Error('Run ID is required to construct the git tool gateway.')
     }
     this.git = git
     this.runId = runId
     this.recorder = recorder
+    this.kind = options.kind
+    this.limits = options.limits
   }
 
   /** The only branch this run may write. Computed here, never passed by the model. */
@@ -69,9 +88,21 @@ export class SecureGitClient {
     await this.guarded('git_checkout', { sha }, () => this.git.checkout(sha))
   }
 
-  /** Refuses a diff that hides a failure instead of fixing it; see patch-policy.ts. */
-  async applyPatch(patch: string): Promise<void> {
+  /** Refuses a diff that hides a failure instead of fixing it; see patch-policy.ts and bounded-patch-policy.ts. */
+  async applyPatch(patch: string, options?: SecureGitClientOptions): Promise<void> {
     await this.guarded('git_apply_patch', { bytes: patch.length }, async () => {
+      const isSecurity = (options?.kind ?? this.kind) === 'security'
+      if (isSecurity) {
+        const effectiveLimits = options?.limits ?? this.limits ?? DEFAULT_BOUNDED_PATCH_LIMITS
+        const bounded = validateBoundedPatch(patch, effectiveLimits)
+        if (!bounded.valid) {
+          const reasons = bounded.errors.map((e) => `[${e.code}] ${e.message}`)
+          throw new ToolDeniedError(
+            `Patch refused by bounded security policy: ${reasons.join('; ')}. Security patches must touch at most ${effectiveLimits.maxFiles} files, change at most ${effectiveLimits.maxLines} lines, and cannot modify tests, configs, CI workflows, or security infrastructure.`,
+          )
+        }
+      }
+
       refuseIfAny(patchPolicyViolations(patch))
       const settings = settingsFilesIn(patch)
       if (settings.length === 0) return this.git.applyPatch(patch)

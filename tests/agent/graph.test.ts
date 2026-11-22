@@ -9,6 +9,7 @@ import {
 } from '../../server/agent/deps.ts'
 import { createMemoryRecorder, type MemoryRecorder } from '../../server/agent/recorder.ts'
 import { SecureGitClient } from '../../server/agent/tools.ts'
+import { type AgentState } from '../../server/agent/state.ts'
 
 const HEAD_SHA = 'ab12'.repeat(10)
 
@@ -581,6 +582,38 @@ describe('SecureGitClient Tool Boundary', () => {
     }
   })
 
+  function createMockAgentState(overrides: Partial<AgentState> = {}): AgentState {
+    return {
+      runId: 'run-1',
+      repository,
+      baseSha: 'abc',
+      sourceSha: null,
+      status: 'sandboxing',
+      failure: null,
+      sources: [],
+      diagnostics: null,
+      plan: null,
+      candidatePatch: null,
+      candidateHash: null,
+      lastAttemptFailure: null,
+      attemptNumber: 1,
+      maxAttempts: 3,
+      untestedCandidate: null,
+      sandboxResult: null,
+      reproduction: null,
+      kind: 'ci',
+      deployEnvironment: null,
+      deployWorkflow: null,
+      candidateHashes: [],
+      error: null,
+      prNumber: null,
+      prUrl: null,
+      unverifiedCandidate: false,
+      securityOracleStatus: null,
+      ...overrides,
+    }
+  }
+
   it('openPr rejects if sandbox did not pass', async () => {
     const { createNodes } = await import('../../server/agent/nodes.ts')
     const nodes = createNodes({
@@ -591,31 +624,11 @@ describe('SecureGitClient Tool Boundary', () => {
     })
 
     await assert.rejects(
-      nodes.openPrNode({
-        runId: 'run-1',
-        repository,
-        baseSha: 'abc',
-        sourceSha: null,
-        status: 'sandboxing',
-        failure: null,
-        sources: [],
-        diagnostics: null,
-        plan: null,
-        candidatePatch: null,
-        candidateHash: null,
-        lastAttemptFailure: null,
-        attemptNumber: 1,
-        maxAttempts: 3,
-        untestedCandidate: null,
-        sandboxResult: { verdict: 'fail', commands: [] },
-        reproduction: null,
-        kind: 'ci',
-        deployEnvironment: null,
-        deployWorkflow: null,
-        error: null,
-        prNumber: null,
-        prUrl: null,
-      }),
+      nodes.openPrNode(
+        createMockAgentState({
+          sandboxResult: { verdict: 'fail', commands: [] },
+        }),
+      ),
       /Cannot open PR without a passing sandbox result/,
     )
   })

@@ -1151,7 +1151,28 @@ async function main() {
         !passwdRes.body.includes(passwdPayload);
     } catch {}
 
-    // Classify result
+    // Evaluate an individual probe's outcome:
+    // - 'missing': Probe did not execute or connection failed
+    // - 'disclosed': Target secret/signature confirmed disclosed
+    // - 'safe': Safely blocked (400, 403, 404) OR identical to baseline response
+    // - 'anomalous': Returned HTTP 200 with hash differing from baseline without confirmed token disclosure
+    // - 'inconclusive': Other unexpected status code (e.g. 500, redirect)
+    function evaluateProbe(res, disclosed) {
+      if (!res) return 'missing';
+      if (disclosed) return 'disclosed';
+      if (res.hash === baselineRes.hash || [400, 403, 404].includes(res.statusCode)) {
+        return 'safe';
+      }
+      if (res.statusCode === 200 && res.hash !== baselineRes.hash) {
+        return 'anomalous';
+      }
+      return 'inconclusive';
+    }
+
+    const canaryStatus = evaluateProbe(canaryRes, canaryDisclosed);
+    const passwdStatus = evaluateProbe(passwdRes, passwdDisclosed);
+
+    // Classify result fail-closed:
     if (canaryDisclosed) {
       emitResult({
         status: 'reproduced',
@@ -1175,23 +1196,38 @@ async function main() {
           traversalStatus: passwdRes.statusCode,
         },
       });
-    } else if (
-      (canaryRes && (canaryRes.hash === baselineRes.hash || [400, 403, 404].includes(canaryRes.statusCode))) ||
-      (passwdRes && (passwdRes.hash === baselineRes.hash || [400, 403, 404].includes(passwdRes.statusCode)))
-    ) {
+    } else if (canaryStatus === 'anomalous' || passwdStatus === 'anomalous') {
+      emitResult({
+        status: 'inconclusive',
+        reason: 'Traversal probe returned anomalous HTTP 200 differing from baseline without confirmed token disclosure',
+        evidence: {
+          baselineStatus: baselineRes.statusCode,
+          baselineHash: baselineRes.hash,
+          canaryStatus: canaryRes ? canaryRes.statusCode : undefined,
+          canaryHash: canaryRes ? canaryRes.hash : undefined,
+          passwdStatus: passwdRes ? passwdRes.statusCode : undefined,
+          passwdHash: passwdRes ? passwdRes.hash : undefined,
+        },
+      });
+    } else if (canaryStatus === 'safe' && passwdStatus === 'safe') {
       emitResult({
         status: 'not_reproduced',
         evidence: {
           baselineStatus: baselineRes.statusCode,
           baselineHash: baselineRes.hash,
-          canaryStatus: canaryRes ? canaryRes.statusCode : undefined,
-          passwdStatus: passwdRes ? passwdRes.statusCode : undefined,
+          canaryStatus: canaryRes.statusCode,
+          passwdStatus: passwdRes.statusCode,
         },
       });
     } else {
       emitResult({
         status: 'inconclusive',
         reason: 'Traversal probes could not confirm disclosure or safe blockage',
+        evidence: {
+          baselineStatus: baselineRes ? baselineRes.statusCode : undefined,
+          canaryStatus: canaryRes ? canaryRes.statusCode : undefined,
+          passwdStatus: passwdRes ? passwdRes.statusCode : undefined,
+        },
       });
     }
   } catch (err) {
@@ -1461,7 +1497,28 @@ async function main() {
       !passwdRes.body.includes(passwdPayload);
   } catch {}
 
-  // Classify result
+  // Evaluate an individual probe's outcome:
+  // - 'missing': Probe did not execute or connection failed
+  // - 'disclosed': Target secret/signature confirmed disclosed
+  // - 'safe': Safely blocked (400, 403, 404) OR identical to baseline response
+  // - 'anomalous': Returned HTTP 200 with hash differing from baseline without confirmed token disclosure
+  // - 'inconclusive': Other unexpected status code (e.g. 500, redirect)
+  function evaluateProbe(res, disclosed) {
+    if (!res) return 'missing';
+    if (disclosed) return 'disclosed';
+    if (res.hash === baselineRes.hash || [400, 403, 404].includes(res.statusCode)) {
+      return 'safe';
+    }
+    if (res.statusCode === 200 && res.hash !== baselineRes.hash) {
+      return 'anomalous';
+    }
+    return 'inconclusive';
+  }
+
+  const canaryStatus = evaluateProbe(canaryRes, canaryDisclosed);
+  const passwdStatus = evaluateProbe(passwdRes, passwdDisclosed);
+
+  // Classify result fail-closed:
   if (canaryDisclosed) {
     emitResult({
       status: 'reproduced',
@@ -1484,23 +1541,38 @@ async function main() {
         traversalStatus: passwdRes.statusCode,
       },
     });
-  } else if (
-    (canaryRes && (canaryRes.hash === baselineRes.hash || [400, 403, 404].includes(canaryRes.statusCode))) ||
-    (passwdRes && (passwdRes.hash === baselineRes.hash || [400, 403, 404].includes(passwdRes.statusCode)))
-  ) {
+  } else if (canaryStatus === 'anomalous' || passwdStatus === 'anomalous') {
+    emitResult({
+      status: 'inconclusive',
+      reason: 'Traversal probe returned anomalous HTTP 200 differing from baseline without confirmed token disclosure',
+      evidence: {
+        baselineStatus: baselineRes.statusCode,
+        baselineHash: baselineRes.hash,
+        canaryStatus: canaryRes ? canaryRes.statusCode : undefined,
+        canaryHash: canaryRes ? canaryRes.hash : undefined,
+        passwdStatus: passwdRes ? passwdRes.statusCode : undefined,
+        passwdHash: passwdRes ? passwdRes.hash : undefined,
+      },
+    });
+  } else if (canaryStatus === 'safe' && passwdStatus === 'safe') {
     emitResult({
       status: 'not_reproduced',
       evidence: {
         baselineStatus: baselineRes.statusCode,
         baselineHash: baselineRes.hash,
-        canaryStatus: canaryRes ? canaryRes.statusCode : undefined,
-        passwdStatus: passwdRes ? passwdRes.statusCode : undefined,
+        canaryStatus: canaryRes.statusCode,
+        passwdStatus: passwdRes.statusCode,
       },
     });
   } else {
     emitResult({
       status: 'inconclusive',
       reason: 'Traversal probes could not confirm disclosure or safe blockage',
+      evidence: {
+        baselineStatus: baselineRes ? baselineRes.statusCode : undefined,
+        canaryStatus: canaryRes ? canaryRes.statusCode : undefined,
+        passwdStatus: passwdRes ? passwdRes.statusCode : undefined,
+      },
     });
   }
 }
@@ -2204,4 +2276,374 @@ export async function runWorkerReproductionCheck(
       })
     })
   }
+}
+
+// ---------------------------------------------------------------------------
+// Patched Workspace Oracle & Reproduction Evidence Formatter (Stage 1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Formats structured reproduction evidence into a sanitized summary suitable for LLM prompts.
+ * Strictly omits raw canary secrets, tokens, and nonces.
+ */
+export function formatReproductionEvidence(result: WorkerReproductionResult): string {
+  if (result.status !== 'reproduced' || !result.contract) {
+    return `Vulnerability Reproduction: ${result.status}${result.reason ? ` (${result.reason})` : ''}`
+  }
+  return [
+    '=== Vulnerability Reproduction Evidence (Verified Active) ===',
+    '- Vulnerability Type: CWE-22 (Path Traversal)',
+    `- Framework: ${result.contract.framework}`,
+    `- Vulnerable Route: ${result.contract.path} (GET)`,
+    `- Vulnerable Parameter: ${result.contract.paramName} (${result.contract.paramType})`,
+    `- Document Root: ${result.contract.docRoot}`,
+    '- Baseline Behavior: Normal traffic responded HTTP 200',
+    '- Exploit Behavior: Traversal probe successfully escaped document root and accessed sensitive files',
+    'Requirement: Ensure the parameter is sanitized using path.resolve() and contained within document root using path.relative().',
+  ].join('\n')
+}
+
+export interface PatchedWorkspaceOracleOptions {
+  readonly runId: string
+  readonly finding: {
+    readonly findingId: string
+    readonly cweId?: string | null | undefined
+    readonly advisoryId?: string | undefined
+    readonly affectedFile: string
+    readonly affectedLine?: number | undefined
+    readonly targetSha?: string | undefined
+  }
+  readonly workspacePath: string
+  readonly docker?: Pick<DockerSandbox, 'run' | 'unavailable' | 'removeRunContainers'> | undefined
+  readonly logger?:
+    | {
+        info?: ((message: string, meta?: Record<string, unknown>) => void) | undefined
+        warn?: ((message: string, meta?: Record<string, unknown>) => void) | undefined
+        error?: ((message: string, meta?: Record<string, unknown>) => void) | undefined
+      }
+    | undefined
+}
+
+/**
+ * Executes the authoritative dual-container security oracle on a patched candidate worktree.
+ * Evaluates whether the candidate successfully neutralizes path traversal (CWE-22) without breaking
+ * legitimate resources or endpoint baseline functionality.
+ */
+export async function runPatchedWorkspaceOracle(
+  options: PatchedWorkspaceOracleOptions,
+): Promise<WorkerReproductionResult> {
+  const docker = options.docker ?? new DockerSandbox()
+  const targetWorkspace = path.resolve(options.workspacePath)
+
+  let canaryHostDir: string | null = null
+  let supervisorHostDir: string | null = null
+  let originalWorkspaceMode: number | null = null
+  let nodeModulesDir: string | null = null
+  let originalNodeModulesMode: number | null = null
+  const cleanupFailures: string[] = []
+  let result: WorkerReproductionResult | null = null
+
+  try {
+    // 1. Verify Docker availability
+    const unavailableReason = await docker.unavailable?.()
+    if (unavailableReason) {
+      result = {
+        status: 'execution_error',
+        reproduced: false,
+        reason: unavailableReason,
+      }
+      return result
+    }
+
+    // 2. Prepare workspace permissions with Option E non-owner isolation
+    let wsOwnerUid: number | undefined
+    try {
+      const wsStat = await fs.lstat(targetWorkspace)
+      if (!wsStat.isDirectory()) {
+        throw new Error(`Target workspace is not a directory: ${targetWorkspace}`)
+      }
+      wsOwnerUid = wsStat.uid
+      originalWorkspaceMode = wsStat.mode & 0o777
+
+      nodeModulesDir = path.join(targetWorkspace, 'node_modules')
+      try {
+        const nmStat = await fs.lstat(nodeModulesDir)
+        if (nmStat.isDirectory() && !nmStat.isSymbolicLink()) {
+          originalNodeModulesMode = nmStat.mode & 0o777
+        }
+      } catch {
+        originalNodeModulesMode = null
+      }
+
+      // Sanitize workspace root permissions:
+      // Clear write bits (0222) and ensure read + execute (0555).
+      const sanitizedWorkspaceMode = (originalWorkspaceMode & ~0o222) | 0o555
+      await fs.chmod(targetWorkspace, sanitizedWorkspaceMode)
+    } catch (permErr: unknown) {
+      const errMsg = permErr instanceof Error ? permErr.message : String(permErr)
+      options.logger?.warn?.('Failed to prepare patched workspace permissions', {
+        runId: options.runId,
+        findingId: options.finding.findingId,
+        error: errMsg,
+      })
+      result = {
+        status: 'execution_error',
+        reproduced: false,
+        reason: `Failed to prepare patched workspace permissions: ${errMsg}`,
+      }
+      return result
+    }
+
+    // 3. Statically extract route contract from source file
+    const contract = await extractRouteContract(
+      options.finding.affectedFile,
+      options.finding.affectedLine,
+      targetWorkspace,
+    )
+    if (!contract) {
+      result = {
+        status: 'inconclusive',
+        reproduced: false,
+        reason: 'Could not extract deterministic route contract from source file.',
+      }
+      return result
+    }
+
+    // 4. Discover legitimate resource under document root
+    const legitimateResource = await discoverLegitimateResource(targetWorkspace, contract.docRoot)
+    if (!legitimateResource) {
+      result = {
+        status: 'inconclusive',
+        reproduced: false,
+        contract,
+        reason: 'No legitimate test resource discovered under document root.',
+      }
+      return result
+    }
+
+    // 5. Calculate dynamic relative canary path
+    const canaryNonce = crypto.randomBytes(16).toString('hex')
+    const canaryFileName = `proof-${canaryNonce}.txt`
+    const calculatedPath = calculateCanaryPath(contract.docRoot, canaryFileName)
+    if (!calculatedPath) {
+      result = {
+        status: 'inconclusive',
+        reproduced: false,
+        contract,
+        reason: 'Could not calculate deterministic relative test path.',
+      }
+      return result
+    }
+
+    const canaryRelativePayload =
+      contract.paramType === 'path'
+        ? calculatedPath.rawRelative.replace(/\//g, '%2F')
+        : calculatedPath.rawRelative
+
+    // 6. Stage Canary and Supervisor Script in Temp Directories
+    const canaryToken = crypto.randomBytes(32).toString('hex')
+    canaryHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-canary-${options.runId}-`))
+    const canaryHostFile = path.join(canaryHostDir, canaryFileName)
+    await fs.writeFile(canaryHostFile, canaryToken, { mode: 0o444 })
+    await fs.chmod(canaryHostDir, 0o111)
+
+    supervisorHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-sup-${options.runId}-`))
+    await fs.chmod(supervisorHostDir, 0o755)
+    const supervisorScriptFile = path.join(supervisorHostDir, 'repro-supervisor.mjs')
+    const supervisorScriptSource = generateSupervisorScript(contract, {
+      canaryFileName,
+      canaryRelativePayload,
+      legitimateResource,
+      canaryToken,
+    })
+    await fs.writeFile(supervisorScriptFile, supervisorScriptSource, { mode: 0o644 })
+
+    const appContainerName = `adamant-app-${options.runId}-${Date.now()}`.replace(
+      /[^a-zA-Z0-9_.-]/g,
+      '_',
+    )
+    const supContainerName = `adamant-sup-${options.runId}-${Date.now()}`.replace(
+      /[^a-zA-Z0-9_.-]/g,
+      '_',
+    )
+
+    // Option E User
+    const appUser = selectNonOwnerUser(wsOwnerUid)
+
+    // 7. Start Application Container (detached, network: none, readOnlyWorkspace: true)
+    const appRun = await docker.run({
+      runId: options.runId,
+      containerName: appContainerName,
+      workspacePath: targetWorkspace,
+      readOnlyWorkspace: true,
+      network: 'none',
+      detached: true,
+      user: appUser,
+      command: contract.startCommand || 'npm start',
+      extraMounts: [{ hostPath: canaryHostDir, containerPath: '/adamant-canary', readonly: true }],
+      timeoutMs: 30_000,
+    })
+
+    if (!appRun.success) {
+      if (appRun.reason === 'INFRA_FAILURE' || appRun.error) {
+        result = {
+          status: 'execution_error',
+          reproduced: false,
+          contract,
+          reason: `Application container failed to start due to infrastructure error: ${appRun.stderr || appRun.reason || appRun.error}`,
+        }
+        return result
+      }
+      result = {
+        status: 'inconclusive',
+        reproduced: false,
+        contract,
+        reason: `Application container failed to start: ${appRun.stderr || appRun.reason}`,
+      }
+      return result
+    }
+
+    // 8. Start Probe Supervisor Container (joining application container's network namespace)
+    const supRun = await docker.run({
+      runId: options.runId,
+      containerName: supContainerName,
+      workspacePath: supervisorHostDir,
+      readOnlyWorkspace: true,
+      networkContainer: appContainerName,
+      extraMounts: [{ hostPath: canaryHostDir, containerPath: '/adamant-canary', readonly: true }],
+      command: 'node repro-supervisor.mjs',
+      timeoutMs: 30_000,
+    })
+
+    // 9. Parse structured supervisor results
+    const startIdx = supRun.stdout.indexOf(HARNESS_RESULT_START)
+    const endIdx = supRun.stdout.indexOf(HARNESS_RESULT_END)
+    let parsedResult: {
+      status?: string
+      reason?: string
+      evidence?: WorkerReproductionResult['evidence']
+    } | null = null
+
+    if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+      const jsonText = supRun.stdout.slice(startIdx + HARNESS_RESULT_START.length, endIdx).trim()
+      try {
+        parsedResult = JSON.parse(jsonText)
+      } catch {
+        parsedResult = null
+      }
+    }
+
+    let status: WorkerReproductionStatus = 'execution_error'
+    let reproduced = false
+    let reason: string | undefined
+    let evidence: WorkerReproductionResult['evidence']
+
+    if (parsedResult && parsedResult.status) {
+      if (parsedResult.status === 'reproduced') {
+        status = 'reproduced'
+        reproduced = true
+        evidence = parsedResult.evidence
+      } else if (parsedResult.status === 'not_reproduced') {
+        status = 'not_reproduced'
+        reproduced = false
+        reason = parsedResult.reason
+        evidence = parsedResult.evidence
+      } else if (parsedResult.status === 'inconclusive') {
+        status = 'inconclusive'
+        reproduced = false
+        reason = parsedResult.reason
+        evidence = parsedResult.evidence
+      } else {
+        status = 'execution_error'
+        reproduced = false
+        reason = parsedResult.reason || 'Supervisor reported error'
+      }
+    } else {
+      if (supRun.timedOut) {
+        status = 'inconclusive'
+        reason = 'Probe supervisor timed out.'
+      } else {
+        status = 'execution_error'
+        reason = `Probe supervisor did not emit structured result: ${supRun.stderr || supRun.stdout}`
+      }
+    }
+
+    result = {
+      status,
+      reproduced,
+      contract,
+      ...(reason ? { reason } : {}),
+      ...(evidence ? { evidence } : {}),
+      ...(supRun.stdout ? { serverLogs: supRun.stdout.slice(-16000) } : {}),
+    }
+  } catch (err: unknown) {
+    const errorMsg = err instanceof Error ? err.message : String(err)
+    result = {
+      status: 'execution_error',
+      reproduced: false,
+      reason: `Unexpected error during oracle evaluation: ${errorMsg}`,
+      error: errorMsg,
+    }
+  } finally {
+    // Guaranteed cleanup and original permission restoration
+    if (originalWorkspaceMode !== null && targetWorkspace) {
+      await fs.chmod(targetWorkspace, originalWorkspaceMode).catch((err: unknown) => {
+        cleanupFailures.push(
+          `Failed to restore workspace permissions: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
+    }
+    if (originalNodeModulesMode !== null && nodeModulesDir) {
+      await fs.chmod(nodeModulesDir, originalNodeModulesMode).catch((err: unknown) => {
+        cleanupFailures.push(
+          `Failed to restore node_modules permissions: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
+    }
+    if (canaryHostDir) {
+      await fs.chmod(canaryHostDir, 0o700).catch(() => {})
+      await fs.rm(canaryHostDir, { recursive: true, force: true }).catch((err: unknown) => {
+        cleanupFailures.push(
+          `Failed to remove canary directory: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
+    }
+    if (supervisorHostDir) {
+      await fs.rm(supervisorHostDir, { recursive: true, force: true }).catch((err: unknown) => {
+        cleanupFailures.push(
+          `Failed to remove supervisor directory: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
+    }
+    try {
+      await docker.removeRunContainers?.(options.runId)
+    } catch (err: unknown) {
+      cleanupFailures.push(
+        `Failed to remove run containers: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+
+    if (cleanupFailures.length > 0) {
+      options.logger?.warn?.('Oracle cleanup encountered failures', {
+        runId: options.runId,
+        failures: cleanupFailures,
+      })
+      // Do not report candidate as successfully validated if cleanup failed
+      if (result && result.status === 'not_reproduced') {
+        result = {
+          status: 'execution_error',
+          reproduced: false,
+          reason: `Oracle container cleanup failed: ${cleanupFailures.join('; ')}`,
+        }
+      }
+    }
+  }
+  if (!result) {
+    return {
+      status: 'execution_error',
+      reproduced: false,
+      reason: 'Oracle completed without returning an execution result',
+    }
+  }
+  return result
 }

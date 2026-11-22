@@ -24,6 +24,7 @@ export interface PrContent {
   readonly kind?: 'ci' | 'cd' | 'security' | 'conflict'
   readonly environment?: string | null
   readonly workflowName?: string | null
+  readonly unverifiedCandidate?: boolean
 }
 
 export const MADE_WITH = 'Made with Adamant'
@@ -135,7 +136,17 @@ export function buildPrBody(content: PrContent): string {
       ? content.failure.failingTests.map((name) => `- \`${name}\``).join('\n')
       : '- _none named in the log_'
 
+  const unverifiedBanner = content.unverifiedCandidate
+    ? [
+        '> [!WARNING]',
+        '> ### ⚠️ [UNVERIFIED CANDIDATE]',
+        '> Automated security oracle was inconclusive (unsupported framework or missing static test assets). CI regression tests passed, but runtime exploit neutralization must be manually verified before merging.',
+        '',
+      ]
+    : []
+
   return [
+    ...unverifiedBanner,
     '## Summary',
     summary(content),
     '',

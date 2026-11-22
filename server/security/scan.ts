@@ -97,6 +97,14 @@ export interface SecurityStore {
    * Preserved for backward compatibility; delegates to markFindingStatus(findingId, 'reproduced').
    */
   markFindingReproduced(findingId: string): Promise<void>
+
+  /**
+   * Sets the runtime oracle evaluation status ('pending', 'passed', 'failed', 'inconclusive').
+   */
+  markFindingOracleStatus(
+    findingId: string,
+    status: 'pending' | 'passed' | 'failed' | 'inconclusive',
+  ): Promise<void>
 }
 
 /**
@@ -285,6 +293,16 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
     async markFindingReproduced(findingId) {
       await this.markFindingStatus(findingId, 'reproduced')
     },
+
+    async markFindingOracleStatus(findingId, status) {
+      await db
+        .update(securityFindings)
+        .set({
+          oracleStatus: status,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(securityFindings.id, findingId), sql`${securityFindings.cweId} is not null`))
+    },
   }
 }
 export interface MemorySecurityStore extends SecurityStore {
@@ -449,6 +467,19 @@ export function createMemorySecurityStore(): MemorySecurityStore {
 
     async markFindingReproduced(findingId) {
       await this.markFindingStatus(findingId, 'reproduced')
+    },
+
+    async markFindingOracleStatus(findingId, status) {
+      for (const finding of findings.values()) {
+        if (
+          finding.id === findingId &&
+          typeof finding.cweId === 'string' &&
+          finding.cweId.length > 0
+        ) {
+          finding.oracleStatus = status
+          finding.updatedAt = new Date()
+        }
+      }
     },
   }
 

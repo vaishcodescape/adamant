@@ -141,6 +141,7 @@ export function tryPatchTool(
   tries: number,
   /** The failing tests, run first on every try; the suite still decides a pass. */
   focus: readonly string[] = [],
+  onCandidateTested?: (hash: string) => void,
 ): StructuredTool {
   let used = 0
   return tool(
@@ -151,6 +152,8 @@ export function tryPatchTool(
       used += 1
       const attempt = used
       const diff = normalizePatch(patch)
+      const candidateHash = createHash('sha256').update(diff).digest('hex')
+      onCandidateTested?.(candidateHash)
       const startedAt = new Date()
       try {
         try {
@@ -165,7 +168,6 @@ export function tryPatchTool(
           await recorder.audit('run.agent_tried', { try: attempt, verdict: 'did not apply' })
           return `The diff did not apply: ${redactText(reason)}\nRead the files again and match their lines exactly.`
         }
-        const candidateHash = createHash('sha256').update(diff).digest('hex')
         const outcome = sandbox.quickCheck
           ? await sandbox.quickCheck({
               candidateHash,

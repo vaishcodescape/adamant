@@ -71,6 +71,7 @@ import {
 import {
   logFindingStatusError,
   runWorkerReproductionCheck,
+  formatReproductionEvidence,
   type WorkerReproductionOptions,
   type WorkerReproductionResult,
 } from '../security/worker-reproduction.ts'
@@ -209,6 +210,8 @@ export async function drainExpiredOAuthStates(deleteBatch: () => Promise<number>
   return deleted
 }
 
+export const SECURITY_MAX_ATTEMPTS = 2
+
 /**
  * The graph's input, with every per-attempt field named rather than left to its
  * default. The checkpoint for `thread_id = run_id` outlives a worker that died,
@@ -216,24 +219,43 @@ export async function drainExpiredOAuthStates(deleteBatch: () => Promise<number>
  * retried run began at the dead run's attempt count, holding its candidate and
  * verdict, and could give up before it had tried anything.
  */
-export function initialState(run: HealRun, untested?: UntestedCandidate): Partial<AgentState> {
+export function initialState(
+  run: HealRun,
+  untested?: UntestedCandidate,
+  extra?: { reproduction?: string | null },
+): Partial<AgentState> {
   const previous = run.previous
+  const isSecurity =
+    run.kind === 'security' ||
+    Boolean(run.vulnerabilityRepair) ||
+    Boolean(run.codeVulnerabilityRepair)
+
+  const candidateHashes = run.candidateHashes ? [...run.candidateHashes] : []
+
   return {
+    reproduction: extra?.reproduction ?? null,
     // A resumed heal carries on from the attempt an earlier pass recorded: the agent is told what
-    // was tried and how it ended, and gets two more attempts on top of those. The candidate hash
+    // was tried and how it ended, and gets two more attempts on top of those (unless a security run,
+    // which has a strict total budget of SECURITY_MAX_ATTEMPTS). The candidate hash
     // stays empty so the same diff may run again, in case it was never actually tested.
     ...(previous
       ? {
           attemptNumber: previous.attemptNumber,
-          maxAttempts: previous.attemptNumber + 2,
+          maxAttempts: isSecurity ? SECURITY_MAX_ATTEMPTS : previous.attemptNumber + 2,
           candidatePatch: previous.patch,
           lastAttemptFailure: `An earlier pass of this heal made attempt ${String(previous.attemptNumber)}, which ended as ${previous.outcome}${previous.reason ? ` (${previous.reason})` : ''}. Carry on from it instead of starting over. If it could not be tested, test it again.`,
         }
-      : { attemptNumber: 0, candidatePatch: null, lastAttemptFailure: null }),
+      : {
+          attemptNumber: 0,
+          maxAttempts: isSecurity ? SECURITY_MAX_ATTEMPTS : 2,
+          candidatePatch: null,
+          lastAttemptFailure: null,
+        }),
     // A pass deferred for the sandbox left a candidate it never tested. It is tested as the same
     // attempt it was made in, so the wait spends no attempt and no repair.
     ...(untested ? { attemptNumber: untested.attemptNumber - 1 } : {}),
     untestedCandidate: untested ?? null,
+    candidateHashes,
     runId: run.runId,
     repository: {
       owner: run.owner,
@@ -242,10 +264,7 @@ export function initialState(run: HealRun, untested?: UntestedCandidate): Partia
       defaultBranch: run.defaultBranch,
     },
     baseSha: run.baseSha,
-    kind: run.kind ?? 'ci',
-    ...(run.kind === 'security' || run.vulnerabilityRepair
-      ? { maxAttempts: previous ? previous.attemptNumber + 2 : 3 }
-      : {}),
+    kind: isSecurity ? 'security' : (run.kind ?? 'ci'),
     deployEnvironment: null,
     status: 'queued',
     failure: null,
@@ -335,6 +354,8 @@ export async function graphStep(
         'Ambiguous payload: vulnerabilityRepair and codeVulnerabilityRepair are mutually exclusive',
       )
 
+    let preHealReproductionSummary: string | null = null
+
     // Reproduction gate for code vulnerability repair:
     if (codeVulnerabilityRepair) {
       const reproFn = deps.runReproductionCheck ?? runWorkerReproductionCheck
@@ -388,6 +409,7 @@ export async function graphStep(
       }
 
       if (reproResult && reproResult.status === 'reproduced' && reproResult.reproduced) {
+        preHealReproductionSummary = formatReproductionEvidence(reproResult)
         if (deps.securityStore) {
           await deps.securityStore.markFindingStatus(
             codeVulnerabilityRepair.findingId,
@@ -539,11 +561,17 @@ export async function graphStep(
         ...(deps.limits ? { limits: deps.limits } : {}),
         ...(tools.workspacePath ? { workspacePath: tools.workspacePath } : {}),
         ...(checkpointer ? { checkpointer } : {}),
+        kind: executionRun.kind,
       },
     )
-    const finalState = await graph.invoke(initialState(executionRun, untestedOf(payload)), {
-      configurable: { thread_id: runId },
-    })
+    const finalState = await graph.invoke(
+      initialState(executionRun, untestedOf(payload), {
+        ...(preHealReproductionSummary ? { reproduction: preHealReproductionSummary } : {}),
+      }),
+      {
+        configurable: { thread_id: runId },
+      },
+    )
     const status: FinishedStatus =
       finalState.status === 'completed'
         ? 'succeeded'

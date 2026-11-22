@@ -91,6 +91,8 @@ export interface SandboxOutcome {
   readonly output: string
   /** Wall time of the install (when it ran) plus the tests, for `sandbox_results`. */
   readonly durationMs?: number
+  readonly unverifiedSecurity?: boolean
+  readonly oracleStatus?: 'passed' | 'failed' | 'inconclusive' | 'pending' | null
 }
 
 export interface SandboxProvider {

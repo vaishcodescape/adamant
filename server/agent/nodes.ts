@@ -12,7 +12,7 @@ import {
   RunStoppedError,
   unfixableFailureReason,
 } from './public-errors.ts'
-import { redactText } from './recorder.ts'
+import { NO_CANDIDATE_HASH, redactText } from './recorder.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
@@ -38,7 +38,10 @@ function previousAttempt(state: AgentState): PreviousAttempt | null {
 }
 
 export const createNodes = (deps: AgentDependencies) => {
-  const gateway = (state: AgentState) => new SecureGitClient(deps.git, state.runId, deps.recorder)
+  const gateway = (state: AgentState) =>
+    new SecureGitClient(deps.git, state.runId, deps.recorder, {
+      kind: state.kind,
+    })
 
   return {
     retrieveNode: async (state: AgentState): Promise<Partial<AgentState>> => {
@@ -142,8 +145,8 @@ export const createNodes = (deps: AgentDependencies) => {
       const failure = parseFailure(logs)
       const sources = await readSources((path) => git.readFile(path), failure)
 
-      let reproduction: string | null = null
-      if (deps.sandbox.reproduce && kind !== 'security') {
+      let reproduction: string | null = state.reproduction ?? null
+      if (!reproduction && deps.sandbox.reproduce && kind !== 'security') {
         try {
           const outcome = await deps.sandbox.reproduce(failure.failingTests)
           if (outcome?.verdict === 'pass') {
@@ -294,12 +297,14 @@ export const createNodes = (deps: AgentDependencies) => {
           })
         }
       } catch (error) {
-        // A reply the model did not finish is a spent attempt with a known
-        // cause, not a crashed run; anything else is still one.
-        if (!(error instanceof LlmTruncatedError)) throw error
+        // A reply the model did not finish or a candidate refused during repair is a
+        // spent attempt with a known cause, not a crashed run; anything else is still one.
+        if (!(error instanceof LlmTruncatedError) && !(error instanceof ToolDeniedError)) {
+          throw error
+        }
         await deps.recorder.patchAttempt({
           attemptNumber,
-          candidateHash: candidateHash(''),
+          candidateHash: NO_CANDIDATE_HASH,
           patchDiff: '',
           outcome: 'generation_error',
           failureReason: error.message,
@@ -309,7 +314,10 @@ export const createNodes = (deps: AgentDependencies) => {
           attemptNumber,
           candidatePatch: null,
           candidateHash: null,
-          lastAttemptFailure: `${error.message} Write a smaller diff that changes only what the plan needs.`,
+          lastAttemptFailure:
+            error instanceof ToolDeniedError
+              ? error.message
+              : `${error.message} Write a smaller diff that changes only what the plan needs.`,
           sandboxResult: null,
           status: 'diagnosing',
         }
@@ -321,7 +329,12 @@ export const createNodes = (deps: AgentDependencies) => {
       // The same bytes the sandbox already rejected would only fail again, and
       // a sandbox run is the most expensive step there is. Spend the attempt
       // without it and say so, since the feedback evidently did not land.
-      if (state.lastAttemptFailure && hash === state.candidateHash) {
+      // Check full candidate history to detect replays across retries and restarts.
+      const isDuplicate =
+        (state.candidateHashes && state.candidateHashes.includes(hash)) ||
+        (state.lastAttemptFailure && hash === state.candidateHash)
+
+      if (isDuplicate) {
         const failureReason = `identical to rejected candidate ${state.attemptNumber}`
         await deps.recorder.patchAttempt({
           attemptNumber,
@@ -334,7 +347,9 @@ export const createNodes = (deps: AgentDependencies) => {
         return {
           untestedCandidate: null,
           attemptNumber,
-          lastAttemptFailure: `${state.lastAttemptFailure}\n\nCandidate ${attemptNumber} repeated this diff byte for byte and was not run.`,
+          candidateHashes: [hash],
+          lastAttemptFailure:
+            `${state.lastAttemptFailure ?? ''}\n\nCandidate ${attemptNumber} repeated this diff byte for byte and was not run.`.trim(),
           sandboxResult: null,
           status: 'diagnosing',
         }
@@ -358,6 +373,7 @@ export const createNodes = (deps: AgentDependencies) => {
           attemptNumber,
           candidatePatch: patch,
           candidateHash: hash,
+          candidateHashes: [hash],
           // A refusal already says what was wrong; "did not apply" would send the
           // next attempt after line numbers instead.
           lastAttemptFailure:
@@ -382,6 +398,7 @@ export const createNodes = (deps: AgentDependencies) => {
         attemptNumber,
         candidatePatch: patch,
         candidateHash: hash,
+        candidateHashes: [hash],
         lastAttemptFailure: null,
         status: 'sandboxing',
       }
@@ -474,6 +491,8 @@ export const createNodes = (deps: AgentDependencies) => {
           commands: outcome.commands,
           ...(outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode }),
         },
+        unverifiedCandidate: outcome.unverifiedSecurity ?? false,
+        securityOracleStatus: outcome.oracleStatus ?? null,
         lastAttemptFailure:
           outcome.verdict === 'pass'
             ? null
@@ -520,6 +539,7 @@ export const createNodes = (deps: AgentDependencies) => {
           kind: state.kind,
           environment: state.deployEnvironment,
           workflowName: state.deployWorkflow?.name ?? null,
+          unverifiedCandidate: state.unverifiedCandidate,
           ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
         })
         const pr = await git.openPr(
@@ -574,7 +594,13 @@ export const createNodes = (deps: AgentDependencies) => {
           prNumber: state.prNumber,
           prUrl: state.prUrl,
           ...(state.kind === 'cd' ? { reason: 'cd_deploy_review' } : {}),
-          ...(state.kind === 'security' ? { reason: 'security_vulnerability_review' } : {}),
+          ...(state.kind === 'security'
+            ? {
+                reason: state.unverifiedCandidate
+                  ? 'unverified_security_candidate'
+                  : 'security_vulnerability_review',
+              }
+            : {}),
         })
         return { status: 'awaiting_hitl' }
       }

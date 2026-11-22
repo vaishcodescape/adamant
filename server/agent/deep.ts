@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   healChoices,
   type HealEffort,
@@ -21,6 +22,7 @@ import {
   type SandboxProvider,
 } from './deps.ts'
 import { compileHealGraph } from './graph.ts'
+import { normalizePatch } from './patch.ts'
 import { findCli } from './providers/cli.ts'
 import { createCliRepair } from './providers/cli-repair.ts'
 import {
@@ -40,7 +42,7 @@ import {
   type Workbench,
 } from './repair-tools.ts'
 import { describeSources } from './sources.ts'
-import { SecureGitClient } from './tools.ts'
+import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { describeFailure } from './triage.ts'
 
 const Repair = z
@@ -94,6 +96,7 @@ export interface DeepRepairOptions {
   chatModel?: BaseChatModel
   maxModelCalls?: number
   tries?: number
+  kind?: 'ci' | 'cd' | 'security' | 'conflict' | undefined
 }
 
 /** The model id a run asks for, for the audit trail as much as for the client. */
@@ -136,6 +139,10 @@ export function createDeepRepair(
 ): RepairProvider {
   return {
     async repair({ failure, sources, previousAttempt, reproduction, kind }) {
+      const effectiveKind = kind ?? options.kind
+      const isSecurity = effectiveKind === 'security'
+      const maxTries = isSecurity ? 1 : (options.tries ?? 3)
+      let testedCandidateHash: string | null = null
       const model = await deepModel(options)
       let calls = 0
       let delegations = 0
@@ -276,7 +283,9 @@ export function createDeepRepair(
       const systemPrompt =
         kind === 'cd'
           ? `${INSTRUCTIONS}\n\nThis is a deployment (CD) failure. Fix the application code or broken build step. Deployment configurations (Dockerfile, vercel.json, netlify.toml, fly.toml) and CI/CD secrets are off-limits.`
-          : INSTRUCTIONS
+          : isSecurity
+            ? `${INSTRUCTIONS}\n\nThis is a security vulnerability repair (CWE-22 path traversal). Fix the source-code vulnerability by ensuring all user-controlled paths are strictly validated using path.resolve() and path.relative(). Ensure lexical containment prevents directory traversal while preserving normal access to legitimate resources. Do not modify test files, package manifests, or CI workflows.`
+            : INSTRUCTIONS
       const agent = createDeepAgent({
         name: 'Adamant repair',
         model,
@@ -287,7 +296,9 @@ export function createDeepRepair(
         tools: [
           ...readers,
           planning,
-          tryPatchTool(bench, sandbox, recorder, options.tries ?? 3, failure.failingTests),
+          tryPatchTool(bench, sandbox, recorder, maxTries, failure.failingTests, (hash) => {
+            testedCandidateHash = hash
+          }),
         ],
         middleware: [boundary(false)],
         subagents: [
@@ -332,6 +343,15 @@ export function createDeepRepair(
         const parsed = Repair.safeParse(result.structuredResponse)
         if (!parsed.success || !parsed.data.patch.trim())
           throw new LlmTruncatedError('Deep Agents returned no complete repair')
+        if (isSecurity && testedCandidateHash !== null) {
+          const finalPatch = normalizePatch(parsed.data.patch)
+          const finalHash = createHash('sha256').update(finalPatch).digest('hex')
+          if (finalHash !== testedCandidateHash) {
+            throw new ToolDeniedError(
+              'Security healing candidate mismatch: the patch returned in repair_result does not match the candidate tested in try_patch. Untested replacement candidates are rejected.',
+            )
+          }
+        }
         await recorder.audit('run.investigated', {})
         return {
           ...parsed.data,
@@ -399,6 +419,7 @@ export function createHealRepair(
       choice,
       create: (): RepairProvider => {
         const reach = reachOf(choice.provider)
+        const isSecurity = (repairOptions.kind ?? options.kind) === 'security'
         const api =
           reach.transport === 'api'
             ? (): RepairProvider =>
@@ -407,14 +428,21 @@ export function createHealRepair(
                   provider: choice.provider,
                   ...(choice.model === undefined ? {} : { model: choice.model }),
                   ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+                  ...(isSecurity
+                    ? { kind: 'security' as const }
+                    : (repairOptions.kind ?? options.kind) !== undefined
+                      ? { kind: repairOptions.kind ?? options.kind }
+                      : {}),
                 })
             : null
         // The provider's own CLI is the agent harness: it reads and edits the run's checkout on
         // its own, and the sandbox checks each change between its turns. It goes first wherever
         // it is installed; the worker's API loop is the fallback when the CLI is not usable here.
-        const binary = workspacePath === undefined ? null : (find ?? findCli)(choice.provider, env)
+        // In security runs, CLI providers are strictly disabled to prevent unvalidated workspace modifications.
+        const binary =
+          isSecurity || workspacePath === undefined ? null : (find ?? findCli)(choice.provider, env)
         const cli =
-          workspacePath === undefined || binary === null
+          isSecurity || workspacePath === undefined || binary === null
             ? null
             : createCliRepair({
                 provider: choice.provider,
@@ -469,7 +497,7 @@ export function compileDeepHealGraph(
     {
       ...deps,
       repair: createHealRepair(
-        new SecureGitClient(deps.git, deps.runId, deps.recorder),
+        new SecureGitClient(deps.git, deps.runId, deps.recorder, { kind: repairOptions.kind }),
         deps.sandbox,
         deps.recorder,
         repairOptions,

@@ -173,6 +173,13 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
   }
   return {
     async repair(input) {
+      if (input.kind === 'security') {
+        throw new ProviderUnavailableError(
+          provider,
+          'CLI repair providers are disabled for security healing to prevent unvalidated workspace modifications.',
+          { reasonCode: 'worker_unconfigured' },
+        )
+      }
       const binary = options.binary ?? findCli(provider, env)
       if (binary === null) {
         throw new ProviderUnavailableError(
