@@ -15,14 +15,15 @@ const REPAIR: ConflictRepair = {
 
 function providerWithMergeable(
   mergeable: boolean | null | undefined,
+  { state = 'open', merged = false, repair = REPAIR } = {},
 ): { provider: ReturnType<typeof createGitHubGitProvider>; prCalls: number[] } {
   const prCalls: number[] = []
   const github = {
     pullRequestState: async () => {
       prCalls.push(prCalls.length + 1)
       return {
-        state: 'open',
-        merged: false,
+        state,
+        merged,
         headRef: 'feature',
         headSha: 'a'.repeat(40),
         headRepoFullName: 'acme/eval',
@@ -39,7 +40,7 @@ function providerWithMergeable(
         name: 'eval',
         installationId: 'inst-1',
         baseSha: 'b'.repeat(40),
-        conflictRepair: REPAIR,
+        conflictRepair: repair,
       },
       {} as unknown as GitWorkspace,
       github,
@@ -79,6 +80,31 @@ describe('GitHub-backed GitProvider conflict re-check', () => {
 
     await assert.rejects(provider.conflictStillActive(), /mergeable is undefined/)
     assert.deepEqual(prCalls, [1])
+  })
+
+  it('returns false without reading mergeable once the PR is merged or closed', async () => {
+    for (const pr of [
+      { state: 'closed', merged: true },
+      { state: 'closed', merged: false },
+    ]) {
+      const { provider, prCalls } = providerWithMergeable(null, pr)
+
+      assert.equal(await provider.conflictStillActive(), false)
+      assert.deepEqual(prCalls, [1])
+    }
+  })
+
+  it('returns true for two branches merged with no pull request, without asking GitHub', async () => {
+    const branches: ConflictRepair = {
+      sourceBranch: REPAIR.sourceBranch,
+      targetBranch: REPAIR.targetBranch,
+      sourceSha: REPAIR.sourceSha,
+      targetSha: REPAIR.targetSha,
+    }
+    const { provider, prCalls } = providerWithMergeable(null, { repair: branches })
+
+    assert.equal(await provider.conflictStillActive(), true)
+    assert.deepEqual(prCalls, [])
   })
 
   it('throws when conflictStillActive is called on a run with no conflict repair', async () => {

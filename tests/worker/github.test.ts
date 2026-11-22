@@ -392,7 +392,7 @@ describe('GitHub App client', () => {
       headRef: 'adamant/run-1',
       headSha: tested,
       headRepoFullName: 'acme/eval',
-      mergeable: undefined,
+      mergeable: null,
     })
   })
 
@@ -578,7 +578,7 @@ describe('GitHub App client', () => {
       prNumber: 7,
     })
 
-    assert.equal(state.mergeable, undefined)
+    assert.equal(state.mergeable, null)
   })
 })
 

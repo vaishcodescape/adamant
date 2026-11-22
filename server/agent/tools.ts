@@ -200,7 +200,7 @@ export class SecureGitClient {
   }
 
   async conflictStillActive(): Promise<boolean> {
-    return this.guarded('conflict_still_active', {}, () => this.git.conflictStillActive!())
+    return this.guarded('conflict_still_active', {}, () => this.git.conflictStillActive())
   }
 
   /** Named dispatch for anything that reaches the gateway by name. Fails closed. */

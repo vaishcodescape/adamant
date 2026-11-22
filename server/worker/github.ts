@@ -787,7 +787,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         headRef: pr.head.ref,
         headSha: pr.head.sha,
         headRepoFullName: pr.head.repo?.full_name.toLowerCase() ?? null,
-        mergeable: pr.mergeable,
+        mergeable: pr.mergeable ?? null,
       }
     },
 

@@ -688,7 +688,7 @@ describe('autonomous heal loop', () => {
         checkoutCalled = true
       },
     })
-    delete (git as any).conflictStillActive
+    delete (git as Partial<GitProvider>).conflictStillActive
 
     const graph = compileHealGraph({
       git,
@@ -705,7 +705,10 @@ describe('autonomous heal loop', () => {
     })
 
     assert.equal(finalState.status, 'failed')
-    assert.match(String(finalState.error), /Conflict run initialized without conflictStillActive support/)
+    assert.match(
+      String(finalState.error),
+      /Conflict run initialized without conflictStillActive support/,
+    )
     assert.equal(fetchCalled, false, 'must not call fetch')
     assert.equal(checkoutCalled, false, 'must not call checkout')
     assert.equal(
@@ -717,6 +720,9 @@ describe('autonomous heal loop', () => {
     const audit = recorder.audits.find((row) => row.eventType === 'run.conflict_check_failed')
     assert.ok(audit, 'must record run.conflict_check_failed audit event')
     assert.equal(audit?.payload.stage, 'retrieve')
-    assert.match(String(audit?.payload.error), /Conflict run initialized without conflictStillActive support/)
+    assert.match(
+      String(audit?.payload.error),
+      /Conflict run initialized without conflictStillActive support/,
+    )
   })
 })

@@ -148,7 +148,12 @@ export function createGitHubGitProvider(
     async conflictStillActive() {
       const repair = context.conflictRepair
       if (!repair) throw new Error('conflictStillActive called on a run with no conflict repair')
+      // Two branches merged with no pull request: the request pinned both heads, and their
+      // three-way merge cannot stop conflicting. There is no mergeable flag to re-read.
+      if (repair.prNumber === undefined) return true
       const pr = await github.pullRequestState({ ...repo, prNumber: repair.prNumber })
+      // A merged or closed PR has nothing left to repair; GitHub stops computing mergeable for it.
+      if (pr.merged || pr.state !== 'open') return false
       // mergeable: null or undefined means GitHub has not determined the mergeability
       // state yet (or the field was absent) and must be treated as unknown (fail closed),
       // not as proof that the conflict is gone.
