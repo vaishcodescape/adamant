@@ -110,6 +110,10 @@ function createFakeGit(journal: Journal): GitProvider {
     openPr: async () => ({ number: 101, url: 'https://github.com/org/repo/pull/101' }),
     mergePr: async () => void journal.calls.push('mergePr'),
     getFailureLogs: async () => '',
+    conflictStillActive: async () => {
+      journal.calls.push('conflictStillActive')
+      return false
+    },
   }
 }
 

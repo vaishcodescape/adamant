@@ -178,7 +178,7 @@ packages:
     assert.ok(body.includes('Security fixes always wait for human review.'))
   })
 
-  it('initialState sets maxAttempts to 3 for security heals', () => {
+  it('initialState sets maxAttempts to 2 for security heals (SECURITY_MAX_ATTEMPTS)', () => {
     const vulnRepair: VulnerabilityRepair = {
       findingId: 'finding-1',
       packageName: 'lodash',
@@ -204,7 +204,7 @@ packages:
     })
 
     assert.equal(state.kind, 'security')
-    assert.equal(state.maxAttempts, 3)
+    assert.equal(state.maxAttempts, 2)
   })
 
   it('syncGithub limits open PRs to at most 3 per repo and one per package', async () => {

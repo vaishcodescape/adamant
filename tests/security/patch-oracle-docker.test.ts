@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import * as assert from 'node:assert'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -277,9 +278,71 @@ describe('AUDIT-P3-04 — Real Linux Docker Dual-Container Security Oracle Verif
     const fixture = await createFixtureWorkspace('vulnerable')
     const wsStat = await fs.stat(fixture.dir)
     const expectedUser = selectNonOwnerUser(wsStat.uid)
+    const inspectContainerName = `adamant-inspect-${Date.now()}`
 
     try {
-      // Direct sandbox execution to verify security options on real Linux engine
+      // 1. Run a detached container to inspect Docker engine mount configuration directly
+      const inspectRun = await docker.run({
+        runId: `audit-p3-04-inspect-${Date.now()}`,
+        containerName: inspectContainerName,
+        workspacePath: fixture.dir,
+        readOnlyWorkspace: true,
+        network: 'none',
+        user: expectedUser,
+        detached: true,
+        command: 'node -e "setInterval(() => {}, 1000)"',
+      })
+      assert.ok(inspectRun.success, `Inspection container failed to start: ${inspectRun.stderr}`)
+
+      try {
+        // 2. Inspect container via docker inspect to verify kernel-level mount options
+        const inspectRaw = execFileSync('docker', ['inspect', inspectContainerName], {
+          encoding: 'utf8',
+        })
+        const [containerInfo] = JSON.parse(inspectRaw)
+        assert.ok(containerInfo, 'Container inspection result must exist')
+
+        // 3. Verify workspace bind mount exists and is strictly read-only (RW === false)
+        interface DockerMount {
+          Type?: string
+          Source?: string
+          Destination?: string
+          Mode?: string
+          RW?: boolean
+        }
+        const wsMount = (containerInfo.Mounts as DockerMount[] | undefined)?.find(
+          (m) => m.Destination === '/workspace',
+        )
+        assert.ok(wsMount, 'Container must have a mount destined for /workspace')
+        assert.equal(wsMount.RW, false, 'Workspace bind mount must have RW === false (read-only)')
+
+        // 4. Verify network isolation, UID, capabilities, and no-new-privileges
+        assert.equal(containerInfo.HostConfig?.NetworkMode, 'none', 'NetworkMode must be none')
+        assert.equal(
+          containerInfo.Config?.User,
+          expectedUser,
+          `User must match non-owner UID ${expectedUser}`,
+        )
+        assert.deepEqual(
+          containerInfo.HostConfig?.CapDrop,
+          ['ALL'],
+          'All capabilities must be dropped',
+        )
+        assert.ok(
+          (containerInfo.HostConfig?.SecurityOpt as string[] | undefined)?.some((opt) =>
+            opt.includes('no-new-privileges'),
+          ),
+          'SecurityOpt must include no-new-privileges',
+        )
+      } finally {
+        try {
+          execFileSync('docker', ['rm', '-f', inspectContainerName], { stdio: 'ignore' })
+        } catch {
+          // Best-effort cleanup of inspection container
+        }
+      }
+
+      // 5. Direct sandbox execution to verify write denial on real Linux engine
       const testRun = await docker.run({
         runId: `audit-p3-04-isolation-${Date.now()}`,
         workspacePath: fixture.dir,
@@ -290,9 +353,15 @@ describe('AUDIT-P3-04 — Real Linux Docker Dual-Container Security Oracle Verif
           "node -e \"const fs = require('node:fs'); try { fs.writeFileSync('/workspace/forbidden.txt', 'x'); process.exit(0); } catch (e) { console.error(e.code); process.exit(42); }\"",
       })
 
-      // The attempt to write to read-only workspace must be rejected by kernel (EROFS)
+      // The attempt to write to read-only workspace must be rejected by kernel (EROFS or EACCES)
       assert.equal(testRun.exitCode, 42)
-      assert.ok(testRun.stderr.includes('EROFS') || testRun.stdout.includes('EROFS'))
+      assert.ok(
+        testRun.stderr.includes('EROFS') ||
+          testRun.stderr.includes('EACCES') ||
+          testRun.stdout.includes('EROFS') ||
+          testRun.stdout.includes('EACCES'),
+        `Attempt to write must be rejected by kernel (EROFS or EACCES), got: ${testRun.stderr || testRun.stdout}`,
+      )
     } finally {
       await fixture.cleanup()
     }

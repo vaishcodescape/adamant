@@ -29,6 +29,7 @@ const mockGit = (overrides: Partial<GitProvider> = {}): GitProvider => ({
   openPr: async () => ({ number: 101, url: 'https://github.com/pr/101' }),
   mergePr: async () => {},
   getFailureLogs: async () => '',
+  conflictStillActive: async () => false,
   readFile: async () => null,
   resetToBase: async () => {},
   listFiles: async () => [],
@@ -713,20 +714,7 @@ describe('Stage 1 — Patched Workspace Oracle & Evidence Formatter', () => {
       }
 
       const nodes = createNodes({
-        git: {
-          fetch: async () => {},
-          checkout: async () => {},
-          applyPatch: async () => {},
-          commit: async () => {},
-          push: async () => 'sha1',
-          openPr: async () => ({ number: 42, url: 'https://github.com/pr/42' }),
-          mergePr: async () => {},
-          getFailureLogs: async () => '',
-          readFile: async () => null,
-          resetToBase: async () => {},
-          listFiles: async () => [],
-          search: async () => '',
-        },
+        git: mockGit({ openPr: async () => ({ number: 42, url: 'https://github.com/pr/42' }) }),
         sandbox: {
           runValidation: async () => ({
             verdict: 'pass',
@@ -768,20 +756,7 @@ describe('Stage 1 — Patched Workspace Oracle & Evidence Formatter', () => {
       }
 
       const nodes = createNodes({
-        git: {
-          fetch: async () => {},
-          checkout: async () => {},
-          applyPatch: async () => {},
-          commit: async () => {},
-          push: async () => 'sha1',
-          openPr: async () => ({ number: 43, url: 'https://github.com/pr/43' }),
-          mergePr: async () => {},
-          getFailureLogs: async () => '',
-          readFile: async () => null,
-          resetToBase: async () => {},
-          listFiles: async () => [],
-          search: async () => '',
-        },
+        git: mockGit({ openPr: async () => ({ number: 43, url: 'https://github.com/pr/43' }) }),
         sandbox: {
           runValidation: async () => ({
             verdict: 'pass',
@@ -819,20 +794,7 @@ describe('Stage 1 — Patched Workspace Oracle & Evidence Formatter', () => {
     it('Verdict 1: Fixed & Clean -> pass, oracleStatus=passed, spends attempt, opens PR', async () => {
       const recorder = createMemoryRecorder()
       const nodes = createNodes({
-        git: {
-          fetch: async () => {},
-          checkout: async () => {},
-          applyPatch: async () => {},
-          commit: async () => {},
-          push: async () => 'sha1',
-          openPr: async () => ({ number: 101, url: 'https://github.com/pr/101' }),
-          mergePr: async () => {},
-          getFailureLogs: async () => '',
-          readFile: async () => null,
-          resetToBase: async () => {},
-          listFiles: async () => [],
-          search: async () => '',
-        },
+        git: mockGit(),
         sandbox: {
           runValidation: async () => ({
             verdict: 'pass',
@@ -1083,23 +1045,12 @@ describe('Stage 1 — Patched Workspace Oracle & Evidence Formatter', () => {
 
       let openedPrBody: string | null = null
       const nodes = createNodes({
-        git: {
-          fetch: async () => {},
-          checkout: async () => {},
-          applyPatch: async () => {},
-          commit: async () => {},
-          push: async () => 'sha1',
+        git: mockGit({
           openPr: async (_b, _db, _t, body) => {
             openedPrBody = body
             return { number: 102, url: 'https://github.com/pr/102' }
           },
-          mergePr: async () => {},
-          getFailureLogs: async () => '',
-          readFile: async () => null,
-          resetToBase: async () => {},
-          listFiles: async () => [],
-          search: async () => '',
-        },
+        }),
         sandbox: {
           runValidation: async () => ({
             verdict: 'pass',
