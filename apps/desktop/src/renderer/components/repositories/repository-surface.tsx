@@ -66,6 +66,7 @@ import {
   PullRequestDetailPane,
 } from '@/components/repositories/github-panes'
 import { HealingPolicy } from '@/components/repositories/healing-policy'
+import { MergeConflictsSection } from '@/components/repositories/merge-conflicts-section'
 import { RepositoryChatPane } from '@/components/repositories/repository-chat-pane'
 import { WorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { RepositoryFolderNote } from '@/components/repositories/repository-folder-note'
@@ -1225,7 +1226,8 @@ function Overview(props: {
   const { health } = props
   const failedBranches = failingBranches(health.openFailures, props.branch)
   const waiting = props.heals.filter((run) => NEEDS_YOU.has(run.status))
-  const attention = health.openFailures.length + health.conflicts.length
+  // Conflicts have their own section below, with the agent's progress on each.
+  const attention = health.openFailures.length
   const summary = [
     `${props.heals.length} ${props.heals.length === 1 ? 'heal' : 'heals'}`,
     `${health.openFailures.length} failing ${health.openFailures.length === 1 ? 'check' : 'checks'}`,
@@ -1307,18 +1309,16 @@ function Overview(props: {
             }
           />
         ))}
-        {health.conflicts.slice(0, 5).map((pr) => (
-          <FeedRow
-            key={pr.number}
-            icon={GitPullRequest}
-            tone="danger"
-            title={`#${String(pr.number)} ${pr.title}`}
-            meta={`Merge conflict · ${pr.headBranch} → ${pr.baseBranch}`}
-            onOpen={() => props.onOpen(`pull:${String(pr.number)}`)}
-            action={null}
-          />
-        ))}
       </Section>
+
+      <MergeConflictsSection
+        repositoryId={props.repositoryId}
+        pullRequests={health.conflicts}
+        heals={props.heals}
+        healing={props.healing}
+        onOpenPull={(prNumber) => props.onOpen(`pull:${String(prNumber)}`)}
+        onOpenHeal={(runId) => props.onOpen(`heal:${runId}`)}
+      />
 
       <Section title="Failing branches" empty={null} count={failedBranches.length} onShowAll={null}>
         {failedBranches.map((entry) => (
