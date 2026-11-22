@@ -32,7 +32,15 @@ import {
 } from '@/stores/workspace-view/pane-layout'
 
 /** The sidebar panels the rail switches between. */
-export const HEAL_PANEL_IDS = ['timeline', 'changes', 'sandbox', 'pull-request', 'sharing'] as const
+// `deploy` is offered only for a CD heal; the surface leaves it off the rail for the others.
+export const HEAL_PANEL_IDS = [
+  'timeline',
+  'changes',
+  'sandbox',
+  'pull-request',
+  'deploy',
+  'sharing',
+] as const
 export type HealPanelId = (typeof HEAL_PANEL_IDS)[number]
 
 /** The panes the canvas can show as tabs. */

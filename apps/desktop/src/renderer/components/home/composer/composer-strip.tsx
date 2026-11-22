@@ -37,6 +37,7 @@ import {
 } from '@/components/workspace/changes-panel'
 import { findAgentModeOption } from '@/components/home/data/composer-options'
 import { Button } from '@/components/ui/button'
+import { ConfirmDestructiveDialog } from '@/components/ui/confirm-destructive-dialog'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { MutedAgentSpinner } from '@/components/ui/agent-spinning-dots'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
@@ -44,6 +45,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { TreeChevron } from '@/components/ui/tree-chevron'
 import { useWorkspaceStatusQuery } from '@/hooks/api/use-workspace-files'
+import { useWorkspaceWatch } from '@/hooks/api/use-workspace-watch'
+import { useUndoWorkspaceChanges } from '@/hooks/api/use-workspace-git'
+import { dirtyPathsIn, useEditorBuffers } from '@/stores/editor/editor-buffers'
 import { cn } from '@/lib/utils'
 import {
   queueOf,
@@ -94,6 +98,12 @@ interface ChangedEntry {
  */
 export function ComposerStrip(props: ComposerStripProps): ReactNode {
   const status = useWorkspaceStatusQuery(props.folderPath)
+  // The strip's list must match the checkout when Undo all sends it: main refuses a list that
+  // has gone stale. The home composer has no workspace view watching the folder for it, so the
+  // agent's next turn left the list behind and the first Undo all failed. Watching here keeps it
+  // in step wherever the strip is shown; main counts watches, so a workspace watching the same
+  // folder is unaffected.
+  useWorkspaceWatch(props.folderPath)
   const sent = useMessageQueueStore((state) => queueOf(state.queues, props.chatKey))
   const queue = useMemo(
     () => sent.filter((message) => message.id !== props.runningId),
@@ -135,8 +145,15 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
           </Button>
         </div>
       ) : null}
-      {changes.length > 0 ? (
-        <ChangedFilesSection changes={changes} onOpenChange={props.onOpenChange} />
+      {changes.length > 0 && props.folderPath !== null ? (
+        <ChangedFilesSection
+          key={props.folderPath}
+          folderPath={props.folderPath}
+          changes={changes}
+          onOpenChange={props.onOpenChange}
+          working={props.workingLabel !== null || props.runningId !== null}
+          truncated={status.data?.truncated ?? false}
+        />
       ) : null}
       {queue.length > 0 ? (
         <MessageQueueSection
@@ -152,11 +169,31 @@ export function ComposerStrip(props: ComposerStripProps): ReactNode {
 }
 
 function ChangedFilesSection(props: {
+  readonly folderPath: string
+  readonly working: boolean
+  readonly truncated: boolean
   readonly changes: ReadonlyArray<ChangedEntry>
   readonly onOpenChange: ((scope: DiffScope, path: string) => void) | null
 }): ReactNode {
   const { changes, onOpenChange } = props
   const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const undo = useUndoWorkspaceChanges(props.folderPath)
+  const dirty = useEditorBuffers((state) => dirtyPathsIn(state.buffers, props.folderPath).size > 0)
+  const blockedReason = props.working
+    ? 'Stop the agent before undoing changes.'
+    : dirty
+      ? 'Save or discard unsaved editor changes before undoing.'
+      : props.truncated
+        ? 'The changed file list is incomplete. Use Git to review these changes.'
+        : null
+  const paths = [
+    ...new Set(
+      changes.flatMap(({ file }) =>
+        file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+      ),
+    ),
+  ]
   const count = new Set(changes.map((entry) => entry.file.path)).size
   const { added, removed } = totals(changes.map((entry) => entry.file))
   return (
@@ -179,10 +216,8 @@ function ChangedFilesSection(props: {
           <span className={cn(STAT_CLASS, 'text-success')}>+{added}</span>
           <span className={cn(STAT_CLASS, 'text-destructive')}>−{removed}</span>
         </CollapsibleTrigger>
-        {/* Undo would revert the edits an agent's turn made. The checkout's other changes are
-            the user's own, so there is nothing safe to undo until a turn has written a patch. */}
         <TooltipWrapper
-          label="Nothing to undo. The agent has not changed files in this checkout yet."
+          label={blockedReason ?? 'Undo all listed changes, saving a Git stash backup first.'}
           side="top"
           sideOffset={4}
           align="end"
@@ -191,11 +226,13 @@ function ChangedFilesSection(props: {
             type="button"
             variant="ghost"
             size="xs"
-            aria-disabled
-            className="text-muted-foreground aria-disabled:cursor-not-allowed"
+            data-testid="composer-strip-undo-all"
+            disabled={undo.isPending || blockedReason !== null}
+            onClick={() => setConfirming(true)}
+            className="text-muted-foreground"
           >
             <RotateCcw data-icon="inline-start" />
-            Undo all
+            {undo.isPending ? 'Undoing…' : 'Undo all'}
           </Button>
         </TooltipWrapper>
       </div>
@@ -249,6 +286,20 @@ function ChangedFilesSection(props: {
           })}
         </ul>
       </CollapsibleContent>
+      <ConfirmDestructiveDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Undo all changes?"
+        description={`Restore all ${count} changed ${count === 1 ? 'file' : 'files'} to the last commit, including staged changes and new files. This includes your own edits. A backup will be saved in Git stash so you can recover them.`}
+        cascadeSummary={null}
+        actionLabel="Undo all"
+        isPending={undo.isPending}
+        blockedReason={blockedReason}
+        onConfirm={() => {
+          if (undo.isPending || blockedReason !== null) return
+          undo.mutate(paths, { onSuccess: () => setConfirming(false) })
+        }}
+      />
     </Collapsible>
   )
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createSecurityRoute } from '../../server/api/routes/security.ts'
+import { createSecurityRoute, type SecurityRepository } from '../../server/api/routes/security.ts'
 import { type Db } from '../../server/db/client.ts'
 import { type WebhookStore } from '../../server/api/services/webhookStore.ts'
 
@@ -23,68 +23,113 @@ interface FindingRow {
   updatedAt: Date
 }
 
-describe('Security API routes: Step 3.5', () => {
-  const repoRow = {
-    id: 'repo-1',
-    installationId: 'inst-1',
-    owner: 'acme',
-    name: 'eval',
-    defaultBranch: 'main',
-  }
+const REPO_ID = '00000000-0000-4000-8000-000000000001'
+const OTHER_REPO_ID = '00000000-0000-4000-8000-000000000002'
+const FINDING_ID = '00000000-0000-4000-8000-0000000000f1'
+const EXISTING_RUN_ID = '00000000-0000-4000-8000-0000000000a1'
+const SHA = '1111111111111111111111111111111111111111'
 
+const repoRow: SecurityRepository = { id: REPO_ID, defaultBranch: 'main' }
+
+/** Only REPO_ID is this user's; any other repository is someone else's or does not exist. */
+const findRepository = async (_userId: string, repositoryId: string) =>
+  repositoryId === REPO_ID ? repoRow : null
+
+function findingRow(overrides: Partial<FindingRow> = {}): FindingRow {
+  const now = new Date()
+  return {
+    id: FINDING_ID,
+    repositoryId: REPO_ID,
+    packageName: 'lodash',
+    installedVersion: '4.17.20',
+    advisoryId: 'GHSA-p6mc-m468-83gw',
+    cveAliases: ['CVE-2021-23337'],
+    severity: 'high',
+    fixedVersion: '4.17.21',
+    summary: 'Prototype pollution',
+    status: 'open',
+    runId: null,
+    scannedSha: SHA,
+    firstSeenAt: now,
+    lastSeenAt: now,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  }
+}
+
+/**
+ * A Drizzle stand-in: each select, in the order the route runs them, answers with the next
+ * prepared rows, and each update's values are recorded. A query nobody prepared fails the test.
+ */
+function fakeDb(selects: unknown[][]) {
+  const updates: Record<string, unknown>[] = []
+  const next = () => {
+    const rows = selects.shift()
+    if (!rows) throw new Error('unexpected query')
+    return Promise.resolve(rows)
+  }
+  const query = {
+    from: () => query,
+    where: () => query,
+    orderBy: next,
+    limit: next,
+    then: (resolve: (rows: unknown[]) => unknown, reject: (error: unknown) => unknown) =>
+      next().then(resolve, reject),
+  }
+  const db = {
+    select: () => query,
+    update: () => ({
+      set: (values: Record<string, unknown>) => ({
+        where: () => {
+          updates.push(values)
+          return Promise.resolve()
+        },
+      }),
+    }),
+  } as unknown as Db
+  return { db, updates, remaining: selects }
+}
+
+function fakeWebhookStore(queue: (runId: string) => string | null) {
+  const queued: Array<Parameters<WebhookStore['createQueuedRun']>[0]> = []
+  const store: WebhookStore = {
+    createQueuedRun: async (input) => {
+      queued.push(input)
+      return queue(input.runId)
+    },
+    transaction: async (cb) => cb(store),
+    recordDelivery: async () => true,
+    markDeliveryProcessed: async () => {},
+    upsertInstallation: async () => 'inst-1',
+    upsertRepository: async () => REPO_ID,
+    findRunByPullRequest: async () => null,
+    findAwaitingDeployRun: async () => null,
+    markRunSucceeded: async () => {},
+    recordAudit: async () => {},
+  }
+  return { store, queued }
+}
+
+const fixPath = (repositoryId = REPO_ID, findingId = FINDING_ID) =>
+  `/repositories/${repositoryId}/vulnerabilities/${findingId}/fix`
+
+describe('Security API routes: Step 3.5', () => {
   it('GET /repositories/:id/vulnerabilities returns findings sorted by severity', async () => {
-    const now = new Date()
-    const rows: FindingRow[] = [
-      {
+    const rows = [
+      findingRow({ id: 'f-2', packageName: 'lodash', severity: 'critical' }),
+      findingRow({
         id: 'f-1',
-        repositoryId: 'repo-1',
         packageName: 'semver',
         installedVersion: '7.5.1',
-        advisoryId: 'GHSA-low',
-        cveAliases: [],
-        severity: 'low',
         fixedVersion: '7.5.2',
-        summary: 'Low severity issue',
-        status: 'open',
-        runId: null,
-        scannedSha: 'sha-1',
-        firstSeenAt: now,
-        lastSeenAt: now,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'f-2',
-        repositoryId: 'repo-1',
-        packageName: 'lodash',
-        installedVersion: '4.17.20',
-        advisoryId: 'GHSA-crit',
-        cveAliases: ['CVE-2021-23337'],
-        severity: 'critical',
-        fixedVersion: '4.17.21',
-        summary: 'Prototype pollution in lodash',
-        status: 'open',
-        runId: null,
-        scannedSha: 'sha-1',
-        firstSeenAt: now,
-        lastSeenAt: now,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ]
-
-    const fakeDb = {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            orderBy: () => Promise.resolve(rows.slice().reverse()), // Simulating critical first
-          }),
-        }),
+        severity: 'low',
       }),
-    } as unknown as Db
+    ]
+    const { db } = fakeDb([rows])
 
-    const route = createSecurityRoute({ db: fakeDb })
-    const res = await route.request('/repositories/repo-1/vulnerabilities')
+    const route = createSecurityRoute({ db, findRepository })
+    const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
 
     assert.equal(res.status, 200)
     const body = (await res.json()) as {
@@ -98,64 +143,70 @@ describe('Security API routes: Step 3.5', () => {
     assert.equal(body.findings[1]?.severity, 'low')
   })
 
-  it('POST /repositories/:id/vulnerabilities/:findingId/fix returns 404 for missing finding', async () => {
-    const fakeDb = {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () => Promise.resolve([]),
-          }),
-        }),
-      }),
-    } as unknown as Db
+  it('GET answers 404, not 500, for a repository id that is not a uuid', async () => {
+    const { db, remaining } = fakeDb([])
+    const route = createSecurityRoute({ db, findRepository })
 
-    const fakeWebhookStore = {} as unknown as WebhookStore
-    const route = createSecurityRoute({ db: fakeDb, webhookStore: fakeWebhookStore })
-    const res = await route.request('/repositories/repo-1/vulnerabilities/f-missing/fix', {
-      method: 'POST',
-    })
+    const res = await route.request('/repositories/acme%2Feval/vulnerabilities')
+
+    assert.equal(res.status, 404)
+    assert.deepEqual(await res.json(), { error: 'Repository not found' })
+    assert.equal(remaining.length, 0)
+  })
+
+  it("GET does not show another user's repository findings", async () => {
+    const { db } = fakeDb([[findingRow({ repositoryId: OTHER_REPO_ID })]])
+    const route = createSecurityRoute({ db, findRepository })
+
+    const res = await route.request(`/repositories/${OTHER_REPO_ID}/vulnerabilities`)
+
+    assert.equal(res.status, 404)
+    assert.deepEqual(await res.json(), { error: 'Repository not found' })
+  })
+
+  it('POST /repositories/:id/vulnerabilities/:findingId/fix returns 404 for missing finding', async () => {
+    const { db } = fakeDb([[]])
+    const { store } = fakeWebhookStore(() => null)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
 
     assert.equal(res.status, 404)
     const body = (await res.json()) as { error: string }
     assert.equal(body.error, 'Finding not found')
   })
 
+  it('POST answers 404, not 500, for a finding id that is not a uuid', async () => {
+    const { db, remaining } = fakeDb([])
+    const { store, queued } = fakeWebhookStore(() => null)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(REPO_ID, 'f-1'), { method: 'POST' })
+
+    assert.equal(res.status, 404)
+    assert.deepEqual(await res.json(), { error: 'Finding not found' })
+    assert.equal(remaining.length, 0)
+    assert.equal(queued.length, 0)
+  })
+
+  it("POST does not start a heal on another user's repository", async () => {
+    const { db } = fakeDb([[findingRow({ repositoryId: OTHER_REPO_ID })], [{ total: 0 }]])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(OTHER_REPO_ID), { method: 'POST' })
+
+    assert.equal(res.status, 404)
+    assert.deepEqual(await res.json(), { error: 'Repository not found' })
+    assert.equal(queued.length, 0)
+  })
+
   it('POST /repositories/:id/vulnerabilities/:findingId/fix rejects finding with no fix', async () => {
-    const now = new Date()
-    const finding: FindingRow = {
-      id: 'f-nofix',
-      repositoryId: 'repo-1',
-      packageName: 'legacy-lib',
-      installedVersion: '1.0.0',
-      advisoryId: 'GHSA-nofix',
-      cveAliases: [],
-      severity: 'high',
-      fixedVersion: null,
-      summary: 'No fix available',
-      status: 'open',
-      runId: null,
-      scannedSha: 'sha-1',
-      firstSeenAt: now,
-      lastSeenAt: now,
-      createdAt: now,
-      updatedAt: now,
-    }
+    const { db } = fakeDb([[findingRow({ fixedVersion: null })]])
+    const { store } = fakeWebhookStore(() => null)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
 
-    const fakeDb = {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () => Promise.resolve([finding]),
-          }),
-        }),
-      }),
-    } as unknown as Db
-
-    const fakeWebhookStore = {} as unknown as WebhookStore
-    const route = createSecurityRoute({ db: fakeDb, webhookStore: fakeWebhookStore })
-    const res = await route.request('/repositories/repo-1/vulnerabilities/f-nofix/fix', {
-      method: 'POST',
-    })
+    const res = await route.request(fixPath(), { method: 'POST' })
 
     assert.equal(res.status, 400)
     const body = (await res.json()) as { error: string }
@@ -163,84 +214,66 @@ describe('Security API routes: Step 3.5', () => {
   })
 
   it('POST /repositories/:id/vulnerabilities/:findingId/fix queues a run and marks finding fixing', async () => {
-    const now = new Date()
-    const finding: FindingRow = {
-      id: 'f-1',
-      repositoryId: 'repo-1',
-      packageName: 'lodash',
-      installedVersion: '4.17.20',
-      advisoryId: 'GHSA-p6mc-m468-83gw',
-      cveAliases: ['CVE-2021-23337'],
-      severity: 'high',
-      fixedVersion: '4.17.21',
-      summary: 'Prototype pollution',
-      status: 'open',
-      runId: null,
-      scannedSha: '1111111111111111111111111111111111111111',
-      firstSeenAt: now,
-      lastSeenAt: now,
-      createdAt: now,
-      updatedAt: now,
-    }
+    const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }]])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
 
-    let updatedFinding: Record<string, unknown> | null = null
-    let selectCallCount = 0
-    const fakeDb = {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () => {
-              selectCallCount++
-              if (selectCallCount === 1) return Promise.resolve([finding])
-              return Promise.resolve([repoRow])
-            },
-            then: (resolve: (val: unknown) => void) => resolve([{ total: 0 }]),
-            [Symbol.iterator]: () => [{ total: 0 }][Symbol.iterator](),
-          }),
-        }),
-      }),
-      update: () => ({
-        set: (vals: Record<string, unknown>) => ({
-          where: () => {
-            updatedFinding = vals
-            return Promise.resolve()
-          },
-        }),
-      }),
-    } as unknown as Db
-
-    const queuedPayloads: Array<Parameters<WebhookStore['createQueuedRun']>[0]> = []
-    const fakeWebhookStore: WebhookStore = {
-      createQueuedRun: async (input) => {
-        queuedPayloads.push(input)
-        return input.runId
-      },
-      transaction: async (cb) => cb(fakeWebhookStore),
-      recordDelivery: async () => true,
-      markDeliveryProcessed: async () => {},
-      upsertInstallation: async () => 'inst-1',
-      upsertRepository: async () => 'repo-1',
-      findRunByPullRequest: async () => null,
-      findAwaitingDeployRun: async () => null,
-      markRunSucceeded: async () => {},
-      recordAudit: async () => {},
-    }
-
-    const route = createSecurityRoute({ db: fakeDb, webhookStore: fakeWebhookStore })
-    const res = await route.request('/repositories/repo-1/vulnerabilities/f-1/fix', {
-      method: 'POST',
-    })
+    const res = await route.request(fixPath(), { method: 'POST' })
 
     assert.equal(res.status, 201)
     const body = (await res.json()) as { runId: string; status: string }
     assert.equal(body.status, 'queued')
     assert.ok(body.runId)
-    assert.equal(queuedPayloads.length, 1)
-    assert.equal(queuedPayloads[0]?.vulnerabilityRepair?.packageName, 'lodash')
-    assert.equal(queuedPayloads[0]?.vulnerabilityRepair?.fixedVersion, '4.17.21')
-    assert.ok(updatedFinding)
-    const findingRecord = updatedFinding as Record<string, unknown>
-    assert.equal(findingRecord.status, 'fixing')
-    assert.equal(findingRecord.runId, body.runId)
+    assert.equal(queued.length, 1)
+    assert.equal(queued[0]?.idempotencyKey, `security:${FINDING_ID}:${SHA}`)
+    assert.equal(queued[0]?.vulnerabilityRepair?.packageName, 'lodash')
+    assert.equal(queued[0]?.vulnerabilityRepair?.fixedVersion, '4.17.21')
+    assert.equal(queued[0]?.vulnerabilityRepair?.targetBranch, 'main')
+    assert.equal(updates.length, 1)
+    assert.equal(updates[0]?.status, 'fixing')
+    assert.equal(updates[0]?.runId, body.runId)
+  })
+
+  it('POST hands back the heal this finding already has instead of a 500', async () => {
+    const { db, updates } = fakeDb([
+      [findingRow()],
+      [{ total: 1 }],
+      [{ id: EXISTING_RUN_ID, status: 'running' }],
+    ])
+    const { store } = fakeWebhookStore(() => null)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { runId: EXISTING_RUN_ID, status: 'running' })
+    assert.equal(updates[0]?.status, 'fixing')
+    assert.equal(updates[0]?.runId, EXISTING_RUN_ID)
+  })
+
+  it('POST says healing is off instead of a 500 when the repository has it turned off', async () => {
+    const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }], [], [{ automatic: false }]])
+    const { store } = fakeWebhookStore(() => null)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 409)
+    const body = (await res.json()) as { error: string }
+    assert.match(body.error, /Healing is turned off/)
+    assert.equal(updates.length, 0)
+  })
+
+  it('POST says the daily limit is used up instead of a 500', async () => {
+    const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }], [], [{ automatic: true }]])
+    const { store } = fakeWebhookStore(() => null)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 429)
+    const body = (await res.json()) as { error: string }
+    assert.match(body.error, /used its heals for today/)
+    assert.equal(updates.length, 0)
   })
 })

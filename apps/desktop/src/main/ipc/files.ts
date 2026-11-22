@@ -33,6 +33,7 @@ import {
   stageWorkspacePaths,
   switchWorkspaceBranch,
   unstageWorkspacePaths,
+  undoWorkspaceChanges,
 } from '../workspace-git'
 import { isRevision } from '../workspace-file-write-rules.mjs'
 
@@ -195,6 +196,9 @@ export function registerFilesIpc(): void {
   )
   handle(IpcChannel.GitUnstage, (_event, folder: unknown, paths: unknown) =>
     unstageWorkspacePaths(folderArgument(folder), pathsArgument(paths)),
+  )
+  handle(IpcChannel.GitUndoChanges, (_event, folder: unknown, paths: unknown) =>
+    undoWorkspaceChanges(folderArgument(folder), pathsArgument(paths)),
   )
   handle(IpcChannel.GitHunk, (_event, request: unknown) => applyWorkspaceHunk(hunkRequest(request)))
   handle(IpcChannel.GitCommit, (_event, folder: unknown, message: unknown) =>

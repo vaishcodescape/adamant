@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test'
+import { type ConflictRepair } from '@adamant/contract'
 import * as assert from 'node:assert'
 import { createMemoryWebhookStore } from '../../server/api/services/webhookStore.ts'
 import { createWebhookService } from '../../server/api/services/webhookService.ts'
@@ -317,5 +318,55 @@ describe('GitHub sync', () => {
       merged: 'succeeded',
     })
     assert.strictEqual(store.finished.has('broken'), false)
+  })
+
+  const conflict: ConflictRepair = {
+    prNumber: 7,
+    sourceBranch: 'feature',
+    sourceSha: RED,
+    targetBranch: 'main',
+    targetSha: GREEN,
+  }
+
+  it('resolves a conflicting pull request and lists it beside the ones people asked for', async () => {
+    const { store, webhooks } = memoryStore()
+    const recorded: Array<{ repositoryId: string; runId: string; repair: ConflictRepair }> = []
+    store.recordAutomaticConflict = async (repositoryId, runId, repair) => {
+      recorded.push({ repositoryId, runId, repair })
+    }
+    const github: SyncGitHub = {
+      ...fakeGithub({ heads: { 'vaishcodescape/test-repo-swe': null } }),
+      conflictingPullRequests: async () => [conflict],
+    }
+
+    const report = await syncGithub(github, store, () => 'run-conflict')
+
+    assert.deepStrictEqual(report.queued, ['run-conflict'])
+    assert.strictEqual(
+      webhooks.queuedRuns[0]?.idempotencyKey,
+      `conflict:7:${conflict.sourceSha}:${conflict.targetSha}`,
+    )
+    assert.deepStrictEqual(recorded, [
+      { repositoryId: 'repository-1420341093', runId: 'run-conflict', repair: conflict },
+    ])
+  })
+
+  it('does not look for conflicts on a repository with automatic resolution off', async () => {
+    const { store, webhooks } = memoryStore()
+    store.resolvesConflicts = async () => false
+    let asked = 0
+    const github: SyncGitHub = {
+      ...fakeGithub({ heads: { 'vaishcodescape/test-repo-swe': null } }),
+      conflictingPullRequests: async () => {
+        asked += 1
+        return [conflict]
+      },
+    }
+
+    const report = await syncGithub(github, store, ids)
+
+    assert.strictEqual(asked, 0)
+    assert.deepStrictEqual(report.queued, [])
+    assert.deepStrictEqual(webhooks.queuedRuns, [])
   })
 })

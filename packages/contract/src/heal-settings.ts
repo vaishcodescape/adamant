@@ -225,7 +225,8 @@ export function healAllowance(
 
 export const ConflictRepairSchema = z
   .object({
-    prNumber: z.number().int().positive(),
+    /** Absent when two branches are merged with no pull request between them. */
+    prNumber: z.number().int().positive().optional(),
     sourceBranch: z.string().min(1).max(255),
     sourceSha: z.string().regex(/^[a-f0-9]{40}$/i),
     targetBranch: z.string().min(1).max(255),
@@ -259,7 +260,14 @@ export const VulnerabilityRepairSchema = z
   .strict()
 export type VulnerabilityRepair = z.infer<typeof VulnerabilityRepairSchema>
 
-export const SecurityFindingStatusSchema = z.enum(['open', 'fixing', 'fixed', 'ignored'])
+export const SecurityFindingStatusSchema = z.enum([
+  'open',
+  'fixing',
+  'fixed',
+  'ignored',
+  'scanner_error',
+  'reproduced',
+])
 export type SecurityFindingStatus = z.infer<typeof SecurityFindingStatusSchema>
 
 export const SecurityFindingSeveritySchema = z.enum(['critical', 'high', 'moderate', 'low'])
@@ -283,6 +291,10 @@ export const SecurityFindingSchema = z
     lastSeenAt: z.string().datetime({ offset: true }),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
+    // M3-2: Code vulnerability fields (absent for OSV findings)
+    cweId: z.string().optional(),
+    reproduced: z.boolean().optional(),
+    oracleStatus: z.enum(['pending', 'passed', 'failed', 'inconclusive']).nullable().optional(),
   })
   .strict()
 export type SecurityFinding = z.infer<typeof SecurityFindingSchema>

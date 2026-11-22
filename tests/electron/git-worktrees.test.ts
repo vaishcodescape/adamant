@@ -17,6 +17,7 @@ import {
   managedWorktreeDir,
   parseWorkspaceRegistry,
   parseWorktreePorcelain,
+  parseBranchSource,
   remoteSlug,
   toWorktree,
   worktreeAddArgs,
@@ -439,7 +440,7 @@ describe('what may be removed', () => {
   const roots = [ROOT]
   const worktree = (entry: typeof main, isMain: boolean, dirtyCount: number | null) => {
     assert.ok(entry)
-    return toWorktree(entry, { isMain, roots, dirtyCount })
+    return toWorktree(entry, { isMain, roots, dirtyCount, sourceBranch: null })
   }
 
   it('marks only linked worktrees under the root as managed', () => {
@@ -547,5 +548,40 @@ describe('the environment git runs in', () => {
   it('never prompts, never takes an optional lock, and answers in English', () => {
     const env = gitEnvironment({ GIT_TERMINAL_PROMPT: '1', LC_ALL: 'de_DE.UTF-8' })
     assert.deepEqual([env.GIT_TERMINAL_PROMPT, env.GIT_OPTIONAL_LOCKS, env.LC_ALL], ['0', '0', 'C'])
+  })
+})
+
+describe('parseBranchSource', () => {
+  it('reads the base from the creation entry', () => {
+    assert.equal(parseBranchSource('branch: Created from origin/main'), 'origin/main')
+    assert.equal(parseBranchSource('branch: Created from feat/search'), 'feat/search')
+  })
+
+  it('drops a full ref prefix', () => {
+    assert.equal(parseBranchSource('branch: Created from refs/heads/main'), 'main')
+    assert.equal(parseBranchSource('branch: Created from refs/remotes/origin/dev'), 'origin/dev')
+  })
+
+  it('is null when git recorded no branch', () => {
+    assert.equal(parseBranchSource('branch: Created from HEAD'), null)
+    assert.equal(parseBranchSource(`branch: Created from ${SHA}`), null)
+    assert.equal(parseBranchSource('branch: Created from HEAD~2'), null)
+  })
+
+  it('is null for any other reflog entry', () => {
+    assert.equal(parseBranchSource('commit: Fix a bug'), null)
+    assert.equal(parseBranchSource(''), null)
+  })
+})
+
+describe('toWorktree', () => {
+  const [, managed] = parseWorktreePorcelain(PORCELAIN)
+
+  it('carries the source branch through as given', () => {
+    assert.ok(managed)
+    const facts = { isMain: false, roots: [ROOT], dirtyCount: 0 }
+    const from = toWorktree(managed, { ...facts, sourceBranch: 'origin/main' })
+    assert.equal(from.sourceBranch, 'origin/main')
+    assert.equal(toWorktree(managed, { ...facts, sourceBranch: null }).sourceBranch, null)
   })
 })

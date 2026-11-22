@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { type AgentTaskRun } from '@adamant/desktop-contract'
 import { bridgeMessage, desktopBridge } from '@/lib/api/data-client'
 import { activeProviderId } from '@/lib/providers/provider-enablement'
+import { useProviderModels } from '@/hooks/api/use-provider-profiles'
+import { effectiveEffort, findModel } from '@/lib/providers/model-catalog'
 import { useComposerStore } from '@/stores/composer/composer-store'
 import { useProviderSettingsStore } from '@/stores/providers/provider-settings-store'
 
@@ -18,6 +20,10 @@ export function useAgentTasks(folder: string, messageId: string) {
   const chosenProvider = useComposerStore((state) => state.provider)
   const disabledProviderIds = useProviderSettingsStore((state) => state.disabledProviderIds)
   const provider = activeProviderId(chosenProvider, disabledProviderIds)
+  const model = useComposerStore((state) => state.models[provider])
+  const effort = useComposerStore((state) => state.effort)
+  const modelList = useProviderModels(provider)
+  const chosenEffort = effectiveEffort(findModel(modelList.models, model), effort)
   const [run, setRun] = useState<AgentTaskRun | null>(null)
   const [error, setError] = useState<string | null>(null)
   const running = run?.state === 'running'
@@ -54,13 +60,15 @@ export function useAgentTasks(folder: string, messageId: string) {
           messageId,
           provider,
           access,
+          ...(model === 'default' ? {} : { model }),
+          ...(provider === 'openrouter' && chosenEffort !== null ? { effort: chosenEffort } : {}),
           skip: [...skip],
           review,
         })
         .then(setRun)
         .catch((reason: unknown) => setError(bridgeMessage(reason, START_FAILED)))
     },
-    [access, folder, messageId, provider],
+    [access, folder, messageId, provider, model, chosenEffort],
   )
 
   const stop = useCallback((): void => {

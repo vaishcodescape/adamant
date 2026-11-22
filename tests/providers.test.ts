@@ -20,13 +20,14 @@ describe('provider definitions', () => {
     for (const id of PROVIDER_IDS) {
       const definition = PROVIDER_DEFINITIONS[id]
       assert.equal(definition.id, id)
-      assert.ok(definition.label && definition.shortLabel && definition.binary)
+      assert.ok(definition.label && definition.shortLabel)
+      assert.equal(Boolean(definition.binary), id !== 'openrouter')
     }
   })
 
   it('tries heals in priority order and keeps the display order separate', () => {
-    assert.deepEqual([...HEAL_PROVIDERS], ['codex', 'claude', 'cursor'])
-    assert.deepEqual([...PROVIDER_IDS], ['claude', 'codex', 'cursor'])
+    assert.deepEqual([...HEAL_PROVIDERS], ['codex', 'claude', 'cursor', 'openrouter'])
+    assert.deepEqual([...PROVIDER_IDS], ['claude', 'codex', 'cursor', 'openrouter'])
   })
 
   it('derives every table from the definitions, so none can drift', () => {

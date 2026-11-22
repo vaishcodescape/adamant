@@ -10,7 +10,7 @@ export interface ProviderDefinition {
   readonly label: string
   /** One word for tight places, such as a status-bar segment or an error sentence: "Claude". */
   readonly shortLabel: string
-  /** The command a user types, and the file the CLI installs. */
+  /** The command a user types. Empty for an API-only provider. */
   readonly binary: string
   /** The environment variable of a model API key the worker's own agent loop can use. Null: CLI only. */
   readonly apiKeyEnv: string | null
@@ -18,10 +18,18 @@ export interface ProviderDefinition {
   readonly healPriority: number
 }
 
-export const PROVIDER_IDS = ['claude', 'codex', 'cursor'] as const
+export const PROVIDER_IDS = ['claude', 'codex', 'cursor', 'openrouter'] as const
 export type ProviderId = (typeof PROVIDER_IDS)[number]
 
 export const PROVIDER_DEFINITIONS: Readonly<Record<ProviderId, ProviderDefinition>> = {
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    shortLabel: 'OpenRouter',
+    binary: '',
+    apiKeyEnv: 'OPENROUTER_API_KEY',
+    healPriority: 3,
+  },
   claude: {
     id: 'claude',
     label: 'Claude Code',

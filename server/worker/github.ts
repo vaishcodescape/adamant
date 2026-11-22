@@ -151,6 +151,19 @@ export interface WorkflowRunSummary {
   readonly headRepositoryId: number | null
 }
 
+/** GitHub's GraphQL view of one pull request, as a conflict request needs it. */
+export interface PullRequestConflictState {
+  /** `OPEN`, `CLOSED` or `MERGED`. */
+  readonly state: string
+  readonly isCrossRepository: boolean
+  /** `CONFLICTING`, `MERGEABLE` or `UNKNOWN` while GitHub is still computing it. */
+  readonly mergeable: string
+  readonly headRefName: string
+  readonly headRefOid: string
+  readonly baseRefName: string
+  readonly baseRefOid: string
+}
+
 /** What the App's webhook settings say; `hasSecret` only, the secret is never read. */
 export interface AppWebhook {
   readonly url: string | null
@@ -247,6 +260,21 @@ export interface GitHubClient {
     owner: string
     name: string
   }): Promise<ConflictRepair[]>
+  /** One pull request's merge state, read for a conflict request; null when it does not exist. */
+  pullRequestForConflict?(input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+  }): Promise<PullRequestConflictState | null>
+  /** How two commits diverge: `aheadBy` commits `head` has that `base` lacks, `behindBy` the reverse. */
+  compareCommits?(input: {
+    installationId: string
+    owner: string
+    name: string
+    base: string
+    head: string
+  }): Promise<{ aheadBy: number; behindBy: number }>
   getFileContents?(input: {
     installationId: string
     owner: string
@@ -278,6 +306,11 @@ export class GitHubApiError extends Error {
     this.name = 'GitHubApiError'
     this.status = status
   }
+}
+
+/** Only full object ids go into a compare path, never a ref someone typed. */
+function assertSha(value: string): void {
+  if (!/^[0-9a-f]{40}$/i.test(value)) throw new Error('Expected a full commit SHA')
 }
 
 export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLike): GitHubClient {
@@ -608,6 +641,59 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         })
         return repair.success ? [repair.data] : []
       })
+    },
+
+    async pullRequestForConflict({ installationId, owner, name, prNumber }) {
+      const token = await client.installationToken(installationId)
+      const result = await json<unknown>(token, 'POST', '/graphql', {
+        query: `query($owner: String!, $name: String!, $number: Int!) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $number) {
+              state isCrossRepository mergeable headRefName headRefOid baseRefName baseRefOid
+            }
+          }
+        }`,
+        variables: { owner, name, number: prNumber },
+      })
+      // A missing pull request comes back as null beside a NOT_FOUND error, still with status 200.
+      const response = z
+        .object({
+          data: z
+            .object({
+              repository: z
+                .object({
+                  pullRequest: z
+                    .object({
+                      state: z.string(),
+                      isCrossRepository: z.boolean(),
+                      mergeable: z.string(),
+                      headRefName: z.string(),
+                      headRefOid: z.string(),
+                      baseRefName: z.string(),
+                      baseRefOid: z.string(),
+                    })
+                    .nullable(),
+                })
+                .nullable(),
+            })
+            .nullable(),
+        })
+        .parse(result)
+      return response.data?.repository?.pullRequest ?? null
+    },
+
+    async compareCommits({ installationId, owner, name, base, head }) {
+      assertSha(base)
+      assertSha(head)
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      // One commit per page: only the counts are read, not the commit list.
+      const body = await json<{ ahead_by?: number; behind_by?: number }>(
+        token,
+        'GET',
+        `/repos/${repo}/compare/${base}...${head}?per_page=1`,
+      )
+      return { aheadBy: body.ahead_by ?? 0, behindBy: body.behind_by ?? 0 }
     },
 
     async listInstallations() {

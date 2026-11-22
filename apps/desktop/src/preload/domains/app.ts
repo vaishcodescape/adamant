@@ -30,7 +30,8 @@ export const appApi: Pick<
   | 'listShells'
   | 'getAppIcon'
   | 'setAppIcon'
-  | 'startDictation'
+  | 'requestMicrophone'
+  | 'transcribeVoice'
 > = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannel.GetAppInfo) as Promise<AppInfo>,
   getLocalSettings: () =>
@@ -60,5 +61,7 @@ export const appApi: Pick<
   listShells: () => ipcRenderer.invoke(IpcChannel.ShellsList) as Promise<DetectedShell[]>,
   getAppIcon: () => ipcRenderer.invoke(IpcChannel.AppIconGet) as Promise<AppIconId>,
   setAppIcon: (id) => ipcRenderer.invoke(IpcChannel.AppIconSet, id) as Promise<AppIconId>,
-  startDictation: () => ipcRenderer.invoke(IpcChannel.StartDictation) as Promise<boolean>,
+  requestMicrophone: () => ipcRenderer.invoke(IpcChannel.MicrophoneRequest) as Promise<boolean>,
+  transcribeVoice: (recording) =>
+    ipcRenderer.invoke(IpcChannel.VoiceTranscribe, recording) as Promise<string>,
 }

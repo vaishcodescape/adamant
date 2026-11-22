@@ -17,9 +17,11 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDataClient } from '@/hooks/api/use-data-client'
 import { useRunQuery } from '@/hooks/api/use-runs'
+import { deployJourneyOf } from '@/lib/heals/deploy-journey'
 import { cn } from '@/lib/utils'
 import { healTitle, useHealEntry, useRepositoryEntry } from '@/stores/heals/heal-directory-store'
 import {
+  HEAL_PANEL_IDS,
   healLayoutOf,
   useHealLayout,
   useHealViewStore,
@@ -47,8 +49,17 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
   const detail = query.data ?? null
   const entry = useHealEntry(runId)
   const repository = useRepositoryEntry(detail?.run.repositoryId ?? entry?.repositoryId ?? null)
-  const panel = useHealViewStore((state) => state.panel)
+  const storedPanel = useHealViewStore((state) => state.panel)
   const togglePanel = useHealViewStore((state) => state.togglePanel)
+  const kind = detail?.run.kind ?? entry?.kind ?? null
+  // The Deploy panel is a CD heal's alone. One remembered from a CD heal opens the timeline here.
+  const panels = kind === 'cd' ? HEAL_PANEL_IDS : HEAL_PANEL_IDS.filter((id) => id !== 'deploy')
+  const panel = storedPanel === 'deploy' && kind !== 'cd' ? 'timeline' : storedPanel
+  // Clicking the panel on show toggles the one stored, so a Timeline standing in for Deploy
+  // still collapses on a click as the open panel does.
+  const selectPanel = (id: HealPanelId): void =>
+    togglePanel(id === panel && storedPanel !== null ? storedPanel : id)
+  const journey = useMemo(() => (detail === null ? null : deployJourneyOf(detail)), [detail])
   const layout = useHealLayout(runId)
   useHealKeybindings(runId)
 
@@ -71,7 +82,8 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
     <HealHeader
       title={title}
       status={detail?.run.status ?? entry?.status ?? null}
-      kind={detail?.run.kind ?? entry?.kind ?? null}
+      kind={kind}
+      environment={journey?.environment ?? null}
       loading={client !== null && detail === null && !query.isError}
       repository={repository}
       startedAt={detail?.run.createdAt ?? entry?.createdAt ?? null}
@@ -109,8 +121,9 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
             <HealRail
               scopeId={scopeId}
               activePanel={panel}
+              panels={panels}
               counts={{}}
-              onSelect={togglePanel}
+              onSelect={selectPanel}
               dividesSidebar={panel !== null}
             />
           }
@@ -175,8 +188,9 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
             <HealRail
               scopeId={scopeId}
               activePanel={panel}
+              panels={panels}
               counts={counts}
-              onSelect={togglePanel}
+              onSelect={selectPanel}
               dividesSidebar={panel !== null}
             />
           }

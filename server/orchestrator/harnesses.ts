@@ -25,6 +25,7 @@ export function defaultTaskHarnesses(
   const viaApi = new Map<HealProvider, AgentHarness>()
   const own = new Map<HealProvider, AgentHarness>()
   for (const provider of HEAL_PROVIDERS) {
+    if (provider === 'openrouter') continue
     if (providerReach(provider, env, find).transport === 'api') {
       viaApi.set(provider, new DeepAgentsHarness({ workspaceRoot, provider }))
     }
@@ -67,7 +68,6 @@ export function defaultTaskHarnesses(
     const order = [provider, ...HEAL_PROVIDERS.filter((other) => other !== provider)]
     harnesses.set(provider, new RoutedAgentHarness(steps(order, own), limits))
   }
-  const openRouter = openRouterHarness(workspaceRoot, env)
-  if (openRouter) harnesses.set('openrouter', openRouter)
+  harnesses.set('openrouter', openRouterHarness(workspaceRoot, env))
   return harnesses
 }

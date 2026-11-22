@@ -160,6 +160,8 @@ ${managed.map((entry) => `${entry.name}: ${entry.description}`).join('\n')}`
         (await deepModel({
           ...(this.options.provider ? { provider: this.options.provider } : {}),
           instructions: systemPrompt,
+          ...(context.task.model ? { model: context.task.model } : {}),
+          ...(context.task.effort ? { effort: context.task.effort } : {}),
         })),
       systemPrompt,
       backend: (config) => new StateBackend(config),

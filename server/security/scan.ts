@@ -2,7 +2,6 @@ import { and, eq, sql } from 'drizzle-orm'
 import { repositories, securityFindings, type Db } from '../db/client.ts'
 import { readRepoLockfile } from './lockfiles.ts'
 import { queryOsv, type OsvQueryResult, type VulnerabilitySeverity } from './osv.ts'
-
 /** Lockfiles from untrusted repositories are parsed in the worker, so cap what it will load. */
 const MAX_LOCKFILE_CHARS = 20 * 1024 * 1024
 
@@ -16,13 +15,17 @@ export interface SecurityFinding {
   severity: VulnerabilitySeverity
   fixedVersion: string | null
   summary: string
-  status: 'open' | 'fixing' | 'fixed' | 'ignored'
+  status: 'open' | 'fixing' | 'fixed' | 'ignored' | 'scanner_error' | 'reproduced'
   runId: string | null
   scannedSha: string
   firstSeenAt: Date
   lastSeenAt: Date
   createdAt: Date
   updatedAt: Date
+  // M3-2: Code vulnerability fields
+  cweId?: string | null
+  reproduced?: boolean
+  oracleStatus?: 'pending' | 'passed' | 'failed' | 'inconclusive' | null
 }
 
 export interface SecurityStore {
@@ -47,6 +50,51 @@ export interface SecurityStore {
   listActiveFindings(repositoryId: string): Promise<SecurityFinding[]>
 
   markFindingFixed(findingId: string): Promise<void>
+
+  /**
+   * Finds a code-scanner finding by its CWE ID, affected file, and line number.
+   * Returns null if not found.
+   */
+  findCodeFinding(
+    repositoryId: string,
+    cweId: string,
+    affectedFile: string,
+    affectedLine: number | undefined,
+  ): Promise<SecurityFinding | null>
+
+  /**
+   * Creates or updates a code-scanner finding using the synthetic advisory ID
+   * `CWE-22:<repo-relative-file>:<line>`. Keeps `advisory_id NOT NULL`.
+   */
+  upsertCodeFinding(input: {
+    repositoryId: string
+    cweId: string
+    affectedFile: string
+    affectedLine: number | undefined
+    severity: VulnerabilitySeverity
+    scannedSha: string
+  }): Promise<{ created: boolean; updated: boolean; findingId: string }>
+
+  /**
+   * Transitions a finding to `reproduced` status and sets `reproduced = true`.
+   * Only valid for code findings.
+   */
+  markFindingReproduced(findingId: string): Promise<void>
+}
+
+/**
+ * Builds the synthetic advisory ID for a code finding.
+ * Format: `CWE-22:<repo-relative-file>:<line>` or `CWE-22:<file>` when line is unknown.
+ * Satisfies the `advisory_id NOT NULL` constraint without requiring an OSV advisory.
+ */
+function buildSyntheticAdvisoryId(
+  cweId: string,
+  affectedFile: string,
+  affectedLine: number | undefined,
+): string {
+  return affectedLine !== undefined
+    ? `${cweId}:${affectedFile}:${affectedLine}`
+    : `${cweId}:${affectedFile}`
 }
 
 export function createPostgresSecurityStore(db: Db): SecurityStore {
@@ -140,9 +188,69 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
         .set({ status: 'fixed', updatedAt: new Date() })
         .where(eq(securityFindings.id, findingId))
     },
+
+    async findCodeFinding(repositoryId, cweId, affectedFile, affectedLine) {
+      const advisoryId = buildSyntheticAdvisoryId(cweId, affectedFile, affectedLine)
+      return this.findFinding(repositoryId, affectedFile, advisoryId)
+    },
+
+    async upsertCodeFinding(input) {
+      const advisoryId = buildSyntheticAdvisoryId(
+        input.cweId,
+        input.affectedFile,
+        input.affectedLine,
+      )
+      const now = new Date()
+      const existing = await this.findFinding(input.repositoryId, input.affectedFile, advisoryId)
+
+      if (!existing) {
+        const [row] = await db
+          .insert(securityFindings)
+          .values({
+            repositoryId: input.repositoryId,
+            packageName: input.affectedFile,
+            installedVersion: 'n/a',
+            advisoryId,
+            cveAliases: [],
+            severity: input.severity,
+            fixedVersion: null,
+            summary: `CWE-22 path traversal in ${input.affectedFile}${input.affectedLine !== undefined ? ` at line ${input.affectedLine}` : ''}`,
+            status: 'open',
+            scannedSha: input.scannedSha,
+            firstSeenAt: now,
+            lastSeenAt: now,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning({ id: securityFindings.id })
+        return { created: true, updated: false, findingId: row?.id ?? '' }
+      }
+
+      const hasChanged = existing.scannedSha !== input.scannedSha || existing.status === 'fixed'
+      if (hasChanged) {
+        await db
+          .update(securityFindings)
+          .set({
+            scannedSha: input.scannedSha,
+            lastSeenAt: now,
+            updatedAt: now,
+            ...(existing.status === 'fixed' ? { status: 'open', reproduced: false } : {}),
+          })
+          .where(eq(securityFindings.id, existing.id))
+        return { created: false, updated: true, findingId: existing.id }
+      }
+
+      return { created: false, updated: false, findingId: existing.id }
+    },
+
+    async markFindingReproduced(findingId) {
+      await db
+        .update(securityFindings)
+        .set({ status: 'reproduced', reproduced: true, updatedAt: new Date() })
+        .where(eq(securityFindings.id, findingId))
+    },
   }
 }
-
 export interface MemorySecurityStore extends SecurityStore {
   readonly findings: Map<string, SecurityFinding>
 }
@@ -221,6 +329,75 @@ export function createMemorySecurityStore(): MemorySecurityStore {
       for (const finding of findings.values()) {
         if (finding.id === findingId) {
           finding.status = 'fixed'
+          finding.updatedAt = new Date()
+        }
+      }
+    },
+
+    async findCodeFinding(repositoryId, cweId, affectedFile, affectedLine) {
+      const advisoryId =
+        affectedLine !== undefined
+          ? `${cweId}:${affectedFile}:${affectedLine}`
+          : `${cweId}:${affectedFile}`
+      return this.findFinding(repositoryId, affectedFile, advisoryId)
+    },
+
+    async upsertCodeFinding(input) {
+      const advisoryId =
+        input.affectedLine !== undefined
+          ? `${input.cweId}:${input.affectedFile}:${input.affectedLine}`
+          : `${input.cweId}:${input.affectedFile}`
+      const now = new Date()
+      const existing = await this.findFinding(input.repositoryId, input.affectedFile, advisoryId)
+      const key = `${input.repositoryId}#${input.affectedFile}#${advisoryId}`
+
+      if (!existing) {
+        const id = `finding-${++idCounter}`
+        const lineInfo = input.affectedLine !== undefined ? ` at line ${input.affectedLine}` : ''
+        const finding: SecurityFinding = {
+          id,
+          repositoryId: input.repositoryId,
+          packageName: input.affectedFile,
+          installedVersion: 'n/a',
+          advisoryId,
+          cveAliases: [],
+          severity: input.severity,
+          fixedVersion: null,
+          summary: `CWE-22 path traversal in ${input.affectedFile}${lineInfo}`,
+          status: 'open',
+          runId: null,
+          scannedSha: input.scannedSha,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          createdAt: now,
+          updatedAt: now,
+          cweId: input.cweId,
+          reproduced: false,
+          oracleStatus: null,
+        }
+        findings.set(key, finding)
+        return { created: true, updated: false, findingId: id }
+      }
+
+      const hasChanged = existing.scannedSha !== input.scannedSha || existing.status === 'fixed'
+      if (hasChanged) {
+        Object.assign(existing, {
+          scannedSha: input.scannedSha,
+          lastSeenAt: now,
+          updatedAt: now,
+          ...(existing.status === 'fixed' ? { status: 'open', reproduced: false } : {}),
+        })
+        return { created: false, updated: true, findingId: existing.id }
+      }
+
+      return { created: false, updated: false, findingId: existing.id }
+    },
+
+    async markFindingReproduced(findingId) {
+      for (const finding of findings.values()) {
+        if (finding.id === findingId) {
+          finding.status = 'reproduced'
+          finding.reproduced = true
           finding.updatedAt = new Date()
         }
       }

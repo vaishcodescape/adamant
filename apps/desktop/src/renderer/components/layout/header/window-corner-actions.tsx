@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Paintbrush } from 'lucide-react'
+import { BookOpen, Paintbrush } from 'lucide-react'
 import { AccountButton } from '@/components/auth/account-button'
 import { HistoryButton } from '@/components/layout/header/history-button'
 import { NO_DRAG_STYLE } from '@/components/layout/header/title-bar-drag'
@@ -7,6 +7,7 @@ import { NotificationsBell } from '@/components/notifications/notifications-popo
 import { Button } from '@/components/ui/button'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import { SweepWorktreesDialog } from '@/components/worktree/sweep-worktrees-dialog'
+import { useOnboardingStore } from '@/stores/onboarding/onboarding-store'
 
 /** The CSS variable a page's top row reads to keep its own controls clear of the corner. */
 const CORNER_WIDTH_VAR = '--window-corner-width'
@@ -43,6 +44,7 @@ export function WindowCornerActions(props: { readonly navDisabled: boolean }): R
  */
 export function WindowCorner(): ReactNode {
   const ref = useRef<HTMLDivElement | null>(null)
+  const setTutorialOpen = useOnboardingStore((state) => state.setOpen)
   useLayoutEffect(() => {
     const node = ref.current
     const column = node?.parentElement
@@ -64,6 +66,18 @@ export function WindowCorner(): ReactNode {
       style={NO_DRAG_STYLE}
     >
       <WindowCornerActions navDisabled={false} />
+      <Button
+        type="button"
+        variant="muted"
+        size="icon-sm"
+        data-tour="tutorial"
+        aria-label="Open tutorial"
+        title="Open tutorial"
+        onClick={() => setTutorialOpen(true)}
+        className="fixed right-3 bottom-3"
+      >
+        <BookOpen className="size-4" />
+      </Button>
     </div>
   )
 }

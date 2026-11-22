@@ -1,4 +1,8 @@
-import { type ConflictRepair, type VulnerabilityRepair } from '@adamant/contract'
+import {
+  type ConflictRepair,
+  type VulnerabilityRepair,
+  type CodeVulnerabilityRepair,
+} from '@adamant/contract'
 import { type GitProvider, type PullRequestRef } from '../agent/deps.ts'
 import { type GitHubClient } from './github.ts'
 import { GitDeniedError, type GitWorkspace } from './git.ts'
@@ -18,6 +22,8 @@ export interface GitProviderContext {
   readonly defaultBranch?: string
   readonly conflictRepair?: ConflictRepair
   readonly vulnerabilityRepair?: VulnerabilityRepair
+  /** Set when this run repairs a source-code vulnerability found by the CWE scanner. */
+  readonly codeVulnerabilityRepair?: CodeVulnerabilityRepair
 }
 
 export function createGitHubGitProvider(
@@ -99,10 +105,34 @@ export function createGitHubGitProvider(
     },
 
     async getFailureLogs() {
-      if (context.conflictRepair)
-        return `Error: merge conflicts in PR #${context.conflictRepair.prNumber}. The private checkout is the three-way merge of ${context.conflictRepair.sourceBranch} (${context.conflictRepair.sourceSha}) and ${context.conflictRepair.targetBranch} (${context.conflictRepair.targetSha}). Read the conflicted files, resolve all <<<<<<< and >>>>>>> markers while preserving both branches' intended behavior, and return the smallest complete diff against this snapshot. Do not change tests or CI to hide failures. The verified fix PR targets ${context.conflictRepair.sourceBranch}; the original PR is never merged by this run.`
+      if (context.conflictRepair) {
+        const repair = context.conflictRepair
+        const what =
+          repair.prNumber === undefined
+            ? `merging ${repair.targetBranch} into ${repair.sourceBranch}`
+            : `PR #${String(repair.prNumber)}`
+        const untouched =
+          repair.prNumber === undefined
+            ? `neither branch is changed by this run`
+            : `the original PR is never merged by this run`
+        return `Error: merge conflicts in ${what}. The private checkout is the three-way merge of ${repair.sourceBranch} (${repair.sourceSha}) and ${repair.targetBranch} (${repair.targetSha}). Read the conflicted files, resolve all <<<<<<< and >>>>>>> markers while preserving both branches' intended behavior, and return the smallest complete diff against this snapshot. Do not change tests or CI to hide failures. The verified fix PR targets ${repair.sourceBranch}; ${untouched}.`
+      }
       if (context.vulnerabilityRepair)
         return `Error: vulnerability in ${context.vulnerabilityRepair.packageName}. Advisory ${context.vulnerabilityRepair.advisoryId} reports installed version ${context.vulnerabilityRepair.installedVersion} is vulnerable. Upgrade ${context.vulnerabilityRepair.packageName} to at least ${context.vulnerabilityRepair.fixedVersion}. Return the minimal diff fixing the dependency lockfile and related manifests.`
+      if (context.codeVulnerabilityRepair) {
+        const r = context.codeVulnerabilityRepair
+        const lineInfo = r.affectedLine !== undefined ? ` at line ${r.affectedLine}` : ''
+        return (
+          `Error: source-code vulnerability ${r.cweId} detected in ${r.affectedFile}${lineInfo}. ` +
+          `Advisory ${r.advisoryId} indicates a path traversal risk (CWE-22). ` +
+          `Read ${r.affectedFile} and fix the unsafe filesystem operation so that the resolved ` +
+          `path is verified to be inside the intended base directory before reading or writing. ` +
+          `Use path.resolve() and path.relative() to verify containment: ` +
+          `the relative path must not be empty-string absolute, equal to '..', ` +
+          `or start with '..' followed by a path separator. ` +
+          `Return the minimal diff. Do not change tests or CI to hide failures.`
+        )
+      }
       return github.failedJobLogs({ ...repo, headSha: context.baseSha })
     },
 

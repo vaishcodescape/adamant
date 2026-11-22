@@ -13,6 +13,7 @@ export const STORE_KEYS = {
   commandPalette: 'command-palette',
   settingsSection: 'settings-section',
   healReads: 'heal-reads',
+  hiddenHeals: 'hidden-heals',
   composer: 'composer',
   resourceMonitor: 'resource-monitor',
   usage: 'usage',
@@ -24,6 +25,7 @@ export const STORE_KEYS = {
   notifications: 'notifications',
   providers: 'providers',
   performance: 'performance',
+  onboarding: 'onboarding',
 } as const
 
 export type StoreKeyName = (typeof STORE_KEYS)[keyof typeof STORE_KEYS]

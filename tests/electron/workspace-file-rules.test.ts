@@ -345,6 +345,7 @@ describe('workspace files: sweep evidence', () => {
   const worktree = (patch: Partial<Worktree>): Worktree => ({
     path: '/Users/a/.adamant/worktrees/acme__app/brave-otter',
     branch: 'adamant-local/brave-otter',
+    sourceBranch: null,
     head: SHA,
     isMain: false,
     managed: true,

@@ -17,6 +17,7 @@ import {
 import { type HealRun } from './runs.ts'
 import { type Db } from '../db/client.ts'
 import { isVulnerablePackageInWorkspace } from '../security/upgrade.ts'
+import { runTraversalOracle, HELD_OUT_INPUTS } from '../security/oracle.ts'
 
 function unavailable(tool: string): never {
   throw new Error(`${tool} is unavailable: the GitHub App is not configured in this worker`)
@@ -151,6 +152,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
   )
 
   const vuln = run.vulnerabilityRepair
+  const codeVuln = run.codeVulnerabilityRepair
   const sandbox: SandboxProvider = run.conflictRepair
     ? {
         async runValidation(input) {
@@ -236,6 +238,70 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         }
       : validation
 
+  // Oracle sandbox: CI-first, then traversal oracle over the held-out input set.
+  // `codeVuln` was captured above from run.codeVulnerabilityRepair.
+  const activeSandbox: SandboxProvider = codeVuln
+    ? {
+        async runValidation(input) {
+          const ciResult = await sandbox.runValidation(input)
+          if (ciResult.verdict !== 'pass') return ciResult
+          const oracle = await runTraversalOracle(workspacePath, HELD_OUT_INPUTS)
+          if (oracle.verdict === 'passed') {
+            // Keep CI's commands and output: they are the validation this heal is recorded with.
+            return { ...ciResult, commands: [...ciResult.commands, 'traversal oracle'] }
+          }
+          if (oracle.verdict === 'error') {
+            return {
+              verdict: 'error',
+              commands: ['traversal oracle'],
+              output: `Oracle infrastructure error`,
+            }
+          }
+          if (oracle.verdict === 'inconclusive') {
+            return {
+              verdict: 'error',
+              commands: ['traversal oracle'],
+              output: 'Oracle inconclusive: cannot verify path containment on this platform',
+            }
+          }
+          return {
+            verdict: 'fail',
+            commands: ['traversal oracle'],
+            output: `Traversal oracle failed on input: ${oracle.firstFailedInput ?? 'unknown'}`,
+          }
+        },
+        async quickCheck(input) {
+          const ciResult = await (sandbox.quickCheck
+            ? sandbox.quickCheck(input)
+            : sandbox.runValidation({ attemptNumber: 1, ...input }))
+          if (ciResult.verdict !== 'pass') return ciResult
+          const oracle = await runTraversalOracle(workspacePath, HELD_OUT_INPUTS)
+          if (oracle.verdict === 'passed') {
+            // Keep CI's commands and output: they are the validation this heal is recorded with.
+            return { ...ciResult, commands: [...ciResult.commands, 'traversal oracle'] }
+          }
+          if (oracle.verdict === 'error' || oracle.verdict === 'inconclusive') {
+            return {
+              verdict: 'error',
+              commands: ['traversal oracle'],
+              output: `Oracle ${oracle.verdict}`,
+            }
+          }
+          return {
+            verdict: 'fail',
+            commands: ['traversal oracle'],
+            output: `Traversal oracle failed on input: ${oracle.firstFailedInput ?? 'unknown'}`,
+          }
+        },
+        prepare: () => sandbox.prepare?.() ?? Promise.resolve(),
+        check: (focus) => sandbox.check?.(focus) ?? Promise.resolve(null),
+        failedChecks: () =>
+          sandbox.failedChecks?.() ??
+          Promise.resolve({ commands: [], blocked: [], installFailed: false }),
+        unavailable: async () => (await sandbox.unavailable?.()) ?? null,
+      }
+    : sandbox
+
   return {
     git: createGitHubGitProvider(
       {
@@ -247,11 +313,14 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         defaultBranch: run.defaultBranch,
         ...(run.conflictRepair ? { conflictRepair: run.conflictRepair } : {}),
         ...(run.vulnerabilityRepair ? { vulnerabilityRepair: run.vulnerabilityRepair } : {}),
+        ...(run.codeVulnerabilityRepair
+          ? { codeVulnerabilityRepair: run.codeVulnerabilityRepair }
+          : {}),
       },
       workspace,
       github,
     ),
-    sandbox,
+    sandbox: activeSandbox,
     recorder,
     workspacePath,
     // Containers first: one still running holds the worktree open.

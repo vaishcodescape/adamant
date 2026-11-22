@@ -1,0 +1,2 @@
+This is a legitimate file whose name starts with two dots.
+It is NOT a path traversal — it is a plain filename.

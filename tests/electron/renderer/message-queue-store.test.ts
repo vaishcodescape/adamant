@@ -25,6 +25,27 @@ describe('message queue store', () => {
     assert.deepEqual(texts('workspace:/repo'), ['other chat'])
   })
 
+  it('keeps each queued provider and model through editing and retry', () => {
+    const store = useMessageQueueStore.getState()
+    const selection = {
+      provider: 'openrouter' as const,
+      model: 'vendor/model-a',
+      access: 'supervised' as const,
+    }
+    store.enqueue(HOME_CHAT_KEY, 'First', 'agent', [], selection)
+    store.enqueue(HOME_CHAT_KEY, 'Second', 'agent', [], { ...selection, model: 'vendor/model-b' })
+    const first = queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY)[0]
+    assert.ok(first)
+    store.update(HOME_CHAT_KEY, first.id, 'Edited')
+    store.renew(HOME_CHAT_KEY, first.id)
+    assert.deepEqual(
+      queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY).map(
+        (message) => message.selection?.model,
+      ),
+      ['vendor/model-a', 'vendor/model-b'],
+    )
+  })
+
   it('refuses a prompt once the queue is full', () => {
     const { enqueue } = useMessageQueueStore.getState()
     for (let index = 0; index < MAX_QUEUED_MESSAGES; index += 1) {

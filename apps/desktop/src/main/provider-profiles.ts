@@ -40,6 +40,7 @@ import {
 } from './provider-accounts.mjs'
 import { detectProviders, providerSearchDirs } from './providers-detect.mjs'
 import { removeCursorKey, saveCursorKey } from './api-client'
+import { checkOpenRouterKey, openRouterModels } from '../../../../server/shared/openrouter.ts'
 import { checkCursorKey } from '../../../../server/shared/cursor-key.ts'
 import { launchPlan, type LaunchPlan } from '../../../../server/shared/process.ts'
 
@@ -70,6 +71,7 @@ const EMPTY_SELECTION: Record<ProviderId, string | null> = {
   claude: null,
   codex: null,
   cursor: null,
+  openrouter: null,
 }
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000
 const STATUS_TIMEOUT_MS = 20_000
@@ -239,6 +241,7 @@ function ambientHome(providerId: 'claude' | 'codex'): string {
 
 async function profileEnv(record: ManagedRecord | null): Promise<NodeJS.ProcessEnv> {
   const env = baseEnv()
+  if (record?.providerId === 'openrouter') throw new Error('OpenRouter runs through its model API.')
   if (record === null) {
     // Only a key from these settings runs Cursor, not one the app happened to inherit.
     delete env.CURSOR_API_KEY
@@ -287,7 +290,7 @@ function run(
 async function createOverlay(record: ManagedRecord): Promise<void> {
   const dir = profileDir(record)
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  if (record.providerId === 'cursor') return
+  if (record.providerId === 'cursor' || record.providerId === 'openrouter') return
   const source = ambientHome(record.providerId)
   for (const entry of SHARED_ENTRIES[record.providerId]) {
     const from = join(source, entry)
@@ -322,6 +325,7 @@ async function readIdentity(
       const identity = codexIdentity(json)
       return { signedIn: identity !== null, identity }
     }
+    if (providerId === 'openrouter') return { signedIn: record?.signedIn ?? false, identity: null }
     const env = await profileEnv(record)
     if (providerId === 'claude') {
       const status = await run(binary('claude'), ['auth', 'status', '--json'], env)
@@ -354,7 +358,7 @@ async function snapshot(): Promise<ProviderProfilesSnapshot> {
   const profiles: ProviderProfile[] = []
   for (const providerId of PROVIDER_IDS) {
     const terminal = ambient.get(providerId)
-    if (providerId !== 'cursor')
+    if (providerId !== 'cursor' && providerId !== 'openrouter')
       profiles.push({
         id: null,
         providerId,
@@ -373,7 +377,7 @@ async function snapshot(): Promise<ProviderProfilesSnapshot> {
         providerId,
         label: record.label,
         kind: 'managed',
-        auth: providerId === 'cursor' ? 'api-key' : 'oauth',
+        auth: providerId === 'cursor' || providerId === 'openrouter' ? 'api-key' : 'oauth',
         enabled: record.enabled,
         signedIn: record.signedIn,
         identity: record.identity,
@@ -382,7 +386,27 @@ async function snapshot(): Promise<ProviderProfilesSnapshot> {
       })
     }
   }
-  return { profiles, selected: { ...doc.selected, cursor: cursorRecord(doc)?.id ?? null } }
+  if (process.env.OPENROUTER_API_KEY?.trim() && openRouterRecord(doc) === null)
+    profiles.push({
+      id: null,
+      providerId: 'openrouter',
+      label: 'Environment key',
+      kind: 'ambient',
+      auth: 'api-key',
+      enabled: true,
+      signedIn: true,
+      identity: null,
+      accentColor: '#71717a',
+      signIn: { state: 'idle' },
+    })
+  return {
+    profiles,
+    selected: {
+      ...doc.selected,
+      cursor: cursorRecord(doc)?.id ?? null,
+      openrouter: openRouterRecord(doc)?.id ?? null,
+    },
+  }
 }
 
 /** The Cursor account runs use: the chosen one while it is usable, else the first that is. */
@@ -391,6 +415,26 @@ function cursorRecord(doc: Document): ManagedRecord | null {
     (entry) => entry.providerId === 'cursor' && entry.enabled && entry.signedIn !== false,
   )
   return usable.find((entry) => entry.id === doc.selected.cursor) ?? usable[0] ?? null
+}
+
+function openRouterRecord(doc: Document): ManagedRecord | null {
+  const usable = doc.profiles.filter(
+    (entry) => entry.providerId === 'openrouter' && entry.enabled && entry.signedIn === true,
+  )
+  return usable.find((entry) => entry.id === doc.selected.openrouter) ?? usable[0] ?? null
+}
+
+export async function openRouterKey(): Promise<string | null> {
+  const record = openRouterRecord(await load())
+  return record ? storedApiKey(record.id) : process.env.OPENROUTER_API_KEY?.trim() || null
+}
+
+let openRouterKeyListener: ((key: string | null) => void) | null = null
+export function onOpenRouterKeyChange(listener: (key: string | null) => void): void {
+  openRouterKeyListener = listener
+  void openRouterKey()
+    .then(listener)
+    .catch(() => listener(null))
 }
 
 let cursorKeyListener: ((key: string | null) => void) | null = null
@@ -430,6 +474,7 @@ export function onCursorKeyChange(listener: (key: string | null) => void): void 
 }
 
 async function broadcast(): Promise<ProviderProfilesSnapshot> {
+  openRouterKeyListener?.(await openRouterKey())
   void syncCursorKey()
   const next = await snapshot()
   for (const window of BrowserWindow.getAllWindows()) {
@@ -443,7 +488,10 @@ let refreshing: Promise<void> | null = null
 function refreshAmbient(): void {
   if (refreshing) return
   const stale = PROVIDER_IDS.filter(
-    (id) => id !== 'cursor' && (ambient.get(id)?.checkedAt ?? 0) < Date.now() - AMBIENT_STALE_MS,
+    (id) =>
+      id !== 'cursor' &&
+      id !== 'openrouter' &&
+      (ambient.get(id)?.checkedAt ?? 0) < Date.now() - AMBIENT_STALE_MS,
   )
   if (stale.length === 0) return
   refreshing = (async () => {
@@ -484,7 +532,8 @@ async function finishSignIn(record: ManagedRecord, code: number, output: string)
 }
 
 async function startSignIn(record: ManagedRecord): Promise<void> {
-  if (record.providerId === 'cursor') throw new Error('Cursor accounts sign in with an API key')
+  if (record.providerId === 'cursor' || record.providerId === 'openrouter')
+    throw new Error('This provider uses an API key')
   signIns.get(record.id)?.child.kill()
   failures.delete(record.id)
   await createOverlay(record)
@@ -557,7 +606,7 @@ export async function addProviderProfile(
   doc.profiles.push(record)
   await save()
   await createOverlay(record)
-  if (providerId !== 'cursor') await startSignIn(record)
+  if (providerId !== 'cursor' && providerId !== 'openrouter') await startSignIn(record)
   return broadcast()
 }
 
@@ -590,7 +639,30 @@ export async function setProviderApiKey(
   key: unknown,
 ): Promise<ProviderProfilesSnapshot> {
   const record = await findRecord(profileId)
-  if (record.providerId !== 'cursor') throw new Error('Only Cursor accounts use an API key')
+  if (record.providerId === 'openrouter') {
+    const value = requireApiKey(key)
+    if (!safeStorage.isEncryptionAvailable())
+      throw new Error('This computer cannot encrypt the key, so it was not saved')
+    try {
+      await checkOpenRouterKey(value)
+    } catch {
+      throw new Error(
+        'OpenRouter could not validate that key. Check the key and your connection, then try again.',
+      )
+    }
+    const secrets = await readSecrets()
+    secrets[record.id] = safeStorage.encryptString(value).toString('base64')
+    await writeSecrets(secrets)
+    record.signedIn = true
+    record.enabled = true
+    record.identity = null
+    const doc = await load()
+    doc.selected.openrouter = record.id
+    modelCache.delete('openrouter:' + record.id)
+    await save()
+    return broadcast()
+  }
+  if (record.providerId !== 'cursor') throw new Error('This account does not use an API key')
   const value = requireApiKey(key)
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('This computer cannot encrypt the key, so it was not saved')
@@ -667,7 +739,11 @@ export async function selectProviderProfile(
   if (!isProviderId(providerId)) throw new Error('Unknown provider')
   const doc = await load()
   if (profileId === null) {
-    if (providerId === 'cursor') throw new Error('Cursor runs on an API key account')
+    if (
+      providerId === 'cursor' ||
+      (providerId === 'openrouter' && !process.env.OPENROUTER_API_KEY?.trim())
+    )
+      throw new Error('Add an API key account first')
     doc.selected[providerId] = null
   } else {
     const record = await findRecord(profileId)
@@ -744,15 +820,44 @@ export async function listProviderModels(
   const record =
     profileId !== null
       ? await findRecord(profileId)
-      : providerId === 'cursor'
-        ? cursorRecord(await load())
-        : null
+      : providerId === 'openrouter'
+        ? openRouterRecord(await load())
+        : providerId === 'cursor'
+          ? cursorRecord(await load())
+          : null
   if (record !== null && record.providerId !== providerId) {
     throw new Error('That account belongs to another provider')
   }
   const key = `${providerId}:${record?.id ?? 'terminal'}`
   const cached = modelCache.get(key)
   if (cached && cached.at > Date.now() - MODELS_STALE_MS) return cached.list
+  if (providerId === 'openrouter') {
+    const credential = record ? await storedApiKey(record.id) : await openRouterKey()
+    if (!credential)
+      return {
+        providerId,
+        profileId: null,
+        models: [],
+        error: 'Add an OpenRouter API key in Settings › Providers.',
+      }
+    try {
+      const list: ProviderModelList = {
+        providerId,
+        profileId: record?.id ?? null,
+        models: await openRouterModels(credential),
+        error: null,
+      }
+      modelCache.set(key, { at: Date.now(), list })
+      return list
+    } catch {
+      return {
+        providerId,
+        profileId: record?.id ?? null,
+        models: [],
+        error: 'OpenRouter models could not be loaded. Check your connection and API key.',
+      }
+    }
+  }
   const list: ProviderModelList =
     providerId === 'claude'
       ? { providerId, profileId: record?.id ?? null, models: fallbackModels('claude'), error: null }

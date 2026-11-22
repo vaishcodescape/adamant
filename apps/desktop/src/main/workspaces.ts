@@ -33,6 +33,7 @@ import {
   isValidBranchName,
   managedWorktreeDir,
   parseWorkspaceRegistry,
+  parseBranchSource,
   parseWorktreePorcelain,
   remoteSlug,
   toWorktree,
@@ -304,6 +305,34 @@ async function dirtyCount(entry: PorcelainWorktree): Promise<number | null> {
   return status.ok ? countStatusLines(status.stdout) : null
 }
 
+/**
+ * The branch a linked worktree was created from, read from its branch's reflog: the oldest entry
+ * says `branch: Created from <base>`. Git keeps no real record of a source, so this is a best
+ * guess: the reflog can be expired, and a branch made from HEAD or a commit names no base. Null
+ * then, and for the main checkout.
+ */
+async function sourceBranchOf(
+  workspacePath: string,
+  entry: PorcelainWorktree,
+  isMain: boolean,
+): Promise<string | null> {
+  if (isMain || entry.branch === null) return null
+  const log = await readGit(workspacePath, [
+    'reflog',
+    'show',
+    '--format=%gs',
+    `refs/heads/${entry.branch}`,
+  ])
+  if (!log.ok) return null
+  // Newest entry first, so the one that created the branch is the last line.
+  const oldest = log.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .at(-1)
+  return oldest === undefined ? null : parseBranchSource(oldest)
+}
+
 /** How many branches the new-worktree picker is offered; a repository with more is filtered by git. */
 const MAX_BRANCHES = 300
 
@@ -353,9 +382,14 @@ async function listGroup(
   }
   const [worktrees, branches, remoteBranches] = await Promise.all([
     Promise.all(
-      listed.entries.map(async (entry, index) =>
-        toWorktree(entry, { isMain: index === 0, roots, dirtyCount: await dirtyCount(entry) }),
-      ),
+      listed.entries.map(async (entry, index) => {
+        const isMain = index === 0
+        const [count, sourceBranch] = await Promise.all([
+          dirtyCount(entry),
+          sourceBranchOf(workspace.path, entry, isMain),
+        ])
+        return toWorktree(entry, { isMain, roots, dirtyCount: count, sourceBranch })
+      }),
     ),
     localBranches(workspace.path),
     remoteBranchNames(workspace.path),
@@ -597,6 +631,12 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
 
   const root = worktreesRoot()
   const workspace = await describeWorkspace(workspacePath)
+  // Started from the current branch, git would record only "Created from HEAD". Naming the
+  // branch keeps the source readable later; it is the same commit, since the folder's HEAD is it.
+  const startPoint =
+    !existing && baseRef === null && workspace.branch !== null && isValidBaseRef(workspace.branch)
+      ? workspace.branch
+      : baseRef
   const target = managedWorktreeDir(root, workspace, branch)
   if (!isPathInside(root, target)) {
     throw new Error('That worktree would land outside Adamant’s worktrees folder.')
@@ -618,7 +658,7 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
   // after the path, with no `-b`, so git checks it out instead of making one.
   const added = await runGit(
     workspacePath,
-    worktreeAddArgs({ target, branch, existing, baseRef }),
+    worktreeAddArgs({ target, branch, existing, baseRef: startPoint }),
     WRITE_TIMEOUT_MS,
   )
   if (!added.ok) throw new Error(describeGitFailure('create', added, { branch, baseRef }))
@@ -651,6 +691,7 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
       locked: false,
       prunable: false,
       dirtyCount: null,
+      sourceBranch: null,
     }
   }
   knownWorktreePaths.add(entry.path)
@@ -658,6 +699,7 @@ export async function createWorktree(request: CreateWorktreeRequest): Promise<Wo
     isMain: false,
     roots: managedRoots(),
     dirtyCount: await dirtyCount(entry),
+    sourceBranch: await sourceBranchOf(workspacePath, entry, false),
   })
 }
 
@@ -738,6 +780,8 @@ export async function removeWorktree(path: string): Promise<void> {
     isMain: found.isMain,
     roots,
     dirtyCount: await dirtyCount(found.entry),
+    // The refusal below does not use it.
+    sourceBranch: null,
   })
   const refusal = worktreeRemovalRefusal(worktree)
   if (refusal !== null) throw new Error(refusal)

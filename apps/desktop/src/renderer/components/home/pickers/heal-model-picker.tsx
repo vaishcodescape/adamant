@@ -158,6 +158,7 @@ export function HealModelPicker(props: {
     claude: reach('claude'),
     codex: reach('codex'),
     cursor: reach('cursor'),
+    openrouter: reach('openrouter'),
   }
 
   const [open, setOpen] = useState(false)
