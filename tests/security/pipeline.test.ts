@@ -311,6 +311,7 @@ packages:
         headRef: 'main',
         headSha: '1111111111111111111111111111111111111111',
         headRepoFullName: 'acme/eval',
+        mergeable: null,
       }),
     }
 

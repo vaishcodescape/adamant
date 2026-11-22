@@ -79,6 +79,7 @@ function fakeGithub(fake: Fake): SyncGitHub & { headCalls: string[] } {
         headRef: 'adamant/test',
         headSha: RED,
         headRepoFullName: 'vaishcodescape/test-repo-swe',
+        mergeable: null,
       }
     },
   }

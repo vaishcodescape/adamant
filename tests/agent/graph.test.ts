@@ -32,6 +32,9 @@ const mockGit = (overrides: Partial<GitProvider> = {}): GitProvider => ({
   resetToBase: async () => {},
   listFiles: async () => [],
   search: async () => '',
+  conflictStillActive: async () => {
+    throw new Error('conflictStillActive is not supported for this test double')
+  },
   ...overrides,
 })
 

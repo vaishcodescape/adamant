@@ -247,6 +247,13 @@ export interface GitHubClient {
     headSha: string
     /** Full repository name in `owner/name` form, lowercased. Null when fork is deleted. */
     headRepoFullName: string | null
+    /**
+     * GitHub's mergeable flag for the PR head against its base. `true` = clean,
+     * `false` = conflicts, `null` = GitHub has not computed it yet. The REST
+     * endpoint returns null when the merge is still being evaluated, so callers
+     * must treat null as "unknown" and fail closed rather than assume resolved.
+     */
+    mergeable: boolean | null
   }>
   conflictingPullRequests?(input: {
     installationId: string
@@ -282,6 +289,8 @@ export interface GitHubClient {
 interface PullRequestHead {
   readonly state: string
   readonly merged: boolean
+  /** True when the head merges cleanly, false when it conflicts, null when GitHub has not evaluated it yet. */
+  readonly mergeable: boolean | null
   readonly head: {
     readonly ref: string
     readonly sha: string
@@ -778,6 +787,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         headRef: pr.head.ref,
         headSha: pr.head.sha,
         headRepoFullName: pr.head.repo?.full_name.toLowerCase() ?? null,
+        mergeable: pr.mergeable ?? null,
       }
     },
 

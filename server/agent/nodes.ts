@@ -44,6 +44,39 @@ export const createNodes = (deps: AgentDependencies) => {
     retrieveNode: async (state: AgentState): Promise<Partial<AgentState>> => {
       const git = gateway(state)
       const startTime = performance.now()
+      let kind = state.kind ?? 'ci'
+
+      if (kind === 'conflict') {
+        if (!deps.git.conflictStillActive) {
+          const error = 'Conflict run initialized without conflictStillActive support'
+          await deps.recorder.audit('run.conflict_check_failed', {
+            stage: 'retrieve',
+            baseSha: state.baseSha,
+            error,
+          })
+          return { status: 'failed', error }
+        }
+        try {
+          const stillActive = await git.conflictStillActive()
+          if (!stillActive) {
+            const error = 'Conflict was resolved externally; no repair needed.'
+            await deps.recorder.audit('run.conflict_resolved', {
+              stage: 'retrieve',
+              baseSha: state.baseSha,
+            })
+            return { status: 'completed', error }
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          await deps.recorder.audit('run.conflict_check_failed', {
+            stage: 'retrieve',
+            baseSha: state.baseSha,
+            error: message,
+          })
+          return { status: 'failed', error: message }
+        }
+      }
+
       // The checkout and the log download wait on different hosts (the
       // repository, then the Actions API), so they overlap. The sources need
       // both: the parsed log names the files, the checkout holds them.
@@ -62,7 +95,6 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'failed', error }
       }
 
-      let kind = state.kind ?? 'ci'
       let deployEnvironment = state.deployEnvironment ?? null
       let deployWorkflow = state.deployWorkflow ?? null
       if (deps.sandbox.failedChecks && kind !== 'security') {

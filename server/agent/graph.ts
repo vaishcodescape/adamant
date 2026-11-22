@@ -26,7 +26,7 @@ export const compileHealGraph = (
 
     .addEdge(START, 'retrieveNode')
     .addConditionalEdges('retrieveNode', (state: AgentState) =>
-      state.status === 'failed' ? END : repairStep,
+      state.status === 'failed' || state.status === 'completed' ? END : repairStep,
     )
     .addEdge('diagnoseNode', 'planNode')
     .addEdge('planNode', 'patchNode')
