@@ -282,6 +282,12 @@ export interface GitHubClient {
     path: string
     ref?: string
   }): Promise<string | null>
+  listFiles?(input: {
+    installationId: string
+    owner: string
+    name: string
+    ref: string
+  }): Promise<string[]>
   appWebhook(): Promise<AppWebhook>
 }
 
@@ -305,6 +311,15 @@ export class GitHubApiError extends Error {
     super(message)
     this.name = 'GitHubApiError'
     this.status = status
+  }
+}
+
+export class GitHubTreeTruncatedError extends Error {
+  constructor(
+    message = 'GitHub recursive tree response was truncated (repository exceeds tree limit)',
+  ) {
+    super(message)
+    this.name = 'GitHubTreeTruncatedError'
   }
 }
 
@@ -824,6 +839,25 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         }
         throw error
       }
+    },
+
+    async listFiles(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${input.owner}/${input.name}`
+      const tree = await json<{
+        tree?: Array<{ path?: string; type?: string }>
+        truncated?: boolean
+      }>(token, 'GET', `/repos/${repo}/git/trees/${encodeURIComponent(input.ref)}?recursive=1`)
+
+      if (tree.truncated) {
+        throw new GitHubTreeTruncatedError(
+          `GitHub git tree for ${repo} at ${input.ref} was truncated: repository exceeds tree size limit`,
+        )
+      }
+
+      return (tree.tree ?? [])
+        .filter((item) => item.type === 'blob' && typeof item.path === 'string')
+        .map((item) => item.path as string)
     },
   }
 

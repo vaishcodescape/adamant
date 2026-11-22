@@ -9,6 +9,17 @@ const MAX_BUFFER_BYTES = 512 * 1024 // 512KB bounded tail
 const RUN_LABEL = 'adamant.run'
 /** Where a repository's package cache appears inside an install container. */
 export const CACHE_MOUNT = '/adamant-cache'
+
+export const CONTAINER_NAME_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/
+
+export const ALLOWED_CONTAINER_MOUNT_DESTINATIONS = new Set([
+  '/workspace',
+  '/workspace/.git',
+  '/adamant-cache',
+  '/adamant-canary',
+  '/supervisor/repro-supervisor.mjs',
+])
+
 const CLI_TIMEOUT_MS = 30_000
 /** A cold pull is tens of megabytes; a slow or private registry takes longer. */
 const PULL_TIMEOUT_MS = 10 * 60_000
@@ -323,6 +334,34 @@ export class DockerSandbox {
       }
     }
 
+    if (options.containerName !== undefined) {
+      if (!CONTAINER_NAME_REGEX.test(options.containerName)) {
+        return {
+          success: false,
+          exitCode: null,
+          stdout: '',
+          stderr: `Invalid containerName: "${options.containerName}". Must match ${CONTAINER_NAME_REGEX}.`,
+          timedOut: false,
+          durationMs: Date.now() - startTime,
+          reason: 'INVALID_ARGUMENT',
+        }
+      }
+    }
+
+    if (options.networkContainer !== undefined) {
+      if (!CONTAINER_NAME_REGEX.test(options.networkContainer)) {
+        return {
+          success: false,
+          exitCode: null,
+          stdout: '',
+          stderr: `Invalid networkContainer: "${options.networkContainer}". Must match ${CONTAINER_NAME_REGEX}.`,
+          timedOut: false,
+          durationMs: Date.now() - startTime,
+          reason: 'INVALID_ARGUMENT',
+        }
+      }
+    }
+
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs
     const image = options.image ?? this.defaultImage
     const memoryLimit = options.memoryLimit ?? '1g'
@@ -331,9 +370,14 @@ export class DockerSandbox {
     const network = options.network ?? 'none'
     const runId = options.runId ?? 'run'
     const user = options.user ?? 'node'
-    const containerName = `adamant-sb-${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    const containerName =
+      options.containerName ??
+      `adamant-sb-${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
     const resolvedPath = path.resolve(options.workspacePath)
+
+    const mountedDestinations = new Set<string>()
+    mountedDestinations.add('/workspace')
 
     let targetWorkdir = '/workspace'
     if (options.workdir && options.workdir.trim()) {
@@ -346,13 +390,20 @@ export class DockerSandbox {
 
     const dockerArgs: string[] = [
       'run',
-      '--rm',
+      options.detached ? '-d' : '--rm',
       '--name',
       containerName,
       '--label',
       `${RUN_LABEL}=${runId}`,
-      '--network',
-      network,
+    ]
+
+    if (options.networkContainer) {
+      dockerArgs.push('--network', `container:${options.networkContainer}`)
+    } else {
+      dockerArgs.push('--network', network)
+    }
+
+    dockerArgs.push(
       '--cap-drop',
       'ALL',
       '--security-opt',
@@ -368,10 +419,12 @@ export class DockerSandbox {
       '--tmpfs',
       '/tmp:rw,noexec,nosuid,size=64m',
       '--mount',
-      `type=bind,src=${resolvedPath},dst=/workspace`,
+      options.readOnlyWorkspace
+        ? `type=bind,src=${resolvedPath},dst=/workspace,readonly`
+        : `type=bind,src=${resolvedPath},dst=/workspace`,
       '-w',
       targetWorkdir,
-    ]
+    )
 
     // The worktree must stay writable (installs and tests write to it), but
     // the repository under it must not: the host runs `git commit` and `git
@@ -381,6 +434,7 @@ export class DockerSandbox {
     // installation token, wherever it liked. Docker applies nested mounts
     // innermost last, so this bind shadows `.git` inside the workspace mount.
     if (isDirectory(path.join(resolvedPath, '.git'))) {
+      mountedDestinations.add('/workspace/.git')
       dockerArgs.push(
         '--mount',
         `type=bind,src=${path.join(resolvedPath, '.git')},dst=/workspace/.git,readonly`,
@@ -391,10 +445,148 @@ export class DockerSandbox {
     // from disk instead of the registry. The provider builds the path from the
     // repository id; nothing from another repository is ever mounted here.
     if (options.cacheDir !== undefined) {
+      if (mountedDestinations.has(CACHE_MOUNT)) {
+        return {
+          success: false,
+          exitCode: null,
+          stdout: '',
+          stderr: `Mount collision: destination "${CACHE_MOUNT}" mounted multiple times.`,
+          timedOut: false,
+          durationMs: Date.now() - startTime,
+          reason: 'INVALID_MOUNT',
+        }
+      }
+      mountedDestinations.add(CACHE_MOUNT)
       dockerArgs.push(
         '--mount',
-        `type=bind,src=${path.resolve(options.cacheDir)},dst=${CACHE_MOUNT}`,
+        options.readOnlyCache
+          ? `type=bind,src=${path.resolve(options.cacheDir)},dst=${CACHE_MOUNT},readonly`
+          : `type=bind,src=${path.resolve(options.cacheDir)},dst=${CACHE_MOUNT}`,
       )
+    }
+
+    // Extra vetted bind mounts
+    if (options.extraMounts && options.extraMounts.length > 0) {
+      let tempRoot: string
+      try {
+        tempRoot = fs.realpathSync(os.tmpdir())
+      } catch {
+        tempRoot = os.tmpdir()
+      }
+
+      for (const extra of options.extraMounts) {
+        const dst = path.posix.normalize(extra.containerPath)
+        if (!ALLOWED_CONTAINER_MOUNT_DESTINATIONS.has(dst)) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `Unapproved container mount destination: "${dst}".`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        if (mountedDestinations.has(dst)) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `Mount collision: destination "${dst}" mounted multiple times.`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        // Overlap checking (except allowed nested shadow /workspace/.git inside /workspace)
+        for (const existing of mountedDestinations) {
+          if (existing !== '/workspace' && existing !== '/workspace/.git') {
+            if (dst.startsWith(`${existing}/`) || existing.startsWith(`${dst}/`)) {
+              return {
+                success: false,
+                exitCode: null,
+                stdout: '',
+                stderr: `Mount overlap: destination "${dst}" overlaps with "${existing}".`,
+                timedOut: false,
+                durationMs: Date.now() - startTime,
+                reason: 'INVALID_MOUNT',
+              }
+            }
+          }
+        }
+
+        if (!extra.hostPath || !path.isAbsolute(extra.hostPath)) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `Invalid hostPath in extraMounts: "${extra.hostPath}". Path must be absolute.`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        if (!fs.existsSync(extra.hostPath)) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `hostPath in extraMounts does not exist: "${extra.hostPath}".`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        let realHostPath: string
+        try {
+          realHostPath = fs.realpathSync(extra.hostPath)
+        } catch (err: unknown) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `Failed to resolve realpath for "${extra.hostPath}": ${String(err)}`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        // Restrict extraMounts host paths to OS temp directory to reject arbitrary host filesystem mounts
+        const relToTemp = path.relative(tempRoot, realHostPath)
+        if (relToTemp.startsWith('..') || path.isAbsolute(relToTemp)) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `hostPath "${realHostPath}" is outside allowed temp directory.`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        // Strict read-only enforcement for canary mount
+        if (dst === '/adamant-canary' && extra.readonly === false) {
+          return {
+            success: false,
+            exitCode: null,
+            stdout: '',
+            stderr: `Mount destination "${dst}" must be readonly.`,
+            timedOut: false,
+            durationMs: Date.now() - startTime,
+            reason: 'INVALID_MOUNT',
+          }
+        }
+
+        mountedDestinations.add(dst)
+        const isRo = extra.readonly !== false ? ',readonly' : ''
+        dockerArgs.push('--mount', `type=bind,src=${realHostPath},dst=${dst}${isRo}`)
+      }
     }
 
     let envFilePath: string | null = null

@@ -1,4 +1,5 @@
 import {
+  type CodeVulnerabilityRepair,
   type ConflictRepair,
   type HealModelSettings,
   type VulnerabilityRepair,
@@ -49,6 +50,7 @@ export async function enqueueGraphStep(
   conflictRepair?: ConflictRepair,
   vulnerabilityRepair?: VulnerabilityRepair,
   upgradeDiff?: string,
+  codeVulnerabilityRepair?: CodeVulnerabilityRepair,
 ): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
     'graph_step', ${JSON.stringify({
@@ -57,6 +59,7 @@ export async function enqueueGraphStep(
       ...(conflictRepair ? { conflictRepair } : {}),
       ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
       ...(upgradeDiff ? { upgradeDiff } : {}),
+      ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
     })}::json,
     job_key := ${runId}, max_attempts := 3
   )`)

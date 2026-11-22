@@ -1,9 +1,12 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { repositories, securityFindings, type Db } from '../db/client.ts'
+import { scanSourceCode, shouldSkipPath } from './code-scan.ts'
 import { readRepoLockfile } from './lockfiles.ts'
 import { queryOsv, type OsvQueryResult, type VulnerabilitySeverity } from './osv.ts'
 /** Lockfiles from untrusted repositories are parsed in the worker, so cap what it will load. */
 const MAX_LOCKFILE_CHARS = 20 * 1024 * 1024
+/** Maximum number of source files fetched per code scan. */
+const MAX_CODE_SCAN_FILES = 100
 
 export interface SecurityFinding {
   id: string
@@ -76,8 +79,22 @@ export interface SecurityStore {
   }): Promise<{ created: boolean; updated: boolean; findingId: string }>
 
   /**
+   * Sets the status of a code-finding to either 'open' or 'reproduced'.
+   * Synchronizes the `reproduced` boolean flag (`true` for 'reproduced', `false` for 'open').
+   * Only allows valid transitions:
+   *   - 'open' -> 'reproduced'
+   *   - 'fixing' -> 'reproduced'
+   *   - 'reproduced' -> 'open'
+   *   - 'fixing' -> 'open'
+   * Rejects transitions on OSV findings (where cweId is absent) or findings with
+   * terminal/unrelated statuses (e.g. 'fixed', 'ignored', 'scanner_error').
+   * Safely no-ops if `findingId` does not exist or transition is invalid.
+   */
+  markFindingStatus(findingId: string, status: 'open' | 'reproduced'): Promise<void>
+
+  /**
    * Transitions a finding to `reproduced` status and sets `reproduced = true`.
-   * Only valid for code findings.
+   * Preserved for backward compatibility; delegates to markFindingStatus(findingId, 'reproduced').
    */
   markFindingReproduced(findingId: string): Promise<void>
 }
@@ -243,11 +260,30 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
       return { created: false, updated: false, findingId: existing.id }
     },
 
-    async markFindingReproduced(findingId) {
+    async markFindingStatus(findingId, status) {
+      const allowedStatusSql =
+        status === 'reproduced'
+          ? sql`${securityFindings.status} in ('open', 'fixing')`
+          : sql`${securityFindings.status} in ('reproduced', 'fixing')`
+
       await db
         .update(securityFindings)
-        .set({ status: 'reproduced', reproduced: true, updatedAt: new Date() })
-        .where(eq(securityFindings.id, findingId))
+        .set({
+          status,
+          reproduced: status === 'reproduced',
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(securityFindings.id, findingId),
+            sql`${securityFindings.cweId} is not null`,
+            allowedStatusSql,
+          ),
+        )
+    },
+
+    async markFindingReproduced(findingId) {
+      await this.markFindingStatus(findingId, 'reproduced')
     },
   }
 }
@@ -393,14 +429,26 @@ export function createMemorySecurityStore(): MemorySecurityStore {
       return { created: false, updated: false, findingId: existing.id }
     },
 
-    async markFindingReproduced(findingId) {
+    async markFindingStatus(findingId, status) {
+      const allowedStatuses =
+        status === 'reproduced' ? ['open', 'fixing'] : ['reproduced', 'fixing']
+
       for (const finding of findings.values()) {
-        if (finding.id === findingId) {
-          finding.status = 'reproduced'
-          finding.reproduced = true
+        if (
+          finding.id === findingId &&
+          typeof finding.cweId === 'string' &&
+          finding.cweId.length > 0 &&
+          allowedStatuses.includes(finding.status)
+        ) {
+          finding.status = status
+          finding.reproduced = status === 'reproduced'
           finding.updatedAt = new Date()
         }
       }
+    },
+
+    async markFindingReproduced(findingId) {
+      await this.markFindingStatus(findingId, 'reproduced')
     },
   }
 
@@ -424,6 +472,24 @@ export interface SecurityScanResult {
   readonly newFindings: number
   readonly updatedFindings: number
   readonly fixedFindings: number
+  readonly codeScanStatus?:
+    'complete' | 'incomplete' | 'scanner_error' | 'skipped' | 'disabled' | 'missing' | undefined
+}
+
+export interface CodeScanAdapter {
+  listFiles(input: {
+    installationId: string
+    owner: string
+    name: string
+    ref: string
+  }): Promise<string[]>
+  getFileContents(input: {
+    installationId: string
+    owner: string
+    name: string
+    path: string
+    ref: string
+  }): Promise<string | null>
 }
 
 export interface ScanDependencies {
@@ -442,8 +508,52 @@ export interface ScanDependencies {
       path: string
       ref?: string
     }): Promise<string | null>
+    listFiles?(input: {
+      installationId: string
+      owner: string
+      name: string
+      ref: string
+    }): Promise<string[]>
   }
-  readonly queryOsv?: typeof queryOsv
+  readonly queryOsv?: typeof queryOsv | undefined
+  readonly codeScan?: CodeScanAdapter | 'disabled' | undefined
+  readonly disableCodeScan?: boolean | undefined
+  readonly requireCodeScan?: boolean | undefined
+  readonly logger?:
+    | {
+        debug?(message: string, meta?: Record<string, unknown>): void
+        info?(message: string, meta?: Record<string, unknown>): void
+        warn?(message: string, meta?: Record<string, unknown>): void
+        error?(message: string, meta?: Record<string, unknown>): void
+      }
+    | undefined
+}
+
+/**
+ * Creates a codeScan adapter from a GitHub client that implements listFiles and getFileContents.
+ */
+export function createGitHubCodeScan(github: {
+  listFiles?(input: {
+    installationId: string
+    owner: string
+    name: string
+    ref: string
+  }): Promise<string[]>
+  getFileContents?(input: {
+    installationId: string
+    owner: string
+    name: string
+    path: string
+    ref?: string
+  }): Promise<string | null>
+}): CodeScanAdapter | undefined {
+  const listFiles = github.listFiles
+  const getFileContents = github.getFileContents
+  if (!listFiles || !getFileContents) return undefined
+  return {
+    listFiles: (input) => listFiles(input),
+    getFileContents: (input) => getFileContents(input),
+  }
 }
 
 /**
@@ -564,6 +674,7 @@ export async function scanRepository(
   const activeFindings = await deps.store.listActiveFindings(input.repositoryId)
 
   for (const old of activeFindings) {
+    if (old.cweId) continue
     const key = `${old.packageName}#${old.advisoryId}`
     if (!activeAdvisoryKeys.has(key)) {
       await deps.store.markFindingFixed(old.id)
@@ -571,8 +682,119 @@ export async function scanRepository(
     }
   }
 
+  let scanStatus: 'complete' | 'incomplete' = 'complete'
+  let scanReason: string | undefined = undefined
+  let scanError: string | undefined = undefined
+
+  const isCodeScanDisabled = deps.disableCodeScan === true || deps.codeScan === 'disabled'
+
+  let codeScanStatus:
+    'complete' | 'incomplete' | 'scanner_error' | 'skipped' | 'disabled' | 'missing'
+
+  if (isCodeScanDisabled) {
+    codeScanStatus = 'disabled'
+    deps.logger?.info?.('CWE-22 code scanning is intentionally disabled', {
+      repositoryId: input.repositoryId,
+    })
+  } else if (deps.codeScan) {
+    const codeScan = deps.codeScan
+    try {
+      const allFiles = await codeScan.listFiles({
+        installationId: input.installationId,
+        owner: input.owner,
+        name: input.name,
+        ref: headSha,
+      })
+
+      // Select supported TypeScript and JavaScript files, skipping ignored directories
+      const eligibleFiles = allFiles.filter((p) => !shouldSkipPath(p))
+      const hasCapSkips = eligibleFiles.length > MAX_CODE_SCAN_FILES
+      // Apply MAX_FILES before fetching file contents
+      const filesToScan = eligibleFiles.slice(0, MAX_CODE_SCAN_FILES)
+
+      const codeScanResult = await scanSourceCode({
+        filePaths: filesToScan,
+        getFileContents: (path) =>
+          codeScan.getFileContents({
+            installationId: input.installationId,
+            owner: input.owner,
+            name: input.name,
+            path,
+            ref: headSha,
+          }),
+      })
+
+      if (codeScanResult.status === 'scanner_error') {
+        scanStatus = 'incomplete'
+        codeScanStatus = 'scanner_error'
+        scanError = `CWE-22 scan error: ${codeScanResult.reason ?? 'Unknown scanner error'}`
+        deps.logger?.error?.('CWE-22 code scanner error', {
+          repositoryId: input.repositoryId,
+          reason: codeScanResult.reason,
+        })
+      } else {
+        if (hasCapSkips || codeScanResult.status === 'incomplete') {
+          scanStatus = 'incomplete'
+          codeScanStatus = 'incomplete'
+          scanReason =
+            codeScanResult.reason ?? 'Some source files were skipped or beyond the file limit.'
+        } else {
+          codeScanStatus = 'complete'
+        }
+
+        for (const finding of codeScanResult.findings) {
+          if (finding.confidence === 'high') {
+            const res = await deps.store.upsertCodeFinding({
+              repositoryId: input.repositoryId,
+              cweId: finding.cweId,
+              affectedFile: finding.file,
+              affectedLine: finding.line,
+              severity: 'high',
+              scannedSha: headSha,
+            })
+            if (res.created) newFindings += 1
+            if (res.updated) updatedFindings += 1
+          } else {
+            deps.logger?.debug?.('medium-confidence CWE-22 finding discovered (not stored)', {
+              repositoryId: input.repositoryId,
+              file: finding.file,
+              line: finding.line,
+              confidence: finding.confidence,
+              description: finding.description,
+            })
+          }
+        }
+      }
+    } catch (codeScanError) {
+      scanStatus = 'incomplete'
+      codeScanStatus = 'scanner_error'
+      scanError = `CWE-22 code scan failed: ${codeScanError instanceof Error ? codeScanError.message : String(codeScanError)}`
+      deps.logger?.error?.('CWE-22 code scanning failed', {
+        repositoryId: input.repositoryId,
+        error: codeScanError instanceof Error ? codeScanError.message : String(codeScanError),
+      })
+    }
+  } else {
+    if (deps.requireCodeScan) {
+      scanStatus = 'incomplete'
+      scanReason = 'code_scan_missing'
+      codeScanStatus = 'missing'
+      deps.logger?.warn?.('Required codeScan dependency was not provided; scan marked incomplete', {
+        repositoryId: input.repositoryId,
+      })
+    } else {
+      codeScanStatus = 'skipped'
+      deps.logger?.debug?.('codeScan dependency unavailable; skipping CWE-22 scan', {
+        repositoryId: input.repositoryId,
+      })
+    }
+  }
+
   return {
-    status: 'complete',
+    status: scanStatus,
+    codeScanStatus,
+    ...(scanReason ? { reason: scanReason } : {}),
+    ...(scanError ? { error: scanError } : {}),
     scannedSha: headSha,
     newFindings,
     updatedFindings,
@@ -585,15 +807,64 @@ export async function scanRepository(
  */
 export async function securityScanStep(
   payload: unknown,
-  helpers: { logger: { info: (message: string, meta?: Record<string, unknown>) => void } },
+  helpers: {
+    logger: {
+      info: (message: string, meta?: Record<string, unknown>) => void
+      debug?: (message: string, meta?: Record<string, unknown>) => void
+      warn?: (message: string, meta?: Record<string, unknown>) => void
+      error?: (message: string, meta?: Record<string, unknown>) => void
+    }
+  },
   deps: {
     db: Db
     github: ScanDependencies['github']
     store?: SecurityStore
+    codeScan?: ScanDependencies['codeScan']
+    disableCodeScan?: boolean
   },
 ): Promise<void> {
   const store = deps.store ?? createPostgresSecurityStore(deps.db)
   const jobPayload = (payload ?? {}) as { repositoryId?: string }
+
+  const isCodeScanDisabled = deps.disableCodeScan === true || deps.codeScan === 'disabled'
+
+  const listFiles = deps.github.listFiles
+  const getFileContents = deps.github.getFileContents
+  const codeScan = isCodeScanDisabled
+    ? 'disabled'
+    : (deps.codeScan ??
+      (listFiles && getFileContents
+        ? {
+            listFiles: (input: {
+              installationId: string
+              owner: string
+              name: string
+              ref: string
+            }) => listFiles(input),
+            getFileContents: (input: {
+              installationId: string
+              owner: string
+              name: string
+              path: string
+              ref: string
+            }) => getFileContents(input),
+          }
+        : undefined))
+
+  if (!codeScan && !isCodeScanDisabled) {
+    helpers.logger.warn?.(
+      'security scan: codeScan dependency unavailable in production; scan will be marked incomplete',
+      { repositoryId: jobPayload.repositoryId },
+    )
+  }
+
+  const scanDeps: ScanDependencies = {
+    store,
+    github: deps.github,
+    codeScan,
+    requireCodeScan: !isCodeScanDisabled,
+    logger: helpers.logger,
+  }
 
   if (jobPayload.repositoryId) {
     const [repo] = await deps.db
@@ -611,7 +882,7 @@ export async function securityScanStep(
           name: repo.name,
           defaultBranch: repo.defaultBranch,
         },
-        { store, github: deps.github },
+        scanDeps,
       )
       helpers.logger.info('security scan completed for repository', {
         repositoryId: repo.id,
@@ -634,7 +905,7 @@ export async function securityScanStep(
           name: repo.name,
           defaultBranch: repo.defaultBranch,
         },
-        { store, github: deps.github },
+        scanDeps,
       )
       helpers.logger.info('security scan completed for repository', {
         repositoryId: repo.id,

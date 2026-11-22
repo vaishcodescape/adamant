@@ -6,6 +6,7 @@ import {
   privateKeyProblem,
   readGitHubAppConfig,
   GitHubApiError,
+  GitHubTreeTruncatedError,
   type FetchLike,
 } from '../../server/worker/github.ts'
 
@@ -418,6 +419,94 @@ describe('GitHub App client', () => {
       path: 'missing.json',
     })
     assert.equal(missing, null)
+  })
+
+  it('lists blob files at ref via git tree API, and represents genuinely empty tree as empty array', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      '/git/trees/head-sha-1?recursive=1': {
+        sha: 'head-sha-1',
+        tree: [
+          { path: 'src/index.ts', type: 'blob' },
+          { path: 'src', type: 'tree' },
+          { path: 'package.json', type: 'blob' },
+        ],
+        truncated: false,
+      },
+      '/git/trees/empty-sha?recursive=1': {
+        sha: 'empty-sha',
+        tree: [],
+        truncated: false,
+      },
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    const files = await client.listFiles?.({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      ref: 'head-sha-1',
+    })
+    assert.deepEqual(files, ['src/index.ts', 'package.json'])
+
+    const emptyFiles = await client.listFiles?.({
+      installationId: '99',
+      owner: 'acme',
+      name: 'eval',
+      ref: 'empty-sha',
+    })
+    assert.deepEqual(emptyFiles, [])
+  })
+
+  it('throws GitHubTreeTruncatedError when git tree API response is truncated', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+      '/git/trees/huge-sha?recursive=1': {
+        sha: 'huge-sha',
+        tree: [{ path: 'file1.ts', type: 'blob' }],
+        truncated: true,
+      },
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    await assert.rejects(
+      async () => {
+        await client.listFiles?.({
+          installationId: '99',
+          owner: 'acme',
+          name: 'eval',
+          ref: 'huge-sha',
+        })
+      },
+      (err: unknown) => {
+        assert.ok(err instanceof GitHubTreeTruncatedError)
+        assert.match(err.message, /truncated/)
+        return true
+      },
+    )
+  })
+
+  it('propagates GitHubApiError on 404 instead of silently treating missing ref as empty', async () => {
+    const { fetchImpl } = stubFetch({
+      '/access_tokens': { token: 'ghs_minted' },
+    })
+    const client = createGitHubClient(config, fetchImpl)
+
+    await assert.rejects(
+      async () => {
+        await client.listFiles?.({
+          installationId: '99',
+          owner: 'acme',
+          name: 'eval',
+          ref: 'non-existent-sha',
+        })
+      },
+      (err: unknown) => {
+        assert.ok(err instanceof GitHubApiError)
+        assert.equal(err.status, 404)
+        return true
+      },
+    )
   })
 
   it('gives every call a timeout', async () => {
