@@ -135,5 +135,33 @@ export function createGitHubGitProvider(
       }
       return github.failedJobLogs({ ...repo, headSha: context.baseSha })
     },
+
+    /**
+     * Re-checks GitHub for the PR this run is repairing. Only conflict runs have a
+     * repair to check; for them the conflict data was captured at queue time and
+     * may have gone stale while the run waited, so it must be re-validated before
+     * each attempt instead of trusted.
+     *
+     * Throws when GitHub state is unknown or unavailable, so the graph fails
+     * closed rather than quietly completing a run on stale data.
+     */
+    async conflictStillActive() {
+      const repair = context.conflictRepair
+      if (!repair) throw new Error('conflictStillActive called on a run with no conflict repair')
+      // Two branches merged with no pull request: the request pinned both heads, and their
+      // three-way merge cannot stop conflicting. There is no mergeable flag to re-read.
+      if (repair.prNumber === undefined) return true
+      const pr = await github.pullRequestState({ ...repo, prNumber: repair.prNumber })
+      // A merged or closed PR has nothing left to repair; GitHub stops computing mergeable for it.
+      if (pr.merged || pr.state !== 'open') return false
+      // mergeable: null or undefined means GitHub has not determined the mergeability
+      // state yet (or the field was absent) and must be treated as unknown (fail closed),
+      // not as proof that the conflict is gone.
+      if (pr.mergeable == null)
+        throw new Error(
+          `GitHub has not evaluated the merge state of PR #${repair.prNumber} yet (mergeable is ${String(pr.mergeable)}); cannot tell whether the conflict is still active.`,
+        )
+      return pr.mergeable === false
+    },
   }
 }

@@ -67,6 +67,9 @@ function fixture(verdicts: ('pass' | 'fail')[] = ['pass']) {
       return { path, text: `export const sum = (a, b) => a - b\n// ${SECRET}` }
     },
     search: async () => `src/sum.ts:1:export const sum = (a, b) => a - b ${SECRET}`,
+    conflictStillActive: async () => {
+      throw new Error('conflictStillActive is not supported for this test double')
+    },
   }
   const sandbox: SandboxProvider = {
     runValidation: async ({ focus }) => {
