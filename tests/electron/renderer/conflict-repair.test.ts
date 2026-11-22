@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { RunStatus, RunSummary } from '@adamant/desktop-contract'
+import type { ConflictResolution, RunStatus, RunSummary } from '@adamant/desktop-contract'
 import {
   conflictHealFor,
   conflictRepairOf,
+  conflictRequestFor,
 } from '../../../apps/desktop/src/renderer/lib/heals/conflict-repair.ts'
 
 const HEAD = 'a'.repeat(40)
@@ -30,6 +31,46 @@ function heal(overrides: Partial<RunSummary> = {}): RunSummary {
     ...overrides,
   }
 }
+
+function request(overrides: Partial<ConflictResolution> = {}): ConflictResolution {
+  return {
+    id: 'request-1',
+    repositoryId: 'repo-1',
+    trigger: 'manual',
+    status: 'requested',
+    prNumber: 12,
+    sourceBranch: null,
+    targetBranch: null,
+    sourceSha: null,
+    targetSha: null,
+    reason: null,
+    message: null,
+    run: null,
+    requestedAt: '2026-11-20T10:00:00.000Z',
+    updatedAt: '2026-11-20T10:00:00.000Z',
+    ...overrides,
+  }
+}
+
+describe('finding the conflict request for a pull request', () => {
+  const numbered = { ...pr, number: 12 }
+
+  it('takes the newest request for the pull request, which the list puts first', () => {
+    const newer = request({ id: 'new' })
+    const older = request({ id: 'old', status: 'refused', sourceSha: HEAD })
+    assert.equal(conflictRequestFor(numbered, [newer, older])?.id, 'new')
+  })
+
+  it('skips other pull requests and requests for an older head', () => {
+    const elsewhere = request({ prNumber: 13 })
+    const stale = request({ status: 'refused', sourceSha: OTHER })
+    assert.equal(conflictRequestFor(numbered, [elsewhere, stale]), null)
+  })
+
+  it('counts a request the worker has not read yet, which has no head', () => {
+    assert.equal(conflictRequestFor(numbered, [request()])?.id, 'request-1')
+  })
+})
 
 describe('finding the conflict heal for a pull request', () => {
   it('matches a conflict heal on the head commit', () => {
@@ -100,6 +141,51 @@ describe('where a conflicting pull request stands', () => {
     assert.equal(conflictRepairOf({ ...pr, draft: true }, [], { automatic: true }).stage, 'manual')
     const repair = { ...pr, headBranch: 'adamant/conflict-12' }
     assert.equal(conflictRepairOf(repair, [], { automatic: true }).stage, 'manual')
+  })
+
+  it('says a person has to ask while auto-resolve is off', () => {
+    const state = conflictRepairOf(
+      pr,
+      [],
+      { automatic: true },
+      { autoResolve: false, request: null },
+    )
+    assert.equal(state.stage, 'waiting')
+    assert.match(state.detail, /Auto-resolve is off/)
+  })
+
+  it('shows a request the worker has not read yet', () => {
+    const state = conflictRepairOf(
+      pr,
+      [],
+      { automatic: true },
+      { autoResolve: false, request: request() },
+    )
+    assert.equal(state.stage, 'queued')
+    assert.equal(state.label, 'Requested')
+  })
+
+  it('shows why a request was refused, so a person can ask again', () => {
+    const refused = request({ status: 'refused', message: 'GitHub is still checking.' })
+    const state = conflictRepairOf(
+      pr,
+      [],
+      { automatic: true },
+      { autoResolve: true, request: refused },
+    )
+    assert.equal(state.stage, 'failed')
+    assert.equal(state.detail, 'GitHub is still checking.')
+  })
+
+  it('prefers the heal a request queued over the request itself', () => {
+    const queued = request({ status: 'queued', sourceSha: HEAD })
+    const state = conflictRepairOf(
+      pr,
+      [heal({ status: 'running' })],
+      { automatic: true },
+      { autoResolve: true, request: queued },
+    )
+    assert.equal(state.stage, 'resolving')
   })
 
   it('still shows a heal that ran before healing was stopped', () => {

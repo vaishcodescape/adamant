@@ -1,8 +1,10 @@
 // Conflicting pull requests on a repository's overview, and how far the agent that repairs each
-// has got. The worker queues a conflict heal for every conflicting pull request it may touch; this
-// reads those heals back, so a row moves on as the heal does, with nothing kept here.
+// has got. The worker queues a conflict heal for every conflicting pull request it may touch, or
+// for one a person asks about here; this reads those heals and requests back, so a row moves on
+// as the heal does, with nothing kept here.
 import { type ReactNode } from 'react'
 import { Check, ExternalLink, GitMerge, Sparkles } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   type RepositoryActivity,
   type RepositoryHealStatus,
@@ -13,7 +15,13 @@ import { Button } from '@/components/ui/button'
 import { LivePulse } from '@/components/ui/live-pulse'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
 import {
+  useConflictSettings,
+  useRepositoryConflicts,
+  useResolveConflict,
+} from '@/hooks/api/use-conflicts'
+import {
   conflictRepairOf,
+  conflictRequestFor,
   type ConflictRepairState,
   type ConflictStage,
 } from '@/lib/heals/conflict-repair'
@@ -46,23 +54,40 @@ const DOT_CLASS: Readonly<Record<HealTone, string>> = {
   quiet: 'bg-muted-foreground/60',
 }
 
-export function MergeConflictsSection(props: {
+interface SectionProps {
+  readonly repositoryId: string
   readonly pullRequests: readonly PullRequest[]
   readonly heals: readonly RunSummary[]
   readonly healing: RepositoryHealStatus | undefined
   readonly onOpenPull: (prNumber: number) => void
   readonly onOpenHeal: (runId: string) => void
-  /**
-   * Asks an agent to resolve one pull request now, rather than on the next sync. Null hides the
-   * button, which is how it stays until the server has an endpoint to take the request.
-   */
-  readonly onResolve: ((prNumber: number) => void) | null
-}): ReactNode {
+}
+
+export function MergeConflictsSection(props: SectionProps): ReactNode {
+  // The requests and settings are only asked for when there is a conflict to show them on.
   if (props.pullRequests.length === 0) return null
+  return <ConflictList {...props} />
+}
+
+function ConflictList(props: SectionProps): ReactNode {
+  const settings = useConflictSettings(props.repositoryId)
+  const requests = useRepositoryConflicts(props.repositoryId)
+  const resolve = useResolveConflict(props.repositoryId)
+  const autoResolve = settings.data?.autoResolve ?? null
   const rows = props.pullRequests.map((pr) => ({
     pr,
-    state: conflictRepairOf(pr, props.heals, props.healing),
+    state: conflictRepairOf(pr, props.heals, props.healing, {
+      autoResolve,
+      request: conflictRequestFor(pr, requests.data ?? []),
+    }),
   }))
+  // Asks an agent to resolve one pull request now, rather than on the next sync. The row then
+  // shows the request, and the heal once the worker has queued it.
+  const onResolve = (prNumber: number) =>
+    resolve.mutate(
+      { prNumber },
+      { onError: (error) => toast.error(`Could not ask for a resolution: ${error.message}`) },
+    )
   const working = rows.filter(
     (row) => row.state.stage === 'queued' || row.state.stage === 'resolving',
   ).length
@@ -92,7 +117,8 @@ export function MergeConflictsSection(props: {
             state={state}
             onOpenPull={props.onOpenPull}
             onOpenHeal={props.onOpenHeal}
-            onResolve={props.onResolve}
+            onResolve={onResolve}
+            resolving={resolve.isPending}
           />
         ))}
       </ul>
@@ -110,14 +136,15 @@ function ConflictRow(props: {
   readonly state: ConflictRepairState
   readonly onOpenPull: (prNumber: number) => void
   readonly onOpenHeal: (runId: string) => void
-  readonly onResolve: ((prNumber: number) => void) | null
+  readonly onResolve: (prNumber: number) => void
+  /** A request is on its way to main; the buttons wait for it rather than send a second. */
+  readonly resolving: boolean
 }): ReactNode {
   const { pr, state } = props
   const tone = STAGE_TONE[state.stage]
   const { run } = state
   // A person can ask again when nothing is on it yet, or the last attempt failed.
-  const canResolve =
-    props.onResolve !== null && (state.stage === 'waiting' || state.stage === 'failed')
+  const canResolve = state.stage === 'waiting' || state.stage === 'failed'
   return (
     <li
       data-testid="merge-conflict-row"
@@ -167,7 +194,8 @@ function ConflictRow(props: {
             <Button
               size="xs"
               variant="outline"
-              onClick={() => props.onResolve?.(pr.number)}
+              disabled={props.resolving}
+              onClick={() => props.onResolve(pr.number)}
               data-testid="merge-conflict-resolve"
             >
               <Sparkles />

@@ -1312,13 +1312,12 @@ function Overview(props: {
       </Section>
 
       <MergeConflictsSection
+        repositoryId={props.repositoryId}
         pullRequests={health.conflicts}
         heals={props.heals}
         healing={props.healing}
         onOpenPull={(prNumber) => props.onOpen(`pull:${String(prNumber)}`)}
         onOpenHeal={(runId) => props.onOpen(`heal:${runId}`)}
-        // Stays null until the server takes a request to resolve one pull request now.
-        onResolve={null}
       />
 
       <Section title="Failing branches" empty={null} count={failedBranches.length} onShowAll={null}>

@@ -1,5 +1,6 @@
 // No React and no DOM, so node:test loads it as it is. The contract import is types only.
 import type {
+  ConflictResolution,
   RepositoryActivity,
   RepositoryHealStatus,
   RunSummary,
@@ -9,13 +10,14 @@ type PullRequest = RepositoryActivity['pullRequests'][number]
 
 /**
  * Where a conflicting pull request stands with the agent that repairs it:
- * - `waiting`: healing is on, and the worker picks the pull request up on its next sync
+ * - `waiting`: healing is on, and the worker picks the pull request up on its next sync, or
+ *   waits for a person to ask when the repository's auto-resolve is off
  * - `stopped`: healing is stopped for the repository, so nothing will pick it up
  * - `manual`: a draft, or one on Adamant's own branches, which the worker leaves for a person
- * - `queued` / `resolving`: a conflict heal is waiting to start, or merging the branches
+ * - `queued` / `resolving`: a request or a conflict heal is waiting to start, or merging the branches
  * - `review`: the agent opened a repair pull request into the source branch
  * - `resolved`: the repair passed and landed
- * - `failed`: the agent could not resolve it
+ * - `failed`: the agent could not resolve it, or the request for one was refused
  */
 export type ConflictStage =
   'waiting' | 'stopped' | 'manual' | 'queued' | 'resolving' | 'review' | 'resolved' | 'failed'
@@ -40,6 +42,33 @@ function isAdamantBranch(branch: string): boolean {
   return branch.startsWith('adamant/')
 }
 
+/** What the repository's conflict requests and settings add, once they have loaded. */
+export interface ConflictRequests {
+  /** The repository's switch for the sync resolving conflicts itself; null while unknown. */
+  readonly autoResolve: boolean | null
+  /** The newest request for this pull request's head, from conflictRequestFor. */
+  readonly request: Pick<ConflictResolution, 'status' | 'message'> | null
+}
+
+const NO_REQUESTS: ConflictRequests = { autoResolve: null, request: null }
+
+/**
+ * The newest request to resolve a pull request's conflicts at its current head. The list comes
+ * newest first. A request the worker has not read yet has no head, so it counts for any.
+ */
+export function conflictRequestFor(
+  pr: Pick<PullRequest, 'number' | 'headSha'>,
+  requests: ReadonlyArray<ConflictResolution>,
+): ConflictResolution | null {
+  return (
+    requests.find(
+      (request) =>
+        request.prNumber === pr.number &&
+        (request.sourceSha === null || request.sourceSha === pr.headSha),
+    ) ?? null
+  )
+}
+
 /**
  * The conflict heal behind a pull request. The worker keys it on the pull request's head commit,
  * so a new push to the branch (a new head) starts over rather than showing the old attempt.
@@ -61,6 +90,7 @@ export function conflictRepairOf(
   pr: Pick<PullRequest, 'headSha' | 'draft' | 'headBranch' | 'baseBranch'>,
   heals: ReadonlyArray<RunSummary>,
   healing: Pick<RepositoryHealStatus, 'automatic'> | undefined,
+  { autoResolve, request }: ConflictRequests = NO_REQUESTS,
 ): ConflictRepairState {
   const run = conflictHealFor(pr, heals)
   if (run !== null) {
@@ -132,6 +162,25 @@ export function conflictRepairOf(
       detail: "Conflicts on Adamant's own branches are left for a person",
     }
   }
+  // Until the worker reads GitHub, a request has no heal to show.
+  if (request?.status === 'requested') {
+    return {
+      stage: 'queued',
+      run: null,
+      step: 1,
+      label: 'Requested',
+      detail: 'Checking the pull request before an agent starts',
+    }
+  }
+  if (request?.status === 'refused') {
+    return {
+      stage: 'failed',
+      run: null,
+      step: 0,
+      label: 'Refused',
+      detail: request.message ?? 'The request to resolve it was refused',
+    }
+  }
   if (healing?.automatic === false) {
     return {
       stage: 'stopped',
@@ -146,6 +195,9 @@ export function conflictRepairOf(
     run: null,
     step: 0,
     label: 'Detected',
-    detail: 'An agent picks it up on the next sync',
+    detail:
+      autoResolve === false
+        ? 'Auto-resolve is off for this repository. Ask an agent to resolve it'
+        : 'An agent picks it up on the next sync',
   }
 }
