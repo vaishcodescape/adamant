@@ -174,7 +174,8 @@ describe('the CLI runner', () => {
       env: { PATH: process.env.PATH ?? '' },
       stdin: null,
       timeoutMs: 20_000,
-      idleTimeoutMs: 400,
+      // The watchdog starts at spawn, so leave room for node to start and print under CI load.
+      idleTimeoutMs: 3_000,
       onLine: (line) => lines.push(line),
     })
     assert.equal(result.timedOut, true)
