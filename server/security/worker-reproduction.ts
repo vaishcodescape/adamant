@@ -1956,7 +1956,10 @@ export async function runWorkerReproductionCheck(
     const installResult = await docker.run({
       runId: options.runId,
       workspacePath: targetWorkspace,
-      command: 'npm ci --ignore-scripts --no-audit --no-fund',
+      // npm writes node_modules and the cache as installUser, which is never the worker's uid.
+      // Without a permissive umask its 0755 directories could not be emptied by the host's
+      // cleanup below, and every reproduction would leave a full install behind in the temp dir.
+      command: 'umask 0000 && npm ci --ignore-scripts --no-audit --no-fund',
       network: 'bridge',
       timeoutMs: 120_000,
       cacheDir: ephemeralCacheDir,

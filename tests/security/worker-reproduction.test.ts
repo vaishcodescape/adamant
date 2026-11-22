@@ -2738,6 +2738,7 @@ app.listen(3000);`,
     let liveDocker: DockerSandbox
     let isDockerAvailable = false
     let unavailableReason = 'Docker availability check pending'
+    const linuxHost = process.platform === 'linux'
 
     before(async () => {
       // Ensure Docker Desktop CLI is discoverable on Windows host if installed
@@ -2812,6 +2813,12 @@ app.listen(3000);`,
     it('2. live Docker: vulnerable fixture reproduces CWE-22 traversal and extracts canary token', async (t) => {
       if (!isDockerAvailable) {
         t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+      // Docker Desktop shares host files through its VM: it neither enforces host uids nor binds
+      // an execute-only directory, so these checks only mean something on a Linux host, as in CI.
+      if (!linuxHost) {
+        t.skip('needs a Linux Docker host')
         return
       }
 
@@ -2930,6 +2937,12 @@ app.listen(8080);
     it('3. live Docker: patched fixture returns not_reproduced and leaves finding open', async (t) => {
       if (!isDockerAvailable) {
         t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+      // Docker Desktop shares host files through its VM: it neither enforces host uids nor binds
+      // an execute-only directory, so these checks only mean something on a Linux host, as in CI.
+      if (!linuxHost) {
+        t.skip('needs a Linux Docker host')
         return
       }
 
@@ -3051,6 +3064,12 @@ app.listen(8080);
     it('4. live Docker: validates container UID 1000 cannot delete package.json or create root symlinks under Option E', async (t) => {
       if (!isDockerAvailable) {
         t.skip(`Docker is unavailable: ${unavailableReason}`)
+        return
+      }
+      // Docker Desktop shares host files through its VM: it neither enforces host uids nor binds
+      // an execute-only directory, so these checks only mean something on a Linux host, as in CI.
+      if (!linuxHost) {
+        t.skip('needs a Linux Docker host')
         return
       }
 
