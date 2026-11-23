@@ -16,7 +16,11 @@ function isSecondaryRateLimit(message: string): boolean {
 /** Detects transient native fetch errors: network failures and timeout abortions. */
 function isTransientNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) return true // DNS failure, connection refused, TLS errors
-  if (error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')) return true
+  if (
+    error instanceof DOMException &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError')
+  )
+    return true
   return false
 }
 
