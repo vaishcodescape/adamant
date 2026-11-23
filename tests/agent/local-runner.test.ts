@@ -288,6 +288,9 @@ describe('LocalHealRunner', () => {
             output: 'All tests passed',
           }
         },
+        async reproduce() {
+          return { verdict: 'fail', output: 'reproduction output confirms failure', commands: [] }
+        },
         async dispose() {},
       }
 
@@ -316,6 +319,18 @@ describe('LocalHealRunner', () => {
       assert.equal(result.patch, validPatch)
       assert.equal(result.candidateHash, createHash('sha256').update(validPatch).digest('hex'))
       assert.ok(result.error?.includes('VPS network unreachable'))
+
+      // The full execution context must survive publish failure so callers can
+      // surface diagnostics, plan, and validation output to the user.
+      assert.equal(result.diagnostics, 'The implementation subtracts at src/sum.ts:2.')
+      assert.equal(result.plan, 'Use addition and preserve the existing tests.')
+      assert.deepEqual(result.sandboxResult, {
+        verdict: 'pass',
+        commands: ['npm test'],
+      })
+      assert.equal(result.attemptNumber, 1)
+      assert.ok(result.reproduction?.includes('reproduction output'))
+      assert.ok(result.failure?.firstError?.includes('AssertionError: test failed'))
 
       // Worktree should still be cleaned up
       await assert.rejects(async () => {

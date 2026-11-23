@@ -3,6 +3,8 @@ import path from 'node:path'
 import { type HealModelSettings } from '@adamant/contract'
 import { compileDeepHealGraph, type DeepRepairOptions, type HealRouteOptions } from './deep.ts'
 import { type AgentState } from './state.ts'
+import { type SandboxResult } from './state.ts'
+import { type FailureContext } from './triage.ts'
 import { type SandboxProvider } from './deps.ts'
 import { LocalGitWorkspaceManager } from './local-workspace.ts'
 import { LocalGitProvider } from './local-git-provider.ts'
@@ -29,6 +31,12 @@ export interface LocalHealRunResult {
   readonly patch?: string | undefined
   readonly prNumber?: number | undefined
   readonly error?: string | undefined
+  readonly diagnostics?: string | undefined
+  readonly plan?: string | undefined
+  readonly sandboxResult?: SandboxResult | undefined
+  readonly attemptNumber?: number | undefined
+  readonly reproduction?: string | undefined
+  readonly failure?: FailureContext | undefined
 }
 
 export interface LocalHealRunnerDependencies {
@@ -235,6 +243,12 @@ export class LocalHealRunner {
               status: 'failed',
               candidateHash,
               patch,
+              diagnostics: finalState.diagnostics ?? undefined,
+              plan: finalState.plan ?? undefined,
+              sandboxResult: finalState.sandboxResult ?? undefined,
+              attemptNumber: finalState.attemptNumber,
+              reproduction: finalState.reproduction ?? undefined,
+              failure: finalState.failure ?? undefined,
               error: `Failed to publish candidate: ${publishErr instanceof Error ? publishErr.message : String(publishErr)}`,
             }
           }
