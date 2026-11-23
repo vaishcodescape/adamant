@@ -4,8 +4,21 @@ import {
   type CodeVulnerabilityRepair,
 } from '@adamant/contract'
 import { type GitProvider, type PullRequestRef } from '../agent/deps.ts'
-import { type GitHubClient } from './github.ts'
+import { type GitHubClient, GitHubApiError } from './github.ts'
 import { GitDeniedError, type GitWorkspace } from './git.ts'
+
+/** Detects GitHub secondary rate limit responses from error messages. */
+function isSecondaryRateLimit(message: string): boolean {
+  const lower = message.toLowerCase()
+  return lower.includes('secondary rate limit') || lower.includes('rate limit exceeded')
+}
+
+/** Detects transient native fetch errors: network failures and timeout abortions. */
+function isTransientNetworkError(error: unknown): boolean {
+  if (error instanceof TypeError) return true // DNS failure, connection refused, TLS errors
+  if (error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')) return true
+  return false
+}
 
 /**
  * The concrete GitProvider: a per-run worktree for the code, the GitHub App
@@ -142,26 +155,60 @@ export function createGitHubGitProvider(
      * may have gone stale while the run waited, so it must be re-validated before
      * each attempt instead of trusted.
      *
-     * Throws when GitHub state is unknown or unavailable, so the graph fails
-     * closed rather than quietly completing a run on stale data.
+     * Retries on transient failures (rate limits, 5xx, secondary rate limits,
+     * network errors, request timeouts) with exponential backoff.
+     * Fails closed on permanent errors, validation failures, auth failures,
+     * permission failures, or after retries exhaust.
      */
     async conflictStillActive() {
       const repair = context.conflictRepair
       if (!repair) throw new Error('conflictStillActive called on a run with no conflict repair')
+
       // Two branches merged with no pull request: the request pinned both heads, and their
       // three-way merge cannot stop conflicting. There is no mergeable flag to re-read.
       if (repair.prNumber === undefined) return true
-      const pr = await github.pullRequestState({ ...repo, prNumber: repair.prNumber })
-      // A merged or closed PR has nothing left to repair; GitHub stops computing mergeable for it.
-      if (pr.merged || pr.state !== 'open') return false
-      // mergeable: null or undefined means GitHub has not determined the mergeability
-      // state yet (or the field was absent) and must be treated as unknown (fail closed),
-      // not as proof that the conflict is gone.
-      if (pr.mergeable == null)
-        throw new Error(
-          `GitHub has not evaluated the merge state of PR #${repair.prNumber} yet (mergeable is ${String(pr.mergeable)}); cannot tell whether the conflict is still active.`,
-        )
-      return pr.mergeable === false
+
+      const MAX_ATTEMPTS = 3
+      const BASE_DELAY_MS = 500
+
+      async function attempt(attemptNumber: number, prNumber: number): Promise<boolean> {
+        try {
+          const pr = await github.pullRequestState({ ...repo, prNumber })
+          // A merged or closed PR has nothing left to repair; GitHub stops computing mergeable for it.
+          if (pr.merged || pr.state !== 'open') return false
+          // mergeable: null or undefined means GitHub has not determined the mergeability
+          // state yet (or the field was absent) and must be treated as unknown (fail closed),
+          // not as proof that the conflict is gone.
+          if (pr.mergeable == null)
+            throw new Error(
+              `GitHub has not evaluated the merge state of PR #${prNumber} yet (mergeable is ${String(pr.mergeable)}); cannot tell whether the conflict is still active.`,
+            )
+          return pr.mergeable === false
+        } catch (error) {
+          if (error instanceof GitHubApiError) {
+            // Retry on: 429 (rate limit), 5xx (server errors), 403 with secondary rate limit message
+            const isRetryable =
+              error.status === 429 ||
+              error.status >= 500 ||
+              (error.status === 403 && isSecondaryRateLimit(error.message))
+            if (isRetryable && attemptNumber < MAX_ATTEMPTS) {
+              const delayMs = BASE_DELAY_MS * 2 ** (attemptNumber - 1)
+              await new Promise((resolve) => setTimeout(resolve, delayMs))
+              return attempt(attemptNumber + 1, prNumber)
+            }
+          } else if (isTransientNetworkError(error)) {
+            // Retry on transient network errors (DNS, connection refused, TLS) and timeout abortions
+            if (attemptNumber < MAX_ATTEMPTS) {
+              const delayMs = BASE_DELAY_MS * 2 ** (attemptNumber - 1)
+              await new Promise((resolve) => setTimeout(resolve, delayMs))
+              return attempt(attemptNumber + 1, prNumber)
+            }
+          }
+          throw error
+        }
+      }
+
+      return attempt(1, repair.prNumber)
     },
   }
 }
