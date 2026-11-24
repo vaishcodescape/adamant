@@ -1870,7 +1870,7 @@ app.listen(3000);`,
                 // If directory is 0111, readdir fails with EACCES on POSIX. Temporarily chmod 0700 to inspect file
                 await fs.chmod(canaryMount.hostPath, 0o700)
                 const f = await fs.readdir(canaryMount.hostPath)
-                await fs.chmod(canaryMount.hostPath, 0o111)
+                await fs.chmod(canaryMount.hostPath, 0o711)
                 return f
               })
               if (files && files[0]) {
@@ -1933,7 +1933,7 @@ app.listen(3000);`,
         assert.strictEqual(cacheMode, 0o777)
         assert.strictEqual(supervisorDirMode, 0o755)
         assert.strictEqual(supervisorScriptMode, 0o644)
-        assert.strictEqual(canaryDirMode, 0o111)
+        assert.strictEqual(canaryDirMode, 0o711)
         assert.strictEqual(canaryFileMode, 0o444)
 
         const restoredStat = await fs.stat(fixtureDir)

@@ -3,6 +3,7 @@ import { and, asc, count, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
+  type CodeVulnerabilityRepair,
   type VulnerabilityRepair,
   type SecurityFinding as ContractSecurityFinding,
 } from '@adamant/contract'
@@ -11,6 +12,7 @@ import { type AuthVariables } from '../middleware/auth.ts'
 import { explainQueueRefusal } from '../services/queueRefusal.ts'
 import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
+import { enqueueSecurityScan } from '../../security/enqueue.ts'
 
 export interface SecurityRepository {
   readonly id: string
@@ -28,6 +30,30 @@ export interface SecurityRouteDependencies {
     userId: string,
     repositoryId: string,
   ) => Promise<SecurityRepository | null>
+  /** Asks the worker to scan one repository now. Defaults to a graphile job; tests inject one. */
+  readonly requestScan?: (repositoryId: string) => Promise<void>
+}
+
+/** A scan is requested for a repository at most this often by reads alone. */
+const SCAN_REQUEST_COOLDOWN_MS = 10 * 60 * 1000
+/** A repository whose newest finding is older than this is due for a fresh scan. */
+const SCAN_STALE_MS = 24 * 60 * 60 * 1000
+/** The list is a screenful of rows, not an export: bound the read. */
+const FINDINGS_LIMIT = 500
+
+/**
+ * A heal for a finding that ended without merging (failed, or aborted) no longer holds the
+ * finding: it goes back to open so the user can try again.
+ */
+const DEAD_RUN_STATUSES = ['failed', 'aborted']
+
+/** `CWE-22:<file>:<line>` -> the line, when the advisory id carries one. */
+function codeFindingLine(advisoryId: string, cweId: string): number | undefined {
+  const rest = advisoryId.slice(cweId.length + 1)
+  const colon = rest.lastIndexOf(':')
+  if (colon === -1) return undefined
+  const line = Number(rest.slice(colon + 1))
+  return Number.isInteger(line) && line > 0 ? line : undefined
 }
 
 // Both ids are uuid columns: anything else cannot name a row, and asking Postgres would be a 500.
@@ -57,6 +83,19 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
   const db = deps.db
   const findRepository = deps.findRepository ?? (db ? accessibleRepository(db) : null)
 
+  const requestScan =
+    deps.requestScan ?? (db ? (id: string) => enqueueSecurityScan(db, id) : async () => {})
+  const lastScanRequest = new Map<string, number>()
+  const requestScanThrottled = (repositoryId: string) => {
+    const now = Date.now()
+    if (now - (lastScanRequest.get(repositoryId) ?? 0) < SCAN_REQUEST_COOLDOWN_MS) return
+    lastScanRequest.set(repositoryId, now)
+    void requestScan(repositoryId).catch(() => {
+      // A failed request must not fail the read; the next one after the cooldown retries.
+      lastScanRequest.delete(repositoryId)
+    })
+  }
+
   route.get('/repositories/:id/vulnerabilities', async (c) => {
     if (!db || !findRepository) {
       return c.json({ findings: [] })
@@ -84,6 +123,14 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
         end`,
         asc(securityFindings.packageName),
       )
+      .limit(FINDINGS_LIMIT)
+
+    // Scans otherwise run once a night, so a newly connected repository would sit empty until
+    // 2am. A read that finds nothing, or only old results, asks for a scan; never blocks on it.
+    const newest = rows.reduce((max, r) => Math.max(max, r.lastSeenAt.getTime()), 0)
+    if (rows.length === 0 || Date.now() - newest > SCAN_STALE_MS) {
+      requestScanThrottled(repositoryId)
+    }
 
     const findings: ContractSecurityFinding[] = rows.map((r) => ({
       id: r.id,
@@ -102,9 +149,31 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       lastSeenAt: r.lastSeenAt.toISOString(),
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
+      ...(r.cweId
+        ? {
+            cweId: r.cweId,
+            reproduced: r.reproduced,
+            oracleStatus: (r.oracleStatus ?? null) as ContractSecurityFinding['oracleStatus'],
+          }
+        : {}),
     }))
 
     return c.json({ findings })
+  })
+
+  route.post('/repositories/:id/vulnerabilities/scan', async (c) => {
+    if (!db || !findRepository) {
+      return c.json({ error: 'Database required for vulnerability scans' }, 503)
+    }
+    const repositoryId = c.req.param('id')
+    if (!uuid.safeParse(repositoryId).success) {
+      return c.json({ error: REPOSITORY_NOT_FOUND }, 404)
+    }
+    if (!(await findRepository(c.get('userId'), repositoryId))) {
+      return c.json({ error: REPOSITORY_NOT_FOUND }, 404)
+    }
+    await requestScan(repositoryId)
+    return c.json({ status: 'queued' }, 202)
   })
 
   route.post('/repositories/:id/vulnerabilities/:findingId/fix', async (c) => {
@@ -139,7 +208,8 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       return c.json({ error: FINDING_NOT_FOUND }, 404)
     }
 
-    if (!finding.fixedVersion) {
+    const isCodeFinding = Boolean(finding.cweId)
+    if (!isCodeFinding && !finding.fixedVersion) {
       return c.json({ error: 'No fixed version available for this vulnerability' }, 400)
     }
 
@@ -147,8 +217,18 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       return c.json({ error: `Cannot fix finding with status ${finding.status}` }, 400)
     }
 
+    let staleRunId: string | null = null
     if (finding.status === 'fixing' && finding.runId) {
-      return c.json({ runId: finding.runId, status: 'queued' }, 200)
+      const [current] = await db
+        .select({ status: runs.status })
+        .from(runs)
+        .where(eq(runs.id, finding.runId))
+        .limit(1)
+      if (current && !DEAD_RUN_STATUSES.includes(current.status)) {
+        return c.json({ runId: finding.runId, status: 'queued' }, 200)
+      }
+      // The heal ended without a merge; without this the finding stays "fixing" for good.
+      staleRunId = finding.runId
     }
 
     // Limit: at most 3 open security PRs/runs per repo
@@ -167,25 +247,45 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       return c.json({ error: 'Too many open security heals (maximum 3 allowed)' }, 429)
     }
 
-    const vulnerabilityRepair: VulnerabilityRepair = {
-      findingId: finding.id,
-      packageName: finding.packageName,
-      installedVersion: finding.installedVersion,
-      fixedVersion: finding.fixedVersion,
-      advisoryId: finding.advisoryId,
-      cveAliases: finding.cveAliases ?? [],
-      severity: finding.severity as 'critical' | 'high' | 'moderate' | 'low',
-      targetBranch: repo.defaultBranch,
-      targetSha: finding.scannedSha,
+    // A retry after a dead heal needs its own key: the first run still owns the original one.
+    const keyBase = `${isCodeFinding ? 'code-security' : 'security'}:${finding.id}:${finding.scannedSha}`
+    const idempotencyKey = staleRunId ? `${keyBase}:retry:${randomUUID()}` : keyBase
+
+    let vulnerabilityRepair: VulnerabilityRepair | undefined
+    let codeVulnerabilityRepair: CodeVulnerabilityRepair | undefined
+    if (finding.cweId) {
+      const affectedLine = codeFindingLine(finding.advisoryId, finding.cweId)
+      codeVulnerabilityRepair = {
+        findingId: finding.id,
+        cweId: finding.cweId,
+        advisoryId: finding.advisoryId,
+        affectedFile: finding.packageName,
+        ...(affectedLine !== undefined ? { affectedLine } : {}),
+        severity: finding.severity as 'critical' | 'high' | 'moderate' | 'low',
+        targetBranch: repo.defaultBranch,
+        targetSha: finding.scannedSha,
+      }
+    } else {
+      vulnerabilityRepair = {
+        findingId: finding.id,
+        packageName: finding.packageName,
+        installedVersion: finding.installedVersion,
+        fixedVersion: finding.fixedVersion ?? '',
+        advisoryId: finding.advisoryId,
+        cveAliases: finding.cveAliases ?? [],
+        severity: finding.severity as 'critical' | 'high' | 'moderate' | 'low',
+        targetBranch: repo.defaultBranch,
+        targetSha: finding.scannedSha,
+      }
     }
-    const idempotencyKey = `security:${finding.id}:${finding.scannedSha}`
 
     const queued = await deps.webhookStore.createQueuedRun({
       runId: randomUUID(),
       repositoryId,
       sourceSha: finding.scannedSha,
       idempotencyKey,
-      vulnerabilityRepair,
+      ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
+      ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
     })
 
     const markFixing = (runId: string) =>

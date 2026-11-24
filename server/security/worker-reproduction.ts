@@ -35,6 +35,13 @@ import { redactText } from '../shared/redact.ts'
 
 export const HARNESS_RESULT_START = '__ADAMANT_REPRO_RESULT_START__'
 export const HARNESS_RESULT_END = '__ADAMANT_REPRO_RESULT_END__'
+/**
+ * Host mode for the canary directory. Non-owners are execute-only (0o1 = traverse by exact
+ * name, no listing), which is what the container user sees. The owner keeps full access:
+ * a plain 0o111 breaks Docker Desktop, whose file-sharing proxy runs as the host user and
+ * fails with "stat ...: permission denied" when creating the bind mount.
+ */
+export const CANARY_DIR_MODE = 0o711
 export const CONTAINER_CANARY_PATH = '/adamant-canary/proof.txt'
 export const DEFAULT_CONTAINER_PORT = 3000
 
@@ -2053,8 +2060,10 @@ export async function runWorkerReproductionCheck(
     canaryHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-canary-${options.runId}-`))
     const canaryHostFile = path.join(canaryHostDir, canaryFileName)
     await fs.writeFile(canaryHostFile, canaryToken, { mode: 0o444 })
-    // Restrict directory permissions to execute-only 0111
-    await fs.chmod(canaryHostDir, 0o111)
+    // Owner keeps rwx so a user-space bind-mount proxy (Docker Desktop) can stat the
+    // directory; everyone else (the non-owner container user) gets execute-only and can
+    // read the canary by exact name but never list the directory.
+    await fs.chmod(canaryHostDir, CANARY_DIR_MODE)
 
     supervisorHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-sup-${options.runId}-`))
     await fs.chmod(supervisorHostDir, 0o755)
@@ -2445,7 +2454,7 @@ export async function runPatchedWorkspaceOracle(
     canaryHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-canary-${options.runId}-`))
     const canaryHostFile = path.join(canaryHostDir, canaryFileName)
     await fs.writeFile(canaryHostFile, canaryToken, { mode: 0o444 })
-    await fs.chmod(canaryHostDir, 0o111)
+    await fs.chmod(canaryHostDir, CANARY_DIR_MODE)
 
     supervisorHostDir = await fs.mkdtemp(path.join(os.tmpdir(), `adamant-sup-${options.runId}-`))
     await fs.chmod(supervisorHostDir, 0o755)
