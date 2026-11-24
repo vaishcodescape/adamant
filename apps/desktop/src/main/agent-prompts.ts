@@ -162,6 +162,19 @@ async function snapshot(host: Host, runId: string) {
   return Snapshot.parse(await call(host, { method: 'snapshot', runId, includeOutputs: true }))
 }
 
+/**
+ * A run's snapshot, or null when the host cannot give it: it restarted, or lost the run with its
+ * database. The maps here live in memory and outlast that, so a stale entry must not fail every
+ * later prompt for the folder.
+ */
+async function snapshotOrNull(host: Host, runId: string) {
+  try {
+    return await snapshot(host, runId)
+  } catch {
+    return null
+  }
+}
+
 function emptyTurn(): AgentPromptTurn {
   return {
     state: 'none',
@@ -225,10 +238,14 @@ export async function getAgentPrompt(
   const latest = latestByFolder.get(folder)
   const mapped = byMessage ?? latest
   if (mapped === undefined) return emptyTurn()
-  return turnOf(
-    await snapshot(host, mapped.runId),
-    byMessage !== undefined ? requested : (latest?.messageId ?? null),
-  )
+  const found = await snapshotOrNull(host, mapped.runId)
+  if (found === null) {
+    // The host no longer knows this run; forget it instead of failing on it forever.
+    if (latest?.runId === mapped.runId) latestByFolder.delete(folder)
+    if (requested !== null && byMessage !== undefined) runByMessage.delete(requested)
+    return emptyTurn()
+  }
+  return turnOf(found, byMessage !== undefined ? requested : (latest?.messageId ?? null))
 }
 
 const FAILURE_LOG_TIMEOUT_MS = 15_000
@@ -290,12 +307,18 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   const provider = request.provider
   const current = latestByFolder.get(folder)
   if (current !== undefined) {
-    const latest = await turnOf(await snapshot(host, current.runId), current.messageId)
-    if (latest.state === 'running') return latest
+    const found = await snapshotOrNull(host, current.runId)
+    if (found === null) latestByFolder.delete(folder)
+    else {
+      const latest = turnOf(found, current.messageId)
+      if (latest.state === 'running') return latest
+    }
   }
   const remembered = runByMessage.get(messageId)
   if (remembered !== undefined) {
-    return turnOf(await snapshot(host, remembered.runId), messageId)
+    const found = await snapshotOrNull(host, remembered.runId)
+    if (found !== null) return turnOf(found, messageId)
+    runByMessage.delete(messageId)
   }
   const repository = await hostRepository(host, folder, true)
   if (repository === null) {

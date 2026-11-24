@@ -21,6 +21,9 @@ interface FindingRow {
   lastSeenAt: Date
   createdAt: Date
   updatedAt: Date
+  cweId?: string | null
+  reproduced?: boolean
+  oracleStatus?: string | null
 }
 
 const REPO_ID = '00000000-0000-4000-8000-000000000001'
@@ -72,7 +75,7 @@ function fakeDb(selects: unknown[][]) {
   const query = {
     from: () => query,
     where: () => query,
-    orderBy: next,
+    orderBy: () => query,
     limit: next,
     then: (resolve: (rows: unknown[]) => unknown, reject: (error: unknown) => unknown) =>
       next().then(resolve, reject),
@@ -275,5 +278,108 @@ describe('Security API routes: Step 3.5', () => {
     const body = (await res.json()) as { error: string }
     assert.match(body.error, /used its heals for today/)
     assert.equal(updates.length, 0)
+  })
+
+  it('GET carries the code-finding fields the contract defines', async () => {
+    const { db } = fakeDb([
+      [
+        findingRow({
+          packageName: 'src/download.ts',
+          installedVersion: 'n/a',
+          advisoryId: 'CWE-22:src/download.ts:12',
+          fixedVersion: null,
+          cweId: 'CWE-22',
+          reproduced: true,
+          oracleStatus: 'passed',
+        }),
+      ],
+    ])
+    const route = createSecurityRoute({ db, findRepository })
+    const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
+    const body = (await res.json()) as { findings: Array<Record<string, unknown>> }
+    assert.equal(body.findings[0]?.cweId, 'CWE-22')
+    assert.equal(body.findings[0]?.reproduced, true)
+    assert.equal(body.findings[0]?.oracleStatus, 'passed')
+  })
+
+  it('GET asks for a scan when the repository has no findings yet, once per cooldown', async () => {
+    const asked: string[] = []
+    const { db } = fakeDb([[], []])
+    const route = createSecurityRoute({
+      db,
+      findRepository,
+      requestScan: async (id) => void asked.push(id),
+    })
+    await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
+    await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
+    assert.deepEqual(asked, [REPO_ID])
+  })
+
+  it('POST /vulnerabilities/scan queues a scan for a repository the user can see', async () => {
+    const asked: string[] = []
+    const { db } = fakeDb([])
+    const route = createSecurityRoute({
+      db,
+      findRepository,
+      requestScan: async (id) => void asked.push(id),
+    })
+    const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities/scan`, {
+      method: 'POST',
+    })
+    assert.equal(res.status, 202)
+    assert.deepEqual(asked, [REPO_ID])
+    const other = await route.request(`/repositories/${OTHER_REPO_ID}/vulnerabilities/scan`, {
+      method: 'POST',
+    })
+    assert.equal(other.status, 404)
+  })
+
+  it('POST repairs a code finding (no fixed version) through a code repair run', async () => {
+    const { db, updates } = fakeDb([
+      [
+        findingRow({
+          packageName: 'src/download.ts',
+          installedVersion: 'n/a',
+          advisoryId: 'CWE-22:src/download.ts:12',
+          fixedVersion: null,
+          cweId: 'CWE-22',
+        }),
+      ],
+      [{ total: 0 }],
+    ])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+    const res = await route.request(fixPath(), { method: 'POST' })
+    assert.equal(res.status, 201)
+    assert.equal(queued[0]?.idempotencyKey, `code-security:${FINDING_ID}:${SHA}`)
+    assert.equal(queued[0]?.vulnerabilityRepair, undefined)
+    assert.equal(queued[0]?.codeVulnerabilityRepair?.affectedFile, 'src/download.ts')
+    assert.equal(queued[0]?.codeVulnerabilityRepair?.affectedLine, 12)
+    assert.equal(updates[0]?.status, 'fixing')
+  })
+
+  it('POST lets the user retry a finding whose heal failed instead of replaying that run', async () => {
+    const { db } = fakeDb([
+      [findingRow({ status: 'fixing', runId: EXISTING_RUN_ID })],
+      [{ status: 'failed' }],
+      [{ total: 0 }],
+    ])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+    const res = await route.request(fixPath(), { method: 'POST' })
+    assert.equal(res.status, 201)
+    assert.ok(queued[0]?.idempotencyKey.startsWith(`security:${FINDING_ID}:${SHA}:retry:`))
+  })
+
+  it('POST still hands back a heal that is running', async () => {
+    const { db } = fakeDb([
+      [findingRow({ status: 'fixing', runId: EXISTING_RUN_ID })],
+      [{ status: 'running' }],
+    ])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+    const res = await route.request(fixPath(), { method: 'POST' })
+    assert.equal(res.status, 200)
+    assert.equal(queued.length, 0)
   })
 })

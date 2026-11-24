@@ -18,6 +18,7 @@ import { createMemoryRecorder } from '../../server/agent/recorder.ts'
 import {
   CliAgentHarness,
   RoutedAgentHarness,
+  forStep,
   packageInstalls,
   sandboxCommands,
 } from '../../server/orchestrator/cli-harness.ts'
@@ -543,5 +544,32 @@ describe('the workspace CLI harness', () => {
       new RoutedAgentHarness([{ provider: 'codex', harness: quick }], limits).timeoutMs,
       undefined,
     )
+  })
+})
+
+describe('a task model on a fallback provider', () => {
+  const context = (harness: string) =>
+    ({ task: { harness, model: 'claude-opus-5-5', effort: 'high' } }) as unknown as TaskContext
+  it('stays with the provider it was chosen for', () => {
+    assert.equal(forStep(context('claude'), 'claude', 0).task.model, 'claude-opus-5-5')
+    const fallback = forStep(context('claude'), 'codex', 1)
+    assert.equal(fallback.task.model, null)
+    assert.equal(fallback.task.effort, null)
+  })
+  it('stays with the first step of the generic harness only', () => {
+    assert.equal(forStep(context('deepagents'), 'codex', 0).task.model, 'claude-opus-5-5')
+    assert.equal(forStep(context('deepagents'), 'claude', 1).task.model, null)
+  })
+})
+
+describe('which failed tasks are retried', () => {
+  it('does not repeat a stalled, timed-out or unrunnable turn', async () => {
+    const { isRetryable } = await import('../../server/orchestrator/runtime.ts')
+    const live = new AbortController().signal
+    assert.equal(isRetryable(new Error('The CLI stopped making progress (no output)'), live), false)
+    assert.equal(isRetryable(new ProviderUnavailableError('codex', 'sign in'), live), false)
+    assert.equal(isRetryable(new Error('socket hang up'), live), true)
+    const aborted = AbortSignal.abort()
+    assert.equal(isRetryable(new Error('socket hang up'), aborted), false)
   })
 })

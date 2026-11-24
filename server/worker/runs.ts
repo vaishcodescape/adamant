@@ -154,13 +154,18 @@ export function createRunStore(db: Db): RunStore {
       const previousAttempts = await db
         .select({
           candidateHash: patchAttempts.candidateHash,
+          outcome: patchAttempts.outcome,
         })
         .from(patchAttempts)
         .where(eq(patchAttempts.runId, runId))
         .orderBy(asc(patchAttempts.attemptNumber))
 
       const emptyPatchHash = createHash('sha256').update('').digest('hex')
+      // Only candidates that were refused count as repeats. One that passed (and then failed to
+      // publish) must be allowed to run again when the heal is retried, or the retry is spent
+      // on a "duplicate" of the very fix it needs.
       const candidateHashes = previousAttempts
+        .filter((row) => row.outcome !== 'success')
         .map((row) => row.candidateHash)
         .filter(
           (h): h is string =>

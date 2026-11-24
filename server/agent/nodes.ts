@@ -41,6 +41,7 @@ export const createNodes = (deps: AgentDependencies) => {
   const gateway = (state: AgentState) =>
     new SecureGitClient(deps.git, state.runId, deps.recorder, {
       kind: state.kind,
+      dependencyRepair: state.dependencyRepair,
     })
 
   return {

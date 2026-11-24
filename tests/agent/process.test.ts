@@ -126,6 +126,48 @@ describe('starting CLIs on every platform', () => {
       assert.ok(Number(outcome.stdout.trim()) >= 10, outcome.stdout)
     },
   )
+
+  it(
+    'runs an interactive turn at normal priority',
+    { skip: process.platform === 'win32' ? 'nice values are a POSIX reading' : false },
+    async () => {
+      const outcome = await runCli({
+        binary: process.execPath,
+        args: ['-e', "console.log(require('node:os').getPriority())"],
+        cwd: tmpdir(),
+        env: { PATH: process.env.PATH ?? '' },
+        stdin: null,
+        timeoutMs: 20_000,
+        foreground: true,
+      })
+      assert.equal(outcome.code, 0)
+      assert.ok(Number(outcome.stdout.trim()) < 10, outcome.stdout)
+    },
+  )
+
+  it(
+    'ends a turn when the CLI exits even if a process it started keeps the output open',
+    { skip: process.platform === 'win32' ? 'POSIX process groups' : false },
+    async () => {
+      const started = Date.now()
+      const outcome = await runCli({
+        binary: process.execPath,
+        args: [
+          '-e',
+          "require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'inherit'}).unref();console.log('done')",
+        ],
+        cwd: tmpdir(),
+        env: { PATH: process.env.PATH ?? '' },
+        stdin: null,
+        timeoutMs: 60_000,
+        idleTimeoutMs: 30_000,
+      })
+      assert.equal(outcome.code, 0)
+      assert.equal(outcome.timedOut, false)
+      assert.match(outcome.stdout, /done/)
+      assert.ok(Date.now() - started < 10_000)
+    },
+  )
 })
 
 describe('agents at once', () => {

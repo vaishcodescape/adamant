@@ -8,7 +8,21 @@ import * as schema from './schema/index.ts'
  * new pool per request/job. The worker hands this pool to graphile-worker and
  * to the LangGraph checkpointer too, so one process opens one pool.
  */
-export function createDb(url: string, options: { maxConnections?: number } = {}) {
+export type DbOptions = {
+  maxConnections?: number
+  /**
+   * How long a request waits for a free connection before failing. Without it, a pool that is
+   * fully busy queues every caller forever and the whole API stops answering.
+   */
+  connectionTimeoutMs?: number
+  /**
+   * How long the client waits for one query before giving up on it. This is client side, so it
+   * works through Neon's pooler, which refuses the `statement_timeout` startup parameter.
+   */
+  queryTimeoutMs?: number
+}
+
+export function createDb(url: string, options: DbOptions = {}) {
   if (!url) {
     throw new Error('NEON_DATABASE_URL is required to create the database client')
   }
@@ -16,6 +30,12 @@ export function createDb(url: string, options: { maxConnections?: number } = {})
   const pool = new Pool({
     connectionString: url,
     ...(options.maxConnections ? { max: options.maxConnections } : {}),
+    ...(options.connectionTimeoutMs
+      ? { connectionTimeoutMillis: options.connectionTimeoutMs }
+      : {}),
+    ...(options.queryTimeoutMs ? { query_timeout: options.queryTimeoutMs } : {}),
+    // Neon closes idle connections; this notices a dead one sooner than the next query fails on it.
+    keepAlive: true,
   })
   // An idle client that loses its backend (restart, failover, network drop) is
   // reported here. Unhandled, that 'error' event crashes the whole process; the

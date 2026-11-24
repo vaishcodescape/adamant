@@ -1917,11 +1917,15 @@ export interface DesktopSecurityFinding {
   severity: 'critical' | 'high' | 'moderate' | 'low'
   fixedVersion: string | null
   summary: string
-  status: 'open' | 'fixing' | 'fixed' | 'ignored'
+  status: 'open' | 'fixing' | 'fixed' | 'ignored' | 'scanner_error' | 'reproduced'
   runId: string | null
   scannedSha: string
   firstSeenAt: string
   lastSeenAt: string
   createdAt: string
   updatedAt: string
+  /** Source-code findings only: the weakness (`CWE-22`); `packageName` then holds the file. */
+  cweId?: string
+  reproduced?: boolean
+  oracleStatus?: 'pending' | 'passed' | 'failed' | 'inconclusive' | null
 }

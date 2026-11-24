@@ -9,6 +9,14 @@ export function useRepositoryVulnerabilities(repositoryId: string | undefined) {
         ? window.adamant.getRepositoryVulnerabilities(repositoryId)
         : Promise.resolve([]),
     enabled: Boolean(repositoryId),
+    // A heal in flight changes the finding's status, and a repository nobody has scanned yet is
+    // filled by a scan the server queued on this read: poll for both instead of showing stale rows.
+    refetchInterval: (query) => {
+      const rows = query.state.data
+      if (!rows) return false
+      if (rows.length === 0) return 15_000
+      return rows.some((f) => f.status === 'fixing') ? 5_000 : false
+    },
   })
 }
 

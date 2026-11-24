@@ -15,6 +15,9 @@ function hostEnvironment(extra: Record<string, string>): Record<string, string> 
   return { ...env, ...extra }
 }
 
+const STABLE_MS = 60_000
+const MAX_RESTARTS = 3
+
 /** The UI process never executes model calls or opens the database. */
 export class LocalHostClient {
   private child: UtilityProcess | undefined
@@ -30,6 +33,9 @@ export class LocalHostClient {
   private stopped = false
   private restarts = 0
   private restartTimer: ReturnType<typeof setTimeout> | undefined
+  /** When the running host came up, so a long-lived one does not use up the restart budget. */
+  private startedAt = 0
+  private abandonRestart: (() => void) | undefined
 
   constructor(
     private directory: string,
@@ -39,7 +45,8 @@ export class LocalHostClient {
   }
 
   private launch() {
-    this.ready = new Promise((resolve, reject) => {
+    this.startedAt = Date.now()
+    const booted = new Promise<void>((resolve, reject) => {
       const child = utilityProcess.fork(path.join(__dirname, 'local-host.js'), [this.directory], {
         serviceName: 'Adamant Repository Host',
         stdio: 'ignore',
@@ -77,16 +84,28 @@ export class LocalHostClient {
         clearTimeout(bootTimer)
         reject(new Error('Repository host exited'))
         this.child = undefined
+        // A host that ran a while before failing is a new failure, not part of a crash loop.
+        if (Date.now() - this.startedAt > STABLE_MS) this.restarts = 0
         for (const { reject: fail, timer } of this.pending.values()) {
           clearTimeout(timer)
           fail(new Error('Repository host restarted; retry the request'))
         }
         this.pending.clear()
-        if (!this.stopped && this.restarts++ < 3)
-          this.restartTimer = setTimeout(() => this.launch(), 500 * this.restarts)
+        if (!this.stopped && this.restarts++ < MAX_RESTARTS) {
+          // Requests made while it restarts wait for the new host instead of failing on the old.
+          this.ready = new Promise<void>((resolve, reject) => {
+            this.abandonRestart = () => reject(new Error('Repository host is stopping'))
+            this.restartTimer = setTimeout(() => {
+              this.launch()
+              this.ready.then(resolve, reject)
+            }, 500 * this.restarts)
+          })
+          void this.ready.catch(() => {})
+        }
       })
     })
-    void this.ready.catch(() => {})
+    this.ready = booted
+    void booted.catch(() => {})
   }
 
   /**
@@ -126,6 +145,7 @@ export class LocalHostClient {
   async stop() {
     this.stopped = true
     clearTimeout(this.restartTimer)
+    this.abandonRestart?.()
     const child = this.child
     if (!child) return
     await new Promise<void>((resolve) => {

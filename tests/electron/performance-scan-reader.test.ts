@@ -241,3 +241,27 @@ describe('performance scan reader', () => {
     assert.deepEqual(methods, ['repositories', 'latestWorkflow', 'summary', 'cancel', 'summary'])
   })
 })
+
+describe('a repository the host forgot', () => {
+  it('looks the folder up again when latestWorkflow no longer knows the cached repository', async () => {
+    const cache = createScanCache()
+    cache.repositoryIds.set(folder.folder, '00000000-0000-4000-8000-0000000000ee')
+    let latestCalls = 0
+    const host: ScanHost = {
+      request: async (request) => {
+        const { method, repositoryId } = request as { method: string; repositoryId?: string }
+        if (method === 'repositories') return []
+        if (method === 'latestWorkflow') {
+          latestCalls += 1
+          if (repositoryId === '00000000-0000-4000-8000-0000000000ee')
+            throw new Error('Repository not found')
+        }
+        throw new Error(`unexpected ${method}`)
+      },
+    }
+    const scan = await readScan(host, cache, folder)
+    assert.equal(scan.state, 'none')
+    assert.equal(latestCalls, 1)
+    assert.equal(cache.repositoryIds.has(folder.folder), false)
+  })
+})

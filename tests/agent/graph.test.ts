@@ -602,6 +602,7 @@ describe('SecureGitClient Tool Boundary', () => {
       sandboxResult: null,
       reproduction: null,
       kind: 'ci',
+      dependencyRepair: false,
       deployEnvironment: null,
       deployWorkflow: null,
       candidateHashes: [],

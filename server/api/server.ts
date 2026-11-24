@@ -86,12 +86,29 @@ const alreadyAuthenticated: MiddlewareHandler = async (_c, next) => {
 /** The CLI polls every 2 s while it waits on an install; GitHub need not be read as often. */
 const SYNC_REQUEST_INTERVAL_MS = 10_000
 
+/**
+ * The API's pool is bounded in time as well as size: a request waits at most this long for a
+ * connection and a query at most this long for its answer, so a burst of slow work turns into
+ * 503s the app backs off from rather than a queue that never drains.
+ */
+const DB_CONNECTION_TIMEOUT_MS = 10_000
+const DB_QUERY_TIMEOUT_MS = 30_000
+
+function apiPoolOptions() {
+  const max = Number(process.env.ADAMANT_API_DB_POOL_MAX)
+  return {
+    ...(Number.isInteger(max) && max > 0 ? { maxConnections: max } : {}),
+    connectionTimeoutMs: DB_CONNECTION_TIMEOUT_MS,
+    queryTimeoutMs: DB_QUERY_TIMEOUT_MS,
+  }
+}
+
 export function createServerApp(runStore?: RunApiStore, options: ServerOptions = {}) {
   const app = new Hono()
   installErrorHandlers(app)
   const url = databaseUrl()
   const directUrl = directDatabaseUrl()
-  const database = options.database ?? (url ? createDb(url) : undefined)
+  const database = options.database ?? (url ? createDb(url, apiPoolOptions()) : undefined)
   const authMiddleware = createAuthMiddleware({
     ...(database ? { database } : {}),
     ...(options.authenticate ? { authenticate: options.authenticate } : {}),

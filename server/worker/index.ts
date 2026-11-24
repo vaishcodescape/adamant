@@ -225,11 +225,9 @@ export function initialState(
   extra?: { reproduction?: string | null },
 ): Partial<AgentState> {
   const previous = run.previous
+  const dependencyRepair = Boolean(run.vulnerabilityRepair)
   const isSecurity =
-    run.kind === 'security' ||
-    Boolean(run.vulnerabilityRepair) ||
-    Boolean(run.codeVulnerabilityRepair)
-
+    run.kind === 'security' || dependencyRepair || Boolean(run.codeVulnerabilityRepair)
   const candidateHashes = run.candidateHashes ? [...run.candidateHashes] : []
 
   return {
@@ -265,6 +263,7 @@ export function initialState(
     },
     baseSha: run.baseSha,
     kind: isSecurity ? 'security' : (run.kind ?? 'ci'),
+    dependencyRepair,
     deployEnvironment: null,
     status: 'queued',
     failure: null,
@@ -562,6 +561,7 @@ export async function graphStep(
         ...(tools.workspacePath ? { workspacePath: tools.workspacePath } : {}),
         ...(checkpointer ? { checkpointer } : {}),
         kind: executionRun.kind,
+        dependencyRepair: Boolean(vulnerabilityRepair),
       },
     )
     const finalState = await graph.invoke(

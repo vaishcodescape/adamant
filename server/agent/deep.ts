@@ -97,6 +97,8 @@ export interface DeepRepairOptions {
   maxModelCalls?: number
   tries?: number
   kind?: 'ci' | 'cd' | 'security' | 'conflict' | undefined
+  /** A `security` run that bumps a dependency: it gets the ordinary repair loop, not the bounded one. */
+  dependencyRepair?: boolean | undefined
 }
 
 /** The model id a run asks for, for the audit trail as much as for the client. */
@@ -140,7 +142,8 @@ export function createDeepRepair(
   return {
     async repair({ failure, sources, previousAttempt, reproduction, kind }) {
       const effectiveKind = kind ?? options.kind
-      const isSecurity = effectiveKind === 'security'
+      // Only a source-code vulnerability repair is bounded; a dependency bump is an ordinary repair.
+      const isSecurity = effectiveKind === 'security' && !options.dependencyRepair
       const maxTries = isSecurity ? 1 : (options.tries ?? 3)
       let testedCandidateHash: string | null = null
       const model = await deepModel(options)
@@ -419,7 +422,8 @@ export function createHealRepair(
       choice,
       create: (): RepairProvider => {
         const reach = reachOf(choice.provider)
-        const isSecurity = (repairOptions.kind ?? options.kind) === 'security'
+        const isSecurity =
+          (repairOptions.kind ?? options.kind) === 'security' && !repairOptions.dependencyRepair
         const api =
           reach.transport === 'api'
             ? (): RepairProvider =>
@@ -438,11 +442,13 @@ export function createHealRepair(
         // The provider's own CLI is the agent harness: it reads and edits the run's checkout on
         // its own, and the sandbox checks each change between its turns. It goes first wherever
         // it is installed; the worker's API loop is the fallback when the CLI is not usable here.
-        // In security runs, CLI providers are strictly disabled to prevent unvalidated workspace modifications.
+        // In security runs, CLI providers are strictly disabled to prevent unvalidated workspace
+        // modifications (the CLI adapter itself refuses `security`, dependency bumps included).
+        const noCli = (repairOptions.kind ?? options.kind) === 'security'
         const binary =
-          isSecurity || workspacePath === undefined ? null : (find ?? findCli)(choice.provider, env)
+          noCli || workspacePath === undefined ? null : (find ?? findCli)(choice.provider, env)
         const cli =
-          isSecurity || workspacePath === undefined || binary === null
+          noCli || workspacePath === undefined || binary === null
             ? null
             : createCliRepair({
                 provider: choice.provider,
@@ -497,7 +503,10 @@ export function compileDeepHealGraph(
     {
       ...deps,
       repair: createHealRepair(
-        new SecureGitClient(deps.git, deps.runId, deps.recorder, { kind: repairOptions.kind }),
+        new SecureGitClient(deps.git, deps.runId, deps.recorder, {
+          kind: repairOptions.kind,
+          dependencyRepair: repairOptions.dependencyRepair,
+        }),
         deps.sandbox,
         deps.recorder,
         repairOptions,

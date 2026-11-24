@@ -25,7 +25,8 @@ export async function localGit(
       cwd,
       env: gitEnv(),
       timeout: 30_000,
-      maxBuffer: 512 * 1024,
+      // A diff past the review limit must reach the harness's own "too large" message.
+      maxBuffer: 4 * 1024 * 1024,
       ...(signal ? { signal } : {}),
     },
   )

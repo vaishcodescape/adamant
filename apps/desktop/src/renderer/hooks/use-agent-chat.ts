@@ -63,6 +63,25 @@ function finishedHead(chatKey: string): { id: string; state: AgentPromptTurn['st
     : { id: head.id, state: last.state }
 }
 
+/**
+ * Reads a turn, trying again a couple of times: the repository host restarting for a moment
+ * must not end a run that is still going on, which would hold the whole queue.
+ */
+async function readTurn(
+  bridge: NonNullable<ReturnType<typeof desktopBridge>>,
+  folder: string,
+  messageId: string,
+): Promise<AgentPromptTurn> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await bridge.getAgentPrompt(folder, messageId)
+    } catch (error) {
+      if (attempt >= 2) throw error
+      await delay(1000)
+    }
+  }
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms)
@@ -99,6 +118,7 @@ export function useAgentChat(
   // The message handed to the agent whose first answer has not come back yet.
   const [startingId, setStartingId] = useState<string | null>(null)
   const folderRef = useRef(folderPath)
+  const runDrainRef = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     folderRef.current = folderPath
@@ -158,7 +178,7 @@ export function useAgentChat(
       get: async (messageId) => {
         let found: AgentPromptTurn
         try {
-          found = await bridge.getAgentPrompt(folder, messageId)
+          found = await readTurn(bridge, folder, messageId)
         } catch (error) {
           found = {
             state: 'failed',
@@ -187,11 +207,30 @@ export function useAgentChat(
         else setSendError(null)
       },
       delay,
-    }).finally(() => {
-      if (draining.get(chatKey) === work) draining.delete(chatKey)
-    })
+    }).then(
+      () => {
+        if (draining.get(chatKey) !== work) return
+        draining.delete(chatKey)
+        // A prompt queued in the moment the loop saw an empty queue found it still running and
+        // was turned away; look again now it is gone, or that prompt would wait for the next
+        // change.
+        const state = useMessageQueueStore.getState()
+        if (queueOf(state.queues, chatKey).length > 0 && !(state.paused[chatKey] ?? false)) {
+          runDrainRef.current()
+        }
+      },
+      (error: unknown) => {
+        // Not looked at again: a loop that threw would only throw the same way straight away.
+        if (draining.get(chatKey) === work) draining.delete(chatKey)
+        setSendError(bridgeMessage(error, START_FAILED))
+      },
+    )
     draining.set(chatKey, work)
   }, [access, chatKey, provider, recordSent, setPaused, setTurn, settleSent])
+
+  useEffect(() => {
+    runDrainRef.current = runDrain
+  }, [runDrain])
 
   useEffect(() => {
     if (queueLength > 0 && !paused && folderPath !== null) runDrain()

@@ -16,6 +16,8 @@ const settingsKey = (repositoryId: string | undefined) =>
 /** Heals still on their way: the list is asked again while any request or heal is. */
 const MOVING = new Set(['queued', 'running', 'publishing'])
 const POLL_MS = 5000
+/** While the last read failed (the server is down), ask less often. */
+const FAILING_POLL_MS = 30_000
 
 function requireBridge() {
   const bridge = desktopBridge()
@@ -51,7 +53,12 @@ export function useRepositoryConflicts(repositoryId: string | undefined) {
         'The merge conflicts could not be loaded.',
       ),
     enabled: Boolean(repositoryId) && desktopBridge() !== null,
-    refetchInterval: (query) => (inProgress(query.state.data) ? POLL_MS : false),
+    refetchInterval: (query) =>
+      inProgress(query.state.data)
+        ? query.state.status === 'error'
+          ? FAILING_POLL_MS
+          : POLL_MS
+        : false,
     staleTime: 15_000,
     retry: false,
   })

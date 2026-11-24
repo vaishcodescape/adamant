@@ -1,4 +1,5 @@
 import type { PerformanceFinding, PerfImpact, RepositoryActivity } from '@adamant/desktop-contract'
+import { useAgentRunStore } from '../../stores/composer/agent-run-store.ts'
 import { queueOf, useMessageQueueStore } from '../../stores/composer/message-queue-store.ts'
 
 const IMPACT_RANK: Readonly<Record<PerfImpact, number>> = {
@@ -36,6 +37,23 @@ export function isFixQueued(chatKey: string, finding: PerformanceFinding): boole
 }
 
 /**
+ * Queueing a fix is the person carrying on, so it lifts a hold the agent put on the queue after a
+ * failed turn, as sending a prompt does: otherwise the new fix would sit behind the failed one
+ * with nothing running. The failed prompt goes again under a new id (its old id is tied to the
+ * finished run). A hold set by hand, or by Stop, is left for the person to lift with Resume.
+ */
+function liftErrorHold(chatKey: string): void {
+  const queue = useMessageQueueStore.getState()
+  if (queue.paused[chatKey] !== true || queue.pauseReasons[chatKey] !== 'error') return
+  const head = queueOf(queue.queues, chatKey)[0]
+  const last = useAgentRunStore.getState().turns[chatKey]
+  if (head !== undefined && last?.messageId === head.id && last.state !== 'running') {
+    queue.renew(chatKey, head.id)
+  }
+  queue.setPaused(chatKey, false)
+}
+
+/**
  * Queues an agent fix for each finding not already waiting, worst impact first. Returns how many
  * were added; it stops early when the queue is full.
  */
@@ -52,6 +70,7 @@ export function queuePerformanceFixes(
     if (!enqueue(chatKey, performanceFixPrompt(finding, baseSha), 'agent')) break
     added += 1
   }
+  if (added > 0) liftErrorHold(chatKey)
   return added
 }
 
@@ -77,5 +96,7 @@ export function isCheckFixQueued(chatKey: string, check: Check): boolean {
 /** Queues an agent fix for a failing check unless one is waiting. True when it was added. */
 export function queueCheckFix(chatKey: string, check: Check): boolean {
   if (isCheckFixQueued(chatKey, check)) return false
-  return useMessageQueueStore.getState().enqueue(chatKey, checkFixPrompt(check), 'agent')
+  const added = useMessageQueueStore.getState().enqueue(chatKey, checkFixPrompt(check), 'agent')
+  if (added) liftErrorHold(chatKey)
+  return added
 }

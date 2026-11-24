@@ -33,6 +33,8 @@ export interface CliRun {
   readonly timeoutMs: number
   /** Stopped sooner when the CLI prints nothing for this long. */
   readonly idleTimeoutMs?: number | undefined
+  /** A person is waiting on this turn: it runs at normal priority, not below it. */
+  readonly interactive?: boolean | undefined
   readonly signal?: AbortSignal | undefined
   readonly runner?: CliRunner | undefined
   /** Workspace turns let the CLI start sandboxed tools. A heal leaves this unset. */
@@ -133,6 +135,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
       ...(run.signal ? { signal: run.signal } : {}),
       timeoutMs: run.timeoutMs,
       ...(run.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: run.idleTimeoutMs }),
+      ...(run.interactive === true ? { foreground: true } : {}),
       onLine,
     })
     // Removed whatever happened, so a failed run leaves nothing of the harness in the checkout.

@@ -216,11 +216,18 @@ export type CliRunner = (input: {
    * the whole `timeoutMs`.
    */
   readonly idleTimeoutMs?: number | undefined
+  /**
+   * Someone is waiting on this run, so it keeps normal priority. Unset, it runs below normal
+   * priority like other background work (heals, usage reads).
+   */
+  readonly foreground?: boolean | undefined
   /** Each complete stdout line as it arrives, for the live event stream. */
   readonly onLine?: ((line: string) => void) | undefined
 }) => Promise<CliOutcome>
 
 const MAX_OUTPUT = 2_000_000
+/** How long a CLI's last output may take to arrive after it exits. */
+const EXIT_GRACE_MS = 1500
 
 function appendBounded(current: string, chunk: string): string {
   const next = current + chunk
@@ -250,7 +257,7 @@ export const runCli: CliRunner = (input) =>
       detached: DETACH_FOR_TREE_KILL,
       windowsHide: true,
     })
-    runInBackground(child)
+    if (input.foreground !== true) runInBackground(child)
     let stdout = ''
     let stderr = ''
     let timedOut = false
@@ -302,17 +309,25 @@ export const runCli: CliRunner = (input) =>
     child.stdin.on('error', () => {
       // A CLI that exits before reading its prompt reports that on its own exit.
     })
-    child.on('error', (error) => {
+    let settled = false
+    let exitTimer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = (): void => {
       clearTimeout(timer)
       clearTimeout(idleTimer)
-      input.signal?.removeEventListener('abort', onAbort)
-      reject(error)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      clearTimeout(idleTimer)
+      clearTimeout(exitTimer)
       if (killTimer !== undefined) clearTimeout(killTimer)
       input.signal?.removeEventListener('abort', onAbort)
+    }
+    child.on('error', (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
+    })
+    const finish = (code: number | null): void => {
+      if (settled) return
+      settled = true
+      cleanup()
       if (input.signal?.aborted) {
         reject(input.signal.reason instanceof Error ? input.signal.reason : new Error('Aborted'))
         return
@@ -325,7 +340,18 @@ export const runCli: CliRunner = (input) =>
         }
       }
       resolve({ code, stdout, stderr, timedOut, ...(idle ? { idle } : {}) })
+    }
+    // `close` waits for every holder of the output pipes. A server the CLI started and left
+    // running keeps them open after the CLI itself is gone, which would hold the turn until the
+    // idle timeout and then report it as stuck. Once the CLI has exited, give its last output a
+    // moment to arrive, then end the turn and what it left behind.
+    child.on('exit', (code) => {
+      exitTimer = setTimeout(() => {
+        killTree(child, 'SIGKILL')
+        finish(code)
+      }, EXIT_GRACE_MS)
     })
+    child.on('close', (code) => finish(code))
     if (input.stdin === null) child.stdin.end()
     else child.stdin.end(input.stdin)
   })

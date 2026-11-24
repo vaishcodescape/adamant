@@ -108,3 +108,42 @@ describe('agent fix queue', () => {
     assert.equal(queued('repo')[0]?.mode, 'agent')
   })
 })
+
+describe('queueing after a failed fix', () => {
+  beforeEach(() => {
+    useMessageQueueStore.setState({ queues: {}, paused: {}, pauseReasons: {} })
+  })
+
+  it('lifts an error hold and renews the failed head so the new fix is not stuck behind it', async () => {
+    const { useAgentRunStore } =
+      await import('../../../apps/desktop/src/renderer/stores/composer/agent-run-store.ts')
+    queuePerformanceFixes('chat', [finding()], null)
+    const failedId = queued('chat')[0]?.id ?? ''
+    useMessageQueueStore.getState().setPaused('chat', true, 'error')
+    useAgentRunStore.setState({
+      turns: {
+        chat: {
+          state: 'failed',
+          runId: 'r',
+          messageId: failedId,
+          summary: null,
+          patch: null,
+          error: 'x',
+          steps: [],
+          plan: null,
+        },
+      },
+    })
+    assert.equal(queuePerformanceFixes('chat', [finding({ title: 'Other' })], null), 1)
+    const state = useMessageQueueStore.getState()
+    assert.equal(state.paused.chat, undefined)
+    assert.equal(queued('chat').length, 2)
+    assert.notEqual(queued('chat')[0]?.id, failedId)
+  })
+
+  it('leaves a hold the person put on by hand', () => {
+    useMessageQueueStore.getState().setPaused('chat', true, 'manual')
+    queuePerformanceFixes('chat', [finding()], null)
+    assert.equal(useMessageQueueStore.getState().paused.chat, true)
+  })
+})

@@ -91,6 +91,22 @@ function StatusBadge(props: {
     )
   }
 
+  if (props.status === 'scanner_error') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-amber-800/60 bg-amber-950/30 text-amber-300">
+        Scan incomplete
+      </span>
+    )
+  }
+
+  if (props.status === 'reproduced') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-red-800/60 bg-red-950/40 text-red-300">
+        Reproduced
+      </span>
+    )
+  }
+
   return (
     <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-neutral-700 bg-neutral-800/50 text-neutral-300">
       Open
@@ -115,10 +131,16 @@ export function SecuritySection(props: {
   }
 
   const handleFix = (finding: DesktopSecurityFinding) => {
+    const isCode = Boolean(finding.cweId)
     fixMutation.mutate(finding.id, {
       onSuccess: (res) => {
-        toast.success(`Heal queued to bump ${finding.packageName}`, {
-          description: `Upgrading to ${finding.fixedVersion ?? 'fixed version'} in a sealed container.`,
+        const title = isCode
+          ? `Heal queued to fix ${finding.packageName}`
+          : `Heal queued to bump ${finding.packageName}`
+        toast.success(title, {
+          description: isCode
+            ? 'Reproducing the exploit, then patching, in a sealed container.'
+            : `Upgrading to ${finding.fixedVersion ?? 'fixed version'} in a sealed container.`,
           action: {
             label: 'View Heal',
             onClick: () => handleOpenHeal(res.runId),
@@ -163,7 +185,9 @@ export function SecuritySection(props: {
       a.packageName.localeCompare(b.packageName),
   )
 
-  const activeCount = sorted.filter((f) => f.status === 'open' || f.status === 'fixing').length
+  const activeCount = sorted.filter(
+    (f) => f.status === 'open' || f.status === 'fixing' || f.status === 'reproduced',
+  ).length
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -185,14 +209,18 @@ export function SecuritySection(props: {
             <ShieldCheck className="w-12 h-12 text-emerald-500 mb-3" />
             <h4 className="font-medium text-foreground text-sm">No vulnerabilities detected</h4>
             <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-              All dependency packages in your repository manifests match clean advisories on
-              OSV.dev.
+              Nothing found yet. A scan runs when a repository is first opened and again every
+              night; this list refreshes by itself when it finishes.
             </p>
           </div>
         ) : (
           sorted.map((finding) => {
             const isFixingThis = fixMutation.isPending && fixMutation.variables === finding.id
-            const canFix = Boolean(finding.fixedVersion && finding.status === 'open')
+            const isCode = Boolean(finding.cweId)
+            // A dependency needs a published fix to bump to; a code finding is patched by the agent.
+            const canFix =
+              (isCode || Boolean(finding.fixedVersion)) &&
+              (finding.status === 'open' || finding.status === 'reproduced')
 
             return (
               <div
@@ -206,7 +234,11 @@ export function SecuritySection(props: {
                       {finding.packageName}
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground font-mono">
-                      <span>{finding.installedVersion}</span>
+                      {isCode ? (
+                        <span>{finding.cweId}</span>
+                      ) : (
+                        <span>{finding.installedVersion}</span>
+                      )}
                       {finding.fixedVersion && (
                         <>
                           <ArrowRight className="w-3 h-3 text-muted-foreground/70" />
@@ -256,15 +288,19 @@ export function SecuritySection(props: {
                 )}
 
                 <div className="flex items-center gap-2 text-xs text-muted-foreground pt-1 border-t border-border/40">
-                  <a
-                    href={`https://osv.dev/vulnerability/${finding.advisoryId}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="hover:text-foreground inline-flex items-center gap-1 text-muted-foreground/90 transition-colors"
-                  >
-                    <span>{finding.advisoryId}</span>
-                    <ExternalLink className="w-2.5 h-2.5" />
-                  </a>
+                  {isCode ? (
+                    <span className="font-mono">{finding.advisoryId}</span>
+                  ) : (
+                    <a
+                      href={`https://osv.dev/vulnerability/${finding.advisoryId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hover:text-foreground inline-flex items-center gap-1 text-muted-foreground/90 transition-colors"
+                    >
+                      <span>{finding.advisoryId}</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  )}
 
                   {finding.cveAliases.length > 0 && (
                     <>
