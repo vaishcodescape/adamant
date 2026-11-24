@@ -144,13 +144,22 @@ export async function readScan(
       return readScan(host, cache, target)
     }
   }
-  const latest = z.nullable(Workflow).parse(
-    await call(host, {
-      method: 'latestWorkflow',
-      repositoryId,
-      keyPrefix: PERFORMANCE_KEY_PREFIX,
-    }),
-  )
+  let latest: Workflow | null
+  try {
+    latest = z.nullable(Workflow).parse(
+      await call(host, {
+        method: 'latestWorkflow',
+        repositoryId,
+        keyPrefix: PERFORMANCE_KEY_PREFIX,
+      }),
+    )
+  } catch (error) {
+    // The remembered repository id is one the host no longer has (it restarted on a fresh
+    // database): look the folder up again instead of failing every read until the app restarts.
+    if (!isNotFound(error)) throw error
+    forget(cache, target.folder)
+    return readScan(host, cache, target)
+  }
   if (latest === null) return noScan(target.headSha)
   runId = latest.id
   cache.latestRun.set(target.folder, runId)

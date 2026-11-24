@@ -207,6 +207,10 @@ type RepoPane =
   /** One of the rail's tools, opened as a pane instead of in the sidebar. */
   | `tool:${Panel}`
 
+/** Said when nothing was queued: the fixes already wait in the chat, or its queue is full. */
+const QUEUE_FIX_REFUSED =
+  'Nothing was queued: those fixes are already waiting, or the queue is full.'
+
 const POLICY: PanePolicy<RepoPane> = {
   anchor: 'overview',
   kindOf: (pane) => pane.split(':')[0] ?? pane,
@@ -610,6 +614,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
                 ) > 0
               )
                 actions.openPane('agent')
+              else toast.error(QUEUE_FIX_REFUSED)
             }}
           />
         )
@@ -1905,6 +1910,7 @@ function CheckPane(props: {
               title="Queue a fix in this repository's agent chat"
               onClick={() => {
                 if (queueCheckFix(chatKey, check)) props.onQueued()
+                else toast.error(QUEUE_FIX_REFUSED)
               }}
             >
               <ListPlus />
@@ -2295,6 +2301,7 @@ function FindingPane(props: {
             onClick={() => {
               if (queuePerformanceFixes(props.chatKey, [finding], props.scan?.baseSha ?? null) > 0)
                 props.onQueued()
+              else toast.error(QUEUE_FIX_REFUSED)
             }}
           >
             <ListPlus />
