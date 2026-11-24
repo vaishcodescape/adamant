@@ -47,6 +47,8 @@ import {
   githubLogin,
   isAvatarHost,
 } from './avatar.mjs'
+import { dropUnknownProviders } from './heal-catalog.mjs'
+import { createRequestGuard } from './request-guard.mjs'
 import { clearToken, loadToken, saveToken } from './session-store'
 import * as parse from './validate.mjs'
 
@@ -117,10 +119,30 @@ function broadcast(next: AuthStatus) {
   }
 }
 
+/**
+ * One guard for every call: identical reads in flight share one request, only a few run at once,
+ * and a server that stopped answering is left alone for a growing while instead of being asked
+ * again by every poll and every window.
+ */
+const guard = createRequestGuard()
+const isOutage = (error: unknown) =>
+  error instanceof ApiError &&
+  (error.code === 'timeout' || error.code === 'unreachable' || error.code === 'unavailable')
+
 async function request(
   path: string,
   init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
   options: { auth?: boolean } = { auth: true },
+): Promise<{ status: number; body: unknown }> {
+  const isRead = (init.method ?? 'GET') === 'GET' && init.body === undefined
+  const key = isRead ? `${options.auth ? 'auth' : 'anon'} ${path}` : null
+  return guard.run(key, () => send(path, init, options), isOutage)
+}
+
+async function send(
+  path: string,
+  init: { method?: string; body?: unknown; headers?: Record<string, string> },
+  options: { auth?: boolean },
 ): Promise<{ status: number; body: unknown }> {
   if (apiUrlError) throw new ApiError('misconfigured', 0)
 
@@ -622,8 +644,12 @@ export function relayActivity(
   }
 }
 
+/**
+ * The providers the server offers. One this build does not know yet (a newer server) is left
+ * out instead of failing the whole list; a known provider whose entry is malformed still fails.
+ */
 export async function listHealModels() {
-  return HealModelCatalogSchema.parse((await request('/runs/models')).body)
+  return HealModelCatalogSchema.parse(dropUnknownProviders((await request('/runs/models')).body))
 }
 
 export async function getRepositoryHealSettings(id: string) {

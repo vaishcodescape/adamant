@@ -1,4 +1,5 @@
 import { HealModelSettingsSchema, HitlDecisionBodySchema } from '@adamant/contract'
+import { createSingleFlight } from '../services/singleFlight.ts'
 import { readHealCatalog } from '../../agent/heal-models.ts'
 import { type ProviderLimitStore } from '../../agent/providers/limits.ts'
 import { Hono } from 'hono'
@@ -71,11 +72,17 @@ export function createRunsRoute(
       message: 'Too many runs started. Try again in a minute.',
     })
 
+  // Reading the catalog asks each provider for its models, which can mean running a CLI. Two
+  // windows (or one that reconnects) asking at once share the one read.
+  const catalogOnce = createSingleFlight()
   route.get('/models', async (c) => {
-    const env = options.providerEnv
-      ? await options.providerEnv(String(c.get('userId')))
-      : process.env
-    return c.json(await readHealCatalog(env, options.limits ? { limits: options.limits } : {}))
+    const userId = String(c.get('userId'))
+    return c.json(
+      await catalogOnce(userId, async () => {
+        const env = options.providerEnv ? await options.providerEnv(userId) : process.env
+        return readHealCatalog(env, options.limits ? { limits: options.limits } : {})
+      }),
+    )
   })
 
   route.post('/', limitRunStarts, bodyLimit({ maxSize: MAX_RUN_REQUEST_BYTES }), async (c) => {

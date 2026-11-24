@@ -1,4 +1,5 @@
 import { databaseUrl } from '../../db/url.ts'
+import { createSingleFlight } from './singleFlight.ts'
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -336,6 +337,60 @@ function toAuditEvent(event: typeof auditEvents.$inferSelect): AuditEvent {
 }
 
 export function createPostgresRunApiStore(db: Db): RunApiStore {
+  const listOnce = createSingleFlight()
+
+  async function readList(userId: string): Promise<RunSummary[]> {
+    const rows = await db
+      .select()
+      .from(runs)
+      .where(visibleRun(db, userId))
+      .orderBy(desc(runs.createdAt))
+      .limit(RUN_LIST_LIMIT)
+    if (rows.length === 0) return []
+
+    // One query per table for the whole page, never one per run.
+    const ids = rows.map((run) => run.id)
+    const [publications, verdicts, attempts] = await Promise.all([
+      db
+        .select({
+          runId: prPublications.runId,
+          number: prPublications.githubPrNumber,
+          url: prPublications.prUrl,
+        })
+        .from(prPublications)
+        .where(inArray(prPublications.runId, ids)),
+      // The newest sandbox run per run, ordered as the worker's merge gate reads it.
+      db
+        .selectDistinctOn([sandboxResults.runId], {
+          runId: sandboxResults.runId,
+          verdict: sandboxResults.verdict,
+        })
+        .from(sandboxResults)
+        .where(inArray(sandboxResults.runId, ids))
+        .orderBy(
+          sandboxResults.runId,
+          desc(sandboxResults.startedAt),
+          desc(sandboxResults.attemptNumber),
+        ),
+      db
+        .select({ runId: patchAttempts.runId, attempts: count() })
+        .from(patchAttempts)
+        .where(inArray(patchAttempts.runId, ids))
+        .groupBy(patchAttempts.runId),
+    ])
+
+    const prs = new Map(publications.map((row) => [row.runId, row]))
+    const verdictOf = new Map(verdicts.map((row) => [row.runId, row.verdict]))
+    const attemptsOf = new Map(attempts.map((row) => [row.runId, row.attempts]))
+    return rows.map((run) =>
+      toRunSummary(run, {
+        pr: prs.get(run.id),
+        sandboxVerdict: verdictOf.get(run.id),
+        attempts: attemptsOf.get(run.id),
+      }),
+    )
+  }
+
   return {
     async create(input) {
       if (!UUID.test(input.repositoryId)) throw new UnknownRepositoryError()
@@ -420,57 +475,8 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       })
     },
 
-    async list(userId) {
-      const rows = await db
-        .select()
-        .from(runs)
-        .where(visibleRun(db, userId))
-        .orderBy(desc(runs.createdAt))
-        .limit(RUN_LIST_LIMIT)
-      if (rows.length === 0) return []
-
-      // One query per table for the whole page, never one per run.
-      const ids = rows.map((run) => run.id)
-      const [publications, verdicts, attempts] = await Promise.all([
-        db
-          .select({
-            runId: prPublications.runId,
-            number: prPublications.githubPrNumber,
-            url: prPublications.prUrl,
-          })
-          .from(prPublications)
-          .where(inArray(prPublications.runId, ids)),
-        // The newest sandbox run per run, ordered as the worker's merge gate reads it.
-        db
-          .selectDistinctOn([sandboxResults.runId], {
-            runId: sandboxResults.runId,
-            verdict: sandboxResults.verdict,
-          })
-          .from(sandboxResults)
-          .where(inArray(sandboxResults.runId, ids))
-          .orderBy(
-            sandboxResults.runId,
-            desc(sandboxResults.startedAt),
-            desc(sandboxResults.attemptNumber),
-          ),
-        db
-          .select({ runId: patchAttempts.runId, attempts: count() })
-          .from(patchAttempts)
-          .where(inArray(patchAttempts.runId, ids))
-          .groupBy(patchAttempts.runId),
-      ])
-
-      const prs = new Map(publications.map((row) => [row.runId, row]))
-      const verdictOf = new Map(verdicts.map((row) => [row.runId, row.verdict]))
-      const attemptsOf = new Map(attempts.map((row) => [row.runId, row.attempts]))
-      return rows.map((run) =>
-        toRunSummary(run, {
-          pr: prs.get(run.id),
-          sandboxVerdict: verdictOf.get(run.id),
-          attempts: attemptsOf.get(run.id),
-        }),
-      )
-    },
+    // Every window asks on each activity burst; identical reads in flight share one set of queries.
+    list: (userId) => listOnce(userId, () => readList(userId)),
 
     async stop(userId, runId) {
       if (!UUID.test(runId)) return null
