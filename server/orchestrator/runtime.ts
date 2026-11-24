@@ -1,6 +1,20 @@
 import { type AgentHarness, type Task, WorkflowInput, TaskOutput } from './contract.ts'
 import { type OrchestratorStore, type ClaimedTask } from './store.ts'
-import { ProvidersLimitedError } from '../agent/providers/limits.ts'
+import { ProvidersLimitedError, ProviderUnavailableError } from '../agent/providers/limits.ts'
+import { PublicError } from '../../packages/contract/src/errors.ts'
+
+/**
+ * Whether another attempt could end differently. A run that stalled, ran out of its time, was
+ * cancelled, or could not run at all (no login, no CLI) fails the same way again, and a retry
+ * only makes a person wait through it two more times. Other failures, such as a dropped
+ * connection to a model API, are retried.
+ */
+export function isRetryable(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return false
+  if (error instanceof ProviderUnavailableError || error instanceof PublicError) return false
+  const message = error instanceof Error ? error.message : ''
+  return !/stopped making progress|did not finish in time|timed out/i.test(message)
+}
 
 /** Durable scheduling belongs to Adamant; a harness executes one bounded task. */
 export class RepositoryOrchestrator {
@@ -170,7 +184,7 @@ export class RepositoryOrchestrator {
       if (this.stopped) await this.store.interrupt(task)
       else if (error instanceof ProvidersLimitedError)
         await this.store.fail(task, error, Date.now(), error.resumeAt.getTime())
-      else await this.store.fail(task, error)
+      else await this.store.fail(task, error, Date.now(), undefined, isRetryable(error, signal))
     } finally {
       await this.store.audit(task.runId, task.id, 'agent.duration', {
         durationMs: Date.now() - startedAt,

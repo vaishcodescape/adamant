@@ -1,4 +1,4 @@
-import { type HealProvider } from '@adamant/contract'
+import { HEAL_PROVIDERS, type HealProvider } from '@adamant/contract'
 import { PublicError } from '../../packages/contract/src/errors.ts'
 import { findCli, type CliRunner } from '../agent/providers/cli.ts'
 import { controlServers } from '../agent/providers/control-env.ts'
@@ -185,6 +185,8 @@ export class CliAgentHarness implements AgentHarness {
         prompt: taskPrompt(context, control === null ? null : fullAccess ? 'full' : 'read'),
         base: sha,
         model: context.task.model ?? this.options.model,
+        // A person is waiting on this turn, so it is not run at background priority.
+        interactive: true,
         ...(context.task.effort ? { effort: context.task.effort } : {}),
         env: control === null ? env : { ...env, ...control.env },
         timeoutMs: TURN_TIMEOUT_MS,
@@ -223,11 +225,25 @@ export class CliAgentHarness implements AgentHarness {
       await context.audit('agent.run', {
         provider,
         transport: 'cli',
-        model: this.options.model ?? 'default',
+        model: context.task.model ?? this.options.model ?? 'default',
         durationMs: Date.now() - startedAt,
       })
     }
   }
+}
+
+/**
+ * The model and effort a task names belong to the provider it was started on: `claude-opus-5-5`
+ * means nothing to Codex, and a fallback given it would fail on an unknown model. A fallback
+ * provider runs on its own default. A task on the generic `deepagents` harness named no provider,
+ * so its model stays with the first step.
+ */
+export function forStep(context: TaskContext, provider: HealProvider, index: number): TaskContext {
+  const { harness } = context.task
+  const named = (HEAL_PROVIDERS as readonly string[]).includes(harness)
+  if (named ? harness === provider : index === 0) return context
+  if (context.task.model == null && context.task.effort == null) return context
+  return { ...context, task: { ...context.task, model: null, effort: null } }
 }
 
 /**
@@ -255,9 +271,9 @@ export class RoutedAgentHarness implements AgentHarness {
 
   execute(context: TaskContext) {
     return runRoute(
-      this.steps.map((step) => ({
+      this.steps.map((step, index) => ({
         provider: step.provider,
-        run: () => step.harness.execute(context),
+        run: () => step.harness.execute(forStep(context, step.provider, index)),
       })),
       { limits: this.limits, audit: (type, payload) => context.audit(type, payload) },
     )

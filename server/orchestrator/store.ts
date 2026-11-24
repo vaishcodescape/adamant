@@ -371,9 +371,16 @@ export class PostgresStore {
     })
   }
   /** `retryAt` replaces the backoff: a task limited by its provider retries when that resets. */
-  async fail(task: Task, error: unknown, now = Date.now(), retryAt?: number): Promise<void> {
+  async fail(
+    task: Task,
+    error: unknown,
+    now = Date.now(),
+    retryAt?: number,
+    /** False for a failure another attempt would only repeat, such as a stalled or timed-out run. */
+    retryable = true,
+  ): Promise<void> {
     await this.transaction(async (tx) => {
-      const retry = task.attempt < MAX_ATTEMPTS
+      const retry = retryable && task.attempt < MAX_ATTEMPTS
       const result = await tx.query(
         `UPDATE orchestrator.tasks t SET status=$1,error=$2,available_at=$3 FROM orchestrator.workflows w,orchestrator.repositories r WHERE t.id=$4 AND t.status='running' AND t.attempt=$5 AND t.run_id=w.id AND w.repository_id=r.id AND r.host_id=$6 RETURNING t.id`,
         [
