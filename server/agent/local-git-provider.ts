@@ -3,6 +3,12 @@ import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import { type GitProvider, type PullRequestRef } from './deps.ts'
 import { runGit, secureGitEnv } from './local-workspace.ts'
+import {
+  validateBoundedPatch,
+  DEFAULT_BOUNDED_PATCH_LIMITS,
+  type BoundedPatchLimits,
+} from '../security/bounded-patch-policy.ts'
+import { GitDeniedError } from '../worker/git.ts'
 
 const MAX_READ_BYTES = 100 * 1024
 
@@ -13,6 +19,8 @@ export interface LocalGitProviderOptions {
   readonly failureLogs?: string | (() => Promise<string>) | undefined
   readonly repoPath?: string | undefined
   readonly signal?: AbortSignal | undefined
+  readonly kind?: 'ci' | 'cd' | 'security' | 'conflict' | undefined
+  readonly limits?: BoundedPatchLimits | undefined
 }
 
 export interface LocalPublishedPr {
@@ -26,6 +34,8 @@ export class LocalGitProvider implements GitProvider {
   readonly worktreePath: string
   readonly baseSha: string
   readonly defaultBranch: string
+  readonly kind?: string | undefined
+  readonly limits?: BoundedPatchLimits | undefined
   private readonly failureLogs: string | (() => Promise<string>)
   private readonly repoPath: string | undefined
   private readonly signal: AbortSignal | undefined
@@ -38,6 +48,8 @@ export class LocalGitProvider implements GitProvider {
     this.failureLogs = options.failureLogs ?? ''
     this.repoPath = options.repoPath ? path.resolve(options.repoPath) : undefined
     this.signal = options.signal
+    this.kind = options.kind
+    this.limits = options.limits
   }
 
   get published(): LocalPublishedPr | null {
@@ -58,7 +70,19 @@ export class LocalGitProvider implements GitProvider {
     await runGit(this.worktreePath, ['clean', '-fd'], { signal: this.signal })
   }
 
-  async applyPatch(patch: string): Promise<void> {
+  async applyPatch(
+    patch: string,
+    options?: { kind?: string; limits?: BoundedPatchLimits },
+  ): Promise<void> {
+    const isSecurity = (options?.kind ?? this.kind) === 'security'
+    if (isSecurity) {
+      const effectiveLimits = options?.limits ?? this.limits ?? DEFAULT_BOUNDED_PATCH_LIMITS
+      const bounded = validateBoundedPatch(patch, effectiveLimits)
+      if (!bounded.valid) {
+        const reasons = bounded.errors.map((e) => `[${e.code}] ${e.message}`)
+        throw new GitDeniedError(`LocalGitProvider defense-in-depth refusal: ${reasons.join('; ')}`)
+      }
+    }
     await this.resetToBase()
     const input = patch.endsWith('\n') ? patch : `${patch}\n`
     await new Promise<void>((resolve, reject) => {

@@ -41,6 +41,17 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Verify Docker Engine Availability
+        run: |
+          docker version
+          docker info
+          docker run --rm node:22-bookworm-slim node -e "console.log('Smoke test: Docker Engine operational on Linux runner')"
+
+      - name: Live Dual-Container Security Oracle Verification (AUDIT-P3-04)
+        env:
+          ADAMANT_REQUIRE_DOCKER: '1'
+        run: pnpm test:docker
+
       - name: Typecheck
         run: pnpm typecheck
 

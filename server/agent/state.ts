@@ -60,6 +60,14 @@ export const AgentStateAnnotation = Annotation.Root({
   plan: Annotation<string | null>({ reducer: last, default: () => null }),
   candidatePatch: Annotation<string | null>({ reducer: last, default: () => null }),
   candidateHash: Annotation<string | null>({ reducer: last, default: () => null }),
+  /** Candidate SHA-256 hashes seen so far across all attempts, for full-history duplicate detection. */
+  candidateHashes: Annotation<readonly string[]>({
+    reducer: (current, update) => {
+      if (!update) return current ?? []
+      return Array.from(new Set([...(current ?? []), ...(update ?? [])]))
+    },
+    default: () => [],
+  }),
   /** Why the last candidate failed. This is what makes attempt 2 differ from 1. */
   lastAttemptFailure: Annotation<string | null>({ reducer: last, default: () => null }),
   attemptNumber: Annotation<number>({ reducer: last, default: () => 0 }),
@@ -70,6 +78,13 @@ export const AgentStateAnnotation = Annotation.Root({
   error: Annotation<string | null>({ reducer: last, default: () => null }),
   prNumber: Annotation<number | null>({ reducer: last, default: () => null }),
   prUrl: Annotation<string | null>({ reducer: last, default: () => null }),
+  /** Flag indicating whether the passing candidate could not be verified by runtime oracle (e.g. unsupported framework). */
+  unverifiedCandidate: Annotation<boolean>({ reducer: last, default: () => false }),
+  /** Status of the security runtime oracle evaluation ('pending', 'passed', 'failed', 'inconclusive', null). */
+  securityOracleStatus: Annotation<'pending' | 'passed' | 'failed' | 'inconclusive' | null>({
+    reducer: last,
+    default: () => null,
+  }),
 })
 
 export type AgentState = typeof AgentStateAnnotation.State

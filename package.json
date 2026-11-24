@@ -15,6 +15,7 @@
     "typecheck": "pnpm -r --parallel typecheck && tsc --noEmit -p tests/tsconfig.json",
     "test": "node --experimental-strip-types --test --test-concurrency=4 tests/api/*.test.ts tests/agent/*.test.ts tests/sandbox/*.test.ts tests/db/*.test.ts tests/worker/*.test.ts tests/electron/*.test.ts tests/electron/renderer/*.test.ts tests/contract.test.ts tests/providers.test.ts tests/heal-timings.test.ts tests/security/*.test.ts",
     "test:windows": "node --experimental-strip-types --test --test-timeout=30000 --test-concurrency=2 tests/electron/*.test.ts tests/electron/renderer/*.test.ts tests/agent/cli-harness-loop.test.ts tests/agent/process.test.ts",
+    "test:docker": "node --experimental-strip-types --test tests/security/patch-oracle-docker.test.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

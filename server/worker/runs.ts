@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import {
   type ConflictRepair,
   type VulnerabilityRepair,
   type CodeVulnerabilityRepair,
 } from '@adamant/contract'
-import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
-import { redactText } from '../agent/recorder.ts'
+import { asc, and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
+import { NO_CANDIDATE_HASH, redactText } from '../agent/recorder.ts'
 import {
   approvals,
   auditEvents,
@@ -35,6 +36,8 @@ export type HealRun = {
   vulnerabilityRepair?: VulnerabilityRepair
   /** Set when this run repairs a source-code vulnerability found by the CWE scanner. */
   codeVulnerabilityRepair?: CodeVulnerabilityRepair
+  /** Candidate hashes recorded across all attempts for this run. */
+  candidateHashes?: readonly string[]
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
   previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
 }
@@ -148,8 +151,28 @@ export function createRunStore(db: Db): RunStore {
         .orderBy(desc(patchAttempts.attemptNumber))
         .limit(1)
 
+      const previousAttempts = await db
+        .select({
+          candidateHash: patchAttempts.candidateHash,
+        })
+        .from(patchAttempts)
+        .where(eq(patchAttempts.runId, runId))
+        .orderBy(asc(patchAttempts.attemptNumber))
+
+      const emptyPatchHash = createHash('sha256').update('').digest('hex')
+      const candidateHashes = previousAttempts
+        .map((row) => row.candidateHash)
+        .filter(
+          (h): h is string =>
+            Boolean(h && h.trim()) &&
+            h !== NO_CANDIDATE_HASH &&
+            h !== emptyPatchHash &&
+            /^[0-9a-f]{64}$/i.test(h),
+        )
+
       return {
         ...(last ? { previous: last } : {}),
+        candidateHashes,
         runId: row.runId,
         baseSha: row.baseSha,
         kind: row.kind as 'ci' | 'cd' | 'security' | 'conflict',

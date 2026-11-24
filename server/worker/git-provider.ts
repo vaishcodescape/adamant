@@ -4,6 +4,7 @@ import {
   type CodeVulnerabilityRepair,
 } from '@adamant/contract'
 import { type GitProvider, type PullRequestRef } from '../agent/deps.ts'
+import { validateBoundedPatch, type BoundedPatchLimits } from '../security/bounded-patch-policy.ts'
 import { type GitHubClient } from './github.ts'
 import { GitDeniedError, type GitWorkspace } from './git.ts'
 
@@ -20,10 +21,12 @@ export interface GitProviderContext {
   readonly baseSha: string
   /** The branch the heal's pull request targets; without it the base is not re-checked. */
   readonly defaultBranch?: string
+  readonly kind?: 'ci' | 'cd' | 'security' | 'conflict'
   readonly conflictRepair?: ConflictRepair
   readonly vulnerabilityRepair?: VulnerabilityRepair
   /** Set when this run repairs a source-code vulnerability found by the CWE scanner. */
   readonly codeVulnerabilityRepair?: CodeVulnerabilityRepair
+  readonly limits?: BoundedPatchLimits
 }
 
 export function createGitHubGitProvider(
@@ -50,6 +53,18 @@ export function createGitHubGitProvider(
     },
 
     async applyPatch(patch) {
+      if (
+        context.kind === 'security' ||
+        context.codeVulnerabilityRepair ||
+        context.vulnerabilityRepair
+      ) {
+        const bounded = validateBoundedPatch(patch, context.limits)
+        if (!bounded.valid) {
+          throw new GitDeniedError(
+            `GitProvider defense-in-depth refusal: ${bounded.errors.map((e) => `[${e.code}] ${e.message}`).join('; ')}`,
+          )
+        }
+      }
       await workspace.applyPatch(patch)
     },
 

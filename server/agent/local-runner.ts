@@ -9,6 +9,7 @@ import { LocalGitProvider } from './local-git-provider.ts'
 import { LocalRunRecorder } from './local-recorder.ts'
 import { checkCodexAuth, type CodexAuthCheck } from './local-codex.ts'
 import { createLocalSandboxProvider, type LocalSandboxOptions } from './local-sandbox.ts'
+import { type BoundedPatchLimits } from '../security/bounded-patch-policy.ts'
 
 export interface LocalHealRunRequest {
   readonly runId: string
@@ -21,6 +22,8 @@ export interface LocalHealRunRequest {
   readonly workspaceRoot?: string | undefined
   readonly signal?: AbortSignal | undefined
   readonly timeoutMs?: number | undefined
+  readonly kind?: 'ci' | 'cd' | 'security' | 'conflict' | undefined
+  readonly patchLimits?: BoundedPatchLimits | undefined
 }
 
 export interface LocalHealRunResult {
@@ -61,7 +64,9 @@ export function initialLocalState(input: {
   owner?: string | undefined
   name?: string | undefined
   defaultBranch?: string | undefined
+  kind?: 'ci' | 'cd' | 'security' | 'conflict' | undefined
 }): Partial<AgentState> {
+  const isSecurity = input.kind === 'security'
   return {
     runId: input.runId,
     repository: {
@@ -72,9 +77,9 @@ export function initialLocalState(input: {
     },
     baseSha: input.baseSha,
     status: 'diagnosing',
-    kind: 'ci',
+    kind: (input.kind as 'ci' | 'cd' | 'security' | 'conflict') ?? 'ci',
     attemptNumber: 0,
-    maxAttempts: 3,
+    maxAttempts: isSecurity ? 2 : 3,
     candidatePatch: null,
     candidateHash: null,
     lastAttemptFailure: null,
@@ -156,6 +161,8 @@ export class LocalHealRunner {
         failureLogs: request.failureLogs,
         repoPath: validatedRepo,
         signal,
+        kind: request.kind,
+        limits: request.patchLimits,
       })
 
       const syncEvents = this.syncEvents
@@ -194,6 +201,7 @@ export class LocalHealRunner {
           workspacePath: worktreePath,
           settings: request.modelSettings ?? { provider: 'codex' },
           env: this.env,
+          ...(request.kind ? { kind: request.kind } : {}),
           ...(this.repairOptions ?? {}),
         },
       )
@@ -203,6 +211,7 @@ export class LocalHealRunner {
         baseSha: sourceSha,
         name: path.basename(validatedRepo),
         defaultBranch: request.defaultBranch,
+        kind: request.kind,
       })
 
       const finalState = (await graph.invoke(initial, {

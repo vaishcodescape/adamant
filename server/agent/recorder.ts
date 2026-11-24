@@ -20,6 +20,8 @@ export interface ToolInvocationRecord {
   readonly startedAt: Date
 }
 
+export const NO_CANDIDATE_HASH = 'none'
+
 export interface PatchAttemptRecord {
   readonly attemptNumber: number
   readonly candidateHash: string
