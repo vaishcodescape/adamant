@@ -40,4 +40,19 @@ describe('parseSse', () => {
   it('drops comment-only frames', () => {
     assert.deepEqual(parseSse(': keep-alive\n\n').frames, [])
   })
+
+  it('preserves a multiline event across every possible network split', () => {
+    for (const newline of ['\r\n', '\r', '\n']) {
+      const text = ['id: 4', 'data: one', 'data: two', '', ''].join(newline)
+      for (let split = 0; split <= text.length; split++) {
+        const first = parseSse(text.slice(0, split))
+        const last = parseSse(first.rest + text.slice(split), true)
+        assert.deepEqual(
+          [...first.frames, ...last.frames],
+          [{ id: '4', event: 'message', data: 'one\ntwo' }],
+        )
+        assert.equal(last.rest, '')
+      }
+    }
+  })
 })
