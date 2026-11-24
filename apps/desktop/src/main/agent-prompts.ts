@@ -122,6 +122,12 @@ function stepsOf(events: z.infer<typeof Snapshot>['events']): AgentPromptTurn['s
 
 const MESSAGE_ID = z.uuid()
 
+function messageKey(folder: string, messageId: string): string {
+  return JSON.stringify([folder, messageId])
+}
+
+const startingByFolder = new Map<string, Promise<AgentPromptTurn>>()
+
 /** The run each folder's latest agent prompt is, once started. */
 const latestByFolder = new Map<string, { runId: string; messageId: string }>()
 const runByMessage = new Map<string, { folder: string; runId: string }>()
@@ -162,16 +168,12 @@ async function snapshot(host: Host, runId: string) {
   return Snapshot.parse(await call(host, { method: 'snapshot', runId, includeOutputs: true }))
 }
 
-/**
- * A run's snapshot, or null when the host cannot give it: it restarted, or lost the run with its
- * database. The maps here live in memory and outlast that, so a stale entry must not fail every
- * later prompt for the folder.
- */
 async function snapshotOrNull(host: Host, runId: string) {
   try {
     return await snapshot(host, runId)
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Workflow not found') return null
+    throw error
   }
 }
 
@@ -188,7 +190,11 @@ function emptyTurn(): AgentPromptTurn {
   }
 }
 
-function turnOf(found: z.infer<typeof Snapshot>, messageId: string | null): AgentPromptTurn {
+function turnOf(
+  folder: string,
+  found: z.infer<typeof Snapshot>,
+  messageId: string | null,
+): AgentPromptTurn {
   const task = found.tasks.find((entry) => entry.name === AGENT_PROMPT_TASK) ?? found.tasks[0]
   const state = found.workflow.status
   const failed = found.tasks.find((entry) => entry.status === 'failed')
@@ -196,7 +202,7 @@ function turnOf(found: z.infer<typeof Snapshot>, messageId: string | null): Agen
   if (state === 'failed') error = failed?.error ?? 'The agent turn failed.'
   const summary = task?.output?.summary ?? null
   const plan = summary === null ? null : parseTaskPlan(summary)
-  if (plan !== null && messageId !== null) planByMessage.set(messageId, plan)
+  if (plan !== null && messageId !== null) planByMessage.set(messageKey(folder, messageId), plan)
   return {
     state,
     runId: found.workflow.id,
@@ -234,18 +240,19 @@ export async function getAgentPrompt(
   const folder = await listedFolder(folderPath)
   const requested =
     typeof messageId === 'string' && messageId.length > 0 ? MESSAGE_ID.parse(messageId) : null
-  const byMessage = requested !== null ? runByMessage.get(requested) : undefined
+  const byMessage = requested !== null ? runByMessage.get(messageKey(folder, requested)) : undefined
   const latest = latestByFolder.get(folder)
-  const mapped = byMessage ?? latest
+  const mapped = requested === null ? latest : byMessage
   if (mapped === undefined) return emptyTurn()
   const found = await snapshotOrNull(host, mapped.runId)
   if (found === null) {
     // The host no longer knows this run; forget it instead of failing on it forever.
-    if (latest?.runId === mapped.runId) latestByFolder.delete(folder)
-    if (requested !== null && byMessage !== undefined) runByMessage.delete(requested)
+    if (latestByFolder.get(folder)?.runId === mapped.runId) latestByFolder.delete(folder)
+    if (requested !== null && byMessage !== undefined)
+      runByMessage.delete(messageKey(folder, requested))
     return emptyTurn()
   }
-  return turnOf(found, byMessage !== undefined ? requested : (latest?.messageId ?? null))
+  return turnOf(folder, found, byMessage !== undefined ? requested : (latest?.messageId ?? null))
 }
 
 const FAILURE_LOG_TIMEOUT_MS = 15_000
@@ -282,6 +289,20 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   }
   const request = input as Record<string, unknown>
   const folder = await listedFolder(request.folderPath)
+  // Recheck the active turn after any earlier submission to this workspace settles.
+  while (startingByFolder.has(folder)) {
+    await startingByFolder.get(folder)?.catch(() => undefined)
+  }
+  const starting = startInFolder(host, folder, request)
+  startingByFolder.set(folder, starting)
+  try {
+    return await starting
+  } finally {
+    startingByFolder.delete(folder)
+  }
+}
+
+async function startInFolder(host: Host, folder: string, request: Record<string, unknown>) {
   const messageId = MESSAGE_ID.parse(request.messageId)
   const text = typeof request.text === 'string' ? request.text.trim() : ''
   if (text.length === 0) throw new PublicError('invalid', 'Write a prompt first.')
@@ -310,15 +331,15 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
     const found = await snapshotOrNull(host, current.runId)
     if (found === null) latestByFolder.delete(folder)
     else {
-      const latest = turnOf(found, current.messageId)
+      const latest = turnOf(folder, found, current.messageId)
       if (latest.state === 'running') return latest
     }
   }
-  const remembered = runByMessage.get(messageId)
+  const remembered = runByMessage.get(messageKey(folder, messageId))
   if (remembered !== undefined) {
     const found = await snapshotOrNull(host, remembered.runId)
-    if (found !== null) return turnOf(found, messageId)
-    runByMessage.delete(messageId)
+    if (found !== null) return turnOf(folder, found, messageId)
+    runByMessage.delete(messageKey(folder, messageId))
   }
   const repository = await hostRepository(host, folder, true)
   if (repository === null) {
@@ -327,7 +348,7 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   // Facts and history come from the user's own app; anything malformed is left out, not fatal.
   const context = PromptContext.safeParse(request.context)
   const history = PromptHistory.safeParse(request.history)
-  if (context.success) contextByMessage.set(messageId, context.data)
+  if (context.success) contextByMessage.set(messageKey(folder, messageId), context.data)
   // `/skill args` becomes the skill's instructions and the request, the same on every provider.
   const [expanded, failureLogs, attachments] = await Promise.all([
     expandPrompt(text, folder, provider),
@@ -335,7 +356,7 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
     // Ids only: which file each one is, and where it is kept, is main's to say.
     resolveAgentAttachments(request.attachments),
   ])
-  if (attachments.length > 0) attachmentsByMessage.set(messageId, attachments)
+  if (attachments.length > 0) attachmentsByMessage.set(messageKey(folder, messageId), attachments)
   const prompt = composeAgentTaskPrompt({
     text: expanded.text,
     mode,
@@ -364,18 +385,18 @@ export async function startAgentPrompt(host: Host, input: unknown): Promise<Agen
   }
   const mapping = { folder, runId: started.id, messageId }
   latestByFolder.set(folder, mapping)
-  runByMessage.set(messageId, mapping)
-  return turnOf(await snapshot(host, started.id), messageId)
+  runByMessage.set(messageKey(folder, messageId), mapping)
+  return turnOf(folder, await snapshot(host, started.id), messageId)
 }
 
 export async function cancelAgentPrompt(host: Host, folderPath: unknown): Promise<AgentPromptTurn> {
   const folder = await listedFolder(folderPath)
   const current = latestByFolder.get(folder)
   if (current === undefined) return emptyTurn()
-  const latest = await turnOf(await snapshot(host, current.runId), current.messageId)
+  const latest = await turnOf(folder, await snapshot(host, current.runId), current.messageId)
   if (latest.state !== 'running' || latest.runId === null) return latest
   await call(host, { method: 'cancel', runId: latest.runId })
-  return turnOf(await snapshot(host, current.runId), current.messageId)
+  return turnOf(folder, await snapshot(host, current.runId), current.messageId)
 }
 
 function taskRunOf(found: z.infer<typeof Snapshot>): AgentTaskRun {
@@ -408,9 +429,9 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
   if (!isProviderId(request.provider)) {
     throw new PublicError('invalid', 'Pick a coding provider first.')
   }
-  const started = tasksByMessage.get(messageId)
+  const started = tasksByMessage.get(messageKey(folder, messageId))
   if (started !== undefined) return taskRunOf(await snapshot(host, started.runId))
-  const proposed = planByMessage.get(messageId)
+  const proposed = planByMessage.get(messageKey(folder, messageId))
   if (proposed === undefined)
     throw new PublicError('invalid', 'There is no plan to run for that message.')
   const skip = z
@@ -441,8 +462,8 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
           ...(request.effort === undefined
             ? {}
             : { effort: HealEffortSchema.parse(request.effort) }),
-          context: contextByMessage.get(messageId),
-          attachments: attachmentsByMessage.get(messageId),
+          context: contextByMessage.get(messageKey(folder, messageId)),
+          attachments: attachmentsByMessage.get(messageKey(folder, messageId)),
           review: request.review === true,
         }),
       }),
@@ -450,7 +471,7 @@ export async function startAgentTasks(host: Host, input: unknown): Promise<Agent
   } catch (error) {
     mapUnknownHarness(error)
   }
-  tasksByMessage.set(messageId, { folder, runId: workflow.id })
+  tasksByMessage.set(messageKey(folder, messageId), { folder, runId: workflow.id })
   return taskRunOf(await snapshot(host, workflow.id))
 }
 
@@ -459,8 +480,8 @@ export async function getAgentTasks(
   folderPath: unknown,
   messageId: unknown,
 ): Promise<AgentTaskRun> {
-  await listedFolder(folderPath)
-  const started = tasksByMessage.get(MESSAGE_ID.parse(messageId))
+  const folder = await listedFolder(folderPath)
+  const started = tasksByMessage.get(messageKey(folder, MESSAGE_ID.parse(messageId)))
   return started === undefined ? NO_TASKS : taskRunOf(await snapshot(host, started.runId))
 }
 
@@ -469,8 +490,8 @@ export async function cancelAgentTasks(
   folderPath: unknown,
   messageId: unknown,
 ): Promise<AgentTaskRun> {
-  await listedFolder(folderPath)
-  const started = tasksByMessage.get(MESSAGE_ID.parse(messageId))
+  const folder = await listedFolder(folderPath)
+  const started = tasksByMessage.get(messageKey(folder, MESSAGE_ID.parse(messageId)))
   if (started === undefined) return NO_TASKS
   const found = taskRunOf(await snapshot(host, started.runId))
   if (found.state !== 'running') return found

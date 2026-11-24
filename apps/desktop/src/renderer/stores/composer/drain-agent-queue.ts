@@ -38,10 +38,10 @@ export async function drainAgentQueue<Message extends DrainQueuedMessage>(
     if (head === undefined) return
     let turn = await deps.start(head)
     deps.onTurn(turn)
-    while (turn.state === 'running' && turn.messageId !== head.id) {
+    if (turn.state === 'running' && turn.messageId !== head.id) {
       await deps.delay(POLL_MS)
-      turn = await deps.start(head)
-      deps.onTurn(turn)
+      // The folder was busy, so this prompt has not started. Re-read the queue before retrying.
+      continue
     }
     while (turn.state === 'running') {
       await deps.delay(POLL_MS)
@@ -49,7 +49,7 @@ export async function drainAgentQueue<Message extends DrainQueuedMessage>(
       deps.onTurn(turn)
     }
     if (turn.state !== 'succeeded') {
-      deps.hold(turn.state === 'cancelled' ? 'stopped' : 'error')
+      if (!deps.isPaused()) deps.hold(turn.state === 'cancelled' ? 'stopped' : 'error')
       return
     }
     // By id, not position: the queue may have been reordered while it ran.
