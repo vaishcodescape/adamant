@@ -15,6 +15,9 @@ and the React renderer uses that bridge. Shared packages define the contracts be
 
 ## Development
 
+Set up the PostgreSQL connection and apply the migrations before using local repository features.
+See [backend setup](docs/db-and-worker-setup.md).
+
 ```sh
 pnpm install
 pnpm dev

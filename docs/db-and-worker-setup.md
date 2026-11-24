@@ -1,18 +1,28 @@
 # Backend setup
 
-For the primary local desktop architecture, use `pnpm install` and `pnpm dev`.
-Electron starts and supervises the repository host automatically. No database
-service or Docker deployment is required. Live model calls use the Codex CLI
-login on this machine. No API key is required.
+Electron runs the repository host on your machine and stores workflow state in
+PostgreSQL. Set `NEON_DATABASE_URL` in `.env` or `.env.local` to your database
+connection string. `DATABASE_URL` is also accepted. For a Neon pooled connection,
+the host derives the direct connection URL from the pooler hostname. Set
+`NEON_DATABASE_URL_UNPOOLED` if your direct connection needs a different URL.
+
+```bash
+pnpm install
+pnpm --filter @adamant/server db:migrate
+pnpm dev
+```
+
+`pnpm start` loads the same configuration and runs the built desktop app. For an
+installed build, set the database variables in the app's launch environment.
+Live Codex CLI turns use the CLI login on this machine.
 
 See [Local repository orchestration](local-orchestrator.md) for the durable task
 model, typed backend methods, lifecycle and verification boundaries.
 
 ## Legacy hosted CI healer
 
-The Hono API and Graphile worker are retained as independent compatibility services.
-Use an existing Postgres database; the repository no longer ships Docker deployment
-files. Set `DATABASE_URL`, then run:
+The Hono API and Graphile worker run as independent services. Set the database
+connection as above, then run:
 
 ```bash
 pnpm --filter @adamant/server db:migrate
