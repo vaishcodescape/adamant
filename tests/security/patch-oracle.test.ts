@@ -63,6 +63,7 @@ function createMockState(overrides: Partial<AgentState> = {}): AgentState {
     sandboxResult: null,
     reproduction: null,
     kind: 'security',
+    dependencyRepair: false,
     deployEnvironment: null,
     deployWorkflow: null,
     error: null,

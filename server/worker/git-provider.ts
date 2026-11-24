@@ -53,10 +53,11 @@ export function createGitHubGitProvider(
     },
 
     async applyPatch(patch) {
+      // The bounded source-code policy is for code vulnerabilities. A dependency upgrade has to
+      // edit manifests and lockfiles, which that policy forbids, so it is not held to it.
       if (
-        context.kind === 'security' ||
         context.codeVulnerabilityRepair ||
-        context.vulnerabilityRepair
+        (context.kind === 'security' && !context.vulnerabilityRepair)
       ) {
         const bounded = validateBoundedPatch(patch, context.limits)
         if (!bounded.valid) {

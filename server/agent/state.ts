@@ -46,6 +46,8 @@ export const AgentStateAnnotation = Annotation.Root({
     reducer: last,
     default: () => 'ci',
   }),
+  /** True when a `security` run upgrades a dependency, so the bounded source-code patch policy is off. */
+  dependencyRepair: Annotation<boolean>({ reducer: last, default: () => false }),
   /** The deployment environment when kind is cd (e.g. production, staging). */
   deployEnvironment: Annotation<string | null>({ reducer: last, default: () => null }),
   /** The deploy workflow that failed when kind is cd; its next run settles the heal. */

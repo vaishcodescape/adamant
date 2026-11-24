@@ -50,6 +50,11 @@ function refuseIfAny(reasons: readonly string[]): void {
 export interface SecureGitClientOptions {
   readonly kind?: string | undefined
   readonly limits?: BoundedPatchLimits | undefined
+  /**
+   * A dependency upgrade (kind `security`, but a package bump). It must edit manifests and
+   * lockfiles, which the bounded source-code policy forbids, so that policy does not apply.
+   */
+  readonly dependencyRepair?: boolean | undefined
 }
 
 export class SecureGitClient {
@@ -58,6 +63,7 @@ export class SecureGitClient {
   private readonly recorder: RunRecorder
   readonly kind?: string | undefined
   readonly limits?: BoundedPatchLimits | undefined
+  readonly dependencyRepair?: boolean | undefined
 
   constructor(
     git: GitProvider,
@@ -73,6 +79,7 @@ export class SecureGitClient {
     this.recorder = recorder
     this.kind = options.kind
     this.limits = options.limits
+    this.dependencyRepair = options.dependencyRepair
   }
 
   /** The only branch this run may write. Computed here, never passed by the model. */
@@ -92,7 +99,8 @@ export class SecureGitClient {
   async applyPatch(patch: string, options?: SecureGitClientOptions): Promise<void> {
     await this.guarded('git_apply_patch', { bytes: patch.length }, async () => {
       const isSecurity = (options?.kind ?? this.kind) === 'security'
-      if (isSecurity) {
+      const isDependency = options?.dependencyRepair ?? this.dependencyRepair ?? false
+      if (isSecurity && !isDependency) {
         const effectiveLimits = options?.limits ?? this.limits ?? DEFAULT_BOUNDED_PATCH_LIMITS
         const bounded = validateBoundedPatch(patch, effectiveLimits)
         if (!bounded.valid) {
