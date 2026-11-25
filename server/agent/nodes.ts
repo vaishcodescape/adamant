@@ -520,6 +520,31 @@ export const createNodes = (deps: AgentDependencies) => {
         const git = gateway(state)
         const branch = git.agentBranch
 
+        // Pre-flight check: if a PR for this run's branch was already closed by a human maintainer
+        // or has unverified closure provenance, fail closed immediately without pushing, opening a PR, or merging.
+        const existingPr = await git.findPr(branch).catch(() => null)
+        if (
+          existingPr &&
+          (existingPr.closedByMaintainer || existingPr.outcomeReason === 'pr_closed_unverified')
+        ) {
+          const reason = existingPr.closedByMaintainer
+            ? 'pr_closed_by_maintainer'
+            : 'pr_closed_unverified'
+          await deps.recorder.audit('run.awaiting_review', {
+            prNumber: existingPr.number,
+            prUrl: existingPr.url,
+            reason,
+          })
+          return {
+            prNumber: existingPr.number,
+            prUrl: existingPr.url,
+            status: 'awaiting_hitl',
+            error: existingPr.closedByMaintainer
+              ? 'Pull request was closed by a human maintainer; automated modification halted.'
+              : 'Pull request closure provenance could not be verified; automated modification halted.',
+          }
+        }
+
         // One push, after the pass. See docs/performance.md.
         await git.commit(buildCommitMessage(state.failure, state.runId, state.kind))
         const headSha = await git.push(branch)
@@ -549,6 +574,23 @@ export const createNodes = (deps: AgentDependencies) => {
           buildPrTitle(state.failure, state.kind),
           body,
         )
+
+        if (pr.closedByMaintainer || pr.outcomeReason === 'pr_closed_unverified') {
+          const reason = pr.closedByMaintainer ? 'pr_closed_by_maintainer' : 'pr_closed_unverified'
+          await deps.recorder.audit('run.awaiting_review', {
+            prNumber: pr.number,
+            prUrl: pr.url,
+            reason,
+          })
+          return {
+            prNumber: pr.number,
+            prUrl: pr.url,
+            status: 'awaiting_hitl',
+            error: pr.closedByMaintainer
+              ? 'Pull request was closed by a human maintainer; automated modification halted.'
+              : 'Pull request closure provenance could not be verified; automated modification halted.',
+          }
+        }
 
         await deps.recorder.prPublication({
           prNumber: pr.number,

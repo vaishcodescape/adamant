@@ -169,6 +169,13 @@
       "when": 1795160591908,
       "tag": "0023_conflict_resolutions",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795379401217,
+      "tag": "0024_durable_job_leases",
+      "breakpoints": true
     }
   ]
 }

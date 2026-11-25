@@ -1,4 +1,5 @@
 import { databaseUrl } from '../db/url.ts'
+import { randomUUID } from 'node:crypto'
 import {
   ConflictRepairSchema,
   HealModelSettingsSchema,
@@ -53,6 +54,8 @@ import {
   createRunStore,
   createWorkerDb,
   failAbandonedRuns,
+  FencedWorkerError,
+  reclaimExpiredLeases,
   recoverPublishingRun,
   revertClaim,
   settleHitlMerge,
@@ -60,7 +63,9 @@ import {
   type FinishedStatus,
   type HealRun,
   type HitlMergeInput,
+  type WorkerLeaseContext,
 } from './runs.ts'
+import { startHeartbeat, type HeartbeatHandle } from './heartbeat.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 import {
   createGitHubCodeScan,
@@ -113,10 +118,29 @@ export type RunTools = {
   dispose?: () => Promise<void>
 }
 
+export function getWorkerId(env = process.env): string {
+  return env.WORKER_ID ?? `worker-${process.pid}-${randomUUID().slice(0, 8)}`
+}
+
 export type GraphStepDependencies = {
   loadRun: (runId: string) => Promise<HealRun | null>
-  markRunning: (runId: string, retry: boolean) => Promise<boolean>
-  markFinished: (runId: string, status: FinishedStatus, reason?: string) => Promise<void>
+  markRunning: (runId: string, retry: boolean, workerId?: string) => Promise<boolean>
+  markFinished: (
+    runId: string,
+    status: FinishedStatus,
+    reason?: string,
+    context?: WorkerLeaseContext,
+  ) => Promise<void>
+  /** US-08: Worker identifier for lease ownership. */
+  workerId?: string
+  /** US-08: Lease acquisition primitive. */
+  acquireLease?: (
+    runId: string,
+    workerId: string,
+    options?: { ttlMs?: number; now?: Date; retry?: boolean },
+  ) => Promise<WorkerLeaseContext | null>
+  /** US-08: Heartbeat starter hook. */
+  startHeartbeat?: (lease: WorkerLeaseContext, abortController: AbortController) => HeartbeatHandle
   /** Called when an attempt throws and the queue will try again. Optional for tests. */
   recordAttemptFailure?: (runId: string, attempt: number, reason: string) => Promise<void>
   /** Absent in tests that do not care; the graph then merges. */
@@ -312,22 +336,59 @@ export async function graphStep(
   deps: GraphStepDependencies,
 ): Promise<void> {
   const runId = readRunId(payload)
-  const run = await deps.loadRun(runId)
+  let run = await deps.loadRun(runId)
   if (!run) {
     throw new Error(`graph_step run not found: ${runId}`)
   }
 
-  const claimed = await deps.markRunning(runId, isRetry(helpers))
-  if (!claimed) {
-    helpers.logger.info('graph_step skipped because run is not queued', { runId })
-    return
+  const workerId = deps.workerId ?? getWorkerId()
+  let activeLease: WorkerLeaseContext | undefined
+
+  if (deps.acquireLease && run.execution !== 'local') {
+    const lease = await deps.acquireLease(runId, workerId, { retry: isRetry(helpers) })
+    if (!lease) {
+      helpers.logger.info('graph_step skipped because run lease could not be acquired', { runId })
+      return
+    }
+    activeLease = lease
+  } else {
+    const claimed = await deps.markRunning(runId, isRetry(helpers), workerId)
+    if (!claimed) {
+      helpers.logger.info('graph_step skipped because run is not queued', { runId })
+      return
+    }
+    if (run.execution !== 'local') {
+      const reloaded = await deps.loadRun(runId)
+      if (reloaded?.lease) {
+        run = reloaded
+        activeLease = reloaded.lease
+      }
+    }
   }
+
+  if (activeLease) {
+    run = { ...run, lease: activeLease }
+  }
+
   helpers.logger.info('graph_step invoking heal graph', { runId })
 
   // Built inside the try: the run is already `running`, so a factory that
   // throws on the last attempt must still mark it failed or it stays
   // `running` forever with no job left to reclaim it.
   let tools: RunTools | undefined
+  const abortController = new AbortController()
+  let heartbeat: HeartbeatHandle | undefined
+
+  const onAbort = () => {
+    if (deps.docker && runId) {
+      deps.docker.removeRunContainers?.(runId).catch(() => {})
+    }
+  }
+  abortController.signal.addEventListener('abort', onAbort, { once: true })
+
+  if (activeLease && deps.startHeartbeat) {
+    heartbeat = deps.startHeartbeat(activeLease, abortController)
+  }
 
   try {
     const conflictRepair =
@@ -440,6 +501,7 @@ export async function graphStep(
           runId,
           'failed',
           reproResult.reason || 'The vulnerability could not be reproduced on unchanged code.',
+          activeLease,
         )
         return
       } else if (reproResult && reproResult.status === 'inconclusive') {
@@ -463,6 +525,7 @@ export async function graphStep(
           runId,
           'failed',
           reproResult.reason || 'The vulnerability reproduction check was inconclusive.',
+          activeLease,
         )
         return
       } else if (reproResult && reproResult.status === 'execution_error') {
@@ -508,18 +571,25 @@ export async function graphStep(
           runId,
           'failed',
           'Vulnerability reproduction check returned an unexpected or malformed result.',
+          activeLease,
         )
         return
       }
     }
     const executionRun = conflictRepair
-      ? { ...run, defaultBranch: conflictRepair.sourceBranch, conflictRepair }
+      ? {
+          ...run,
+          defaultBranch: conflictRepair.sourceBranch,
+          conflictRepair,
+          ...(activeLease ? { lease: activeLease } : {}),
+        }
       : vulnerabilityRepair
         ? {
             ...run,
             defaultBranch: vulnerabilityRepair.targetBranch,
             kind: 'security' as const,
             vulnerabilityRepair,
+            ...(activeLease ? { lease: activeLease } : {}),
           }
         : codeVulnerabilityRepair
           ? {
@@ -527,8 +597,9 @@ export async function graphStep(
               defaultBranch: codeVulnerabilityRepair.targetBranch,
               kind: 'security' as const,
               codeVulnerabilityRepair,
+              ...(activeLease ? { lease: activeLease } : {}),
             }
-          : run
+          : { ...run, ...(activeLease ? { lease: activeLease } : {}) }
     tools = deps.createTools(executionRun)
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
@@ -570,6 +641,7 @@ export async function graphStep(
       }),
       {
         configurable: { thread_id: runId },
+        signal: abortController.signal,
       },
     )
     const status: FinishedStatus =
@@ -578,7 +650,7 @@ export async function graphStep(
         : finalState.status === 'awaiting_hitl'
           ? 'awaiting_hitl'
           : 'failed'
-    await deps.markFinished(runId, status, finalState.error ?? undefined)
+    await deps.markFinished(runId, status, finalState.error ?? undefined, activeLease)
   } catch (error) {
     // Stopped from the app: the run is already aborted and must not be retried or failed.
     if (error instanceof RunStoppedError) {
@@ -605,18 +677,28 @@ export async function graphStep(
       helpers.logger.info('graph_step stopped by the user', { runId })
       return
     }
+    if (error instanceof FencedWorkerError) {
+      helpers.logger.warn?.(
+        'graph_step worker was fenced or lease expired; aborting without updating run status',
+        {
+          runId,
+          error: error.message,
+        },
+      )
+      return
+    }
     if (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) {
       if (await deferHeal(runId, payload, error, helpers, deps)) return
       // Done waiting, or nowhere to wait. A queue retry would meet the same limit or the same
       // missing sandbox a minute later, after paying for another repair, so the run ends here.
       helpers.logger.info('graph_step stopped waiting and failed the run', { runId })
-      await deps.markFinished(runId, 'failed', finalRunReason(error))
+      await deps.markFinished(runId, 'failed', finalRunReason(error), activeLease)
       return
     }
     // The timeline shows this; the queue logs the error itself when it is rethrown below.
     const reason = publicRunReason(error)
     if (isLastAttempt(helpers)) {
-      await deps.markFinished(runId, 'failed', reason)
+      await deps.markFinished(runId, 'failed', reason, activeLease)
     } else {
       // The queue retries after a backoff; until then the feed showed a run
       // that started and went quiet, with nothing to say why.
@@ -624,6 +706,10 @@ export async function graphStep(
     }
     throw error
   } finally {
+    if (heartbeat) {
+      await heartbeat.stop().catch(() => {})
+    }
+    abortController.signal.removeEventListener('abort', onAbort)
     // The worktree holds a checkout of someone's repository. It goes away
     // whether the run merged, gave up, or threw.
     await tools?.dispose?.().catch(() => {})
@@ -1040,6 +1126,8 @@ async function main() {
 
   const deps: GraphStepDependencies = {
     ...store,
+    workerId: getWorkerId(),
+    startHeartbeat: (lease, abortController) => startHeartbeat(db, lease, abortController),
     // The one client, so runs share its installation tokens with the sync.
     createTools: (healRun) =>
       createRunProviders({
@@ -1073,10 +1161,23 @@ async function main() {
       '0 2 * * * security_scan ?jobKey=security_scan&jobKeyMode=preserve_run_at&max=1',
       // A claim older than ten minutes belongs to a worker that is gone.
       '* * * * * sweep_hitl_publishing ?jobKey=sweep_hitl_publishing&jobKeyMode=preserve_run_at&max=1',
+      // Sweeps expired worker leases and reclaims or fails runs.
+      '* * * * * reclaim_expired_leases ?jobKey=reclaim_expired_leases&jobKeyMode=preserve_run_at&max=1',
     ].join('\n'),
     taskList: {
       graph_step: async (payload, helpers) => {
         await graphStep(payload, helpers, deps)
+      },
+      reclaim_expired_leases: async (_payload, helpers) => {
+        const result = await reclaimExpiredLeases(db)
+        if (result.reclaimed.length > 0 || result.failed.length > 0) {
+          helpers.logger.info('reclaimed expired leases', {
+            reclaimedCount: result.reclaimed.length,
+            failedCount: result.failed.length,
+            reclaimed: result.reclaimed,
+            failed: result.failed,
+          })
+        }
       },
       security_scan: async (payload, helpers) => {
         if (!github) {

@@ -4,6 +4,7 @@ import {
   text,
   integer,
   timestamp,
+  jsonb,
   uniqueIndex,
   index,
   check,
@@ -59,6 +60,16 @@ export const runs = pgTable(
      */
     execution: text('execution').notNull().default('worker'),
     version: integer('version').notNull().default(1),
+    /**
+     * US-08: Application-level worker leases and fencing.
+     */
+    leaseOwner: text('lease_owner'),
+    leaseToken: uuid('lease_token'),
+    leaseGeneration: integer('lease_generation').notNull().default(0),
+    leasedUntil: timestamp('leased_until', { withTimezone: true }),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+    recoveryCount: integer('recovery_count').notNull().default(0),
+    untestedCandidate: jsonb('untested_candidate'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -72,6 +83,10 @@ export const runs = pgTable(
     index('runs_pending_status_idx')
       .on(table.status)
       .where(sql`${table.status} in ('queued','running')`),
+    // Sweep index for expired worker leases (US-08)
+    index('runs_lease_sweep_idx')
+      .on(table.status, table.leasedUntil)
+      .where(sql`${table.status} = 'running'`),
     check(
       'runs_status_check',
       sql`${table.status} in (

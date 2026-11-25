@@ -132,6 +132,14 @@ function assertPushRefspecs(args: readonly string[]): void {
     if (arg === '-d') {
       throw new GitDeniedError('Deleting a remote ref is denied.')
     }
+    if (arg.startsWith('--force-with-lease=')) {
+      if (!/^--force-with-lease=refs\/heads\/adamant\/[a-zA-Z0-9_.-]+:[0-9a-fA-F]{40}$/.test(arg)) {
+        throw new GitDeniedError(
+          `git push ${arg} is denied: only agent branch leases with full SHAs are allowed.`,
+        )
+      }
+      continue
+    }
     if (arg.startsWith('-')) continue
     if (arg.startsWith('+')) {
       throw new GitDeniedError('Force pushing is denied.')
@@ -450,8 +458,9 @@ export class GitWorkspace {
   /**
    * Always `HEAD:refs/heads/adamant/{run_id}`, never a ref the model chose.
    * Resolves to the commit pushed, which the merge is later pinned to.
+   * Optionally accepts `expectedRemoteSha` to specify `--force-with-lease`.
    */
-  async push(branch: string): Promise<string> {
+  async push(branch: string, expectedRemoteSha?: string | null): Promise<string> {
     if (branch !== this.agentBranch) {
       throw new GitDeniedError(
         `Unauthorized push to ${branch}. Allowed branch: ${this.agentBranch}`,
@@ -459,7 +468,12 @@ export class GitWorkspace {
     }
     // Read before the push, from the same HEAD the push sends.
     const head = await this.getHeadSha()
-    await this.run(['push', '--quiet', 'origin', `HEAD:refs/heads/${this.agentBranch}`], {
+    const pushArgs = ['push', '--quiet']
+    if (expectedRemoteSha) {
+      pushArgs.push(`--force-with-lease=refs/heads/${this.agentBranch}:${expectedRemoteSha}`)
+    }
+    pushArgs.push('origin', `HEAD:refs/heads/${this.agentBranch}`)
+    await this.run(pushArgs, {
       authenticated: true,
     })
     return head

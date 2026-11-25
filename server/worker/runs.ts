@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   type ConflictRepair,
   type VulnerabilityRepair,
@@ -6,6 +6,7 @@ import {
 } from '@adamant/contract'
 import { asc, and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { NO_CANDIDATE_HASH, redactText } from '../agent/recorder.ts'
+import { type UntestedCandidate } from '../agent/sandbox-unavailable.ts'
 import {
   approvals,
   auditEvents,
@@ -20,6 +21,56 @@ import {
   users,
   type Db,
 } from '../db/client.ts'
+
+export const LEASE_TTL_MS = 120_000 // 120 seconds
+export const HEARTBEAT_INTERVAL_MS = 30_000 // 30 seconds
+export const MAX_RECOVERIES = 3
+
+export class FencedWorkerError extends Error {
+  constructor(
+    message = 'Active worker lease was lost, expired, or superseded by a newer generation',
+  ) {
+    super(message)
+    this.name = 'FencedWorkerError'
+  }
+}
+
+export class MissingWorkerLeaseError extends Error {
+  constructor(runId: string) {
+    super(`Missing required worker lease context for worker-managed run ${runId}`)
+    this.name = 'MissingWorkerLeaseError'
+  }
+}
+
+export class CandidateReplacementError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CandidateReplacementError'
+  }
+}
+
+export interface ReplacePublishedCandidateInput {
+  readonly runId: string
+  readonly repositoryId: string
+  readonly baseSha: string
+  readonly newCandidateHash: string
+  readonly newHeadSha: string
+  readonly newBody?: string | null
+  readonly prNumber: number
+  readonly prUrl: string
+  readonly leaseContext?: WorkerLeaseContext
+  readonly expectedVersion?: number
+  readonly attemptNumber?: number
+  readonly maxAttempts?: number
+}
+
+export interface WorkerLeaseContext {
+  readonly runId: string
+  readonly workerId: string
+  readonly leaseToken: string
+  readonly leaseGeneration: number
+  readonly leasedUntil: Date
+}
 
 /** Graph input loaded from a queued run. `source_sha` is the commit to check out. */
 export type HealRun = {
@@ -40,15 +91,53 @@ export type HealRun = {
   candidateHashes?: readonly string[]
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
   previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
+  /** US-08: Active worker lease context if leased. */
+  lease?: WorkerLeaseContext
+  /** US-08: Execution mode of the run ('worker' or 'local'). */
+  execution?: 'worker' | 'local'
+  /** US-08: Staged candidate diff and metadata for re-validation on recovery. */
+  untestedCandidate?: UntestedCandidate | null
 }
 
 export type FinishedStatus = 'succeeded' | 'failed' | 'awaiting_hitl'
 
+export interface ReclaimResult {
+  readonly reclaimed: readonly string[]
+  readonly failed: readonly string[]
+}
+
+export interface ReclaimExpiredLeasesOptions {
+  readonly now?: Date
+  readonly maxRecoveries?: number
+  readonly limit?: number
+  readonly enqueueJob?: (executor: Pick<Db, 'execute'>, runId: string) => Promise<void>
+}
+
 export type RunStore = {
   loadRun: (runId: string) => Promise<HealRun | null>
-  markRunning: (runId: string, retry: boolean) => Promise<boolean>
+  markRunning: (runId: string, retry: boolean, workerId?: string) => Promise<boolean>
+  acquireLease: (
+    runId: string,
+    workerId: string,
+    options?: { ttlMs?: number; now?: Date; retry?: boolean },
+  ) => Promise<WorkerLeaseContext | null>
+  assertActiveLease: (context: WorkerLeaseContext, now?: Date) => Promise<void>
+  releaseLease: (
+    context: WorkerLeaseContext,
+    options?: { terminalStatus?: FinishedStatus; reason?: string | undefined; now?: Date },
+  ) => Promise<boolean>
+  renewLease?: (
+    context: WorkerLeaseContext,
+    options?: { ttlMs?: number; now?: Date },
+  ) => Promise<boolean>
+  reclaimExpiredLeases?: (options?: ReclaimExpiredLeasesOptions) => Promise<ReclaimResult>
   /** `reason` is why a run failed outside the graph, such as a missing key. */
-  markFinished: (runId: string, status: FinishedStatus, reason?: string) => Promise<void>
+  markFinished: (
+    runId: string,
+    status: FinishedStatus,
+    reason?: string,
+    context?: WorkerLeaseContext,
+  ) => Promise<void>
   /** An attempt that threw and will be retried by the queue. The status does not change. */
   recordAttemptFailure: (runId: string, attempt: number, reason: string) => Promise<void>
   /**
@@ -75,6 +164,8 @@ export type RunStore = {
   isStopped: (runId: string) => Promise<boolean>
   /** Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database. */
   setRunKind?: (runId: string, kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
+  /** Authorized candidate replacement: updates publication record and invalidates old approval. */
+  replacePublishedCandidate?: (input: ReplacePublishedCandidateInput) => Promise<{ id: string }>
 }
 
 // Enough to say what broke; the worker log has the stack.
@@ -99,7 +190,15 @@ export async function failAbandonedRuns(
   return db.transaction(async (tx) => {
     const ended = await tx
       .update(runs)
-      .set({ status: 'failed', updatedAt: now, version: sql`${runs.version} + 1` })
+      .set({
+        status: 'failed',
+        leaseOwner: null,
+        leaseToken: null,
+        leasedUntil: null,
+        heartbeatAt: null,
+        updatedAt: now,
+        version: sql`${runs.version} + 1`,
+      })
       .where(and(eq(runs.status, 'running'), lt(runs.updatedAt, cutoff)))
       .returning({ id: runs.id })
     if (ended.length > 0) {
@@ -115,6 +214,361 @@ export async function failAbandonedRuns(
   })
 }
 
+/**
+ * Atomically acquires a lease on a queued (or reclaimable/retried) run for this worker.
+ * Returns the active lease context on success, or null if the run could not be claimed.
+ */
+export async function acquireLease(
+  db: Db,
+  runId: string,
+  workerId: string,
+  options?: { ttlMs?: number; now?: Date; retry?: boolean },
+): Promise<WorkerLeaseContext | null> {
+  const now = options?.now ?? new Date()
+  const ttlMs = options?.ttlMs ?? LEASE_TTL_MS
+  const retry = options?.retry ?? false
+  const leasedUntil = new Date(now.getTime() + ttlMs)
+  const leaseToken = randomUUID()
+
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(runs)
+      .set({
+        status: 'running',
+        leaseOwner: workerId,
+        leaseToken,
+        leaseGeneration: sql`${runs.leaseGeneration} + 1`,
+        leasedUntil,
+        heartbeatAt: now,
+        updatedAt: now,
+        version: sql`${runs.version} + 1`,
+      })
+      .where(
+        and(
+          eq(runs.id, runId),
+          eq(runs.execution, 'worker'),
+          retry
+            ? or(eq(runs.status, 'queued'), eq(runs.status, 'running'))
+            : or(
+                eq(runs.status, 'queued'),
+                and(
+                  eq(runs.status, 'running'),
+                  or(
+                    sql`${runs.leasedUntil} IS NULL`,
+                    lt(runs.leasedUntil, now),
+                    eq(runs.leasedUntil, now),
+                  ),
+                ),
+              ),
+        ),
+      )
+      .returning({
+        id: runs.id,
+        leaseGeneration: runs.leaseGeneration,
+      })
+
+    const row = rows[0]
+    if (!row) return null
+
+    await tx.insert(auditEvents).values({
+      runId,
+      eventType: 'run.started',
+      payload: {
+        retry,
+        workerId,
+        leaseGeneration: row.leaseGeneration,
+      },
+    })
+
+    return {
+      runId,
+      workerId,
+      leaseToken,
+      leaseGeneration: row.leaseGeneration,
+      leasedUntil,
+    }
+  })
+}
+
+/**
+ * Asserts that the worker still holds a valid, active lease on the run.
+ * Performs a row-level read lock (FOR SHARE) to prevent concurrent sweep from
+ * revoking the lease between assertion and caller write. Throws FencedWorkerError
+ * if the lease has expired, changed ownership, or advanced generation.
+ */
+export async function assertActiveLease(
+  db: { select: Db['select'] },
+  context: WorkerLeaseContext,
+  now = new Date(),
+): Promise<void> {
+  const query = db
+    .select({
+      id: runs.id,
+      status: runs.status,
+      leaseOwner: runs.leaseOwner,
+      leaseToken: runs.leaseToken,
+      leaseGeneration: runs.leaseGeneration,
+      leasedUntil: runs.leasedUntil,
+    })
+    .from(runs)
+    .where(eq(runs.id, context.runId))
+
+  type QueryWithFor = { for: (mode: string) => typeof query }
+  const executableQuery =
+    'for' in query && typeof (query as unknown as QueryWithFor).for === 'function'
+      ? (query as unknown as QueryWithFor).for('share')
+      : query
+  const rows = await executableQuery.limit(1)
+
+  const row = rows[0]
+  if (!row) {
+    throw new FencedWorkerError(`Run ${context.runId} not found`)
+  }
+  if (row.status !== 'running') {
+    throw new FencedWorkerError(
+      `Run ${context.runId} is no longer running (current status: ${row.status})`,
+    )
+  }
+  if (row.leaseOwner !== context.workerId) {
+    throw new FencedWorkerError(
+      `Worker ${context.workerId} lost lease to owner ${row.leaseOwner ?? 'none'}`,
+    )
+  }
+  if (row.leaseToken !== context.leaseToken) {
+    throw new FencedWorkerError(
+      `Worker ${context.workerId} lease token ${context.leaseToken} does not match active token ${row.leaseToken ?? 'none'}`,
+    )
+  }
+  if (row.leaseGeneration !== context.leaseGeneration) {
+    throw new FencedWorkerError(
+      `Worker ${context.workerId} lease generation ${context.leaseGeneration} was superseded by generation ${row.leaseGeneration}`,
+    )
+  }
+  if (!row.leasedUntil || row.leasedUntil.getTime() <= now.getTime()) {
+    throw new FencedWorkerError(
+      `Worker ${context.workerId} lease expired at ${row.leasedUntil?.toISOString() ?? 'unknown'} (current time: ${now.toISOString()})`,
+    )
+  }
+}
+
+/**
+ * Safely releases a worker's lease upon clean completion or failure.
+ * Only clears lease columns if the leaseToken, leaseOwner, and leaseGeneration match,
+ * preventing a stale worker from releasing a newer worker's lease.
+ */
+export async function releaseLease(
+  db: Db,
+  context: WorkerLeaseContext,
+  options?: { terminalStatus?: FinishedStatus; reason?: string | undefined; now?: Date },
+): Promise<boolean> {
+  const now = options?.now ?? new Date()
+  const terminalStatus = options?.terminalStatus
+
+  return db.transaction(async (tx) => {
+    const updateSet: Record<string, unknown> = {
+      leaseOwner: null,
+      leaseToken: null,
+      leasedUntil: null,
+      heartbeatAt: null,
+      updatedAt: now,
+      version: sql`${runs.version} + 1`,
+    }
+
+    if (terminalStatus) {
+      updateSet.status = terminalStatus
+    }
+
+    const rows = await tx
+      .update(runs)
+      .set(updateSet)
+      .where(
+        and(
+          eq(runs.id, context.runId),
+          eq(runs.leaseOwner, context.workerId),
+          eq(runs.leaseToken, context.leaseToken),
+          eq(runs.leaseGeneration, context.leaseGeneration),
+          ne(runs.status, 'aborted'),
+          terminalStatus && terminalStatus !== 'succeeded'
+            ? ne(runs.status, 'succeeded')
+            : undefined,
+        ),
+      )
+      .returning({ id: runs.id })
+
+    if (rows.length !== 1) return false
+
+    if (terminalStatus) {
+      await tx.insert(auditEvents).values({
+        runId: context.runId,
+        eventType: `run.${terminalStatus}`,
+        payload: options?.reason
+          ? { reason: redactText(options.reason).slice(0, MAX_REASON_LENGTH) }
+          : {},
+      })
+    }
+
+    return true
+  })
+}
+
+/**
+ * Renews an active worker lease by extending leasedUntil and updating heartbeatAt.
+ * Uses atomic CAS matching (id, status='running', leaseOwner, leaseToken, leaseGeneration).
+ * Returns true if the lease was successfully renewed, or false if it was lost/superseded.
+ */
+export async function renewLease(
+  db: Db,
+  context: WorkerLeaseContext,
+  options?: { ttlMs?: number; now?: Date },
+): Promise<boolean> {
+  const now = options?.now ?? new Date()
+  const ttlMs = options?.ttlMs ?? LEASE_TTL_MS
+  const leasedUntil = new Date(now.getTime() + ttlMs)
+
+  const rows = await db
+    .update(runs)
+    .set({
+      leasedUntil,
+      heartbeatAt: now,
+      updatedAt: now,
+      version: sql`${runs.version} + 1`,
+    })
+    .where(
+      and(
+        eq(runs.id, context.runId),
+        eq(runs.status, 'running'),
+        eq(runs.leaseOwner, context.workerId),
+        eq(runs.leaseToken, context.leaseToken),
+        eq(runs.leaseGeneration, context.leaseGeneration),
+      ),
+    )
+    .returning({ id: runs.id })
+
+  return rows.length === 1
+}
+
+/**
+ * Sweeps runs table for expired worker leases (status = 'running' AND leased_until <= now AND execution = 'worker').
+ * Executes in a single ACID transaction with row-level locking (FOR UPDATE SKIP LOCKED).
+ * If recoveryCount < maxRecoveries (default 3):
+ *   - transitions status to 'queued'
+ *   - increments recoveryCount
+ *   - clears lease columns
+ *   - records 'run.reclaimed' audit event
+ *   - enqueues replacement graph_step job
+ * If recoveryCount >= maxRecoveries:
+ *   - transitions status to 'failed'
+ *   - clears lease columns
+ *   - records 'run.failed' audit event (recovery limit exceeded)
+ */
+export async function reclaimExpiredLeases(
+  db: Db,
+  options?: ReclaimExpiredLeasesOptions,
+): Promise<ReclaimResult> {
+  const now = options?.now ?? new Date()
+  const maxRecoveries = options?.maxRecoveries ?? MAX_RECOVERIES
+  const limit = options?.limit ?? 10
+
+  return db.transaction(async (tx) => {
+    const query = tx
+      .select({
+        id: runs.id,
+        recoveryCount: runs.recoveryCount,
+      })
+      .from(runs)
+      .where(
+        and(
+          eq(runs.status, 'running'),
+          eq(runs.execution, 'worker'),
+          sql`${runs.leasedUntil} IS NOT NULL`,
+          or(lt(runs.leasedUntil, now), eq(runs.leasedUntil, now)),
+        ),
+      )
+
+    type QueryWithFor = { for: (mode: string, config?: { skipLocked?: boolean }) => typeof query }
+    const executableQuery =
+      'for' in query && typeof (query as unknown as QueryWithFor).for === 'function'
+        ? (query as unknown as QueryWithFor).for('update', { skipLocked: true })
+        : query
+
+    const expiredRows = await executableQuery.limit(limit)
+    if (expiredRows.length === 0) {
+      return { reclaimed: [], failed: [] }
+    }
+
+    const reclaimed: string[] = []
+    const failed: string[] = []
+
+    for (const row of expiredRows) {
+      if (row.recoveryCount < maxRecoveries) {
+        const nextRecoveryCount = row.recoveryCount + 1
+        await tx
+          .update(runs)
+          .set({
+            status: 'queued',
+            leaseOwner: null,
+            leaseToken: null,
+            leasedUntil: null,
+            heartbeatAt: null,
+            recoveryCount: nextRecoveryCount,
+            updatedAt: now,
+            version: sql`${runs.version} + 1`,
+          })
+          .where(eq(runs.id, row.id))
+
+        await tx.insert(auditEvents).values({
+          runId: row.id,
+          eventType: 'run.reclaimed',
+          payload: {
+            recoveryCount: nextRecoveryCount,
+            reason: 'Worker lease expired; reclaimed by supervisor',
+          },
+        })
+
+        if (options?.enqueueJob) {
+          await options.enqueueJob(tx, row.id)
+        } else {
+          await tx.execute(sql`select graphile_worker.add_job(
+            'graph_step',
+            ${JSON.stringify({ runId: row.id })}::json,
+            job_key := ${row.id},
+            job_key_mode := 'replace',
+            max_attempts := 3
+          )`)
+        }
+
+        reclaimed.push(row.id)
+      } else {
+        await tx
+          .update(runs)
+          .set({
+            status: 'failed',
+            leaseOwner: null,
+            leaseToken: null,
+            leasedUntil: null,
+            heartbeatAt: null,
+            updatedAt: now,
+            version: sql`${runs.version} + 1`,
+          })
+          .where(eq(runs.id, row.id))
+
+        await tx.insert(auditEvents).values({
+          runId: row.id,
+          eventType: 'run.failed',
+          payload: {
+            recoveryCount: row.recoveryCount,
+            reason: `Worker terminated repeatedly (recovery limit of ${maxRecoveries} exceeded)`,
+          },
+        })
+
+        failed.push(row.id)
+      }
+    }
+
+    return { reclaimed, failed }
+  })
+}
+
 export function createRunStore(db: Db): RunStore {
   // Named, not `this`: the worker spreads these into its dependencies and calls them unbound.
   const store: RunStore = {
@@ -124,11 +578,17 @@ export function createRunStore(db: Db): RunStore {
           runId: runs.id,
           baseSha: runs.sourceSha,
           kind: runs.kind,
+          execution: runs.execution,
           repositoryId: runs.repositoryId,
           owner: repositories.owner,
           name: repositories.name,
           defaultBranch: repositories.defaultBranch,
           installationId: githubInstallations.githubInstallationId,
+          leaseOwner: runs.leaseOwner,
+          leaseToken: runs.leaseToken,
+          leaseGeneration: runs.leaseGeneration,
+          leasedUntil: runs.leasedUntil,
+          untestedCandidate: runs.untestedCandidate,
         })
         .from(runs)
         .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
@@ -175,24 +635,41 @@ export function createRunStore(db: Db): RunStore {
             /^[0-9a-f]{64}$/i.test(h),
         )
 
+      const lease: WorkerLeaseContext | undefined =
+        row.leaseOwner && row.leaseToken && row.leasedUntil
+          ? {
+              runId: row.runId,
+              workerId: row.leaseOwner,
+              leaseToken: row.leaseToken,
+              leaseGeneration: row.leaseGeneration ?? 0,
+              leasedUntil: row.leasedUntil,
+            }
+          : undefined
+
       return {
         ...(last ? { previous: last } : {}),
+        ...(lease ? { lease } : {}),
         candidateHashes,
         runId: row.runId,
         baseSha: row.baseSha,
         kind: row.kind as 'ci' | 'cd' | 'security' | 'conflict',
+        execution: (row.execution as 'worker' | 'local' | null) ?? 'worker',
         repositoryId: row.repositoryId,
         owner: row.owner,
         name: row.name,
         defaultBranch: row.defaultBranch,
         installationId: String(row.installationId),
+        untestedCandidate: (row.untestedCandidate as UntestedCandidate | null) ?? null,
       }
     },
 
     // Status changes are audited in the same transaction, so `adamant watch`
     // and `adamant run` show a run start and end even when the graph never
     // reaches a tool (a missing key, an unreachable installation).
-    markRunning(runId, retry) {
+    markRunning(runId, retry, workerId) {
+      if (workerId) {
+        return acquireLease(db, runId, workerId, { retry }).then((lease) => lease !== null)
+      }
       return db.transaction(async (tx) => {
         const rows = await tx
           .update(runs)
@@ -212,8 +689,56 @@ export function createRunStore(db: Db): RunStore {
       })
     },
 
-    async markFinished(runId, status, reason) {
+    acquireLease(runId, workerId, options) {
+      return acquireLease(db, runId, workerId, options)
+    },
+
+    assertActiveLease(context, now) {
+      return assertActiveLease(db, context, now)
+    },
+
+    releaseLease(context, options) {
+      return releaseLease(db, context, options)
+    },
+
+    renewLease(context, options) {
+      return renewLease(db, context, options)
+    },
+
+    reclaimExpiredLeases(options) {
+      return reclaimExpiredLeases(db, options)
+    },
+
+    async markFinished(runId, status, reason, context) {
+      if (context) {
+        const released = await releaseLease(db, context, {
+          terminalStatus: status,
+          ...(reason !== undefined ? { reason } : {}),
+        })
+        if (!released) {
+          throw new FencedWorkerError(
+            `Worker ${context.workerId} cannot finish run ${runId}; lease was lost or superseded`,
+          )
+        }
+        return
+      }
+
       await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({
+            execution: runs.execution,
+            leaseOwner: runs.leaseOwner,
+          })
+          .from(runs)
+          .where(eq(runs.id, runId))
+          .limit(1)
+
+        if (existing?.execution === 'worker') {
+          throw new FencedWorkerError(
+            `Cannot mark worker-managed run ${runId} finished without active lease context`,
+          )
+        }
+
         // A run stopped while the graph was working stays stopped; its late result is dropped.
         if (!(await setStatus(tx, runId, status))) return
         await tx.insert(auditEvents).values({
@@ -229,7 +754,15 @@ export function createRunStore(db: Db): RunStore {
       return db.transaction(async (tx) => {
         const rows = await tx
           .update(runs)
-          .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
+          .set({
+            status: 'queued',
+            leaseOwner: null,
+            leaseToken: null,
+            leasedUntil: null,
+            heartbeatAt: null,
+            updatedAt: new Date(),
+            version: sql`${runs.version} + 1`,
+          })
           .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
           .returning({ id: runs.id })
         if (rows.length !== 1) return false
@@ -316,8 +849,142 @@ export function createRunStore(db: Db): RunStore {
         .set({ kind, updatedAt: new Date(), version: sql`${runs.version} + 1` })
         .where(eq(runs.id, runId))
     },
+
+    async replacePublishedCandidate(input) {
+      return replacePublishedCandidate(db, input)
+    },
   }
   return store
+}
+
+export async function replacePublishedCandidate(
+  db: Db,
+  input: ReplacePublishedCandidateInput,
+): Promise<{ id: string }> {
+  const maxAttempts = input.maxAttempts ?? 4
+  if (input.attemptNumber !== undefined && input.attemptNumber > maxAttempts) {
+    throw new CandidateReplacementError(
+      `Attempt ${input.attemptNumber} exceeds maximum allowed attempts (${maxAttempts})`,
+    )
+  }
+
+  return await db.transaction(async (tx) => {
+    // 1. Fetch persisted run record to determine execution mode and current version
+    const [run] = await tx
+      .select({
+        id: runs.id,
+        execution: runs.execution,
+        version: runs.version,
+        status: runs.status,
+      })
+      .from(runs)
+      .where(eq(runs.id, input.runId))
+      .for('update')
+
+    if (!run) {
+      throw new CandidateReplacementError(`Run ${input.runId} not found`)
+    }
+
+    // 2. Lease assertion: determine execution mode from persisted run record
+    if (run.execution === 'worker') {
+      if (!input.leaseContext) {
+        throw new FencedWorkerError(
+          `replacePublishedCandidate on worker-executed run ${input.runId} requires an active lease context`,
+        )
+      }
+      await assertActiveLease(tx, input.leaseContext)
+    }
+
+    // 3. Version CAS check
+    if (input.expectedVersion !== undefined && run.version !== input.expectedVersion) {
+      throw new CandidateReplacementError(
+        `Run version mismatch: expected ${input.expectedVersion}, got ${run.version}`,
+      )
+    }
+
+    // 4. Passing sandbox verdict check for replacement candidate
+    const [verdict] = await tx
+      .select({ id: sandboxResults.id })
+      .from(sandboxResults)
+      .where(
+        and(
+          eq(sandboxResults.runId, input.runId),
+          eq(sandboxResults.candidateHash, input.newCandidateHash),
+          eq(sandboxResults.verdict, 'pass'),
+        ),
+      )
+      .limit(1)
+
+    if (!verdict) {
+      throw new CandidateReplacementError(
+        `No passing sandbox verdict found for candidate ${input.newCandidateHash} on run ${input.runId}`,
+      )
+    }
+
+    // 5. Soft-invalidate any active approvals
+    await tx
+      .update(approvals)
+      .set({
+        status: 'invalidated',
+        invalidatedReason: 'candidate_changed',
+        invalidatedAt: new Date(),
+      })
+      .where(and(eq(approvals.runId, input.runId), eq(approvals.status, 'active')))
+
+    // 6. Version-checked atomic update of the `runs` row
+    const newVersion = run.version + 1
+    await tx
+      .update(runs)
+      .set({
+        version: newVersion,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(runs.id, input.runId), eq(runs.version, run.version)))
+
+    // 7. Update pr_publications with PR number immutability protection
+    const result = await tx.execute<{ id: string }>(sql`
+      UPDATE pr_publications SET
+        candidate_hash = ${input.newCandidateHash},
+        head_sha = ${input.newHeadSha},
+        body = ${input.newBody ?? null},
+        github_pr_number = ${input.prNumber},
+        pr_url = ${input.prUrl}
+      WHERE
+        run_id = ${input.runId}
+        AND repository_id = ${input.repositoryId}
+        AND base_sha = ${input.baseSha}
+        AND (pr_publications.github_pr_number IS NULL OR pr_publications.github_pr_number = ${input.prNumber})
+      RETURNING id;
+    `)
+
+    const rows = (result as { rows?: Array<{ id: string }> }).rows ?? []
+    if (rows.length !== 1) {
+      throw new CandidateReplacementError(
+        `Candidate replacement failed for run ${input.runId}: publication record not found, repository/base mismatch, or conflicting github_pr_number`,
+      )
+    }
+
+    // 8. Audit event
+    await tx.insert(auditEvents).values({
+      runId: input.runId,
+      eventType: 'run.head_sha_updated',
+      payload: {
+        newHeadSha: input.newHeadSha,
+        newCandidateHash: input.newCandidateHash,
+        prNumber: input.prNumber,
+        newVersion,
+      },
+    })
+
+    const updatedRow = rows[0]
+    if (!updatedRow) {
+      throw new CandidateReplacementError(
+        `Candidate replacement failed for run ${input.runId}: publication record not returned`,
+      )
+    }
+
+    return { id: updatedRow.id }
+  })
 }
 
 /** False when the run was stopped, which nothing the worker finishes later may undo. */
@@ -330,6 +997,9 @@ async function setStatus(
     .update(runs)
     .set({
       status,
+      ...(status !== 'running'
+        ? { leaseOwner: null, leaseToken: null, leasedUntil: null, heartbeatAt: null }
+        : {}),
       updatedAt: new Date(),
       version: sql`${runs.version} + 1`,
     })

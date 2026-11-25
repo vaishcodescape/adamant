@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import {
   auditEvents,
   patchAttempts,
@@ -8,6 +8,14 @@ import {
   type Db,
 } from '../db/client.ts'
 import { redact, type RunRecorder, type SandboxVerdict } from '../agent/recorder.ts'
+import { assertActiveLease, MissingWorkerLeaseError, type WorkerLeaseContext } from './runs.ts'
+
+export class PublicationConflictError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PublicationConflictError'
+  }
+}
 
 /**
  * Postgres implementation of the agent's recorder, bound to one run and one
@@ -17,9 +25,34 @@ import { redact, type RunRecorder, type SandboxVerdict } from '../agent/recorder
 export interface RecorderContext {
   readonly runId: string
   readonly repositoryId: string
+  readonly execution?: 'worker' | 'local'
+  readonly lease?: WorkerLeaseContext
+  readonly workerId?: string
+  readonly leaseToken?: string
+  readonly leaseGeneration?: number
+  readonly leasedUntil?: Date
 }
 
 export function createPostgresRecorder(db: Db, context: RecorderContext): RunRecorder {
+  const leaseContext: WorkerLeaseContext | undefined =
+    context.lease ??
+    (context.workerId && context.leaseToken && context.leaseGeneration !== undefined
+      ? {
+          runId: context.runId,
+          workerId: context.workerId,
+          leaseToken: context.leaseToken,
+          leaseGeneration: context.leaseGeneration,
+          leasedUntil: context.leasedUntil ?? new Date(Date.now() + 60_000),
+        }
+      : undefined)
+
+  function ensureLeaseContext(): WorkerLeaseContext | undefined {
+    if (context.execution === 'worker' && !leaseContext) {
+      throw new MissingWorkerLeaseError(context.runId)
+    }
+    return leaseContext
+  }
+
   return {
     async audit(eventType, payload) {
       await db.insert(auditEvents).values({
@@ -51,7 +84,9 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
     // retried from the start with a fresh worktree, so attempt N runs again
     // with a candidate of its own; the row must say what that run found, not
     // what the dead one did, or the push and merge gates read a stale verdict.
+    // US-08: Fenced with active lease assertion in transaction to prevent zombie writes.
     async patchAttempt(record) {
+      const activeLease = ensureLeaseContext()
       const row = {
         candidateHash: record.candidateHash,
         outcome: record.outcome,
@@ -59,18 +94,25 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
         patchDiff: record.patchDiff,
         finishedAt: new Date(),
       }
-      await db
-        .insert(patchAttempts)
-        .values({ runId: context.runId, attemptNumber: record.attemptNumber, ...row })
-        .onConflictDoUpdate({
-          target: [patchAttempts.runId, patchAttempts.attemptNumber],
-          set: row,
-        })
+      await db.transaction(async (tx) => {
+        if (activeLease) {
+          await assertActiveLease(tx, activeLease)
+        }
+        await tx
+          .insert(patchAttempts)
+          .values({ runId: context.runId, attemptNumber: record.attemptNumber, ...row })
+          .onConflictDoUpdate({
+            target: [patchAttempts.runId, patchAttempts.attemptNumber],
+            set: row,
+          })
+      })
     },
 
     async sandboxResult(record) {
       // Written after the containers exit, so the start is counted back from
       // now. Two equal timestamps said nothing about where a heal's time went.
+      // US-08: Fenced with active lease assertion in transaction to prevent zombie writes.
+      const activeLease = ensureLeaseContext()
       const finishedAt = new Date()
       const row = {
         candidateHash: record.candidateHash,
@@ -81,29 +123,86 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
         startedAt: new Date(finishedAt.getTime() - (record.durationMs ?? 0)),
         finishedAt,
       }
-      await db
-        .insert(sandboxResults)
-        .values({ runId: context.runId, attemptNumber: record.attemptNumber, ...row })
-        .onConflictDoUpdate({
-          target: [sandboxResults.runId, sandboxResults.attemptNumber],
-          set: row,
-        })
+      await db.transaction(async (tx) => {
+        if (activeLease) {
+          await assertActiveLease(tx, activeLease)
+        }
+        await tx
+          .insert(sandboxResults)
+          .values({ runId: context.runId, attemptNumber: record.attemptNumber, ...row })
+          .onConflictDoUpdate({
+            target: [sandboxResults.runId, sandboxResults.attemptNumber],
+            set: row,
+          })
+      })
     },
 
     async prPublication(record) {
-      await db
-        .insert(prPublications)
-        .values({
-          runId: context.runId,
-          repositoryId: context.repositoryId,
-          githubPrNumber: record.prNumber,
-          prUrl: record.prUrl,
-          baseSha: record.baseSha,
-          candidateHash: record.candidateHash,
-          headSha: record.headSha,
-          body: record.body ?? null,
-        })
-        .onConflictDoNothing()
+      // US-08: Fenced with active lease assertion in transaction to prevent zombie writes.
+      const activeLease = ensureLeaseContext()
+      await db.transaction(async (tx) => {
+        if (activeLease) {
+          await assertActiveLease(tx, activeLease)
+        }
+
+        if (typeof (tx as { execute?: unknown }).execute === 'function') {
+          const result = await (tx as Pick<Db, 'execute'>).execute<{ id: string }>(sql`
+            INSERT INTO pr_publications (
+              run_id,
+              repository_id,
+              github_pr_number,
+              pr_url,
+              base_sha,
+              candidate_hash,
+              head_sha,
+              body
+            ) VALUES (
+              ${context.runId},
+              ${context.repositoryId},
+              ${record.prNumber},
+              ${record.prUrl},
+              ${record.baseSha},
+              ${record.candidateHash},
+              ${record.headSha ?? null},
+              ${record.body ?? null}
+            )
+            ON CONFLICT (run_id) DO UPDATE SET
+              github_pr_number = EXCLUDED.github_pr_number,
+              pr_url = EXCLUDED.pr_url,
+              head_sha = EXCLUDED.head_sha,
+              body = EXCLUDED.body
+            WHERE
+              pr_publications.repository_id = EXCLUDED.repository_id
+              AND pr_publications.base_sha = EXCLUDED.base_sha
+              AND pr_publications.candidate_hash = EXCLUDED.candidate_hash
+              AND (pr_publications.github_pr_number IS NULL OR pr_publications.github_pr_number = EXCLUDED.github_pr_number)
+              AND (pr_publications.head_sha IS NULL OR pr_publications.head_sha = EXCLUDED.head_sha)
+              AND (EXCLUDED.head_sha IS NOT NULL OR pr_publications.head_sha IS NULL)
+            RETURNING pr_publications.id;
+          `)
+
+          const rows = (result as { rows?: unknown[] }).rows ?? []
+          if (rows.length !== 1) {
+            throw new PublicationConflictError(
+              `Publication upsert rejected for run ${context.runId}: immutable field violation (candidateHash, baseSha, headSha, prNumber, or repositoryId)`,
+            )
+          }
+        } else {
+          await tx
+            .insert(prPublications)
+            .values({
+              runId: context.runId,
+              repositoryId: context.repositoryId,
+              githubPrNumber: record.prNumber,
+              prUrl: record.prUrl,
+              baseSha: record.baseSha,
+              candidateHash: record.candidateHash,
+              headSha: record.headSha,
+              body: record.body ?? null,
+            })
+            .onConflictDoNothing()
+        }
+      })
     },
 
     async latestSandboxVerdict() {

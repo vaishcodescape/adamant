@@ -151,6 +151,102 @@ export interface WorkflowRunSummary {
   readonly headRepositoryId: number | null
 }
 
+export interface DisambiguatedPrResult {
+  readonly number: number
+  readonly url: string
+  readonly headSha: string
+  readonly state: 'open' | 'closed'
+  readonly merged: boolean
+  readonly closedByMaintainer?: boolean | undefined
+  readonly mergeVerified?: boolean | undefined
+  readonly outcomeReason?: string | undefined
+}
+
+export interface FindPullRequestInput {
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly head: string
+  readonly expectedBase: string
+  readonly candidateHeadSha: string
+  readonly botUserId?: number | string | undefined
+  readonly botAppId?: number | string | undefined
+}
+
+export interface GetOrCreatePullRequestInput {
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly head: string
+  readonly base: string
+  readonly title: string
+  readonly body: string
+  readonly candidateHeadSha: string
+  readonly botUserId?: number | string | undefined
+  readonly botAppId?: number | string | undefined
+}
+
+export interface GetOrCreatePullRequestResult {
+  readonly number: number
+  readonly url: string
+  readonly headSha: string
+  readonly created: boolean
+  readonly reopened?: boolean | undefined
+  readonly merged?: boolean | undefined
+  readonly mergeVerified?: boolean | undefined
+  readonly closedByMaintainer?: boolean | undefined
+  readonly outcomeReason?: string | undefined
+}
+
+export interface VerifyStandardMergeInput {
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly prNumber: number
+  readonly candidateHeadSha: string
+  readonly baseSha: string
+  readonly verifiedCommitShas?: readonly string[] | undefined
+}
+
+export interface VerifySquashMergeInput {
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly prNumber: number
+  readonly candidateHeadSha: string
+  readonly baseSha: string
+  readonly candidateDiff?: string | undefined
+}
+
+export interface VerifyRebaseMergeInput {
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly prNumber: number
+  readonly candidateHeadSha: string
+  readonly baseSha: string
+  readonly candidateCommits: readonly { readonly sha: string; readonly treeSha: string }[]
+}
+
+export interface MergeVerificationResult {
+  readonly verified: boolean
+  readonly strategy: 'merge' | 'squash' | 'rebase' | 'unknown'
+  readonly reason?: string | undefined
+}
+
+export interface VerifyMergedPrInput {
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly prNumber: number
+  readonly candidateHeadSha: string
+  readonly baseSha: string
+  readonly candidateDiff?: string | undefined
+  readonly candidateCommits?:
+    readonly { readonly sha: string; readonly treeSha: string }[] | undefined
+  readonly verifiedCommitShas?: readonly string[] | undefined
+}
+
 /** GitHub's GraphQL view of one pull request, as a conflict request needs it. */
 export interface PullRequestConflictState {
   /** `OPEN`, `CLOSED` or `MERGED`. */
@@ -289,6 +385,53 @@ export interface GitHubClient {
     ref: string
   }): Promise<string[]>
   appWebhook(): Promise<AppWebhook>
+  findPullRequestByHead(input: FindPullRequestInput): Promise<DisambiguatedPrResult | null>
+  pullRequestClosedBy(input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+  }): Promise<{ closedById: number | null; closedByLogin: string | null }>
+  getCommit?(input: { installationId: string; owner: string; name: string; ref: string }): Promise<{
+    sha: string
+    parents: readonly { sha: string }[]
+    tree: { sha: string }
+    commit: {
+      message: string
+      author?: { name?: string; email?: string } | null
+    }
+    author?: { login?: string } | null
+  }>
+  getPullRequest?(input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+  }): Promise<{
+    number: number
+    html_url: string
+    state: string
+    merged: boolean
+    merged_at: string | null
+    merge_commit_sha: string | null
+    head: { ref: string; sha: string; repo: { full_name: string } | null }
+    base: { ref: string; sha: string; repo: { full_name: string } | null }
+  }>
+  updatePullRequest?(input: {
+    installationId: string
+    owner: string
+    name: string
+    prNumber: number
+    title?: string
+    body?: string
+    state?: 'open' | 'closed'
+    base?: string
+  }): Promise<{ number: number; url: string }>
+  getOrCreatePullRequest(input: GetOrCreatePullRequestInput): Promise<GetOrCreatePullRequestResult>
+  verifyStandardMergeCommit(input: VerifyStandardMergeInput): Promise<MergeVerificationResult>
+  verifySquashMerge(input: VerifySquashMergeInput): Promise<MergeVerificationResult>
+  verifyRebaseMerge(input: VerifyRebaseMergeInput): Promise<MergeVerificationResult>
+  verifyMergedPullRequest(input: VerifyMergedPrInput): Promise<MergeVerificationResult>
 }
 
 /** Read back before a merge. Anything else on the PR is ignored. */
@@ -301,6 +444,20 @@ interface PullRequestHead {
     readonly ref: string
     readonly sha: string
     readonly repo: { readonly full_name: string } | null
+  }
+}
+
+export class AmbiguousPullRequestError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AmbiguousPullRequestError'
+  }
+}
+
+export class PullRequestBaseMismatchError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'PullRequestBaseMismatchError'
   }
 }
 
@@ -858,6 +1015,671 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       return (tree.tree ?? [])
         .filter((item) => item.type === 'blob' && typeof item.path === 'string')
         .map((item) => item.path as string)
+    },
+
+    async findPullRequestByHead(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`
+      const branch = input.head.includes(':') ? input.head.split(':').slice(-1)[0] : input.head
+      const headQuery = `${input.owner}:${branch}`
+
+      type RawPr = {
+        number: number
+        html_url: string
+        state: string
+        merged?: boolean
+        merged_at?: string | null
+        merge_commit_sha?: string | null
+        head: { ref: string; sha: string; repo?: { full_name?: string } | null }
+        base: { ref: string; sha?: string; repo?: { full_name?: string } | null }
+      }
+
+      const allPrs = await allPages<RawPr>(async (page) => {
+        try {
+          return await json<RawPr[]>(
+            token,
+            'GET',
+            `/repos/${repo}/pulls?head=${encodeURIComponent(headQuery)}&state=all&per_page=${PAGE_SIZE}&page=${page}`,
+          )
+        } catch (error) {
+          if (error instanceof GitHubApiError && error.status === 404) return []
+          throw error
+        }
+      })
+
+      const matching = allPrs.filter((pr) => pr.head.ref === branch)
+      if (matching.length === 0) return null
+
+      const openPrs = matching.filter((pr) => pr.state === 'open')
+      const closedPrs = matching.filter((pr) => pr.state === 'closed')
+
+      if (openPrs.length > 0) {
+        const matchingOpen = openPrs.filter((pr) => pr.base.ref === input.expectedBase)
+        if (matchingOpen.length === 1) {
+          const first = matchingOpen[0]
+          if (first) {
+            return {
+              number: first.number,
+              url: first.html_url,
+              headSha: first.head.sha,
+              state: 'open',
+              merged: false,
+            }
+          }
+        }
+        if (matchingOpen.length > 1) {
+          const exactShaMatches = matchingOpen.filter(
+            (pr) => pr.head.sha.toLowerCase() === input.candidateHeadSha.toLowerCase(),
+          )
+          if (exactShaMatches.length === 1) {
+            const first = exactShaMatches[0]
+            if (first) {
+              return {
+                number: first.number,
+                url: first.html_url,
+                headSha: first.head.sha,
+                state: 'open',
+                merged: false,
+              }
+            }
+          }
+          throw new AmbiguousPullRequestError(
+            `Multiple open pull requests found for branch ${branch} targeting base ${input.expectedBase}`,
+          )
+        }
+        const firstOpen = openPrs[0]
+        if (firstOpen) {
+          throw new PullRequestBaseMismatchError(
+            `Open pull request #${firstOpen.number} targets base ${firstOpen.base.ref}, expected ${input.expectedBase}`,
+          )
+        }
+      }
+
+      if (closedPrs.length > 0) {
+        const mergedPrs = closedPrs.filter(
+          (pr) => pr.merged === true && pr.base.ref === input.expectedBase,
+        )
+        if (mergedPrs.length > 0) {
+          for (const pr of mergedPrs) {
+            const verification = await client
+              .verifyMergedPullRequest({
+                installationId: input.installationId,
+                owner: input.owner,
+                name: input.name,
+                prNumber: pr.number,
+                candidateHeadSha: input.candidateHeadSha,
+                baseSha: pr.base.sha ?? '',
+              })
+              .catch(() => ({
+                verified: false,
+                strategy: 'unknown' as const,
+                reason: 'verification_failed',
+              }))
+
+            if (verification.verified) {
+              return {
+                number: pr.number,
+                url: pr.html_url,
+                headSha: pr.head.sha,
+                state: 'closed',
+                merged: true,
+                mergeVerified: true,
+              }
+            }
+          }
+
+          const firstMerged = mergedPrs[0]
+          if (firstMerged) {
+            return {
+              number: firstMerged.number,
+              url: firstMerged.html_url,
+              headSha: firstMerged.head.sha,
+              state: 'closed',
+              merged: true,
+              mergeVerified: false,
+              outcomeReason: 'merged_commit_unverified',
+            }
+          }
+        }
+
+        const unmergedClosed = closedPrs.filter(
+          (pr) => !pr.merged && pr.base.ref === input.expectedBase,
+        )
+        const pr = unmergedClosed[0]
+        if (pr) {
+          const { closedById, closedByLogin } = await client.pullRequestClosedBy({
+            installationId: input.installationId,
+            owner: input.owner,
+            name: input.name,
+            prNumber: pr.number,
+          })
+
+          const expectedBotId = input.botUserId ?? input.botAppId ?? config.appId
+          const isBot =
+            closedById !== null &&
+            (String(closedById) === String(expectedBotId) ||
+              (closedByLogin !== null && closedByLogin.toLowerCase().endsWith('[bot]')))
+
+          if (closedById === null) {
+            return {
+              number: pr.number,
+              url: pr.html_url,
+              headSha: pr.head.sha,
+              state: 'closed',
+              merged: false,
+              outcomeReason: 'pr_closed_unverified',
+            }
+          }
+
+          if (isBot) {
+            return {
+              number: pr.number,
+              url: pr.html_url,
+              headSha: pr.head.sha,
+              state: 'closed',
+              merged: false,
+              closedByMaintainer: false,
+            }
+          }
+
+          return {
+            number: pr.number,
+            url: pr.html_url,
+            headSha: pr.head.sha,
+            state: 'closed',
+            merged: false,
+            closedByMaintainer: true,
+          }
+        }
+      }
+
+      return null
+    },
+
+    async pullRequestClosedBy({ installationId, owner, name, prNumber }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      try {
+        const issue = await json<{ closed_by?: { id?: number; login?: string } | null }>(
+          token,
+          'GET',
+          `/repos/${repo}/issues/${prNumber}`,
+        )
+        return {
+          closedById: issue.closed_by?.id ?? null,
+          closedByLogin: issue.closed_by?.login ?? null,
+        }
+      } catch {
+        return { closedById: null, closedByLogin: null }
+      }
+    },
+
+    async getCommit({ installationId, owner, name, ref }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      return await json<{
+        sha: string
+        parents: Array<{ sha: string }>
+        tree: { sha: string }
+        commit: {
+          message: string
+          author?: { name?: string; email?: string } | null
+        }
+        author?: { login?: string } | null
+      }>(token, 'GET', `/repos/${repo}/commits/${encodeURIComponent(ref)}`)
+    },
+
+    async getPullRequest({ installationId, owner, name, prNumber }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      return await json<{
+        number: number
+        html_url: string
+        state: string
+        merged: boolean
+        merged_at: string | null
+        merge_commit_sha: string | null
+        head: { ref: string; sha: string; repo: { full_name: string } | null }
+        base: { ref: string; sha: string; repo: { full_name: string } | null }
+      }>(token, 'GET', `/repos/${repo}/pulls/${prNumber}`)
+    },
+
+    async updatePullRequest({ installationId, owner, name, prNumber, title, body, state, base }) {
+      const token = await client.installationToken(installationId)
+      const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      const payload: Record<string, unknown> = {}
+      if (title !== undefined) payload.title = title
+      if (body !== undefined) payload.body = body
+      if (state !== undefined) payload.state = state
+      if (base !== undefined) payload.base = base
+
+      const pr = await json<{ number: number; html_url: string }>(
+        token,
+        'PATCH',
+        `/repos/${repo}/pulls/${prNumber}`,
+        payload,
+      )
+      return { number: pr.number, url: pr.html_url }
+    },
+
+    async getOrCreatePullRequest(input) {
+      const existing = await client.findPullRequestByHead({
+        installationId: input.installationId,
+        owner: input.owner,
+        name: input.name,
+        head: input.head,
+        expectedBase: input.base,
+        candidateHeadSha: input.candidateHeadSha,
+        ...(input.botUserId !== undefined ? { botUserId: input.botUserId } : {}),
+        ...(input.botAppId !== undefined ? { botAppId: input.botAppId } : {}),
+      })
+
+      if (existing) {
+        if (existing.state === 'open') {
+          return {
+            number: existing.number,
+            url: existing.url,
+            headSha: existing.headSha,
+            created: false,
+          }
+        }
+        if (existing.merged) {
+          return {
+            number: existing.number,
+            url: existing.url,
+            headSha: existing.headSha,
+            created: false,
+            merged: true,
+            ...(existing.mergeVerified !== undefined
+              ? { mergeVerified: existing.mergeVerified }
+              : {}),
+            ...(existing.outcomeReason !== undefined
+              ? { outcomeReason: existing.outcomeReason }
+              : {}),
+          }
+        }
+        if (existing.closedByMaintainer) {
+          return {
+            number: existing.number,
+            url: existing.url,
+            headSha: existing.headSha,
+            created: false,
+            closedByMaintainer: true,
+          }
+        }
+        if (existing.outcomeReason === 'pr_closed_unverified') {
+          return {
+            number: existing.number,
+            url: existing.url,
+            headSha: existing.headSha,
+            created: false,
+            outcomeReason: 'pr_closed_unverified',
+          }
+        }
+        if (existing.headSha.toLowerCase() === input.candidateHeadSha.toLowerCase()) {
+          await client.updatePullRequest?.({
+            installationId: input.installationId,
+            owner: input.owner,
+            name: input.name,
+            prNumber: existing.number,
+            state: 'open',
+          })
+          return {
+            number: existing.number,
+            url: existing.url,
+            headSha: existing.headSha,
+            created: false,
+            reopened: true,
+          }
+        }
+        return {
+          number: existing.number,
+          url: existing.url,
+          headSha: existing.headSha,
+          created: false,
+          outcomeReason: 'closed_pr_head_diverged',
+        }
+      }
+
+      try {
+        const created = await client.createPullRequest({
+          installationId: input.installationId,
+          owner: input.owner,
+          name: input.name,
+          head: input.head,
+          base: input.base,
+          title: input.title,
+          body: input.body,
+        })
+        return {
+          number: created.number,
+          url: created.url,
+          headSha: input.candidateHeadSha,
+          created: true,
+        }
+      } catch (error) {
+        const is422 = error instanceof GitHubApiError && error.status === 422
+        const isTimeout =
+          (error instanceof Error && error.name === 'TimeoutError') ||
+          (error instanceof Error && error.message.toLowerCase().includes('timeout'))
+        if (is422 || isTimeout) {
+          const fallback = await client.findPullRequestByHead({
+            installationId: input.installationId,
+            owner: input.owner,
+            name: input.name,
+            head: input.head,
+            expectedBase: input.base,
+            candidateHeadSha: input.candidateHeadSha,
+            ...(input.botUserId !== undefined ? { botUserId: input.botUserId } : {}),
+            ...(input.botAppId !== undefined ? { botAppId: input.botAppId } : {}),
+          })
+          if (fallback) {
+            return {
+              number: fallback.number,
+              url: fallback.url,
+              headSha: fallback.headSha,
+              created: false,
+            }
+          }
+        }
+        throw error
+      }
+    },
+
+    async verifyStandardMergeCommit(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`
+
+      const pr = await json<{
+        merged?: boolean
+        merged_at?: string | null
+        merge_commit_sha?: string | null
+      }>(token, 'GET', `/repos/${repo}/pulls/${input.prNumber}`)
+
+      if (!pr.merged || !pr.merged_at) {
+        return { verified: false, strategy: 'merge', reason: 'pr_not_merged' }
+      }
+      if (!pr.merge_commit_sha) {
+        return { verified: false, strategy: 'merge', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      let commit: { sha: string; parents: Array<{ sha: string }> }
+      try {
+        commit = await json<{
+          sha: string
+          parents: Array<{ sha: string }>
+        }>(token, 'GET', `/repos/${repo}/commits/${encodeURIComponent(pr.merge_commit_sha)}`)
+      } catch {
+        return { verified: false, strategy: 'merge', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      if (commit.parents.length !== 2) {
+        return { verified: false, strategy: 'merge', reason: 'not_a_two_parent_merge' }
+      }
+
+      const parent0 = commit.parents[0]
+      const parent1 = commit.parents[1]
+      if (!parent0 || !parent1) {
+        return { verified: false, strategy: 'merge', reason: 'not_a_two_parent_merge' }
+      }
+
+      const p1 = parent0.sha.toLowerCase()
+      const p2 = parent1.sha.toLowerCase()
+      const cand = input.candidateHeadSha.toLowerCase()
+
+      if (p1 === cand && p2 !== cand) {
+        return { verified: false, strategy: 'merge', reason: 'inverted_parent_order' }
+      }
+
+      if (p2 === cand) {
+        return { verified: true, strategy: 'merge' }
+      }
+
+      if (input.verifiedCommitShas && input.verifiedCommitShas.length > 0) {
+        try {
+          const comp = await json<{ commits?: Array<{ sha: string }> }>(
+            token,
+            'GET',
+            `/repos/${repo}/compare/${cand}...${p2}`,
+          )
+          const intermediateShas = (comp.commits ?? []).map((c) => c.sha.toLowerCase())
+          const verifiedShas = input.verifiedCommitShas.map((s) => s.toLowerCase())
+          const allVerified = intermediateShas.every((sha) => verifiedShas.includes(sha))
+          if (intermediateShas.length > 0 && allVerified) {
+            return { verified: true, strategy: 'merge' }
+          }
+        } catch {
+          // compare failed
+        }
+      }
+
+      return { verified: false, strategy: 'merge', reason: 'merged_head_has_untested_commits' }
+    },
+
+    async verifySquashMerge(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`
+
+      const pr = await json<{
+        merged?: boolean
+        merged_at?: string | null
+        merge_commit_sha?: string | null
+      }>(token, 'GET', `/repos/${repo}/pulls/${input.prNumber}`)
+
+      if (!pr.merged || !pr.merged_at) {
+        return { verified: false, strategy: 'squash', reason: 'pr_not_merged' }
+      }
+      if (!pr.merge_commit_sha) {
+        return { verified: false, strategy: 'squash', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      let commit: {
+        sha: string
+        parents: Array<{ sha: string }>
+        commit: { message: string }
+      }
+      try {
+        commit = await json<{
+          sha: string
+          parents: Array<{ sha: string }>
+          commit: { message: string }
+        }>(token, 'GET', `/repos/${repo}/commits/${encodeURIComponent(pr.merge_commit_sha)}`)
+      } catch {
+        return { verified: false, strategy: 'squash', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      if (commit.parents.length !== 1) {
+        return { verified: false, strategy: 'squash', reason: 'not_a_single_parent_commit' }
+      }
+
+      const parent0 = commit.parents[0]
+      if (!parent0) {
+        return { verified: false, strategy: 'squash', reason: 'not_a_single_parent_commit' }
+      }
+      const p1 = parent0.sha
+      if (!commit.commit.message.includes(`(#${input.prNumber})`)) {
+        return {
+          verified: false,
+          strategy: 'squash',
+          reason: 'squash_commit_message_missing_pr_ref',
+        }
+      }
+
+      if (input.candidateDiff) {
+        try {
+          const comp = await json<{
+            files?: Array<{ filename: string; patch?: string; status: string }>
+          }>(token, 'GET', `/repos/${repo}/compare/${p1}...${commit.sha}`)
+
+          const diffCombined = (comp.files ?? []).map((f) => f.patch ?? '').join('\n')
+          if (diffCombined.trim() !== input.candidateDiff.trim()) {
+            return { verified: false, strategy: 'squash', reason: 'squash_diff_mismatch' }
+          }
+        } catch {
+          return { verified: false, strategy: 'squash', reason: 'compare_evidence_unavailable' }
+        }
+      }
+
+      return { verified: true, strategy: 'squash' }
+    },
+
+    async verifyRebaseMerge(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`
+
+      const pr = await json<{
+        merged?: boolean
+        merged_at?: string | null
+        merge_commit_sha?: string | null
+      }>(token, 'GET', `/repos/${repo}/pulls/${input.prNumber}`)
+
+      if (!pr.merged || !pr.merged_at) {
+        return { verified: false, strategy: 'rebase', reason: 'pr_not_merged' }
+      }
+      if (!pr.merge_commit_sha) {
+        return { verified: false, strategy: 'rebase', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      const tipSha = pr.merge_commit_sha
+      const k = input.candidateCommits.length
+      if (k === 0) {
+        return { verified: false, strategy: 'rebase', reason: 'no_candidate_commits_provided' }
+      }
+
+      const rebasedCommits: Array<{ sha: string; treeSha: string; parentSha: string }> = []
+      let currentSha = tipSha
+
+      for (let i = 0; i < k; i++) {
+        try {
+          const c = await json<{
+            sha: string
+            parents: Array<{ sha: string }>
+            tree: { sha: string }
+          }>(token, 'GET', `/repos/${repo}/commits/${encodeURIComponent(currentSha)}`)
+
+          if (c.parents.length !== 1) {
+            return {
+              verified: false,
+              strategy: 'rebase',
+              reason: 'rebase_commit_parent_count_invalid',
+            }
+          }
+
+          const parent0 = c.parents[0]
+          if (!parent0) {
+            return {
+              verified: false,
+              strategy: 'rebase',
+              reason: 'rebase_commit_parent_count_invalid',
+            }
+          }
+          rebasedCommits.unshift({
+            sha: c.sha,
+            treeSha: c.tree.sha,
+            parentSha: parent0.sha,
+          })
+          currentSha = parent0.sha
+        } catch {
+          return {
+            verified: false,
+            strategy: 'rebase',
+            reason: 'merge_commit_evidence_unavailable',
+          }
+        }
+      }
+
+      const firstCommit = rebasedCommits[0]
+      if (!firstCommit) {
+        return {
+          verified: false,
+          strategy: 'rebase',
+          reason: 'rebase_commit_parent_count_invalid',
+        }
+      }
+      const pBase = firstCommit.parentSha
+      if (pBase.toLowerCase() !== input.baseSha.toLowerCase()) {
+        return { verified: false, strategy: 'rebase', reason: 'rebase_diverged_base_moved' }
+      }
+
+      if (rebasedCommits.length !== k) {
+        return { verified: false, strategy: 'rebase', reason: 'rebase_commit_count_mismatch' }
+      }
+
+      for (let i = 0; i < k; i++) {
+        const rebasedCommit = rebasedCommits[i]
+        const candidateCommit = input.candidateCommits[i]
+        if (!rebasedCommit || !candidateCommit) {
+          return { verified: false, strategy: 'rebase', reason: 'rebase_commit_count_mismatch' }
+        }
+        const rebasedTree = rebasedCommit.treeSha.toLowerCase()
+        const candidateTree = candidateCommit.treeSha.toLowerCase()
+        if (rebasedTree !== candidateTree) {
+          return {
+            verified: false,
+            strategy: 'rebase',
+            reason: 'rebase_intermediate_tree_mismatch',
+          }
+        }
+      }
+
+      return { verified: true, strategy: 'rebase' }
+    },
+
+    async verifyMergedPullRequest(input) {
+      const token = await client.installationToken(input.installationId)
+      const repo = `${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`
+
+      const pr = await json<{
+        merged?: boolean
+        merged_at?: string | null
+        merge_commit_sha?: string | null
+      }>(token, 'GET', `/repos/${repo}/pulls/${input.prNumber}`)
+
+      if (!pr.merged || !pr.merged_at) {
+        return { verified: false, strategy: 'unknown', reason: 'pr_not_merged' }
+      }
+      if (!pr.merge_commit_sha) {
+        return { verified: false, strategy: 'unknown', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      let commit: { parents: Array<{ sha: string }> }
+      try {
+        commit = await json<{ parents: Array<{ sha: string }> }>(
+          token,
+          'GET',
+          `/repos/${repo}/commits/${encodeURIComponent(pr.merge_commit_sha)}`,
+        )
+      } catch {
+        return { verified: false, strategy: 'unknown', reason: 'merge_commit_evidence_unavailable' }
+      }
+
+      if (commit.parents.length === 2) {
+        return client.verifyStandardMergeCommit(input)
+      }
+
+      if (commit.parents.length === 1) {
+        if (input.candidateCommits && input.candidateCommits.length > 0) {
+          const rebaseResult = await client.verifyRebaseMerge({
+            installationId: input.installationId,
+            owner: input.owner,
+            name: input.name,
+            prNumber: input.prNumber,
+            candidateHeadSha: input.candidateHeadSha,
+            baseSha: input.baseSha,
+            candidateCommits: input.candidateCommits,
+          })
+          if (
+            rebaseResult.verified ||
+            rebaseResult.reason === 'rebase_intermediate_tree_mismatch' ||
+            rebaseResult.reason === 'rebase_diverged_base_moved'
+          ) {
+            return rebaseResult
+          }
+        }
+        return client.verifySquashMerge(input)
+      }
+
+      return { verified: false, strategy: 'unknown', reason: 'unexpected_parent_count' }
     },
   }
 

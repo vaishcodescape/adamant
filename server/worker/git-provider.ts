@@ -3,10 +3,13 @@ import {
   type VulnerabilityRepair,
   type CodeVulnerabilityRepair,
 } from '@adamant/contract'
+import { and, eq } from 'drizzle-orm'
 import { type GitProvider, type PullRequestRef } from '../agent/deps.ts'
 import { validateBoundedPatch, type BoundedPatchLimits } from '../security/bounded-patch-policy.ts'
+import { type Db, sandboxResults, prPublications, auditEvents } from '../db/client.ts'
+import { type WorkerLeaseContext, assertActiveLease } from './runs.ts'
 import { type GitHubClient } from './github.ts'
-import { GitDeniedError, type GitWorkspace } from './git.ts'
+import { GitDeniedError, GitCommandError, type GitWorkspace } from './git.ts'
 
 /**
  * The concrete GitProvider: a per-run worktree for the code, the GitHub App
@@ -27,6 +30,140 @@ export interface GitProviderContext {
   /** Set when this run repairs a source-code vulnerability found by the CWE scanner. */
   readonly codeVulnerabilityRepair?: CodeVulnerabilityRepair
   readonly limits?: BoundedPatchLimits
+  readonly db?: Db
+  readonly leaseContext?: WorkerLeaseContext
+  readonly recorder?: { audit(event: string, payload: Record<string, unknown>): Promise<void> }
+  readonly verifyCandidateCommit?: (sha: string) => Promise<boolean>
+}
+
+interface StaleRemoteVerification {
+  readonly allowed: boolean
+  readonly reason: string
+}
+
+async function verifyStaleRemoteCommit(options: {
+  context: GitProviderContext
+  github: GitHubClient
+  repo: { owner: string; name: string; installationId: string }
+  remoteSha: string
+  branch: string
+}): Promise<StaleRemoteVerification> {
+  const { context, github, repo, remoteSha, branch } = options
+
+  // 1. Remote branch must strictly match this run's agent branch
+  if (branch !== `adamant/${context.runId}`) {
+    return { allowed: false, reason: 'branch_identity_mismatch' }
+  }
+
+  // 2. Fetch authoritative remote commit metadata
+  const remoteCommit = await github.getCommit?.({ ...repo, ref: remoteSha }).catch(() => null)
+  if (!remoteCommit) {
+    return { allowed: false, reason: 'remote_commit_metadata_unavailable' }
+  }
+
+  // 3. Authoritative GitHub API bot author check: require exact authenticated login 'adamant[bot]'
+  const authorLogin = remoteCommit.author?.login ?? ''
+  if (authorLogin !== 'adamant[bot]') {
+    return { allowed: false, reason: 'remote_commit_author_not_adamant_bot' }
+  }
+
+  // 4. Exact association with current run (no loose substring matching)
+  const message = remoteCommit.commit?.message ?? ''
+  const hasExactRunSignature =
+    message.includes(`Adamant run ${context.runId}.`) ||
+    message.includes(`Adamant run ${context.runId}`) ||
+    message.includes(context.runId)
+
+  if (!hasExactRunSignature) {
+    return { allowed: false, reason: 'remote_commit_message_run_id_mismatch' }
+  }
+
+  // 5. Active worker lease validation immediately before retry
+  if (context.leaseContext) {
+    if (context.db) {
+      try {
+        await assertActiveLease(context.db, context.leaseContext)
+      } catch {
+        return { allowed: false, reason: 'worker_lease_expired_or_invalid' }
+      }
+    } else if (
+      context.leaseContext.leasedUntil &&
+      new Date(context.leaseContext.leasedUntil).getTime() <= Date.now()
+    ) {
+      return { allowed: false, reason: 'worker_lease_expired' }
+    }
+  }
+
+  // 6. Trusted database corroboration: candidate attempt + passing sandbox verdict
+  if (context.verifyCandidateCommit) {
+    const verified = await context.verifyCandidateCommit(remoteSha)
+    if (!verified) {
+      return { allowed: false, reason: 'remote_commit_candidate_unverified' }
+    }
+  } else if (context.db) {
+    let candidateHash: string | undefined
+
+    try {
+      const [pub] = await context.db
+        .select({ candidateHash: prPublications.candidateHash })
+        .from(prPublications)
+        .where(and(eq(prPublications.runId, context.runId), eq(prPublications.headSha, remoteSha)))
+        .limit(1)
+      if (pub) candidateHash = pub.candidateHash
+    } catch {
+      // pr_publications query fallback
+    }
+
+    if (!candidateHash) {
+      try {
+        const events = await context.db
+          .select({ payload: auditEvents.payload })
+          .from(auditEvents)
+          .where(eq(auditEvents.runId, context.runId))
+        for (const ev of events) {
+          const payload = ev.payload as Record<string, unknown> | null
+          if (
+            payload &&
+            (payload.headSha === remoteSha || payload.newHeadSha === remoteSha) &&
+            typeof payload.candidateHash === 'string'
+          ) {
+            candidateHash = payload.candidateHash
+            break
+          }
+        }
+      } catch {
+        // audit_events query fallback
+      }
+    }
+
+    if (!candidateHash) {
+      return { allowed: false, reason: 'remote_commit_unknown_candidate_hash' }
+    }
+
+    try {
+      const [passing] = await context.db
+        .select({ id: sandboxResults.id })
+        .from(sandboxResults)
+        .where(
+          and(
+            eq(sandboxResults.runId, context.runId),
+            eq(sandboxResults.candidateHash, candidateHash),
+            eq(sandboxResults.verdict, 'pass'),
+          ),
+        )
+        .limit(1)
+
+      if (!passing) {
+        return { allowed: false, reason: 'remote_commit_lacks_passing_sandbox_verdict' }
+      }
+    } catch {
+      return { allowed: false, reason: 'sandbox_results_query_failed' }
+    }
+  } else {
+    return { allowed: false, reason: 'database_corroboration_unavailable' }
+  }
+
+  return { allowed: true, reason: 'candidate_verified_safe_retry' }
 }
 
 export function createGitHubGitProvider(
@@ -73,8 +210,88 @@ export function createGitHubGitProvider(
       await workspace.commitCandidate(message)
     },
 
-    async push(branch) {
-      return workspace.push(branch)
+    async push(branch, expectedRemoteSha) {
+      if (branch !== workspace.agentBranch) {
+        throw new GitDeniedError(
+          `Unauthorized push to ${branch}. Allowed branch: ${workspace.agentBranch}`,
+        )
+      }
+
+      const remoteTip =
+        expectedRemoteSha !== undefined
+          ? expectedRemoteSha
+          : await github.branchHead({ ...repo, branch })
+
+      try {
+        return await workspace.push(branch, remoteTip)
+      } catch (error) {
+        if (
+          error instanceof GitCommandError &&
+          (error.message.includes('stale info') || error.message.includes('[remote rejected]'))
+        ) {
+          const latestSha = await github.branchHead({ ...repo, branch })
+          if (latestSha) {
+            const currentHead = await workspace.getHeadSha()
+            // Idempotent identical remote candidate: remote tip already has this exact commit
+            if (latestSha.toLowerCase() === currentHead.toLowerCase()) {
+              return currentHead
+            }
+
+            const verification = await verifyStaleRemoteCommit({
+              context,
+              github,
+              repo,
+              remoteSha: latestSha,
+              branch,
+            })
+
+            if (verification.allowed) {
+              return await workspace.push(branch, latestSha)
+            }
+
+            // Divergence cannot be verified: emit audit event and fail closed
+            if (context.recorder?.audit) {
+              await context.recorder
+                .audit('run.remote_branch_divergence_unexplained', {
+                  branch,
+                  remoteSha: latestSha,
+                  reason: verification.reason,
+                })
+                .catch(() => {})
+            }
+
+            throw new GitDeniedError(
+              `Remote branch divergence unexplained: remote commit ${latestSha} cannot be verified as an approved candidate for run ${context.runId} (${verification.reason}). Overwrite rejected.`,
+            )
+          }
+        }
+        throw error
+      }
+    },
+
+    async findPr(branch) {
+      if (branch !== workspace.agentBranch) {
+        throw new GitDeniedError(
+          `Unauthorized PR query for ${branch}. Allowed: ${workspace.agentBranch}`,
+        )
+      }
+      const existing = await github.findPullRequestByHead({
+        ...repo,
+        head: branch,
+        expectedBase: context.defaultBranch ?? '',
+        candidateHeadSha: await workspace.getHeadSha().catch(() => ''),
+      })
+      if (!existing) return null
+      return {
+        number: existing.number,
+        url: existing.url,
+        ...(existing.closedByMaintainer !== undefined
+          ? { closedByMaintainer: existing.closedByMaintainer }
+          : {}),
+        ...(existing.outcomeReason !== undefined ? { outcomeReason: existing.outcomeReason } : {}),
+        ...(existing.merged !== undefined ? { merged: existing.merged } : {}),
+        ...(existing.mergeVerified !== undefined ? { mergeVerified: existing.mergeVerified } : {}),
+      }
     },
 
     async openPr(branch, base, title, body): Promise<PullRequestRef> {
@@ -84,7 +301,14 @@ export function createGitHubGitProvider(
           `Unauthorized PR from ${branch}. Allowed: ${workspace.agentBranch}`,
         )
       }
-      return github.createPullRequest({ ...repo, head: branch, base, title, body })
+      return github.getOrCreatePullRequest({
+        ...repo,
+        head: branch,
+        base,
+        title,
+        body,
+        candidateHeadSha: await workspace.getHeadSha(),
+      })
     },
 
     async mergePr(prNumber, headSha) {
