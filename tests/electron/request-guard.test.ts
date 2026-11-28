@@ -79,6 +79,22 @@ describe('request guard', () => {
     await assert.rejects(guard.run('a', async () => Promise.reject(new Error('404')), isOutage))
     assert.equal(await guard.run('b', async () => 'ok', isOutage), 'ok')
   })
+
+  it('skips reads already waiting when an outage starts and lets a write through', async () => {
+    const guard = createRequestGuard({ maxConcurrent: 1, now: () => 0 })
+    const first = guard.run('first', async () => Promise.reject(outage), isOutage)
+    let sent = 0
+    const read = async () => ++sent
+    const queued = guard.run('queued', read, isOutage)
+    const shared = guard.run('queued', read, isOutage)
+    const rejected = Promise.all([first, queued, shared].map((p) => assert.rejects(p, outage)))
+    const write = guard.run(null, async () => 'saved', isOutage)
+
+    await rejected
+    assert.equal(sent, 0)
+    assert.equal(await write, 'saved')
+    assert.equal(await guard.run('queued', read, isOutage), 1)
+  })
 })
 
 describe('activity batcher', () => {

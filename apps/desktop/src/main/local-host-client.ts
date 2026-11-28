@@ -1,6 +1,8 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { utilityProcess, type UtilityProcess } from 'electron'
+import { PublicError } from '../../../../packages/contract/src/errors.ts'
+import { databaseUrl } from '../../../../server/db/url.ts'
 import { runInBackground } from '../../../../server/shared/process.ts'
 
 /**
@@ -41,6 +43,16 @@ export class LocalHostClient {
     private directory: string,
     private controlEnv: Record<string, string> = {},
   ) {
+    if (databaseUrl(hostEnvironment(controlEnv)) === undefined) {
+      this.ready = Promise.reject(
+        new PublicError(
+          'misconfigured',
+          'Local repository features need a PostgreSQL database. Set NEON_DATABASE_URL and restart Adamant.',
+        ),
+      )
+      void this.ready.catch(() => {})
+      return
+    }
     this.launch()
   }
 

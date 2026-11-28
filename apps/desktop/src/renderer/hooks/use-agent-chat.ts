@@ -294,16 +294,18 @@ export function useAgentChat(
   }
 
   /** Stops the running turn and holds the queue; Resume carries on with what is waiting. */
-  const interrupt = async (): Promise<void> => {
+  const interrupt = async (): Promise<boolean> => {
     const folder = folderRef.current
     const bridge = desktopBridge()
-    if (folder === null || bridge === null) return
+    if (folder === null || bridge === null) return false
     try {
       const stopped = await bridge.cancelAgentPrompt(folder)
       setTurn(chatKey, stopped)
       if (stopped.messageId !== null) settleSent(chatKey, stopped.messageId, stopped)
+      return stopped.state !== 'running'
     } catch (error) {
       setSendError(bridgeMessage(error, STOP_FAILED))
+      return false
     }
   }
 
@@ -327,7 +329,8 @@ export function useAgentChat(
     const interrupted = turn?.state === 'running' ? turn.messageId : null
     void (async () => {
       if (interrupted !== null) {
-        await interrupt()
+        setPaused(chatKey, true, 'stopped')
+        if (!(await interrupt())) return
         // The loop that was following the stopped turn ends on its next look; wait for it, or the
         // new one would be turned away as already running.
         await draining.get(chatKey)

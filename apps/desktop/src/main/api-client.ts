@@ -10,6 +10,7 @@ import {
   ConflictSettingsStatusSchema,
 } from '../../../../packages/contract/src/conflicts.ts'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { BrowserWindow, shell } from 'electron'
 import {
@@ -205,18 +206,7 @@ export async function getAuthStatus(): Promise<AuthStatus> {
   return status
 }
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        reject(new Error('cancelled'))
-      },
-      { once: true },
-    )
-  })
+const sleep = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal })
 
 async function pollForToken(login: parse.CliLoginStart, signal: AbortSignal): Promise<string> {
   const deadline = Date.now() + SIGN_IN_TIMEOUT_MS
@@ -252,19 +242,29 @@ async function pollForToken(login: parse.CliLoginStart, signal: AbortSignal): Pr
  */
 export async function startGithubSignIn(): Promise<AuthStatus> {
   cancelSignIn()
-
-  const { body } = await request('/auth/github/cli/start', { method: 'POST' }, { auth: false })
-  const login = parse.cliLoginStart(body)
-  const verificationUrl = externalUrl(new URL(login.beginPath, apiUrl).href)
-  if (!verificationUrl) throw new parse.BadResponseError('sign-in link')
-
   const id = randomUUID()
   const abort = new AbortController()
   pendingLogin = { id, abort }
+  let login: parse.CliLoginStart
+  try {
+    const { body } = await request('/auth/github/cli/start', { method: 'POST' }, { auth: false })
+    if (abort.signal.aborted) return status
+    login = parse.cliLoginStart(body)
+  } catch (error) {
+    if (abort.signal.aborted) return status
+    pendingLogin = null
+    throw error
+  }
+  const verificationUrl = externalUrl(new URL(login.beginPath, apiUrl).href)
+  if (!verificationUrl) {
+    pendingLogin = null
+    throw new parse.BadResponseError('sign-in link')
+  }
   broadcast({ state: 'pending', apiUrl, userCode: login.userCode, verificationUrl })
   try {
     await shell.openExternal(verificationUrl)
   } catch (error) {
+    if (abort.signal.aborted) return status
     pendingLogin = null
     broadcast({ state: 'signed-out', apiUrl, error: 'Could not open your browser to sign in.' })
     throw error
@@ -606,8 +606,7 @@ export function relayActivity(
         let buffer = ''
         for (;;) {
           const { value, done } = await reader.read()
-          if (done) break
-          const { frames, rest } = parseSse(buffer + value)
+          const { frames, rest } = parseSse(buffer + (value ?? ''), done)
           buffer = rest
           for (const frame of frames) {
             if (frame.id) lastEventId = frame.id
@@ -622,6 +621,7 @@ export function relayActivity(
             }
             if (isAlive()) send({ id: frame.id || randomUUID(), type: frame.event, data })
           }
+          if (done) break
         }
       } catch {
         if (abort.signal.aborted) return

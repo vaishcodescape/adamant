@@ -100,6 +100,68 @@ describe('drainAgentQueue', () => {
     assert.equal(started, 0)
   })
 
+  it('does not retry a start if the queue was paused while the folder was busy', async () => {
+    let paused = false
+    const started: string[] = []
+    await drainAgentQueue({
+      getQueue: () => [message('a', 'first')],
+      isPaused: () => paused,
+      remove: () => undefined,
+      hold: () => assert.fail('the queue is already paused'),
+      start: async (item) => {
+        started.push(item.id)
+        return started.length === 1 ? turn('running', 'other') : turn('succeeded', item.id)
+      },
+      get: async () => assert.fail('the queued turn has not started'),
+      onTurn: () => undefined,
+      delay: async () => {
+        paused = true
+      },
+    })
+    assert.deepEqual(started, ['a'])
+  })
+
+  it('retries with the current queue head after a busy-folder response', async () => {
+    let queue = [message('a', 'first'), message('b', 'second')]
+    const started: string[] = []
+    await drainAgentQueue({
+      getQueue: () => queue,
+      isPaused: () => false,
+      remove: (id) => {
+        queue = queue.filter((item) => item.id !== id)
+      },
+      hold: () => assert.fail('nothing failed'),
+      start: async (item) => {
+        started.push(item.text)
+        return started.length === 1 ? turn('running', 'other') : turn('succeeded', item.id)
+      },
+      get: async () => assert.fail('there is no turn to poll'),
+      onTurn: () => undefined,
+      delay: async () => {
+        queue = [message('b', 'edited second')]
+      },
+    })
+    assert.deepEqual(started, ['first', 'edited second'])
+  })
+
+  it('preserves a manual pause when the active turn later fails', async () => {
+    let paused = false
+    const states: TurnState[] = []
+    await drainAgentQueue({
+      getQueue: () => [message('a', 'first')],
+      isPaused: () => paused,
+      remove: () => assert.fail('the failed prompt should remain queued'),
+      hold: () => assert.fail('the manual pause should remain in effect'),
+      start: async (item) => turn('running', item.id),
+      get: async (id) => turn('failed', id),
+      onTurn: (next) => states.push(next.state),
+      delay: async () => {
+        paused = true
+      },
+    })
+    assert.deepEqual(states, ['running', 'failed'])
+  })
+
   it('holds the queue as failed when the head fails', async () => {
     const holds: string[] = []
     await drainAgentQueue({
