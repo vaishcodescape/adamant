@@ -1,8 +1,6 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { utilityProcess, type UtilityProcess } from 'electron'
-import { PublicError } from '../../../../packages/contract/src/errors.ts'
-import { databaseUrl } from '../../../../server/db/url.ts'
 import { runInBackground } from '../../../../server/shared/process.ts'
 
 /**
@@ -43,16 +41,6 @@ export class LocalHostClient {
     private directory: string,
     private controlEnv: Record<string, string> = {},
   ) {
-    if (databaseUrl(hostEnvironment(controlEnv)) === undefined) {
-      this.ready = Promise.reject(
-        new PublicError(
-          'misconfigured',
-          'Local repository features need a PostgreSQL database. Set NEON_DATABASE_URL and restart Adamant.',
-        ),
-      )
-      void this.ready.catch(() => {})
-      return
-    }
     this.launch()
   }
 
@@ -71,17 +59,31 @@ export class LocalHostClient {
         reject(new Error('Repository host startup timed out'))
         child.kill()
       }, 30_000)
+      // Set when the host sends a fatal signal before exiting, so the exit handler does not
+      // consume a restart slot on a permanent configuration failure (e.g. missing database URL).
+      let startupFailed = false
       child.on('message', (value: unknown) => {
         if (!value || typeof value !== 'object') return
         const response = value as {
           ready?: unknown
+          fatal?: unknown
+          error?: unknown
           id?: unknown
           result?: unknown
-          error?: unknown
         }
         if (response.ready === true) {
           clearTimeout(bootTimer)
           resolve()
+          return
+        }
+        if (response.fatal === true) {
+          clearTimeout(bootTimer)
+          startupFailed = true
+          const reason =
+            typeof response.error === 'string' && response.error.length > 0
+              ? response.error
+              : 'Repository host startup failed'
+          reject(new Error(reason))
           return
         }
         if (typeof response.id !== 'string') return
@@ -103,6 +105,9 @@ export class LocalHostClient {
           fail(new Error('Repository host restarted; retry the request'))
         }
         this.pending.clear()
+        // A startup failure (e.g. misconfigured database URL) is a permanent condition: retrying
+        // the same configuration would only fail again, so exhaust the restart budget immediately.
+        if (startupFailed) this.restarts = MAX_RESTARTS
         if (!this.stopped && this.restarts++ < MAX_RESTARTS) {
           // Requests made while it restarts wait for the new host instead of failing on the old.
           this.ready = new Promise<void>((resolve, reject) => {
