@@ -63,7 +63,8 @@ describe('NFR Security & Fuzzing: Fail-closed boundary enforcement', () => {
       '../../secret',
       'sub/\0evil.ts',
       '/etc/shadow',
-      'C:\\Windows\\win.ini',
+      '/root/.ssh/id_rsa',
+      ...(process.platform === 'win32' ? ['C:\\Windows\\win.ini'] : []),
     ]
     for (const p of escapedPaths) {
       assert.equal(pathInsideFolder('/repo/app', p), false, `Expected containment failure for ${p}`)
