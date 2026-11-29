@@ -124,7 +124,12 @@ export type RunStore = {
   assertActiveLease: (context: WorkerLeaseContext, now?: Date) => Promise<void>
   releaseLease: (
     context: WorkerLeaseContext,
-    options?: { terminalStatus?: FinishedStatus; reason?: string | undefined; now?: Date },
+    options?: {
+      terminalStatus?: FinishedStatus
+      nextStatus?: 'queued'
+      reason?: string | undefined
+      now?: Date
+    },
   ) => Promise<boolean>
   renewLease?: (
     context: WorkerLeaseContext,
@@ -147,6 +152,7 @@ export type RunStore = {
   deferRun: (
     runId: string,
     deferral: { provider: string | null; resumeAt: Date; reason: string },
+    context?: WorkerLeaseContext,
   ) => Promise<boolean>
   /**
    * Whether this run may merge its own PR. The terminal's approval mode decides: the
@@ -163,7 +169,11 @@ export type RunStore = {
   /** Stopped from the desktop app: the run publishes, pushes and merges nothing more. */
   isStopped: (runId: string) => Promise<boolean>
   /** Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database. */
-  setRunKind?: (runId: string, kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
+  setRunKind?: (
+    runId: string,
+    kind: 'ci' | 'cd' | 'security' | 'conflict',
+    context?: WorkerLeaseContext,
+  ) => Promise<void>
   /** Authorized candidate replacement: updates publication record and invalidates old approval. */
   replacePublishedCandidate?: (input: ReplacePublishedCandidateInput) => Promise<{ id: string }>
 }
@@ -247,19 +257,17 @@ export async function acquireLease(
         and(
           eq(runs.id, runId),
           eq(runs.execution, 'worker'),
-          retry
-            ? or(eq(runs.status, 'queued'), eq(runs.status, 'running'))
-            : or(
-                eq(runs.status, 'queued'),
-                and(
-                  eq(runs.status, 'running'),
-                  or(
-                    sql`${runs.leasedUntil} IS NULL`,
-                    lt(runs.leasedUntil, now),
-                    eq(runs.leasedUntil, now),
-                  ),
-                ),
+          or(
+            eq(runs.status, 'queued'),
+            and(
+              eq(runs.status, 'running'),
+              or(
+                sql`${runs.leasedUntil} IS NULL`,
+                lt(runs.leasedUntil, now),
+                eq(runs.leasedUntil, now),
               ),
+            ),
+          ),
         ),
       )
       .returning({
@@ -290,37 +298,16 @@ export async function acquireLease(
   })
 }
 
-/**
- * Asserts that the worker still holds a valid, active lease on the run.
- * Performs a row-level read lock (FOR SHARE) to prevent concurrent sweep from
- * revoking the lease between assertion and caller write. Throws FencedWorkerError
- * if the lease has expired, changed ownership, or advanced generation.
- */
-export async function assertActiveLease(
-  db: { select: Db['select'] },
-  context: WorkerLeaseContext,
-  now = new Date(),
-): Promise<void> {
-  const query = db
-    .select({
-      id: runs.id,
-      status: runs.status,
-      leaseOwner: runs.leaseOwner,
-      leaseToken: runs.leaseToken,
-      leaseGeneration: runs.leaseGeneration,
-      leasedUntil: runs.leasedUntil,
-    })
-    .from(runs)
-    .where(eq(runs.id, context.runId))
+type LeaseRow = {
+  id: string
+  status: string
+  leaseOwner: string | null
+  leaseToken: string | null
+  leaseGeneration: number
+  leasedUntil: Date | null
+}
 
-  type QueryWithFor = { for: (mode: string) => typeof query }
-  const executableQuery =
-    'for' in query && typeof (query as unknown as QueryWithFor).for === 'function'
-      ? (query as unknown as QueryWithFor).for('share')
-      : query
-  const rows = await executableQuery.limit(1)
-
-  const row = rows[0]
+function verifyLeaseMatch(row: LeaseRow | undefined, context: WorkerLeaseContext, now: Date): void {
   if (!row) {
     throw new FencedWorkerError(`Run ${context.runId} not found`)
   }
@@ -352,17 +339,54 @@ export async function assertActiveLease(
 }
 
 /**
- * Safely releases a worker's lease upon clean completion or failure.
+ * Asserts that the worker still holds a valid, active lease on the run.
+ * Performs a row-level read lock (FOR SHARE) to prevent concurrent sweep from
+ * revoking the lease between assertion and caller write. Throws FencedWorkerError
+ * if the lease has expired, changed ownership, or advanced generation.
+ */
+export async function assertActiveLease(
+  db: { select: Db['select'] },
+  context: WorkerLeaseContext,
+  now = new Date(),
+): Promise<void> {
+  // FOR SHARE: holds a shared row lock for the duration of the caller's
+  // transaction, preventing a concurrent sweep from revoking the lease
+  // between this assertion and the caller's subsequent write.
+  const rows = await db
+    .select({
+      id: runs.id,
+      status: runs.status,
+      leaseOwner: runs.leaseOwner,
+      leaseToken: runs.leaseToken,
+      leaseGeneration: runs.leaseGeneration,
+      leasedUntil: runs.leasedUntil,
+    })
+    .from(runs)
+    .where(eq(runs.id, context.runId))
+    .for('share')
+    .limit(1)
+
+  verifyLeaseMatch(rows[0], context, now)
+}
+
+/**
+ * Safely releases a worker's lease upon clean completion, terminal failure, or transient retry.
  * Only clears lease columns if the leaseToken, leaseOwner, and leaseGeneration match,
  * preventing a stale worker from releasing a newer worker's lease.
  */
 export async function releaseLease(
   db: Db,
   context: WorkerLeaseContext,
-  options?: { terminalStatus?: FinishedStatus; reason?: string | undefined; now?: Date },
+  options?: {
+    terminalStatus?: FinishedStatus
+    nextStatus?: 'queued'
+    reason?: string | undefined
+    now?: Date
+  },
 ): Promise<boolean> {
   const now = options?.now ?? new Date()
   const terminalStatus = options?.terminalStatus
+  const nextStatus = terminalStatus ?? options?.nextStatus
 
   return db.transaction(async (tx) => {
     const updateSet: Record<string, unknown> = {
@@ -374,8 +398,8 @@ export async function releaseLease(
       version: sql`${runs.version} + 1`,
     }
 
-    if (terminalStatus) {
-      updateSet.status = terminalStatus
+    if (nextStatus) {
+      updateSet.status = nextStatus
     }
 
     const rows = await tx
@@ -387,7 +411,7 @@ export async function releaseLease(
           eq(runs.leaseOwner, context.workerId),
           eq(runs.leaseToken, context.leaseToken),
           eq(runs.leaseGeneration, context.leaseGeneration),
-          ne(runs.status, 'aborted'),
+          nextStatus === 'queued' ? eq(runs.status, 'running') : ne(runs.status, 'aborted'),
           terminalStatus && terminalStatus !== 'succeeded'
             ? ne(runs.status, 'succeeded')
             : undefined,
@@ -677,6 +701,7 @@ export function createRunStore(db: Db): RunStore {
           .where(
             and(
               eq(runs.id, runId),
+              eq(runs.execution, 'local'),
               retry
                 ? or(eq(runs.status, 'queued'), eq(runs.status, 'running'))
                 : eq(runs.status, 'queued'),
@@ -750,34 +775,8 @@ export function createRunStore(db: Db): RunStore {
       })
     },
 
-    deferRun(runId, deferral) {
-      return db.transaction(async (tx) => {
-        const rows = await tx
-          .update(runs)
-          .set({
-            status: 'queued',
-            leaseOwner: null,
-            leaseToken: null,
-            leasedUntil: null,
-            heartbeatAt: null,
-            updatedAt: new Date(),
-            version: sql`${runs.version} + 1`,
-          })
-          .where(and(eq(runs.id, runId), eq(runs.status, 'running')))
-          .returning({ id: runs.id })
-        if (rows.length !== 1) return false
-        await tx.insert(auditEvents).values({
-          runId,
-          // No provider means the sandbox could not run, not that a model hit a limit.
-          eventType: deferral.provider === null ? 'run.sandbox_unavailable' : 'run.limited',
-          payload: {
-            ...(deferral.provider === null ? {} : { provider: deferral.provider }),
-            resumeAt: deferral.resumeAt.toISOString(),
-            reason: redactText(deferral.reason).slice(0, MAX_REASON_LENGTH),
-          },
-        })
-        return true
-      })
+    deferRun(runId, deferral, context) {
+      return deferRun(db, runId, deferral, context)
     },
 
     async isStopped(runId) {
@@ -843,11 +842,8 @@ export function createRunStore(db: Db): RunStore {
       return rows[0]?.autoMerge ?? true
     },
 
-    async setRunKind(runId, kind) {
-      await db
-        .update(runs)
-        .set({ kind, updatedAt: new Date(), version: sql`${runs.version} + 1` })
-        .where(eq(runs.id, runId))
+    async setRunKind(runId, kind, context) {
+      return setRunKind(db, runId, kind, context)
     },
 
     async replacePublishedCandidate(input) {
@@ -855,6 +851,230 @@ export function createRunStore(db: Db): RunStore {
     },
   }
   return store
+}
+
+type LockedRunRow = LeaseRow & {
+  execution: string
+  kind: string
+  version: number
+}
+
+async function lockRunForMutation(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  runId: string,
+): Promise<LockedRunRow | undefined> {
+  const selectQuery = tx
+    .select({
+      id: runs.id,
+      execution: runs.execution,
+      status: runs.status,
+      kind: runs.kind,
+      version: runs.version,
+      leaseOwner: runs.leaseOwner,
+      leaseToken: runs.leaseToken,
+      leaseGeneration: runs.leaseGeneration,
+      leasedUntil: runs.leasedUntil,
+    })
+    .from(runs)
+    .where(eq(runs.id, runId))
+
+  type QueryWithFor = { for: (mode: string) => typeof selectQuery }
+  const lockedQuery =
+    'for' in selectQuery && typeof (selectQuery as unknown as QueryWithFor).for === 'function'
+      ? (selectQuery as unknown as QueryWithFor).for('update')
+      : selectQuery
+  const [row] = await lockedQuery.limit(1)
+  return row
+}
+
+/**
+ * Atomically defers a run back to `queued` until `resumeAt` and records the deferral audit event.
+ * Worker-executed runs require an active matching `WorkerLeaseContext`; stale or missing leases
+ * fail closed without mutating the run. Local runs (`execution = 'local'`) require no worker lease.
+ */
+export async function deferRun(
+  db: Db,
+  runId: string,
+  deferral: { provider: string | null; resumeAt: Date; reason: string },
+  context?: WorkerLeaseContext,
+  options?: { now?: Date },
+): Promise<boolean> {
+  const now = options?.now ?? new Date()
+
+  return db.transaction(async (tx) => {
+    const run = await lockRunForMutation(tx, runId)
+    if (!run || run.status === 'aborted') {
+      return false
+    }
+
+    if (run.execution === 'worker') {
+      if (!context) {
+        throw new MissingWorkerLeaseError(runId)
+      }
+      if (context.runId !== runId) {
+        throw new FencedWorkerError(
+          `Lease context runId ${context.runId} does not match target run ${runId}`,
+        )
+      }
+      verifyLeaseMatch(run, context, now)
+
+      const rows = await tx
+        .update(runs)
+        .set({
+          status: 'queued',
+          leaseOwner: null,
+          leaseToken: null,
+          leasedUntil: null,
+          heartbeatAt: null,
+          updatedAt: now,
+          version: sql`${runs.version} + 1`,
+        })
+        .where(
+          and(
+            eq(runs.id, runId),
+            eq(runs.execution, 'worker'),
+            eq(runs.status, 'running'),
+            eq(runs.leaseOwner, context.workerId),
+            eq(runs.leaseToken, context.leaseToken),
+            eq(runs.leaseGeneration, context.leaseGeneration),
+            eq(runs.version, run.version),
+          ),
+        )
+        .returning({ id: runs.id })
+
+      if (rows.length !== 1) {
+        throw new FencedWorkerError(
+          `Worker ${context.workerId} lost active lease while deferring run ${runId}`,
+        )
+      }
+    } else {
+      const rows = await tx
+        .update(runs)
+        .set({
+          status: 'queued',
+          leaseOwner: null,
+          leaseToken: null,
+          leasedUntil: null,
+          heartbeatAt: null,
+          updatedAt: now,
+          version: sql`${runs.version} + 1`,
+        })
+        .where(
+          and(
+            eq(runs.id, runId),
+            eq(runs.execution, 'local'),
+            eq(runs.status, 'running'),
+            eq(runs.version, run.version),
+          ),
+        )
+        .returning({ id: runs.id })
+
+      if (rows.length !== 1) {
+        return false
+      }
+    }
+
+    await tx.insert(auditEvents).values({
+      runId,
+      // No provider means the sandbox could not run, not that a model hit a limit.
+      eventType: deferral.provider === null ? 'run.sandbox_unavailable' : 'run.limited',
+      payload: {
+        ...(deferral.provider === null ? {} : { provider: deferral.provider }),
+        resumeAt: deferral.resumeAt.toISOString(),
+        reason: redactText(deferral.reason).slice(0, MAX_REASON_LENGTH),
+      },
+    })
+    return true
+  })
+}
+
+/**
+ * Atomically updates a run's kind ('ci' | 'cd' | 'security' | 'conflict') with lease fencing.
+ * Worker-executed runs require an active matching `WorkerLeaseContext`.
+ */
+export async function setRunKind(
+  db: Db,
+  runId: string,
+  kind: 'ci' | 'cd' | 'security' | 'conflict',
+  context?: WorkerLeaseContext,
+  options?: { now?: Date },
+): Promise<void> {
+  const now = options?.now ?? new Date()
+
+  await db.transaction(async (tx) => {
+    const run = await lockRunForMutation(tx, runId)
+    if (!run) {
+      throw new FencedWorkerError(`Run ${runId} not found`)
+    }
+
+    if (run.execution === 'worker') {
+      if (!context) {
+        throw new MissingWorkerLeaseError(runId)
+      }
+      if (context.runId !== runId) {
+        throw new FencedWorkerError(
+          `Lease context runId ${context.runId} does not match target run ${runId}`,
+        )
+      }
+      verifyLeaseMatch(run, context, now)
+
+      const rows = await tx
+        .update(runs)
+        .set({
+          kind,
+          updatedAt: now,
+          version: sql`${runs.version} + 1`,
+        })
+        .where(
+          and(
+            eq(runs.id, runId),
+            eq(runs.execution, 'worker'),
+            eq(runs.status, 'running'),
+            eq(runs.leaseOwner, context.workerId),
+            eq(runs.leaseToken, context.leaseToken),
+            eq(runs.leaseGeneration, context.leaseGeneration),
+            eq(runs.version, run.version),
+          ),
+        )
+        .returning({ id: runs.id })
+
+      if (rows.length !== 1) {
+        throw new FencedWorkerError(
+          `Worker ${context.workerId} lost active lease while setting kind for run ${runId}`,
+        )
+      }
+    } else {
+      const rows = await tx
+        .update(runs)
+        .set({
+          kind,
+          updatedAt: now,
+          version: sql`${runs.version} + 1`,
+        })
+        .where(
+          and(
+            eq(runs.id, runId),
+            eq(runs.execution, 'local'),
+            ne(runs.status, 'aborted'),
+            eq(runs.version, run.version),
+          ),
+        )
+        .returning({ id: runs.id })
+
+      if (rows.length !== 1) {
+        throw new FencedWorkerError(`Failed to set kind for local run ${runId} (aborted or stale)`)
+      }
+    }
+
+    await tx.insert(auditEvents).values({
+      runId,
+      eventType: 'run.kind_updated',
+      payload: {
+        previousKind: run.kind,
+        kind,
+      },
+    })
+  })
 }
 
 export async function replacePublishedCandidate(

@@ -139,6 +139,16 @@ export type GraphStepDependencies = {
     workerId: string,
     options?: { ttlMs?: number; now?: Date; retry?: boolean },
   ) => Promise<WorkerLeaseContext | null>
+  /** US-08: Lease release primitive. */
+  releaseLease?: (
+    context: WorkerLeaseContext,
+    options?: {
+      terminalStatus?: FinishedStatus
+      nextStatus?: 'queued'
+      reason?: string | undefined
+      now?: Date
+    },
+  ) => Promise<boolean>
   /** US-08: Heartbeat starter hook. */
   startHeartbeat?: (lease: WorkerLeaseContext, abortController: AbortController) => HeartbeatHandle
   /** Called when an attempt throws and the queue will try again. Optional for tests. */
@@ -153,11 +163,16 @@ export type GraphStepDependencies = {
   deferRun?: (
     runId: string,
     deferral: { provider: string | null; resumeAt: Date; reason: string },
+    context?: WorkerLeaseContext,
   ) => Promise<boolean>
   /** Provider limits shared by every heal; absent, each heal learns its own. */
   limits?: ProviderLimitStore
   /** Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database. */
-  setRunKind?: (runId: string, kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
+  setRunKind?: (
+    runId: string,
+    kind: 'ci' | 'cd' | 'security' | 'conflict',
+    context?: WorkerLeaseContext,
+  ) => Promise<void>
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
   repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find' | 'env'>
@@ -313,8 +328,17 @@ export function guardPublishing(git: GitProvider, stopped: () => Promise<boolean
   const wanted = async (): Promise<void> => {
     if (await stopped()) throw new RunStoppedError()
   }
+  const findPr = git.findPr
   return {
     ...git,
+    ...(findPr
+      ? {
+          findPr: async (branch: string) => {
+            await wanted()
+            return findPr(branch)
+          },
+        }
+      : {}),
     push: async (branch) => {
       await wanted()
       return git.push(branch)
@@ -612,7 +636,8 @@ export async function graphStep(
       ...(autoMerge ? { autoMerge: () => autoMerge(runId) } : {}),
       ...(setRunKind
         ? {
-            setRunKind: (kind: 'ci' | 'cd' | 'security' | 'conflict') => setRunKind(runId, kind),
+            setRunKind: (kind: 'ci' | 'cd' | 'security' | 'conflict') =>
+              setRunKind(runId, kind, activeLease),
           }
         : {}),
     }
@@ -688,7 +713,7 @@ export async function graphStep(
       return
     }
     if (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) {
-      if (await deferHeal(runId, payload, error, helpers, deps)) return
+      if (await deferHeal(runId, payload, error, helpers, deps, activeLease)) return
       // Done waiting, or nowhere to wait. A queue retry would meet the same limit or the same
       // missing sandbox a minute later, after paying for another repair, so the run ends here.
       helpers.logger.info('graph_step stopped waiting and failed the run', { runId })
@@ -700,6 +725,30 @@ export async function graphStep(
     if (isLastAttempt(helpers)) {
       await deps.markFinished(runId, 'failed', reason, activeLease)
     } else {
+      let releaseLost = false
+      if (activeLease && deps.releaseLease) {
+        try {
+          const released = await deps.releaseLease(activeLease, { nextStatus: 'queued' })
+          if (!released) {
+            releaseLost = true
+          }
+        } catch (releaseError: unknown) {
+          helpers.logger.warn?.(
+            'graph_step failed to release lease before transient retry; keeping error path fenced',
+            {
+              runId,
+              error: releaseError instanceof Error ? releaseError.message : String(releaseError),
+            },
+          )
+        }
+      }
+      if (releaseLost) {
+        helpers.logger.warn?.(
+          'graph_step lost active lease before transient retry; aborting without rethrowing',
+          { runId },
+        )
+        return
+      }
       // The queue retries after a backoff; until then the feed showed a run
       // that started and went quiet, with nothing to say why.
       await deps.recordAttemptFailure?.(runId, helpers.job?.attempts ?? 1, reason)
@@ -763,15 +812,35 @@ async function deferHeal(
   error: ProvidersLimitedError | SandboxUnavailableError,
   helpers: GraphStepHelpers,
   deps: GraphStepDependencies,
+  activeLease?: WorkerLeaseContext,
 ): Promise<boolean> {
   const deferrals = deferralsOf(payload)
   if (!helpers.addJob || !deps.deferRun || deferrals >= MAX_HEAL_DEFERRALS) return false
   // The run goes back to queued first: a job that ran before that would find it running.
-  const queued = await deps.deferRun(runId, {
-    provider: error instanceof ProvidersLimitedError ? error.provider : null,
-    resumeAt: error.resumeAt,
-    reason: error.message,
-  })
+  let queued: boolean
+  try {
+    queued = await deps.deferRun(
+      runId,
+      {
+        provider: error instanceof ProvidersLimitedError ? error.provider : null,
+        resumeAt: error.resumeAt,
+        reason: error.message,
+      },
+      activeLease,
+    )
+  } catch (deferError: unknown) {
+    if (deferError instanceof FencedWorkerError) {
+      helpers.logger.warn?.(
+        'graph_step worker was fenced during deferral; aborting without rescheduling',
+        {
+          runId,
+          error: deferError.message,
+        },
+      )
+      return true
+    }
+    throw deferError
+  }
   if (!queued) {
     helpers.logger.info('graph_step limited run was stopped meanwhile', { runId })
     return true

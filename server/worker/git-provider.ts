@@ -34,6 +34,9 @@ export interface GitProviderContext {
   readonly leaseContext?: WorkerLeaseContext
   readonly recorder?: { audit(event: string, payload: Record<string, unknown>): Promise<void> }
   readonly verifyCandidateCommit?: (sha: string) => Promise<boolean>
+  readonly botUserId?: number | string
+  readonly botAppId?: number | string
+  readonly botLogin?: string
 }
 
 interface StaleRemoteVerification {
@@ -280,11 +283,16 @@ export function createGitHubGitProvider(
         head: branch,
         expectedBase: context.defaultBranch ?? '',
         candidateHeadSha: await workspace.getHeadSha().catch(() => ''),
+        ...(context.botUserId !== undefined ? { botUserId: context.botUserId } : {}),
+        ...(context.botAppId !== undefined ? { botAppId: context.botAppId } : {}),
+        ...(context.botLogin !== undefined ? { botLogin: context.botLogin } : {}),
       })
       if (!existing) return null
       return {
         number: existing.number,
         url: existing.url,
+        headSha: existing.headSha,
+        state: existing.state,
         ...(existing.closedByMaintainer !== undefined
           ? { closedByMaintainer: existing.closedByMaintainer }
           : {}),
@@ -308,6 +316,9 @@ export function createGitHubGitProvider(
         title,
         body,
         candidateHeadSha: await workspace.getHeadSha(),
+        ...(context.botUserId !== undefined ? { botUserId: context.botUserId } : {}),
+        ...(context.botAppId !== undefined ? { botAppId: context.botAppId } : {}),
+        ...(context.botLogin !== undefined ? { botLogin: context.botLogin } : {}),
       })
     },
 

@@ -3,9 +3,8 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { getTableColumns } from 'drizzle-orm'
-import { getTableConfig } from 'drizzle-orm/pg-core'
-import { inArray } from 'drizzle-orm'
+import { getTableColumns, inArray, type SQL } from 'drizzle-orm'
+import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import {
   createDb,
@@ -22,11 +21,14 @@ import {
   acquireLease,
   assertActiveLease,
   createRunStore,
+  deferRun,
   failAbandonedRuns,
   FencedWorkerError,
   LEASE_TTL_MS,
   MAX_RECOVERIES,
+  MissingWorkerLeaseError,
   releaseLease,
+  setRunKind,
   type WorkerLeaseContext,
 } from '../../server/worker/runs.ts'
 
@@ -217,9 +219,9 @@ describe('US-08 Phase 1: Database Schema and Migration Artifacts', () => {
     assert.ok(sweepIndex, 'runs_lease_sweep_idx exists')
   })
 
-  it('migration 0024_durable_job_leases.sql exists and contains expected DDL statements', () => {
-    const migrationPath = path.resolve('server/db/drizzle/0024_durable_job_leases.sql')
-    assert.ok(existsSync(migrationPath), 'Migration 0024 exists on disk')
+  it('migration 0025_durable_job_leases.sql exists and contains expected DDL statements', () => {
+    const migrationPath = path.resolve('server/db/drizzle/0025_durable_job_leases.sql')
+    assert.ok(existsSync(migrationPath), 'Migration 0025 exists on disk')
     const sqlContent = readFileSync(migrationPath, 'utf8')
     assert.match(sqlContent, /ALTER TABLE "runs" ADD COLUMN "lease_owner" text/)
     assert.match(sqlContent, /ALTER TABLE "runs" ADD COLUMN "lease_token" uuid/)
@@ -241,6 +243,29 @@ describe('US-08 Phase 1: Database Schema and Migration Artifacts', () => {
     )
     assert.match(sqlContent, /ALTER TABLE "runs" ADD COLUMN "untested_candidate" jsonb/)
     assert.match(sqlContent, /CREATE INDEX "runs_lease_sweep_idx" ON "runs"/)
+  })
+
+  it('Drizzle journal and snapshot ancestry preserve main 0024 before US-08 0025', () => {
+    const journal = JSON.parse(
+      readFileSync(path.resolve('server/db/drizzle/meta/_journal.json'), 'utf8'),
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> }
+    const entry24 = journal.entries[24]
+    const entry25 = journal.entries[25]
+    assert.equal(entry24?.idx, 24)
+    assert.equal(entry24?.tag, '0024_repository_security_scans')
+    assert.equal(entry25?.idx, 25)
+    assert.equal(entry25?.tag, '0025_durable_job_leases')
+    assert.ok((entry25?.when ?? 0) > (entry24?.when ?? 0), '0025 timestamp follows 0024')
+
+    const snap24 = JSON.parse(
+      readFileSync(path.resolve('server/db/drizzle/meta/0024_snapshot.json'), 'utf8'),
+    ) as { id: string }
+    const snap25 = JSON.parse(
+      readFileSync(path.resolve('server/db/drizzle/meta/0025_snapshot.json'), 'utf8'),
+    ) as { prevId: string; tables: Record<string, unknown> }
+    assert.equal(snap25.prevId, snap24.id)
+    assert.ok('public.repository_security_scans' in snap25.tables)
+    assert.ok('public.runs' in snap25.tables)
   })
 
   it('verifies defaults: LEASE_TTL_MS is 120s, HEARTBEAT_INTERVAL_MS is 30s, MAX_RECOVERIES is 3', () => {
@@ -458,6 +483,72 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
           assert.match(error.message, /lease expired at/)
           return true
         },
+      )
+    })
+
+    it('F-001: assertActiveLease calls .for("share") explicitly — no duck-type fallback', async () => {
+      // Verify that assertActiveLease issues the explicit FOR SHARE row lock
+      // rather than relying on the removed duck-type capability check.
+      // The mock wires .for() to track the called mode and fails if the
+      // old plain .limit() path is taken instead.
+      const leasedUntil = new Date(Date.now() + 60_000)
+      const leaseToken = 'f001-token'
+
+      let forModeCalled: string | null = null
+
+      const mockDb = {
+        select() {
+          return {
+            from() {
+              return {
+                where() {
+                  return {
+                    for(mode: string) {
+                      forModeCalled = mode
+                      return {
+                        limit: async () => [
+                          {
+                            id: RUN_ID,
+                            status: 'running',
+                            leaseOwner: WORKER_1,
+                            leaseToken,
+                            leaseGeneration: 1,
+                            leasedUntil,
+                          },
+                        ],
+                      }
+                    },
+                    // If assertActiveLease skips .for() and calls .limit()
+                    // directly, this throws, making the test fail loudly.
+                    limit: async (): Promise<never> => {
+                      throw new Error(
+                        'F-001 violation: assertActiveLease called .limit() without .for("share")',
+                      )
+                    },
+                  }
+                },
+              }
+            },
+          }
+        },
+      } as unknown as Parameters<typeof assertActiveLease>[0]
+
+      const context: WorkerLeaseContext = {
+        runId: RUN_ID,
+        workerId: WORKER_1,
+        leaseToken,
+        leaseGeneration: 1,
+        leasedUntil,
+      }
+
+      await assert.doesNotReject(async () => {
+        await assertActiveLease(mockDb, context)
+      })
+
+      assert.equal(
+        forModeCalled,
+        'share',
+        'assertActiveLease must call .for("share") on the select chain',
       )
     })
   })
@@ -933,7 +1024,7 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
       assert.equal(currentRun.leaseGeneration, 2)
     })
 
-    it('allows re-acquiring running run when retry=true', async () => {
+    it('FINDING-US08-17: prevents retry=true from stealing an active unexpired lease and enforces expiry in SQL predicate', async () => {
       const now = new Date('2026-11-23T00:01:00Z')
       const activeUntil = new Date('2026-11-23T00:03:00Z')
       let currentRun = makeRun({
@@ -944,6 +1035,8 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
         leaseGeneration: 1,
         leasedUntil: activeUntil,
       })
+      let compiledSql = ''
+      let auditWrites = 0
 
       const mockDb = {
         transaction: async <T>(cb: (tx: Db) => Promise<T>): Promise<T> =>
@@ -952,11 +1045,20 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
           return {
             set(vals: Record<string, unknown>) {
               return {
-                where() {
+                where(cond: SQL) {
                   return {
                     returning: async () => {
+                      compiledSql = new PgDialect().sqlToQuery(cond).sql
+                      const isEligible =
+                        currentRun.execution === 'worker' &&
+                        (currentRun.status === 'queued' ||
+                          (currentRun.status === 'running' &&
+                            (currentRun.leasedUntil === null ||
+                              currentRun.leasedUntil.getTime() <= now.getTime())))
+                      if (!isEligible) return []
                       currentRun = {
                         ...currentRun,
+                        status: 'running',
                         leaseOwner: vals.leaseOwner as string,
                         leaseToken: vals.leaseToken as string,
                         leaseGeneration: currentRun.leaseGeneration + 1,
@@ -972,15 +1074,240 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
         },
         insert() {
           return {
-            values: async () => {},
+            values: async () => {
+              auditWrites += 1
+            },
           }
         },
       } as unknown as Db
 
-      const lease = await acquireLease(mockDb, RUN_ID, WORKER_1, { now, retry: true })
+      const stolen = await acquireLease(mockDb, RUN_ID, WORKER_2, { now, retry: true })
+      assert.equal(stolen, null, 'retry=true must NEVER steal an active unexpired lease')
+      assert.match(
+        compiledSql,
+        /leased_until/i,
+        'Compiled SQL WHERE predicate must check leased_until even when retry=true',
+      )
+      assert.equal(currentRun.leaseOwner, WORKER_1)
+      assert.equal(currentRun.leaseToken, 'token-1')
+      assert.equal(currentRun.leaseGeneration, 1)
+      assert.equal(auditWrites, 0)
+    })
+
+    it('FINDING-US08-17: allows retry=true against an expired lease with generation increment and token rotation', async () => {
+      const now = new Date('2026-11-23T00:05:00Z')
+      const expiredUntil = new Date('2026-11-23T00:03:00Z')
+      let currentRun = makeRun({
+        status: 'running',
+        execution: 'worker',
+        leaseOwner: WORKER_1,
+        leaseToken: 'token-1',
+        leaseGeneration: 1,
+        leasedUntil: expiredUntil,
+      })
+
+      const mockDb = {
+        transaction: async <T>(cb: (tx: Db) => Promise<T>): Promise<T> =>
+          cb(mockDb as unknown as Db),
+        update() {
+          return {
+            set(vals: Record<string, unknown>) {
+              return {
+                where() {
+                  return {
+                    returning: async () => {
+                      const isExpired =
+                        currentRun.leasedUntil === null ||
+                        currentRun.leasedUntil.getTime() <= now.getTime()
+                      if (currentRun.execution !== 'worker' || !isExpired) return []
+                      currentRun = {
+                        ...currentRun,
+                        status: 'running',
+                        leaseOwner: vals.leaseOwner as string,
+                        leaseToken: vals.leaseToken as string,
+                        leaseGeneration: currentRun.leaseGeneration + 1,
+                        leasedUntil: vals.leasedUntil as Date,
+                      }
+                      return [{ id: currentRun.id, leaseGeneration: currentRun.leaseGeneration }]
+                    },
+                  }
+                },
+              }
+            },
+          }
+        },
+        insert() {
+          return { values: async () => {} }
+        },
+      } as unknown as Db
+
+      const lease = await acquireLease(mockDb, RUN_ID, WORKER_2, { now, retry: true })
       assert.ok(lease)
-      assert.equal(lease.workerId, WORKER_1)
+      assert.equal(lease.workerId, WORKER_2)
       assert.equal(lease.leaseGeneration, 2)
+      assert.notEqual(lease.leaseToken, 'token-1')
+    })
+
+    it('FINDING-US08-17: supports explicit transient retry release and serialized concurrent acquisition (only 1 winner)', async () => {
+      const now = new Date('2026-11-23T00:01:00Z')
+      let currentRun = makeRun({ status: 'queued', execution: 'worker', leaseGeneration: 0 })
+      const auditEventsWritten: Array<{ eventType: string; payload?: Record<string, unknown> }> = []
+      let lockQueue = Promise.resolve()
+
+      const withRowLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+        let releaseLock!: () => void
+        const next = new Promise<void>((resolve) => {
+          releaseLock = resolve
+        })
+        const prev = lockQueue
+        lockQueue = prev.then(() => next)
+        await prev
+        try {
+          return await fn()
+        } finally {
+          releaseLock()
+        }
+      }
+
+      const casMockDb = {
+        transaction: async <T>(cb: (tx: Db) => Promise<T>): Promise<T> =>
+          withRowLock(() => cb(casMockDb as unknown as Db)),
+        update() {
+          return {
+            set(vals: Record<string, unknown>) {
+              return {
+                where(cond: SQL) {
+                  return {
+                    returning: async () => {
+                      const query = new PgDialect().sqlToQuery(cond)
+                      if (query.sql.includes('"runs"."lease_token" =')) {
+                        // releaseLease CAS predicate check
+                        const matchesLease =
+                          currentRun.status === 'running' &&
+                          query.params.includes(currentRun.leaseOwner) &&
+                          query.params.includes(currentRun.leaseToken) &&
+                          query.params.includes(currentRun.leaseGeneration)
+                        if (!matchesLease) return []
+                        currentRun = {
+                          ...currentRun,
+                          status: (vals.status as string | undefined) ?? currentRun.status,
+                          leaseOwner: null,
+                          leaseToken: null,
+                          leasedUntil: null,
+                          heartbeatAt: null,
+                          version: currentRun.version + 1,
+                        }
+                        return [{ id: currentRun.id }]
+                      }
+
+                      // acquireLease CAS predicate check
+                      const isEligible =
+                        currentRun.execution === 'worker' &&
+                        (currentRun.status === 'queued' ||
+                          (currentRun.status === 'running' &&
+                            (currentRun.leasedUntil === null ||
+                              currentRun.leasedUntil.getTime() <= now.getTime())))
+                      if (!isEligible) return []
+                      currentRun = {
+                        ...currentRun,
+                        status: 'running',
+                        leaseOwner: vals.leaseOwner as string,
+                        leaseToken: vals.leaseToken as string,
+                        leaseGeneration: currentRun.leaseGeneration + 1,
+                        leasedUntil: vals.leasedUntil as Date,
+                        heartbeatAt: vals.heartbeatAt as Date,
+                        version: currentRun.version + 1,
+                      }
+                      return [{ id: currentRun.id, leaseGeneration: currentRun.leaseGeneration }]
+                    },
+                  }
+                },
+              }
+            },
+          }
+        },
+        insert() {
+          return {
+            values: async (v: { eventType: string; payload?: Record<string, unknown> }) => {
+              auditEventsWritten.push(v)
+            },
+          }
+        },
+      } as unknown as Db
+
+      // Concurrent acquisition race across 3 workers (serialized by simulated row lock)
+      const results = await Promise.all([
+        acquireLease(casMockDb, RUN_ID, WORKER_1, { now }),
+        acquireLease(casMockDb, RUN_ID, WORKER_2, { now }),
+        acquireLease(casMockDb, RUN_ID, 'worker-3', { now }),
+      ])
+      const winners = results.filter((r): r is WorkerLeaseContext => r !== null)
+      assert.equal(winners.length, 1, 'Strictly one concurrent worker must win the lease')
+      const lease1 = winners[0]
+      assert.ok(lease1)
+      assert.equal(lease1.leaseGeneration, 1)
+
+      // Explicit transient retry release transitions back to queued cleanly
+      const released = await releaseLease(casMockDb, lease1, { nextStatus: 'queued', now })
+      assert.equal(released, true)
+      assert.equal(currentRun.status, 'queued')
+      assert.equal(currentRun.leaseOwner, null)
+      assert.equal(currentRun.leaseToken, null)
+
+      // Retry can now reacquire and rotates token + increments generation
+      const lease2 = await acquireLease(casMockDb, RUN_ID, WORKER_2, { now, retry: true })
+      assert.ok(lease2)
+      assert.equal(lease2.leaseGeneration, 2)
+      assert.notEqual(lease2.leaseToken, lease1.leaseToken)
+
+      // Stale worker cannot release replacement lease (neither queued nor terminal)
+      assert.equal(await releaseLease(casMockDb, lease1, { nextStatus: 'queued', now }), false)
+      assert.equal(
+        await releaseLease(casMockDb, lease1, { terminalStatus: 'failed', reason: 'stale', now }),
+        false,
+      )
+      assert.equal(currentRun.status, 'running')
+      assert.equal(currentRun.leaseOwner, WORKER_2)
+      assert.equal(currentRun.leaseToken, lease2.leaseToken)
+      assert.equal(currentRun.leaseGeneration, 2)
+    })
+
+    it('FINDING-US08-17: markRunning without workerId only claims execution=local and refuses worker runs', async () => {
+      const sqlQueries: string[] = []
+      let currentExecution = 'worker'
+      const mockDb = {
+        transaction: async <T>(cb: (tx: Db) => Promise<T>): Promise<T> =>
+          cb(mockDb as unknown as Db),
+        update() {
+          return {
+            set() {
+              return {
+                where(cond: SQL) {
+                  return {
+                    returning: async () => {
+                      sqlQueries.push(new PgDialect().sqlToQuery(cond).sql)
+                      if (currentExecution !== 'local') return []
+                      return [{ id: RUN_ID }]
+                    },
+                  }
+                },
+              }
+            },
+          }
+        },
+        insert() {
+          return { values: async () => {} }
+        },
+      } as unknown as Db
+
+      const store = createRunStore(mockDb)
+      const workerRejected = await store.markRunning(RUN_ID, true)
+      assert.equal(workerRejected, false, 'worker run must reject unfenced markRunning(retry=true)')
+      assert.match(sqlQueries[0] ?? '', /"runs"\."execution"\s*=/)
+
+      currentExecution = 'local'
+      const localAllowed = await store.markRunning(RUN_ID, false)
+      assert.equal(localAllowed, true, 'local execution remains supported without workerId')
     })
 
     it('rejects acquisition for runs in terminal statuses (succeeded, failed, aborted)', async () => {
@@ -1198,11 +1525,48 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
       assert.equal(acquiredWorker, WORKER_1)
     })
 
-    it('deferRun clears lease columns when returning run to queued', async () => {
+    it('deferRun clears lease columns when returning run to queued with active lease', async () => {
       let updatedValues: Record<string, unknown> | undefined
+      const token = randomUUID()
+      const leaseContext: WorkerLeaseContext = {
+        runId: RUN_ID,
+        workerId: WORKER_1,
+        leaseToken: token,
+        leaseGeneration: 1,
+        leasedUntil: new Date(Date.now() + 120_000),
+      }
       const mockDb = {
         transaction: async <T>(cb: (tx: Db) => Promise<T>): Promise<T> =>
           cb(mockDb as unknown as Db),
+        select() {
+          return {
+            from() {
+              return {
+                where() {
+                  return {
+                    for() {
+                      return {
+                        limit: async () => [
+                          {
+                            id: RUN_ID,
+                            execution: 'worker',
+                            status: 'running',
+                            kind: 'ci',
+                            version: 1,
+                            leaseOwner: WORKER_1,
+                            leaseToken: token,
+                            leaseGeneration: 1,
+                            leasedUntil: leaseContext.leasedUntil,
+                          },
+                        ],
+                      }
+                    },
+                  }
+                },
+              }
+            },
+          }
+        },
         update() {
           return {
             set(vals: Record<string, unknown>) {
@@ -1225,11 +1589,15 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
       } as unknown as Db
 
       const store = createRunStore(mockDb)
-      const deferred = await store.deferRun(RUN_ID, {
-        provider: 'openai',
-        resumeAt: new Date(Date.now() + 60_000),
-        reason: 'Rate limit exceeded',
-      })
+      const deferred = await store.deferRun(
+        RUN_ID,
+        {
+          provider: 'openai',
+          resumeAt: new Date(Date.now() + 60_000),
+          reason: 'Rate limit exceeded',
+        },
+        leaseContext,
+      )
 
       assert.equal(deferred, true)
       assert.ok(updatedValues)
@@ -1390,6 +1758,77 @@ describe(
         reason: 'Live integration pass',
       })
       assert.equal(released, true)
+    })
+
+    it('FINDING-US08-17 Live Postgres: concurrent acquireLease allows 1 winner and blocks retry=true lease theft', async () => {
+      const { runId } = await createLiveRun()
+      const workers = [
+        `vps-race-1-${randomUUID()}`,
+        `vps-race-2-${randomUUID()}`,
+        `vps-race-3-${randomUUID()}`,
+        `vps-race-4-${randomUUID()}`,
+      ]
+
+      // 4 workers race concurrently on the exact same PostgreSQL row
+      const raced = await Promise.all(workers.map((w) => acquireLease(db(), runId, w)))
+      const winners = raced.filter((l): l is WorkerLeaseContext => l !== null)
+      assert.equal(winners.length, 1, 'Strictly one concurrent worker must win in Postgres')
+
+      const activeLease = winners[0]
+      assert.ok(activeLease)
+      const challenger = workers.find((w) => w !== activeLease.workerId)
+      assert.ok(challenger)
+
+      // Retried job MUST NOT steal the live unexpired lease
+      const stolen = await acquireLease(db(), runId, challenger, { retry: true })
+      assert.equal(
+        stolen,
+        null,
+        'retry=true must never steal an active unexpired lease in Postgres',
+      )
+
+      // Fenced transient retry release returns run cleanly to queued, allowing reacquire with incremented generation
+      const releasedForRetry = await releaseLease(db(), activeLease, { nextStatus: 'queued' })
+      assert.equal(releasedForRetry, true)
+
+      const retriedLease = await acquireLease(db(), runId, challenger, { retry: true })
+      assert.ok(retriedLease)
+      assert.equal(retriedLease.leaseGeneration, 2)
+      assert.notEqual(retriedLease.leaseToken, activeLease.leaseToken)
+
+      // Stale worker cannot release, defer, or mutate run kind
+      assert.equal(await releaseLease(db(), activeLease, { nextStatus: 'queued' }), false)
+      await assert.rejects(() => setRunKind(db(), runId, 'cd', activeLease), FencedWorkerError)
+      await assert.rejects(
+        () =>
+          deferRun(
+            db(),
+            runId,
+            { provider: 'openai', resumeAt: new Date(Date.now() + 60_000), reason: 'stale' },
+            activeLease,
+          ),
+        FencedWorkerError,
+      )
+      await assert.rejects(() => setRunKind(db(), runId, 'cd'), MissingWorkerLeaseError)
+      await assert.rejects(
+        () =>
+          deferRun(db(), runId, {
+            provider: 'openai',
+            resumeAt: new Date(Date.now() + 60_000),
+            reason: 'missing',
+          }),
+        MissingWorkerLeaseError,
+      )
+
+      // Active worker can update kind and defer with atomic lease clearing
+      await setRunKind(db(), runId, 'cd', retriedLease)
+      const deferred = await deferRun(
+        db(),
+        runId,
+        { provider: 'openai', resumeAt: new Date(Date.now() + 60_000), reason: 'Rate limit' },
+        retriedLease,
+      )
+      assert.equal(deferred, true)
     })
   },
 )

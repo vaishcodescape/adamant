@@ -4,6 +4,8 @@ import { type RunRecorder } from './recorder.ts'
 export interface PullRequestRef {
   readonly number: number
   readonly url: string
+  readonly headSha?: string | undefined
+  readonly state?: 'open' | 'closed' | undefined
   readonly closedByMaintainer?: boolean | undefined
   readonly outcomeReason?: string | undefined
   readonly created?: boolean | undefined

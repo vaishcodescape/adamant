@@ -4,11 +4,14 @@ import { generateKeyPairSync } from 'node:crypto'
 import {
   createGitHubClient,
   AmbiguousPullRequestError,
+  GitHubApiError,
+  PullRequestBaseMismatchError,
   type GitHubAppConfig,
   type GitHubClient,
 } from '../../server/worker/github.ts'
 import { GitWorkspace, GitDeniedError } from '../../server/worker/git.ts'
 import { createGitHubGitProvider } from '../../server/worker/git-provider.ts'
+import { createRunProviders } from '../../server/worker/providers.ts'
 import { createPostgresRecorder, PublicationConflictError } from '../../server/worker/recorder.ts'
 import {
   replacePublishedCandidate,
@@ -16,13 +19,16 @@ import {
   CandidateReplacementError,
   type WorkerLeaseContext,
 } from '../../server/worker/runs.ts'
+import { compileHealGraph } from '../../server/agent/graph.ts'
 import { createNodes } from '../../server/agent/nodes.ts'
 import {
   type AgentDependencies,
   type GitProvider,
+  type LlmProvider,
+  type PullRequestRef,
   type SandboxProvider,
 } from '../../server/agent/deps.ts'
-import { type RunRecorder } from '../../server/agent/recorder.ts'
+import { createMemoryRecorder, type RunRecorder } from '../../server/agent/recorder.ts'
 import { type AgentState } from '../../server/agent/state.ts'
 import { runs, approvals, sandboxResults, auditEvents, type Db } from '../../server/db/client.ts'
 
@@ -1258,6 +1264,92 @@ describe('US-08 Phase 3: Idempotent GitHub PR Gateway & Conflict Reconciliation'
 
       assert.equal(res.verified, false)
       assert.equal(res.reason, 'inverted_parent_order')
+    })
+
+    it('F-003: merge verification API error is logged as console.warn and returns unverified result without leaking sensitive data', async () => {
+      // Trigger the .catch() on verifyMergedPullRequest inside findPullRequestByHead.
+      // verifyMergedPullRequest throws (rather than returning) when its own internal
+      // token fetch or PR fetch fails — the commit-fetch error is swallowed internally
+      // and returns merge_commit_evidence_unavailable without throwing. So we simulate
+      // an unexpected throw by making the PR individual fetch (/pulls/404) throw.
+      //
+      // Verify:
+      //   1. console.warn is called with PR number and owner/name.
+      //   2. The warn message does NOT contain tokens, privateKey, or credentials.
+      //   3. The result is returned as unverified (mergeVerified: false).
+      const warnings: string[] = []
+      const originalWarn = console.warn
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args.map(String).join(' '))
+      }
+
+      try {
+        const fetchImpl = async (url: string): Promise<Response> => {
+          if (url.includes('/access_tokens')) {
+            return mockResponse({ token: 'super-secret-tok', expires_at: '2099-01-01T00:00:00Z' })
+          }
+          if (url.includes('/pulls?')) {
+            // List endpoint returns a closed merged PR
+            return mockResponse([
+              {
+                number: 404,
+                html_url: 'https://github.com/org/repo/pull/404',
+                state: 'closed',
+                merged: true,
+                head: { ref: 'adamant/f003-run', sha: 'cand-f003' },
+                base: { ref: 'main', sha: 'base-f003' },
+              },
+            ])
+          }
+          if (url.includes('/pulls/404')) {
+            // The individual PR fetch inside verifyMergedPullRequest throws —
+            // this causes verifyMergedPullRequest itself to reject, triggering
+            // the .catch() in findPullRequestByHead that logs the console.warn.
+            throw new Error('GitHub API unavailable: connection reset by peer')
+          }
+          return mockResponse({}, 404)
+        }
+
+        const client = createGitHubClient(TEST_CONFIG, fetchImpl)
+        const result = await client.findPullRequestByHead({
+          installationId: 'inst-f003',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/f003-run',
+          expectedBase: 'main',
+          candidateHeadSha: 'cand-f003',
+        })
+
+        // The .catch on verifyMergedPullRequest returns { verified: false },
+        // so the merged PR falls through as unverified.
+        assert.ok(
+          result !== null,
+          'findPullRequestByHead must return a result for a closed merged PR',
+        )
+        assert.equal(result?.merged, true, 'result must reflect that the PR was merged')
+        assert.equal(
+          result?.mergeVerified,
+          false,
+          'mergeVerified must be false when verification throws',
+        )
+      } finally {
+        console.warn = originalWarn
+      }
+
+      // 1. console.warn was called at least once
+      assert.ok(warnings.length > 0, 'console.warn must be called on merge verification error')
+
+      // 2. The warning contains identifying context: PR number and owner/name
+      const warnText = warnings.join('\n')
+      assert.ok(warnText.includes('PR #404'), 'warn must include the PR number')
+      assert.ok(warnText.includes('org/repo'), 'warn must include owner/name')
+
+      // 3. No sensitive credential data leaked into the log
+      assert.ok(!warnText.includes('super-secret-tok'), 'warn must NOT include the access token')
+      assert.ok(
+        !warnText.includes('privateKey') && !warnText.includes('BEGIN'),
+        'warn must NOT include the private key',
+      )
     })
   })
 
@@ -2662,6 +2754,1165 @@ describe('US-08 Phase 3: Idempotent GitHub PR Gateway & Conflict Reconciliation'
 
       assert.equal(approval.status, 'invalidated')
       assert.equal(approval.invalidatedReason, 'candidate_changed')
+    })
+  })
+
+  // --------------------------------------------------------------------------
+  // Suite 9: FINDING-US08-18 (PR Lookup Errors, Merged/Diverged Dispatch, Unified Fallback)
+  // --------------------------------------------------------------------------
+  describe('9. FINDING-US08-18: PR Lookup Errors, Merged/Diverged Dispatch & Unified Fallback', () => {
+    const baseState = (runId = 'run-18'): AgentState =>
+      ({
+        runId,
+        repository: { owner: 'org', name: 'repo', defaultBranch: 'main', installationId: 'inst-1' },
+        baseSha: 'base-sha',
+        sourceSha: 'base-sha',
+        status: 'publishing',
+        kind: 'ci',
+        dependencyRepair: false,
+        attemptNumber: 1,
+        maxAttempts: 4,
+        failure: { failingTests: ['testA'], firstError: 'Error', location: 'file.ts' },
+        candidateHash: 'cand-hash-18',
+        candidatePatch: 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n',
+        sandboxResult: { verdict: 'pass', commands: ['npm test'] },
+        deployEnvironment: null,
+        deployWorkflow: null,
+        unverifiedCandidate: false,
+      }) as unknown as AgentState
+
+    it('FINDING-US08-18: openPrNode propagates transient GitHub/timeout findPr errors without commit, push, or PR creation', async () => {
+      let commitCalls = 0
+      let pushCalls = 0
+      let openPrCalls = 0
+      const recorder = createMemoryRecorder()
+
+      for (const err of [
+        new GitHubApiError(503, 'GitHub service unavailable'),
+        new GitHubApiError(429, 'Rate limit exceeded'),
+        Object.assign(new Error('Request timed out'), { name: 'TimeoutError' }),
+        Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }),
+      ]) {
+        const nodes = createNodes({
+          git: {
+            async commit() {
+              commitCalls++
+            },
+            async push() {
+              pushCalls++
+              return 'head-sha'
+            },
+            async openPr() {
+              openPrCalls++
+              return { number: 1, url: 'https://github.com/org/repo/pull/1' }
+            },
+            async mergePr() {},
+            async findPr() {
+              throw err
+            },
+          } as unknown as GitProvider,
+          recorder,
+          sandbox: {} as SandboxProvider,
+        } as unknown as AgentDependencies)
+
+        await assert.rejects(
+          () => nodes.openPrNode(baseState('run-18-transient')),
+          (caught) => {
+            assert.equal(caught, err)
+            return true
+          },
+        )
+      }
+
+      assert.equal(commitCalls, 0)
+      assert.equal(pushCalls, 0)
+      assert.equal(openPrCalls, 0)
+      assert.equal(
+        recorder.audits.some((a) => a.eventType === 'run.publish_failed'),
+        false,
+        'Transient lookup failures must propagate cleanly for retry instead of permanent publish_failed',
+      )
+    })
+
+    it('FINDING-US08-18: openPrNode fails closed on deterministic PullRequestBaseMismatchError / AmbiguousPullRequestError from findPr', async () => {
+      for (const err of [
+        new PullRequestBaseMismatchError('Open pull request #5 targets base dev, expected main'),
+        new AmbiguousPullRequestError('Multiple open PRs found'),
+      ]) {
+        let commitCalls = 0
+        let pushCalls = 0
+        let openPrCalls = 0
+        const recorder = createMemoryRecorder()
+
+        const nodes = createNodes({
+          git: {
+            async commit() {
+              commitCalls++
+            },
+            async push() {
+              pushCalls++
+              return 'head-sha'
+            },
+            async openPr() {
+              openPrCalls++
+              return { number: 1, url: 'https://github.com/org/repo/pull/1' }
+            },
+            async mergePr() {},
+            async findPr() {
+              throw err
+            },
+          } as unknown as GitProvider,
+          recorder,
+          sandbox: {} as SandboxProvider,
+        } as unknown as AgentDependencies)
+
+        const res = await nodes.openPrNode(baseState('run-18-deterministic'))
+        assert.equal(res.status, 'failed')
+        assert.equal(commitCalls, 0)
+        assert.equal(pushCalls, 0)
+        assert.equal(openPrCalls, 0)
+        assert.ok(recorder.audits.some((a) => a.eventType === 'run.publish_failed'))
+      }
+    })
+
+    it('FINDING-US08-18: verified merged PR in preflight reconciles cleanly to completed/END without commit, push, openPr, or mergePr', async () => {
+      let commitCalls = 0
+      let pushCalls = 0
+      let openPrCalls = 0
+      let mergePrCalls = 0
+      const recorder = createMemoryRecorder()
+
+      const graph = compileHealGraph({
+        git: {
+          async fetch() {},
+          async checkout() {},
+          async getFailureLogs() {
+            return 'Test failed'
+          },
+          async applyPatch() {},
+          async resetToBase() {},
+          async readFile() {
+            return { path: 'a.ts', text: 'const x = 1' }
+          },
+          async listFiles() {
+            return ['a.ts']
+          },
+          async search() {
+            return ''
+          },
+          async conflictStillActive() {
+            return false
+          },
+          async commit() {
+            commitCalls++
+          },
+          async push() {
+            pushCalls++
+            return 'head-sha'
+          },
+          async openPr() {
+            openPrCalls++
+            return { number: 1, url: 'https://github.com/org/repo/pull/1' }
+          },
+          async mergePr() {
+            mergePrCalls++
+          },
+          async findPr(): Promise<PullRequestRef | null> {
+            return {
+              number: 88,
+              url: 'https://github.com/org/repo/pull/88',
+              headSha: 'verified-head-88',
+              state: 'closed',
+              merged: true,
+              mergeVerified: true,
+            }
+          },
+        } as unknown as GitProvider,
+        sandbox: {
+          runValidation: async () => ({ verdict: 'pass', commands: ['npm test'], output: 'ok' }),
+        } as SandboxProvider,
+        llm: {
+          diagnose: async () => 'diag',
+          plan: async () => 'plan',
+          patch: async () =>
+            'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n',
+        } as unknown as LlmProvider,
+        recorder,
+      })
+
+      const finalState = await graph.invoke({
+        runId: 'run-18-merged-ok',
+        repository: { owner: 'org', name: 'repo', defaultBranch: 'main', installationId: 'inst-1' },
+        baseSha: 'base-sha',
+      })
+
+      assert.equal(finalState.status, 'completed')
+      assert.equal(finalState.prNumber, 88)
+      assert.equal(commitCalls, 0)
+      assert.equal(pushCalls, 0)
+      assert.equal(openPrCalls, 0)
+      assert.equal(mergePrCalls, 0)
+      assert.equal(await recorder.publishedPrNumber(), 88)
+      assert.equal(await recorder.publishedHeadSha(), 'verified-head-88')
+      assert.ok(recorder.audits.some((a) => a.eventType === 'run.merged'))
+    })
+
+    it('FINDING-US08-18: merged PR with absent, failed, or ambiguous merge verification fails closed to awaiting_hitl without Git side effects', async () => {
+      for (const variant of [
+        { mergeVerified: false, outcomeReason: 'merged_commit_unverified' },
+        { mergeVerified: undefined, outcomeReason: undefined },
+        { mergeVerified: false, outcomeReason: 'verification_ambiguous' },
+      ]) {
+        let commitCalls = 0
+        let pushCalls = 0
+        let openPrCalls = 0
+        let mergePrCalls = 0
+        const recorder = createMemoryRecorder()
+
+        const graph = compileHealGraph({
+          git: {
+            async fetch() {},
+            async checkout() {},
+            async getFailureLogs() {
+              return 'Test failed'
+            },
+            async applyPatch() {},
+            async resetToBase() {},
+            async readFile() {
+              return { path: 'a.ts', text: 'const x = 1' }
+            },
+            async listFiles() {
+              return ['a.ts']
+            },
+            async search() {
+              return ''
+            },
+            async conflictStillActive() {
+              return false
+            },
+            async commit() {
+              commitCalls++
+            },
+            async push() {
+              pushCalls++
+              return 'head-sha'
+            },
+            async openPr() {
+              openPrCalls++
+              return { number: 1, url: 'https://github.com/org/repo/pull/1' }
+            },
+            async mergePr() {
+              mergePrCalls++
+            },
+            async findPr(): Promise<PullRequestRef | null> {
+              return {
+                number: 89,
+                url: 'https://github.com/org/repo/pull/89',
+                headSha: 'unverified-head-89',
+                state: 'closed',
+                merged: true,
+                ...(variant.mergeVerified !== undefined
+                  ? { mergeVerified: variant.mergeVerified }
+                  : {}),
+                ...(variant.outcomeReason !== undefined
+                  ? { outcomeReason: variant.outcomeReason }
+                  : {}),
+              }
+            },
+          } as unknown as GitProvider,
+          sandbox: {
+            runValidation: async () => ({ verdict: 'pass', commands: ['npm test'], output: 'ok' }),
+          } as SandboxProvider,
+          llm: {
+            diagnose: async () => 'diag',
+            plan: async () => 'plan',
+            patch: async () =>
+              'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n',
+          } as unknown as LlmProvider,
+          recorder,
+        })
+
+        const finalState = await graph.invoke({
+          runId: 'run-18-merged-unverified',
+          repository: {
+            owner: 'org',
+            name: 'repo',
+            defaultBranch: 'main',
+            installationId: 'inst-1',
+          },
+          baseSha: 'base-sha',
+        })
+
+        assert.equal(finalState.status, 'awaiting_hitl')
+        assert.equal(commitCalls, 0)
+        assert.equal(pushCalls, 0)
+        assert.equal(openPrCalls, 0)
+        assert.equal(mergePrCalls, 0)
+        assert.equal(await recorder.publishedPrNumber(), null)
+        assert.ok(
+          recorder.audits.some(
+            (a) =>
+              a.eventType === 'run.awaiting_review' &&
+              a.payload.reason === (variant.outcomeReason ?? 'merged_commit_unverified'),
+          ),
+        )
+      }
+    })
+
+    it('FINDING-US08-18: closed_pr_head_diverged, unverified closed PR, and unexpected closed state route to awaiting_hitl/END without merge', async () => {
+      for (const prOutcome of [
+        {
+          number: 91,
+          url: 'https://github.com/org/repo/pull/91',
+          state: 'closed' as const,
+          outcomeReason: 'closed_pr_head_diverged',
+          closedByMaintainer: false,
+        },
+        {
+          number: 92,
+          url: 'https://github.com/org/repo/pull/92',
+          state: 'closed' as const,
+        },
+        {
+          number: 93,
+          url: 'https://github.com/org/repo/pull/93',
+          outcomeReason: 'unexpected_blocking_state',
+        },
+      ]) {
+        let mergePrCalls = 0
+        const recorder = createMemoryRecorder()
+
+        const graph = compileHealGraph({
+          git: {
+            async fetch() {},
+            async checkout() {},
+            async getFailureLogs() {
+              return 'Test failed'
+            },
+            async applyPatch() {},
+            async resetToBase() {},
+            async readFile() {
+              return { path: 'a.ts', text: 'const x = 1' }
+            },
+            async listFiles() {
+              return ['a.ts']
+            },
+            async search() {
+              return ''
+            },
+            async conflictStillActive() {
+              return false
+            },
+            async commit() {},
+            async push() {
+              return 'head-sha-local'
+            },
+            async openPr() {
+              return prOutcome
+            },
+            async mergePr() {
+              mergePrCalls++
+            },
+            async findPr() {
+              return null
+            },
+          } as unknown as GitProvider,
+          sandbox: {
+            runValidation: async () => ({ verdict: 'pass', commands: ['npm test'], output: 'ok' }),
+          } as SandboxProvider,
+          llm: {
+            diagnose: async () => 'diag',
+            plan: async () => 'plan',
+            patch: async () =>
+              'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n',
+          } as unknown as LlmProvider,
+          recorder,
+        })
+
+        const finalState = await graph.invoke({
+          runId: `run-18-${prOutcome.number}`,
+          repository: {
+            owner: 'org',
+            name: 'repo',
+            defaultBranch: 'main',
+            installationId: 'inst-1',
+          },
+          baseSha: 'base-sha',
+        })
+
+        assert.equal(finalState.status, 'awaiting_hitl')
+        assert.equal(mergePrCalls, 0)
+        assert.equal(await recorder.publishedPrNumber(), null)
+        assert.ok(recorder.audits.some((a) => a.eventType === 'run.awaiting_review'))
+      }
+    })
+
+    it('FINDING-US08-18: HTTP 422 and Timeout fallbacks preserve full provenance and execute identical state dispatch', async () => {
+      // Case 1: 422 fallback discovers human-closed PR -> preserves closedByMaintainer=true and state='closed'
+      {
+        let postAttempted = false
+        let patchReopenCalled = false
+        const client = createGitHubClient(TEST_CONFIG, async (url, init) => {
+          if (url.includes('/access_tokens')) {
+            return mockResponse({ token: 'mock-token', expires_at: '2026-11-25T00:00:00Z' })
+          }
+          if (url.includes('/pulls?') && init?.method === 'GET') {
+            if (!postAttempted) return mockResponse([])
+            return mockResponse([
+              {
+                number: 201,
+                html_url: 'https://github.com/org/repo/pull/201',
+                state: 'closed',
+                merged: false,
+                head: { ref: 'adamant/run-201', sha: 'sha-201' },
+                base: { ref: 'main', sha: 'base-sha' },
+              },
+            ])
+          }
+          if (url.includes('/issues/201')) {
+            return mockResponse({ closed_by: { id: 99999, login: 'human-maintainer' } })
+          }
+          if (url.includes('/pulls/201') && init?.method === 'PATCH') {
+            patchReopenCalled = true
+            return mockResponse({ number: 201, html_url: 'https://github.com/org/repo/pull/201' })
+          }
+          if (url.includes('/pulls') && init?.method === 'POST') {
+            postAttempted = true
+            return mockResponse({ message: 'Already exists' }, 422)
+          }
+          return mockResponse({}, 404)
+        })
+
+        const res = await client.getOrCreatePullRequest({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-201',
+          base: 'main',
+          title: 'Fix',
+          body: 'Body',
+          candidateHeadSha: 'sha-201',
+          botUserId: 1001,
+        })
+        assert.equal(res.created, false)
+        assert.equal(res.state, 'closed')
+        assert.equal(res.closedByMaintainer, true)
+        assert.equal(patchReopenCalled, false)
+      }
+
+      // Case 2: 422 fallback discovers bot-closed PR -> reopens matching head, or fails closed on diverged head
+      {
+        let postAttempted = false
+        let patchCalls = 0
+        const client = createGitHubClient(TEST_CONFIG, async (url, init) => {
+          if (url.includes('/access_tokens')) {
+            return mockResponse({ token: 'mock-token', expires_at: '2026-11-25T00:00:00Z' })
+          }
+          if (url.includes('/pulls?') && init?.method === 'GET') {
+            if (!postAttempted) return mockResponse([])
+            return mockResponse([
+              {
+                number: 202,
+                html_url: 'https://github.com/org/repo/pull/202',
+                state: 'closed',
+                merged: false,
+                head: { ref: 'adamant/run-202', sha: 'matching-sha-202' },
+                base: { ref: 'main', sha: 'base-sha' },
+              },
+            ])
+          }
+          if (url.includes('/issues/202')) {
+            return mockResponse({ closed_by: { id: 1001, login: 'adamant[bot]' } })
+          }
+          if (url.includes('/pulls/202') && init?.method === 'PATCH') {
+            patchCalls++
+            return mockResponse({ number: 202, html_url: 'https://github.com/org/repo/pull/202' })
+          }
+          if (url.includes('/pulls') && init?.method === 'POST') {
+            postAttempted = true
+            return mockResponse({ message: 'Already exists' }, 422)
+          }
+          return mockResponse({}, 404)
+        })
+
+        const reopened = await client.getOrCreatePullRequest({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-202',
+          base: 'main',
+          title: 'Fix',
+          body: 'Body',
+          candidateHeadSha: 'matching-sha-202',
+          botUserId: 1001,
+        })
+        assert.equal(reopened.reopened, true)
+        assert.equal(reopened.state, 'open')
+        assert.equal(reopened.closedByMaintainer, false)
+        assert.equal(patchCalls, 1)
+
+        postAttempted = false
+        patchCalls = 0
+        const diverged = await client.getOrCreatePullRequest({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-202',
+          base: 'main',
+          title: 'Fix',
+          body: 'Body',
+          candidateHeadSha: 'other-sha-202',
+          botUserId: 1001,
+        })
+        assert.equal(diverged.outcomeReason, 'closed_pr_head_diverged')
+        assert.equal(diverged.state, 'closed')
+        assert.equal(patchCalls, 0)
+      }
+
+      // Case 3: Timeout fallback preserves merged + mergeVerified provenance (both verified and unverified)
+      {
+        let postAttempted = false
+        let mergeVerifiedCase = true
+        const client = createGitHubClient(TEST_CONFIG, async (url, init) => {
+          if (url.includes('/access_tokens')) {
+            return mockResponse({ token: 'mock-token', expires_at: '2026-11-25T00:00:00Z' })
+          }
+          if (url.includes('/pulls?') && init?.method === 'GET') {
+            if (!postAttempted) return mockResponse([])
+            return mockResponse([
+              {
+                number: 203,
+                html_url: 'https://github.com/org/repo/pull/203',
+                state: 'closed',
+                merged: true,
+                head: { ref: 'adamant/run-203', sha: 'cand-203' },
+                base: { ref: 'main', sha: 'base-sha' },
+              },
+            ])
+          }
+          if (url.includes('/pulls/203') && init?.method === 'GET') {
+            return mockResponse({
+              merged: true,
+              merged_at: '2026-11-25T00:00:00Z',
+              merge_commit_sha: 'merge-203',
+            })
+          }
+          if (url.includes('/commits/merge-203')) {
+            return mockResponse({
+              sha: 'merge-203',
+              parents: [
+                { sha: 'base-sha' },
+                { sha: mergeVerifiedCase ? 'cand-203' : 'untested-sha' },
+              ],
+            })
+          }
+          if (url.includes('/pulls') && init?.method === 'POST') {
+            postAttempted = true
+            const timeoutErr = new Error('The operation was aborted due to timeout')
+            timeoutErr.name = 'TimeoutError'
+            throw timeoutErr
+          }
+          return mockResponse({}, 404)
+        })
+
+        const verified = await client.getOrCreatePullRequest({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-203',
+          base: 'main',
+          title: 'Fix',
+          body: 'Body',
+          candidateHeadSha: 'cand-203',
+        })
+        assert.equal(verified.merged, true)
+        assert.equal(verified.mergeVerified, true)
+        assert.equal(verified.state, 'closed')
+        assert.equal(verified.created, false)
+
+        postAttempted = false
+        mergeVerifiedCase = false
+        const unverified = await client.getOrCreatePullRequest({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-203',
+          base: 'main',
+          title: 'Fix',
+          body: 'Body',
+          candidateHeadSha: 'cand-203',
+        })
+        assert.equal(unverified.merged, true)
+        assert.equal(unverified.mergeVerified, false)
+        assert.equal(unverified.outcomeReason, 'merged_commit_unverified')
+        assert.equal(unverified.state, 'closed')
+      }
+    })
+  })
+
+  describe('10. FINDING-US08-19: Exact Bot Identity for PR Closure Provenance', () => {
+    it('FINDING-US08-19: resolves exact bot user ID and login via GET /app and GET /users/{slug}[bot], caches identity, and rejects other [bot] accounts', async () => {
+      let appCalls = 0
+      let userCalls = 0
+      let currentClosedBy: { id: number; login: string; type?: string } = {
+        id: 77777,
+        login: 'adamant[bot]',
+        type: 'Bot',
+      }
+
+      const client = createGitHubClient(TEST_CONFIG, async (url) => {
+        if (url.endsWith('/access_tokens')) {
+          return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+        }
+        if (url.endsWith('/app')) {
+          appCalls += 1
+          return mockResponse({ id: 1001, slug: 'adamant' })
+        }
+        if (url.endsWith('/users/adamant%5Bbot%5D')) {
+          userCalls += 1
+          return mockResponse({ id: 77777, login: 'adamant[bot]', type: 'Bot' })
+        }
+        if (url.includes('/pulls?')) {
+          return mockResponse([
+            {
+              number: 301,
+              html_url: 'https://github.com/org/repo/pull/301',
+              state: 'closed',
+              merged: false,
+              head: { ref: 'adamant/run-301', sha: 'cand-301' },
+              base: { ref: 'main', sha: 'base-sha' },
+            },
+          ])
+        }
+        if (url.includes('/issues/301')) {
+          return mockResponse({ closed_by: currentClosedBy })
+        }
+        return mockResponse({}, 404)
+      })
+
+      const exactBotResult = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-301',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-301',
+      })
+      assert.equal(exactBotResult?.closedByMaintainer, false)
+      assert.equal(exactBotResult?.outcomeReason, undefined)
+      assert.equal(appCalls, 1)
+      assert.equal(userCalls, 1)
+
+      // Cached bot identity is reused without re-fetching /app or /users/{slug}[bot],
+      // and wildcard [bot] accounts such as dependabot[bot] or stale[bot] are rejected.
+      for (const foreignBot of [
+        { id: 49699333, login: 'dependabot[bot]', type: 'Bot' },
+        { id: 26384082, login: 'stale[bot]', type: 'Bot' },
+        { id: 77777, login: 'dependabot[bot]', type: 'Bot' },
+        { id: 88888, login: 'adamant[bot]', type: 'Bot' },
+        { id: 77777, login: 'adamant[bot]', type: 'User' },
+        { id: 99999, login: 'alice', type: 'User' },
+      ]) {
+        currentClosedBy = foreignBot
+        const rejected = await client.findPullRequestByHead({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-301',
+          expectedBase: 'main',
+          candidateHeadSha: 'cand-301',
+        })
+        assert.equal(rejected?.closedByMaintainer, true)
+        assert.equal(rejected?.outcomeReason, undefined)
+      }
+
+      assert.equal(appCalls, 1)
+      assert.equal(userCalls, 1)
+    })
+
+    it('FINDING-US08-19: uses configured appSlug to resolve /users/{slug}[bot] without /app and verifies case-insensitively', async () => {
+      let appCalls = 0
+      let userCalls = 0
+      let closedBy: { id: number; login: string; type?: string } = {
+        id: 88888,
+        login: 'Adamant-Custom[bot]',
+        type: 'Bot',
+      }
+
+      const client = createGitHubClient(
+        { ...TEST_CONFIG, appSlug: 'adamant-custom' },
+        async (url) => {
+          if (url.endsWith('/access_tokens')) {
+            return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+          }
+          if (url.endsWith('/app')) {
+            appCalls += 1
+            return mockResponse({ id: 1001, slug: 'should-not-need' })
+          }
+          if (url.endsWith('/users/adamant-custom%5Bbot%5D')) {
+            userCalls += 1
+            return mockResponse({ id: 88888, login: 'adamant-custom[bot]', type: 'Bot' })
+          }
+          if (url.includes('/pulls?')) {
+            return mockResponse([
+              {
+                number: 302,
+                html_url: 'https://github.com/org/repo/pull/302',
+                state: 'closed',
+                merged: false,
+                head: { ref: 'adamant/run-302', sha: 'cand-302' },
+                base: { ref: 'main', sha: 'base-sha' },
+              },
+            ])
+          }
+          if (url.includes('/issues/302')) return mockResponse({ closed_by: closedBy })
+          return mockResponse({}, 404)
+        },
+      )
+
+      const matched = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-302',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-302',
+      })
+      assert.equal(matched?.closedByMaintainer, false)
+      assert.equal(appCalls, 0)
+      assert.equal(userCalls, 1)
+
+      closedBy = { id: 99999, login: 'adamant[bot]', type: 'Bot' }
+      const wrongBot = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-302',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-302',
+      })
+      assert.equal(wrongBot?.closedByMaintainer, true)
+    })
+
+    it('FINDING-US08-19: never falls back to config.appId when bot identity resolution fails, and fails closed on missing/malformed provenance', async () => {
+      let appStatus = 500
+      let userStatus = 404
+      let closedBy: unknown = {
+        id: 1001, // Intentionally matches TEST_CONFIG.appId! Must NEVER be trusted as bot user ID.
+        login: 'adamant[bot]',
+        type: 'Bot',
+      }
+
+      const client = createGitHubClient(TEST_CONFIG, async (url) => {
+        if (url.endsWith('/access_tokens')) {
+          return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+        }
+        if (url.endsWith('/app')) {
+          return appStatus === 200
+            ? mockResponse({ id: 1001, slug: 'adamant' })
+            : mockResponse({}, appStatus)
+        }
+        if (url.endsWith('/users/adamant%5Bbot%5D')) {
+          return userStatus === 200
+            ? mockResponse({ id: 77777, login: 'adamant[bot]', type: 'Bot' })
+            : mockResponse({}, userStatus)
+        }
+        if (url.includes('/pulls?')) {
+          return mockResponse([
+            {
+              number: 303,
+              html_url: 'https://github.com/org/repo/pull/303',
+              state: 'closed',
+              merged: false,
+              head: { ref: 'adamant/run-303', sha: 'cand-303' },
+              base: { ref: 'main', sha: 'base-sha' },
+            },
+          ])
+        }
+        if (url.includes('/issues/303')) {
+          return mockResponse({ closed_by: closedBy })
+        }
+        return mockResponse({}, 404)
+      })
+
+      // 1. /app error: must fail closed, never compare closed_by.id === config.appId
+      const appFail = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-303',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-303',
+        botAppId: '1001',
+      })
+      assert.equal(appFail?.outcomeReason, 'pr_closed_unverified')
+      assert.equal(appFail?.closedByMaintainer, undefined)
+
+      // 2. /app recovers (failed promise was evicted), /users 404: still fails closed without appId fallback
+      appStatus = 200
+      const userFail = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-303',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-303',
+      })
+      assert.equal(userFail?.outcomeReason, 'pr_closed_unverified')
+      assert.equal(userFail?.closedByMaintainer, undefined)
+
+      // 3. /users recovers: closed_by.id === 1001 (appId) is NOT equal to resolved 77777 -> rejected as maintainer/other
+      userStatus = 200
+      const appIdImpostor = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-303',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-303',
+      })
+      assert.equal(appIdImpostor?.closedByMaintainer, true)
+
+      // 4. Malformed closed_by or conflicting/malformed expected bot inputs fail closed
+      for (const badClosedBy of [
+        null,
+        { id: 0, login: 'adamant[bot]' },
+        { id: -5, login: 'adamant[bot]' },
+        { id: 77777, login: '' },
+      ]) {
+        closedBy = badClosedBy
+        const badActor = await client.findPullRequestByHead({
+          installationId: 'inst-1',
+          owner: 'org',
+          name: 'repo',
+          head: 'adamant/run-303',
+          expectedBase: 'main',
+          candidateHeadSha: 'cand-303',
+        })
+        assert.equal(badActor?.outcomeReason, 'pr_closed_unverified')
+      }
+
+      closedBy = { id: 77777, login: 'adamant[bot]', type: 'Bot' }
+      const mismatchedApp = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-303',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-303',
+        botAppId: '9999',
+      })
+      assert.equal(mismatchedApp?.outcomeReason, 'pr_closed_unverified')
+
+      const badLoginInput = await client.findPullRequestByHead({
+        installationId: 'inst-1',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/run-303',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-303',
+        botLogin: 'alice',
+      })
+      assert.equal(badLoginInput?.outcomeReason, 'pr_closed_unverified')
+    })
+
+    it('FINDING-US08-19: wires botAppId, botLogin, and botUserId through GitProvider findPr/openPr and createRunProviders', async () => {
+      let currentClosedBy = { id: 49699333, login: 'dependabot[bot]', type: 'Bot' }
+      let createPrCalls = 0
+      let patchPrCalls = 0
+      const client = createGitHubClient(TEST_CONFIG, async (url, init) => {
+        if (url.endsWith('/access_tokens')) {
+          return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+        }
+        if (url.endsWith('/users/adamant%5Bbot%5D')) {
+          return mockResponse({ id: 77777, login: 'adamant[bot]', type: 'Bot' })
+        }
+        if (url.includes('/pulls?')) {
+          return mockResponse([
+            {
+              number: 304,
+              html_url: 'https://github.com/org/repo/pull/304',
+              state: 'closed',
+              merged: false,
+              head: { ref: 'adamant/run-304', sha: 'cand-304' },
+              base: { ref: 'main', sha: 'base-sha' },
+            },
+          ])
+        }
+        if (url.includes('/issues/304')) {
+          return mockResponse({ closed_by: currentClosedBy })
+        }
+        if (url.endsWith('/repos/org/repo/pulls/304') && init?.method === 'PATCH') {
+          patchPrCalls += 1
+          return mockResponse({
+            number: 304,
+            html_url: 'https://github.com/org/repo/pull/304',
+            state: 'open',
+          })
+        }
+        if (url.endsWith('/repos/org/repo/pulls') && init?.method === 'POST') {
+          createPrCalls += 1
+          return mockResponse({ number: 305, html_url: 'https://github.com/org/repo/pull/305' })
+        }
+        return mockResponse({}, 404)
+      })
+
+      const workspace = {
+        agentBranch: 'adamant/run-304',
+        async getHeadSha() {
+          return 'cand-304'
+        },
+      } as unknown as GitWorkspace
+
+      const provider = createGitHubGitProvider(
+        {
+          runId: 'run-304',
+          owner: 'org',
+          name: 'repo',
+          installationId: 'inst-1',
+          baseSha: 'base-sha',
+          defaultBranch: 'main',
+          botAppId: '1001',
+          botLogin: 'adamant[bot]',
+        },
+        workspace,
+        client,
+      )
+
+      const deniedOtherBot = await provider.findPr?.('adamant/run-304')
+      assert.equal(deniedOtherBot?.closedByMaintainer, true)
+      const blockedOpen = await provider.openPr('adamant/run-304', 'main', 'Fix', 'Body')
+      assert.equal(blockedOpen.state, 'closed')
+      assert.equal(blockedOpen.closedByMaintainer, true)
+      assert.equal(createPrCalls, 0)
+      assert.equal(patchPrCalls, 0)
+
+      currentClosedBy = { id: 77777, login: 'adamant[bot]', type: 'Bot' }
+      const allowedExactBot = await provider.findPr?.('adamant/run-304')
+      assert.equal(allowedExactBot?.closedByMaintainer, false)
+      const reopened = await provider.openPr('adamant/run-304', 'main', 'Fix', 'Body')
+      assert.equal(reopened.number, 304)
+      assert.equal(reopened.state, 'open')
+      assert.equal(patchPrCalls, 1)
+      assert.equal(createPrCalls, 0)
+
+      // Verify createRunProviders reads GITHUB_APP_SLUG & GITHUB_APP_BOT_USER_ID and passes them down
+      const prevEnv = {
+        GITHUB_APP_ID: process.env.GITHUB_APP_ID,
+        GITHUB_APP_PRIVATE_KEY: process.env.GITHUB_APP_PRIVATE_KEY,
+        GITHUB_APP_SLUG: process.env.GITHUB_APP_SLUG,
+        GITHUB_APP_BOT_USER_ID: process.env.GITHUB_APP_BOT_USER_ID,
+      }
+      const observedInputs: Array<{
+        botAppId?: number | string | undefined
+        botLogin?: string | undefined
+        botUserId?: number | string | undefined
+      }> = []
+      const spyGitHub = {
+        async installationToken() {
+          return 'tok'
+        },
+        async findPullRequestByHead(input: {
+          botAppId?: number | string | undefined
+          botLogin?: string | undefined
+          botUserId?: number | string | undefined
+        }) {
+          observedInputs.push({
+            botAppId: input.botAppId,
+            botLogin: input.botLogin,
+            botUserId: input.botUserId,
+          })
+          return null
+        },
+      } as unknown as GitHubClient
+
+      try {
+        process.env.GITHUB_APP_ID = '1001'
+        process.env.GITHUB_APP_PRIVATE_KEY = privateKey
+        process.env.GITHUB_APP_SLUG = 'adamant-prod'
+        process.env.GITHUB_APP_BOT_USER_ID = '77777'
+
+        const providers = createRunProviders({
+          db: {} as unknown as Db,
+          run: {
+            runId: 'run-19-wire',
+            repositoryId: 'repo-19',
+            owner: 'org',
+            name: 'repo',
+            installationId: 'inst-1',
+            baseSha: 'base-sha',
+            defaultBranch: 'main',
+          },
+          github: spyGitHub,
+        })
+
+        await providers.git.findPr?.('adamant/run-19-wire')
+        assert.deepEqual(observedInputs, [
+          {
+            botAppId: '1001',
+            botLogin: 'adamant-prod[bot]',
+            botUserId: '77777',
+          },
+        ])
+      } finally {
+        for (const [key, value] of Object.entries(prevEnv)) {
+          if (value === undefined) {
+            delete process.env[key]
+          } else {
+            process.env[key] = value
+          }
+        }
+      }
+    })
+
+    it('F-002: bot identity requires exact numeric ID match — mismatched ID rejects actor regardless of [bot] login suffix', async () => {
+      // The F-002 fix clarified loginMatches semantics:
+      // - When expectedIdentity.botLogin is known → require exact login match.
+      // - When expectedIdentity.botLogin is null → the numeric ID check alone is
+      //   the identity proof; login is a no-op (true) so the isBot guard reduces
+      //   to: validClosedById === expectedIdentity.botUserId && typeMatches.
+      //
+      // This test verifies:
+      //   Case 1: A third-party [bot] actor with a DIFFERENT numeric ID than the
+      //           configured botUserId is NOT classified as Adamant (isBot = false),
+      //           even though it has a valid [bot] login suffix.
+      //   Case 2: When the numeric ID matches the configured botUserId and no
+      //           expected login is set, the actor IS classified as Adamant (isBot = true),
+      //           since the numeric ID is the authoritative proof.
+      //   Case 3: When an expected botLogin IS provided, an actor with a matching
+      //           numeric ID but WRONG login is NOT classified as Adamant.
+
+      // ── Case 1: mismatched numeric ID ────────────────────────────────────
+      const fetchImpl = async (url: string): Promise<Response> => {
+        if (url.includes('/access_tokens')) {
+          return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+        }
+        if (url.includes('/pulls?')) {
+          return mockResponse([
+            {
+              number: 500,
+              html_url: 'https://github.com/org/repo/pull/500',
+              state: 'closed',
+              merged: false,
+              head: { ref: 'adamant/f002-run', sha: 'cand-f002' },
+              base: { ref: 'main', sha: 'base-f002' },
+            },
+          ])
+        }
+        if (url.includes('/issues/500')) {
+          // Third-party [bot] actor: id 77001 ≠ configured botUserId 99999
+          return mockResponse({
+            closed_by: { id: 77001, login: 'dependabot[bot]', type: 'Bot' },
+          })
+        }
+        return mockResponse({}, 404)
+      }
+
+      const clientMismatch = createGitHubClient(TEST_CONFIG, fetchImpl)
+      const mismatch = await clientMismatch.findPullRequestByHead({
+        installationId: 'inst-f002',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/f002-run',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-f002',
+        botUserId: 99999,
+      })
+      // Mismatched ID → NOT bot-closed → closedByMaintainer: true
+      assert.notEqual(
+        mismatch?.closedByMaintainer,
+        false,
+        'Case 1: third-party bot with wrong numeric ID must not be classified as Adamant',
+      )
+
+      // ── Case 2: matching numeric ID, null expected login → isBot = true ──
+      const fetchSameId = async (url: string): Promise<Response> => {
+        if (url.includes('/access_tokens')) {
+          return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+        }
+        if (url.includes('/pulls?')) {
+          return mockResponse([
+            {
+              number: 501,
+              html_url: 'https://github.com/org/repo/pull/501',
+              state: 'closed',
+              merged: false,
+              head: { ref: 'adamant/f002-run-b', sha: 'cand-f002b' },
+              base: { ref: 'main', sha: 'base-f002b' },
+            },
+          ])
+        }
+        if (url.includes('/issues/501')) {
+          // Actor's numeric ID matches the configured botUserId exactly
+          return mockResponse({
+            closed_by: { id: 77001, login: 'any-bot[bot]', type: 'Bot' },
+          })
+        }
+        return mockResponse({}, 404)
+      }
+
+      const clientSameId = createGitHubClient(TEST_CONFIG, fetchSameId)
+      const sameIdResult = await clientSameId.findPullRequestByHead({
+        installationId: 'inst-f002b',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/f002-run-b',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-f002b',
+        // No botLogin → expectedIdentity.botLogin === null
+        // Numeric ID match is the sole identity proof → isBot = true
+        botUserId: 77001,
+      })
+      assert.equal(
+        sameIdResult?.closedByMaintainer,
+        false,
+        'Case 2: matching numeric ID with null expected login must be classified as Adamant',
+      )
+
+      // ── Case 3: matching numeric ID but wrong login → isBot = false ──────
+      const fetchWrongLogin = async (url: string): Promise<Response> => {
+        if (url.includes('/access_tokens')) {
+          return mockResponse({ token: 'tok', expires_at: '2099-01-01T00:00:00Z' })
+        }
+        if (url.includes('/pulls?')) {
+          return mockResponse([
+            {
+              number: 502,
+              html_url: 'https://github.com/org/repo/pull/502',
+              state: 'closed',
+              merged: false,
+              head: { ref: 'adamant/f002-run-c', sha: 'cand-f002c' },
+              base: { ref: 'main', sha: 'base-f002c' },
+            },
+          ])
+        }
+        if (url.includes('/issues/502')) {
+          // ID matches but login is a different bot — should be rejected when
+          // an explicit expected login is configured.
+          return mockResponse({
+            closed_by: { id: 77001, login: 'impersonator[bot]', type: 'Bot' },
+          })
+        }
+        return mockResponse({}, 404)
+      }
+
+      const clientWrongLogin = createGitHubClient(TEST_CONFIG, fetchWrongLogin)
+      const wrongLoginResult = await clientWrongLogin.findPullRequestByHead({
+        installationId: 'inst-f002c',
+        owner: 'org',
+        name: 'repo',
+        head: 'adamant/f002-run-c',
+        expectedBase: 'main',
+        candidateHeadSha: 'cand-f002c',
+        botUserId: 77001,
+        // Expected login is 'adamant[bot]' — actor has a different login
+        botLogin: 'adamant[bot]',
+      })
+      assert.notEqual(
+        wrongLoginResult?.closedByMaintainer,
+        false,
+        'Case 3: matching numeric ID but wrong login must not be classified as Adamant when login is configured',
+      )
     })
   })
 })

@@ -12,6 +12,8 @@ export interface GitHubAppConfig {
   /** PKCS#8 or PKCS#1 PEM. Read from the environment by the worker only. */
   readonly privateKey: string
   readonly apiBaseUrl?: string
+  readonly appSlug?: string
+  readonly botUserId?: number | string
 }
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
@@ -171,6 +173,7 @@ export interface FindPullRequestInput {
   readonly candidateHeadSha: string
   readonly botUserId?: number | string | undefined
   readonly botAppId?: number | string | undefined
+  readonly botLogin?: string | undefined
 }
 
 export interface GetOrCreatePullRequestInput {
@@ -184,12 +187,14 @@ export interface GetOrCreatePullRequestInput {
   readonly candidateHeadSha: string
   readonly botUserId?: number | string | undefined
   readonly botAppId?: number | string | undefined
+  readonly botLogin?: string | undefined
 }
 
 export interface GetOrCreatePullRequestResult {
   readonly number: number
   readonly url: string
   readonly headSha: string
+  readonly state?: 'open' | 'closed' | undefined
   readonly created: boolean
   readonly reopened?: boolean | undefined
   readonly merged?: boolean | undefined
@@ -391,7 +396,11 @@ export interface GitHubClient {
     owner: string
     name: string
     prNumber: number
-  }): Promise<{ closedById: number | null; closedByLogin: string | null }>
+  }): Promise<{
+    closedById: number | null
+    closedByLogin: string | null
+    closedByType?: string | null
+  }>
   getCommit?(input: { installationId: string; owner: string; name: string; ref: string }): Promise<{
     sha: string
     parents: readonly { sha: string }[]
@@ -483,6 +492,37 @@ export class GitHubTreeTruncatedError extends Error {
 /** Only full object ids go into a compare path, never a ref someone typed. */
 function assertSha(value: string): void {
   if (!/^[0-9a-f]{40}$/i.test(value)) throw new Error('Expected a full commit SHA')
+}
+
+const GITHUB_APP_SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/
+
+function parsePositiveIntId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!/^[1-9][0-9]*$/.test(trimmed)) return null
+    const parsed = Number(trimmed)
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+  }
+  return null
+}
+
+function normalizeAppSlugToBotLogin(slug: unknown): string | null {
+  if (typeof slug !== 'string') return null
+  const normalized = slug.trim().toLowerCase()
+  if (!GITHUB_APP_SLUG_PATTERN.test(normalized)) return null
+  return `${normalized}[bot]`
+}
+
+function parseBotLogin(login: unknown): string | null {
+  if (typeof login !== 'string') return null
+  const normalized = login.trim().toLowerCase()
+  if (!normalized.endsWith('[bot]')) return null
+  const slug = normalized.slice(0, -'[bot]'.length)
+  if (!GITHUB_APP_SLUG_PATTERN.test(slug)) return null
+  return normalized
 }
 
 export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLike): GitHubClient {
@@ -594,6 +634,126 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
   /** Calls made as the App itself, signed with a fresh JWT. */
   function appJson<T>(path: string): Promise<T> {
     return json<T>(appJwt(config), 'GET', path)
+  }
+
+  let appBotLoginPromise: Promise<string | null> | null = null
+  const botUserIdsByLogin = new Map<string, Promise<number | null>>()
+
+  async function resolveConfiguredAppBotLogin(): Promise<string | null> {
+    if (!appBotLoginPromise) {
+      appBotLoginPromise = (async () => {
+        const app = await appJson<{ id?: unknown; slug?: unknown }>('/app')
+        if (app.id !== undefined && String(app.id).trim() !== String(config.appId).trim()) {
+          return null
+        }
+        return normalizeAppSlugToBotLogin(app.slug)
+      })()
+    }
+    try {
+      const login = await appBotLoginPromise
+      if (login === null) {
+        appBotLoginPromise = null
+      }
+      return login
+    } catch {
+      appBotLoginPromise = null
+      return null
+    }
+  }
+
+  async function resolveBotUserId(
+    installationId: string,
+    expectedLogin: string,
+  ): Promise<number | null> {
+    let pending = botUserIdsByLogin.get(expectedLogin)
+    if (!pending) {
+      pending = (async () => {
+        const token = await client.installationToken(installationId)
+        const user = await json<{ id?: unknown; login?: unknown; type?: unknown }>(
+          token,
+          'GET',
+          `/users/${encodeURIComponent(expectedLogin)}`,
+        )
+        const id = parsePositiveIntId(user.id)
+        const login = typeof user.login === 'string' ? user.login.trim().toLowerCase() : null
+        const type = typeof user.type === 'string' ? user.type : null
+        if (id === null || login !== expectedLogin) return null
+        if (type !== null && type !== 'Bot') return null
+        return id
+      })()
+      botUserIdsByLogin.set(expectedLogin, pending)
+    }
+    try {
+      const resolved = await pending
+      if (resolved === null) {
+        botUserIdsByLogin.delete(expectedLogin)
+      }
+      return resolved
+    } catch {
+      botUserIdsByLogin.delete(expectedLogin)
+      return null
+    }
+  }
+
+  async function resolveExpectedBotIdentity(
+    input: FindPullRequestInput,
+  ): Promise<{ botUserId: number; botLogin: string | null } | null> {
+    // Reject mismatched or empty botAppId, and never treat an App ID as a GitHub User ID.
+    if (input.botAppId !== undefined) {
+      const normalizedAppId = String(input.botAppId).trim()
+      if (!normalizedAppId || normalizedAppId !== String(config.appId).trim()) {
+        return null
+      }
+    }
+
+    let inputBotLogin: string | null = null
+    if (input.botLogin !== undefined) {
+      inputBotLogin = parseBotLogin(input.botLogin)
+      if (inputBotLogin === null) return null
+    }
+
+    let configBotLogin: string | null = null
+    if (config.appSlug !== undefined) {
+      configBotLogin = normalizeAppSlugToBotLogin(config.appSlug)
+      if (configBotLogin === null) return null
+    }
+
+    if (inputBotLogin !== null && configBotLogin !== null && inputBotLogin !== configBotLogin) {
+      return null
+    }
+
+    let inputBotUserId: number | null = null
+    if (input.botUserId !== undefined) {
+      inputBotUserId = parsePositiveIntId(input.botUserId)
+      if (inputBotUserId === null) return null
+    }
+
+    let configBotUserId: number | null = null
+    if (config.botUserId !== undefined) {
+      configBotUserId = parsePositiveIntId(config.botUserId)
+      if (configBotUserId === null) return null
+    }
+
+    if (inputBotUserId !== null && configBotUserId !== null && inputBotUserId !== configBotUserId) {
+      return null
+    }
+
+    const explicitBotUserId = inputBotUserId ?? configBotUserId
+    let expectedLogin = inputBotLogin ?? configBotLogin
+
+    if (explicitBotUserId !== null) {
+      return { botUserId: explicitBotUserId, botLogin: expectedLogin }
+    }
+
+    if (expectedLogin === null) {
+      expectedLogin = await resolveConfiguredAppBotLogin()
+      if (expectedLogin === null) return null
+    }
+
+    const resolvedUserId = await resolveBotUserId(input.installationId, expectedLogin)
+    if (resolvedUserId === null) return null
+
+    return { botUserId: resolvedUserId, botLogin: expectedLogin }
   }
 
   /** GitHub pages at 100; a short page is the last one. */
@@ -1121,11 +1281,21 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
                 candidateHeadSha: input.candidateHeadSha,
                 baseSha: pr.base.sha ?? '',
               })
-              .catch(() => ({
-                verified: false,
-                strategy: 'unknown' as const,
-                reason: 'verification_failed',
-              }))
+              .catch((err: unknown) => {
+                // Log the error so operators can distinguish a transient GitHub
+                // API outage from a genuine unverified merge.  Only safe
+                // metadata is included; no tokens, credentials, or raw headers.
+                const errMsg =
+                  err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)
+                console.warn(
+                  `[adamant] merge verification failed for PR #${pr.number} in ${input.owner}/${input.name}: ${errMsg}`,
+                )
+                return {
+                  verified: false,
+                  strategy: 'unknown' as const,
+                  reason: 'verification_failed' as const,
+                }
+              })
 
             if (verification.verified) {
               return {
@@ -1158,20 +1328,24 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         )
         const pr = unmergedClosed[0]
         if (pr) {
-          const { closedById, closedByLogin } = await client.pullRequestClosedBy({
+          const {
+            closedById,
+            closedByLogin,
+            closedByType = null,
+          } = await client.pullRequestClosedBy({
             installationId: input.installationId,
             owner: input.owner,
             name: input.name,
             prNumber: pr.number,
           })
 
-          const expectedBotId = input.botUserId ?? input.botAppId ?? config.appId
-          const isBot =
-            closedById !== null &&
-            (String(closedById) === String(expectedBotId) ||
-              (closedByLogin !== null && closedByLogin.toLowerCase().endsWith('[bot]')))
+          const validClosedById = parsePositiveIntId(closedById)
+          const normalizedClosedByLogin =
+            typeof closedByLogin === 'string' && closedByLogin.trim().length > 0
+              ? closedByLogin.trim()
+              : null
 
-          if (closedById === null) {
+          if (validClosedById === null || normalizedClosedByLogin === null) {
             return {
               number: pr.number,
               url: pr.html_url,
@@ -1181,6 +1355,36 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
               outcomeReason: 'pr_closed_unverified',
             }
           }
+
+          const expectedIdentity = await resolveExpectedBotIdentity(input)
+          if (expectedIdentity === null) {
+            return {
+              number: pr.number,
+              url: pr.html_url,
+              headSha: pr.head.sha,
+              state: 'closed',
+              merged: false,
+              outcomeReason: 'pr_closed_unverified',
+            }
+          }
+
+          const normalizedActorType =
+            typeof closedByType === 'string' && closedByType.trim().length > 0
+              ? closedByType.trim()
+              : null
+          const actorBotLogin = parseBotLogin(normalizedClosedByLogin)
+          // When the expected bot login is known, require an exact case-insensitive
+          // match (parseBotLogin normalises both sides). When it is null — meaning
+          // the login could not be resolved from the app slug or the caller — the
+          // numeric user-ID check (validClosedById === expectedIdentity.botUserId)
+          // is the sole identity proof, so the login check is a no-op (true).
+          // We do NOT accept arbitrary [bot] logins in that case; the numeric
+          // match in the isBot guard already provides the exact-identity guarantee.
+          const loginMatches =
+            expectedIdentity.botLogin !== null ? actorBotLogin === expectedIdentity.botLogin : true
+          const typeMatches = normalizedActorType === null || normalizedActorType === 'Bot'
+          const isBot =
+            validClosedById === expectedIdentity.botUserId && loginMatches && typeMatches
 
           if (isBot) {
             return {
@@ -1211,17 +1415,16 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
       try {
-        const issue = await json<{ closed_by?: { id?: number; login?: string } | null }>(
-          token,
-          'GET',
-          `/repos/${repo}/issues/${prNumber}`,
-        )
+        const issue = await json<{
+          closed_by?: { id?: unknown; login?: unknown; type?: unknown } | null
+        }>(token, 'GET', `/repos/${repo}/issues/${prNumber}`)
         return {
-          closedById: issue.closed_by?.id ?? null,
-          closedByLogin: issue.closed_by?.login ?? null,
+          closedById: typeof issue.closed_by?.id === 'number' ? issue.closed_by.id : null,
+          closedByLogin: typeof issue.closed_by?.login === 'string' ? issue.closed_by.login : null,
+          closedByType: typeof issue.closed_by?.type === 'string' ? issue.closed_by.type : null,
         }
       } catch {
-        return { closedById: null, closedByLogin: null }
+        return { closedById: null, closedByLogin: null, closedByType: null }
       }
     },
 
@@ -1274,39 +1477,34 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
     },
 
     async getOrCreatePullRequest(input) {
-      const existing = await client.findPullRequestByHead({
-        installationId: input.installationId,
-        owner: input.owner,
-        name: input.name,
-        head: input.head,
-        expectedBase: input.base,
-        candidateHeadSha: input.candidateHeadSha,
-        ...(input.botUserId !== undefined ? { botUserId: input.botUserId } : {}),
-        ...(input.botAppId !== undefined ? { botAppId: input.botAppId } : {}),
-      })
-
-      if (existing) {
+      const reconcileExistingPullRequest = async (
+        existing: DisambiguatedPrResult,
+      ): Promise<GetOrCreatePullRequestResult> => {
         if (existing.state === 'open') {
           return {
             number: existing.number,
             url: existing.url,
             headSha: existing.headSha,
+            state: 'open',
+            merged: false,
             created: false,
           }
         }
         if (existing.merged) {
+          const verified = existing.mergeVerified === true
           return {
             number: existing.number,
             url: existing.url,
             headSha: existing.headSha,
+            state: existing.state,
             created: false,
             merged: true,
-            ...(existing.mergeVerified !== undefined
-              ? { mergeVerified: existing.mergeVerified }
-              : {}),
+            mergeVerified: verified,
             ...(existing.outcomeReason !== undefined
               ? { outcomeReason: existing.outcomeReason }
-              : {}),
+              : verified
+                ? {}
+                : { outcomeReason: 'merged_commit_unverified' }),
           }
         }
         if (existing.closedByMaintainer) {
@@ -1314,17 +1512,36 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
             number: existing.number,
             url: existing.url,
             headSha: existing.headSha,
+            state: existing.state,
             created: false,
             closedByMaintainer: true,
+            ...(existing.outcomeReason !== undefined
+              ? { outcomeReason: existing.outcomeReason }
+              : {}),
           }
         }
-        if (existing.outcomeReason === 'pr_closed_unverified') {
+        if (
+          existing.outcomeReason === 'pr_closed_unverified' ||
+          existing.closedByMaintainer !== false
+        ) {
           return {
             number: existing.number,
             url: existing.url,
             headSha: existing.headSha,
+            state: existing.state,
             created: false,
-            outcomeReason: 'pr_closed_unverified',
+            outcomeReason: existing.outcomeReason ?? 'pr_closed_unverified',
+          }
+        }
+        if (existing.outcomeReason) {
+          return {
+            number: existing.number,
+            url: existing.url,
+            headSha: existing.headSha,
+            state: existing.state,
+            created: false,
+            closedByMaintainer: false,
+            outcomeReason: existing.outcomeReason,
           }
         }
         if (existing.headSha.toLowerCase() === input.candidateHeadSha.toLowerCase()) {
@@ -1339,17 +1556,39 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
             number: existing.number,
             url: existing.url,
             headSha: existing.headSha,
+            state: 'open',
             created: false,
             reopened: true,
+            closedByMaintainer: false,
           }
         }
         return {
           number: existing.number,
           url: existing.url,
           headSha: existing.headSha,
+          state: 'closed',
           created: false,
+          closedByMaintainer: false,
           outcomeReason: 'closed_pr_head_diverged',
         }
+      }
+
+      const findExisting = () =>
+        client.findPullRequestByHead({
+          installationId: input.installationId,
+          owner: input.owner,
+          name: input.name,
+          head: input.head,
+          expectedBase: input.base,
+          candidateHeadSha: input.candidateHeadSha,
+          ...(input.botUserId !== undefined ? { botUserId: input.botUserId } : {}),
+          ...(input.botAppId !== undefined ? { botAppId: input.botAppId } : {}),
+          ...(input.botLogin !== undefined ? { botLogin: input.botLogin } : {}),
+        })
+
+      const existing = await findExisting()
+      if (existing) {
+        return await reconcileExistingPullRequest(existing)
       }
 
       try {
@@ -1366,6 +1605,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
           number: created.number,
           url: created.url,
           headSha: input.candidateHeadSha,
+          state: 'open',
           created: true,
         }
       } catch (error) {
@@ -1374,23 +1614,9 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
           (error instanceof Error && error.name === 'TimeoutError') ||
           (error instanceof Error && error.message.toLowerCase().includes('timeout'))
         if (is422 || isTimeout) {
-          const fallback = await client.findPullRequestByHead({
-            installationId: input.installationId,
-            owner: input.owner,
-            name: input.name,
-            head: input.head,
-            expectedBase: input.base,
-            candidateHeadSha: input.candidateHeadSha,
-            ...(input.botUserId !== undefined ? { botUserId: input.botUserId } : {}),
-            ...(input.botAppId !== undefined ? { botAppId: input.botAppId } : {}),
-          })
+          const fallback = await findExisting()
           if (fallback) {
-            return {
-              number: fallback.number,
-              url: fallback.url,
-              headSha: fallback.headSha,
-              created: false,
-            }
+            return await reconcileExistingPullRequest(fallback)
           }
         }
         throw error
@@ -1701,6 +1927,8 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
 export function readGitHubAppConfig(env = process.env): GitHubAppConfig | null {
   const appId = env.GITHUB_APP_ID
   const privateKey = env.GITHUB_APP_PRIVATE_KEY?.replace(/\\n/g, '\n')
+  const appSlug = env.GITHUB_APP_SLUG?.trim()
+  const botUserId = env.GITHUB_APP_BOT_USER_ID?.trim()
 
   if (!appId || !privateKey) return null
 
@@ -1708,5 +1936,7 @@ export function readGitHubAppConfig(env = process.env): GitHubAppConfig | null {
     appId,
     privateKey,
     ...(env.GITHUB_API_URL ? { apiBaseUrl: env.GITHUB_API_URL } : {}),
+    ...(appSlug ? { appSlug } : {}),
+    ...(botUserId ? { botUserId } : {}),
   }
 }

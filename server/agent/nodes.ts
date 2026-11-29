@@ -1,13 +1,19 @@
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { type AgentState } from './state.ts'
-import { type AgentDependencies, LlmTruncatedError, type PreviousAttempt } from './deps.ts'
+import {
+  type AgentDependencies,
+  LlmTruncatedError,
+  type PreviousAttempt,
+  type PullRequestRef,
+} from './deps.ts'
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
 import {
   COULD_NOT_REPRODUCE_REASON,
   finalRunReason,
+  isTransientInfrastructureError,
   publicToolText,
   RunStoppedError,
   unfixableFailureReason,
@@ -519,66 +525,153 @@ export const createNodes = (deps: AgentDependencies) => {
       if (!state.failure || !state.candidateHash) {
         throw new Error('Candidate missing before publish phase')
       }
+      const failure = state.failure
+      const sandboxResult = state.sandboxResult
+      const candidateHash = state.candidateHash
 
       const startTime = performance.now()
       await deps.recorder.audit('run.publishing', {
         stage: 'publish',
         attempt: state.attemptNumber,
-        candidateHash: state.candidateHash,
+        candidateHash,
       })
 
       try {
         const git = gateway(state)
         const branch = git.agentBranch
+        const buildBody = () =>
+          buildPrBody({
+            runId: state.runId,
+            failure,
+            diagnostics: state.diagnostics ?? '',
+            plan: state.plan ?? '',
+            commands: sandboxResult.commands,
+            attemptNumber: state.attemptNumber,
+            repository: {
+              owner: state.repository.owner,
+              name: state.repository.name,
+              branch: state.repository.defaultBranch,
+            },
+            baseSha: state.baseSha,
+            kind: state.kind,
+            environment: state.deployEnvironment,
+            workflowName: state.deployWorkflow?.name ?? null,
+            unverifiedCandidate: state.unverifiedCandidate,
+            ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
+          })
 
-        // Pre-flight check: if a PR for this run's branch was already closed by a human maintainer
-        // or has unverified closure provenance, fail closed immediately without pushing, opening a PR, or merging.
-        const existingPr = await git.findPr(branch).catch(() => null)
-        if (
-          existingPr &&
-          (existingPr.closedByMaintainer || existingPr.outcomeReason === 'pr_closed_unverified')
-        ) {
-          const reason = existingPr.closedByMaintainer
-            ? 'pr_closed_by_maintainer'
-            : 'pr_closed_unverified'
+        const failClosedReview = async (
+          prRef: PullRequestRef,
+          reason: string,
+          errorMessage: string,
+        ): Promise<Partial<AgentState>> => {
           await deps.recorder.audit('run.awaiting_review', {
-            prNumber: existingPr.number,
-            prUrl: existingPr.url,
+            prNumber: prRef.number,
+            prUrl: prRef.url,
             reason,
           })
           return {
-            prNumber: existingPr.number,
-            prUrl: existingPr.url,
+            prNumber: prRef.number,
+            prUrl: prRef.url,
             status: 'awaiting_hitl',
-            error: existingPr.closedByMaintainer
-              ? 'Pull request was closed by a human maintainer; automated modification halted.'
-              : 'Pull request closure provenance could not be verified; automated modification halted.',
+            error: errorMessage,
           }
+        }
+
+        const dispatchPullRequestOutcome = async (
+          prRef: PullRequestRef,
+          phase: 'preflight' | 'post_open',
+          pushedHeadSha?: string,
+          prBody?: string,
+        ): Promise<Partial<AgentState> | null> => {
+          if (prRef.merged) {
+            if (prRef.mergeVerified === true) {
+              const resolvedHeadSha =
+                prRef.headSha ?? pushedHeadSha ?? (await deps.recorder.publishedHeadSha?.())
+              if (resolvedHeadSha) {
+                await deps.recorder.prPublication({
+                  prNumber: prRef.number,
+                  prUrl: prRef.url,
+                  baseSha: state.baseSha,
+                  candidateHash,
+                  headSha: resolvedHeadSha,
+                  ...(prBody ? { body: prBody } : {}),
+                })
+              }
+              await deps.recorder.audit('run.merged', {
+                prNumber: prRef.number,
+                prUrl: prRef.url,
+                ...(resolvedHeadSha ? { headSha: resolvedHeadSha } : {}),
+                reconciled: true,
+              })
+              return { prNumber: prRef.number, prUrl: prRef.url, status: 'completed' }
+            }
+            const reason = prRef.outcomeReason ?? 'merged_commit_unverified'
+            return failClosedReview(
+              prRef,
+              reason,
+              'Pull request is marked merged, but merge verification could not confirm candidate equivalence; human review required.',
+            )
+          }
+
+          if (prRef.closedByMaintainer) {
+            return failClosedReview(
+              prRef,
+              'pr_closed_by_maintainer',
+              'Pull request was closed by a human maintainer; automated modification halted.',
+            )
+          }
+          if (prRef.outcomeReason === 'pr_closed_unverified') {
+            return failClosedReview(
+              prRef,
+              'pr_closed_unverified',
+              'Pull request closure provenance could not be verified; automated modification halted.',
+            )
+          }
+          if (prRef.outcomeReason === 'closed_pr_head_diverged') {
+            return failClosedReview(
+              prRef,
+              'closed_pr_head_diverged',
+              'Closed pull request head commit diverges from candidate; automated modification halted.',
+            )
+          }
+          if (prRef.outcomeReason && !prRef.created && !prRef.reopened) {
+            return failClosedReview(
+              prRef,
+              prRef.outcomeReason,
+              `Pull request reconciliation halted (${prRef.outcomeReason}); human review required.`,
+            )
+          }
+          if (
+            prRef.state === 'closed' &&
+            !prRef.created &&
+            !prRef.reopened &&
+            (phase === 'post_open' || prRef.closedByMaintainer !== false)
+          ) {
+            return failClosedReview(
+              prRef,
+              phase === 'post_open' ? 'pr_not_open' : 'pr_closed_unverified',
+              phase === 'post_open'
+                ? 'Pull request is not open for automated merging; human review required.'
+                : 'Pull request closure provenance could not be verified; automated modification halted.',
+            )
+          }
+          return null
+        }
+
+        // Pre-flight lookup: fail transparently on API/network errors (do NOT convert to null)
+        // and halt safely without committing/pushing on merged, human-closed, unverified, or diverged PRs.
+        const existingPr = await git.findPr(branch)
+        if (existingPr) {
+          const preflightOutcome = await dispatchPullRequestOutcome(existingPr, 'preflight')
+          if (preflightOutcome) return preflightOutcome
         }
 
         // One push, after the pass. See docs/performance.md.
         await git.commit(buildCommitMessage(state.failure, state.runId, state.kind))
         const headSha = await git.push(branch)
 
-        const body = buildPrBody({
-          runId: state.runId,
-          failure: state.failure,
-          diagnostics: state.diagnostics ?? '',
-          plan: state.plan ?? '',
-          commands: state.sandboxResult.commands,
-          attemptNumber: state.attemptNumber,
-          repository: {
-            owner: state.repository.owner,
-            name: state.repository.name,
-            branch: state.repository.defaultBranch,
-          },
-          baseSha: state.baseSha,
-          kind: state.kind,
-          environment: state.deployEnvironment,
-          workflowName: state.deployWorkflow?.name ?? null,
-          unverifiedCandidate: state.unverifiedCandidate,
-          ...(state.candidatePatch ? { patch: state.candidatePatch } : {}),
-        })
+        const body = buildBody()
         const pr = await git.openPr(
           branch,
           state.repository.defaultBranch,
@@ -586,22 +679,8 @@ export const createNodes = (deps: AgentDependencies) => {
           body,
         )
 
-        if (pr.closedByMaintainer || pr.outcomeReason === 'pr_closed_unverified') {
-          const reason = pr.closedByMaintainer ? 'pr_closed_by_maintainer' : 'pr_closed_unverified'
-          await deps.recorder.audit('run.awaiting_review', {
-            prNumber: pr.number,
-            prUrl: pr.url,
-            reason,
-          })
-          return {
-            prNumber: pr.number,
-            prUrl: pr.url,
-            status: 'awaiting_hitl',
-            error: pr.closedByMaintainer
-              ? 'Pull request was closed by a human maintainer; automated modification halted.'
-              : 'Pull request closure provenance could not be verified; automated modification halted.',
-          }
-        }
+        const postOpenOutcome = await dispatchPullRequestOutcome(pr, 'post_open', headSha, body)
+        if (postOpenOutcome) return postOpenOutcome
 
         await deps.recorder.prPublication({
           prNumber: pr.number,
@@ -623,8 +702,16 @@ export const createNodes = (deps: AgentDependencies) => {
 
         return { prNumber: pr.number, prUrl: pr.url, status: 'publishing' }
       } catch (error) {
-        // A stop is not a publishing failure; the worker ends the run as stopped.
+        // Stopped runs, fencing errors, and transient infrastructure failures must propagate
+        // to graphStep so lease release, retry backoff, and fencing invariants stay intact.
         if (error instanceof RunStoppedError) throw error
+        if (
+          error instanceof Error &&
+          (error.name === 'FencedWorkerError' || error.name === 'MissingWorkerLeaseError')
+        ) {
+          throw error
+        }
+        if (isTransientInfrastructureError(error)) throw error
         console.error('[heal] opening the pull request failed:', error)
         const message = finalRunReason(error)
         await deps.recorder.audit('run.publish_failed', { error: message })
