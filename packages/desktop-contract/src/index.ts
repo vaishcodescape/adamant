@@ -1477,7 +1477,7 @@ export interface AdamantApi {
   getAgentPrompt(folderPath: string, messageId?: string): Promise<AgentPromptTurn>
   /** Starts one prompt on the chosen provider; a turn already running in the folder is returned. */
   startAgentPrompt(request: AgentPromptRequest): Promise<AgentPromptTurn>
-  cancelAgentPrompt(folderPath: string): Promise<AgentPromptTurn>
+  cancelAgentPrompt(folderPath: string, messageId: string): Promise<AgentPromptTurn>
   /** Runs the plan a multi-task answer proposed, one task per worktree. */
   startAgentTasks(request: AgentTasksRequest): Promise<AgentTaskRun>
   getAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>

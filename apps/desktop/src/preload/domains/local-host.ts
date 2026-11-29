@@ -59,8 +59,12 @@ export const localHostApi: Pick<
     ) as Promise<AgentPromptTurn>,
   startAgentPrompt: (request) =>
     ipcRenderer.invoke(IpcChannel.AgentPromptStart, request) as Promise<AgentPromptTurn>,
-  cancelAgentPrompt: (folderPath) =>
-    ipcRenderer.invoke(IpcChannel.AgentPromptCancel, folderPath) as Promise<AgentPromptTurn>,
+  cancelAgentPrompt: (folderPath, messageId) =>
+    ipcRenderer.invoke(
+      IpcChannel.AgentPromptCancel,
+      folderPath,
+      messageId,
+    ) as Promise<AgentPromptTurn>,
   startAgentTasks: (request) =>
     ipcRenderer.invoke(IpcChannel.AgentTasksStart, {
       folderPath: request.folderPath,

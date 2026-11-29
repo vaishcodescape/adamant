@@ -124,6 +124,7 @@ describe('drainAgentQueue', () => {
   it('retries with the current queue head after a busy-folder response', async () => {
     let queue = [message('a', 'first'), message('b', 'second')]
     const started: string[] = []
+    const shown: Array<string | null> = []
     await drainAgentQueue({
       getQueue: () => queue,
       isPaused: () => false,
@@ -136,12 +137,13 @@ describe('drainAgentQueue', () => {
         return started.length === 1 ? turn('running', 'other') : turn('succeeded', item.id)
       },
       get: async () => assert.fail('there is no turn to poll'),
-      onTurn: () => undefined,
+      onTurn: (turn) => shown.push(turn.messageId),
       delay: async () => {
         queue = [message('b', 'edited second')]
       },
     })
     assert.deepEqual(started, ['first', 'edited second'])
+    assert.deepEqual(shown, ['b'])
   })
 
   it('preserves a manual pause when the active turn later fails', async () => {

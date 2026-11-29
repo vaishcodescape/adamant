@@ -25,25 +25,62 @@ describe('message queue store', () => {
     assert.deepEqual(texts('workspace:/repo'), ['other chat'])
   })
 
-  it('keeps each queued provider and model through editing and retry', () => {
+  it('keeps the queued folder, provider, and model through editing and retry', () => {
     const store = useMessageQueueStore.getState()
     const selection = {
       provider: 'openrouter' as const,
       model: 'vendor/model-a',
       access: 'supervised' as const,
     }
-    store.enqueue(HOME_CHAT_KEY, 'First', 'agent', [], selection)
-    store.enqueue(HOME_CHAT_KEY, 'Second', 'agent', [], { ...selection, model: 'vendor/model-b' })
+    store.enqueue(HOME_CHAT_KEY, 'First', 'agent', [], selection, '/first')
+    store.enqueue(
+      HOME_CHAT_KEY,
+      'Second',
+      'agent',
+      [],
+      { ...selection, model: 'vendor/model-b' },
+      '/second',
+    )
     const first = queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY)[0]
     assert.ok(first)
     store.update(HOME_CHAT_KEY, first.id, 'Edited')
     store.renew(HOME_CHAT_KEY, first.id)
     assert.deepEqual(
-      queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY).map(
-        (message) => message.selection?.model,
-      ),
-      ['vendor/model-a', 'vendor/model-b'],
+      queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY).map((message) => [
+        message.folderPath,
+        message.selection?.model,
+      ]),
+      [
+        ['/first', 'vendor/model-a'],
+        ['/second', 'vendor/model-b'],
+      ],
     )
+  })
+
+  it('binds the created worktree only to the prompt that requested it', () => {
+    const store = useMessageQueueStore.getState()
+    const createFolder = async () => '/new-worktree'
+    store.enqueue(
+      HOME_CHAT_KEY,
+      'Use a new worktree',
+      'agent',
+      [],
+      undefined,
+      undefined,
+      createFolder,
+    )
+    store.enqueue(HOME_CHAT_KEY, 'Use the current folder', 'agent', [], undefined, '/other')
+    const [first, second] = queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY)
+    assert.ok(first && second)
+    assert.equal(first.createFolder, createFolder)
+    store.move(HOME_CHAT_KEY, second.id, first.id)
+    store.bindFolder(HOME_CHAT_KEY, first.id, '/new-worktree')
+    const queue = queueOf(useMessageQueueStore.getState().queues, HOME_CHAT_KEY)
+    assert.deepEqual(
+      queue.map((message) => message.folderPath),
+      ['/other', '/new-worktree'],
+    )
+    assert.equal(queue[1]?.createFolder, undefined)
   })
 
   it('refuses a prompt once the queue is full', () => {

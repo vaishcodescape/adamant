@@ -90,7 +90,11 @@ export function PlanDocumentRow(props: {
       if (content.state !== 'text') throw new Error('The saved plan is gone or is not text.')
       const prompt =
         mode === 'plan' ? revisePlanPrompt(path, content.text) : splitPlanPrompt(path, content.text)
-      if (!useMessageQueueStore.getState().enqueue(props.chatKey, prompt, mode)) {
+      if (
+        !useMessageQueueStore
+          .getState()
+          .enqueue(props.chatKey, prompt, mode, [], undefined, props.folder)
+      ) {
         throw new Error('The queue is full.')
       }
     }, 'The plan could not be sent.')

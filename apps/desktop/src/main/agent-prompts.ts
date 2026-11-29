@@ -389,14 +389,20 @@ async function startInFolder(host: Host, folder: string, request: Record<string,
   return turnOf(folder, await snapshot(host, started.id), messageId)
 }
 
-export async function cancelAgentPrompt(host: Host, folderPath: unknown): Promise<AgentPromptTurn> {
+export async function cancelAgentPrompt(
+  host: Host,
+  folderPath: unknown,
+  messageId: unknown,
+): Promise<AgentPromptTurn> {
   const folder = await listedFolder(folderPath)
-  const current = latestByFolder.get(folder)
+  const id = MESSAGE_ID.parse(messageId)
+  const current = runByMessage.get(messageKey(folder, id))
   if (current === undefined) return emptyTurn()
-  const latest = await turnOf(folder, await snapshot(host, current.runId), current.messageId)
-  if (latest.state !== 'running' || latest.runId === null) return latest
-  await call(host, { method: 'cancel', runId: latest.runId })
-  return turnOf(folder, await snapshot(host, current.runId), current.messageId)
+  const found = await snapshotOrNull(host, current.runId)
+  if (found === null) return emptyTurn()
+  if (found.workflow.status !== 'running') return turnOf(folder, found, id)
+  await call(host, { method: 'cancel', runId: current.runId })
+  return turnOf(folder, await snapshot(host, current.runId), id)
 }
 
 function taskRunOf(found: z.infer<typeof Snapshot>): AgentTaskRun {
