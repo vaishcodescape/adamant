@@ -131,7 +131,7 @@ export const cursor: ProviderAdapter = {
           ...(resume ? ['--resume', resume] : []),
           // --force allows commands unless the permissions file denies them. Full access pairs it
           // with the sandbox off; a workspace turn pairs it with the sandbox on.
-          ...(full || input.commandTools === true ? ['--force'] : []),
+          ...(full || input.commandTools === true || input.fileEdits === true ? ['--force'] : []),
           ...(mcp ? ['--approve-mcps'] : []),
           ...(model ? ['--model', model] : []),
           input.prompt,

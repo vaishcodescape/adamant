@@ -17,7 +17,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDataClient } from '@/hooks/api/use-data-client'
 import { useRunQuery } from '@/hooks/api/use-runs'
-import { deployJourneyOf } from '@/lib/heals/deploy-journey'
+import { HealPipelineStrip } from '@/components/heals/heal-pipeline-strip'
+import { deployJourneyOf, visibleHealKind } from '@/lib/heals/deploy-journey'
 import { cn } from '@/lib/utils'
 import { healTitle, useHealEntry, useRepositoryEntry } from '@/stores/heals/heal-directory-store'
 import {
@@ -51,7 +52,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
   const repository = useRepositoryEntry(detail?.run.repositoryId ?? entry?.repositoryId ?? null)
   const storedPanel = useHealViewStore((state) => state.panel)
   const togglePanel = useHealViewStore((state) => state.togglePanel)
-  const kind = detail?.run.kind ?? entry?.kind ?? null
+  const kind = visibleHealKind(detail?.run.kind, entry?.kind)
   // The Deploy panel is a CD heal's alone. One remembered from a CD heal opens the timeline here.
   const panels = kind === 'cd' ? HEAL_PANEL_IDS : HEAL_PANEL_IDS.filter((id) => id !== 'deploy')
   const panel = storedPanel === 'deploy' && kind !== 'cd' ? 'timeline' : storedPanel
@@ -59,7 +60,12 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
   // still collapses on a click as the open panel does.
   const selectPanel = (id: HealPanelId): void =>
     togglePanel(id === panel && storedPanel !== null ? storedPanel : id)
-  const journey = useMemo(() => (detail === null ? null : deployJourneyOf(detail)), [detail])
+  const journey = useMemo(() => {
+    if (detail === null || kind !== 'cd') return null
+    // A directory row can already say cd while the cached detail still says ci.
+    const shown = detail.run.kind === 'cd' ? detail : { ...detail, run: { ...detail.run, kind } }
+    return deployJourneyOf(shown)
+  }, [detail, kind])
   const layout = useHealLayout(runId)
   useHealKeybindings(runId)
 
@@ -220,6 +226,9 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
       className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-canvas text-canvas-foreground"
     >
       {header}
+      {timeline === null ? null : (
+        <HealPipelineStrip stages={timeline.stages} journey={journey?.steps ?? null} />
+      )}
       {body}
     </div>
   )

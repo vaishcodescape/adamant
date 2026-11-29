@@ -1,5 +1,19 @@
 // No React and no DOM, so node:test loads it as it is. The contract import is types only.
-import { type ApiRunDetail, type AuditEvent } from '@adamant/desktop-contract'
+import { type ApiRunDetail, type AuditEvent, type RunKind } from '@adamant/desktop-contract'
+
+/**
+ * The kind the heal surface shows. A deploy classification from either the open
+ * detail or the directory wins over a stale `ci`. Security and conflict stay as stored.
+ */
+export function visibleHealKind(
+  detail: RunKind | null | undefined,
+  listed: RunKind | null | undefined,
+): RunKind | null {
+  if (detail === 'security' || listed === 'security') return 'security'
+  if (detail === 'conflict' || listed === 'conflict') return 'conflict'
+  if (detail === 'cd' || listed === 'cd') return 'cd'
+  return detail ?? listed ?? null
+}
 
 /** The glyph states the heal timeline already draws, reused so a CD step reads like a stage. */
 export type DeployStepState = 'done' | 'running' | 'review' | 'failed' | 'waiting'

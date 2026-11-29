@@ -205,6 +205,12 @@ export interface RunApiStore {
    */
   resume(userId: string, runId: string): Promise<{ run: RunSummary; resumed: boolean } | null>
   /**
+   * Records that a local heal's retrieve classified the failure as a deploy.
+   * Only `ci` becomes `cd`, and only for a local run this user started.
+   * Optional so test doubles that never classify a run can omit it.
+   */
+  setLocalRunKind?(userId: string, runId: string): Promise<RunSummary | null>
+  /**
    * Accepts a patch produced by the local desktop runner for a local-execution run.
    * Throws `PublishLocalRunError` for any validation failure (hash mismatch, wrong run type, etc.).
    * Null when the run does not exist or the caller cannot see it.
@@ -907,6 +913,34 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 
       return { ingested: events.length }
     },
+
+    async setLocalRunKind(userId, runId) {
+      if (!UUID.test(runId)) return null
+      const now = new Date()
+      const updated = await db
+        .update(runs)
+        .set({ kind: 'cd', updatedAt: now, version: sql`${runs.version} + 1` })
+        .where(
+          and(
+            eq(runs.id, runId),
+            eq(runs.createdByUserId, userId),
+            eq(runs.execution, 'local'),
+            eq(runs.kind, 'ci'),
+          ),
+        )
+        .returning()
+      const changed = updated[0]
+      if (changed) return toRunSummary(changed)
+      const existing = await db
+        .select()
+        .from(runs)
+        .where(
+          and(eq(runs.id, runId), eq(runs.createdByUserId, userId), eq(runs.execution, 'local')),
+        )
+        .limit(1)
+      const row = existing[0]
+      return row?.kind === 'cd' ? toRunSummary(row) : null
+    },
   }
 }
 
@@ -1236,6 +1270,20 @@ export function createMemoryRunApiStore(
       }
 
       return { ingested: events.length }
+    },
+
+    async setLocalRunKind(userId, runId) {
+      const entry = entries.get(runId)
+      if (!entry || entry.userId !== userId || entry.run.execution !== 'local') return null
+      if (entry.run.kind === 'cd') return memorySummary(entry)
+      if (entry.run.kind !== 'ci') return null
+      entry.run = RunSummarySchema.parse({
+        ...entry.run,
+        kind: 'cd',
+        version: entry.run.version + 1,
+        updatedAt: new Date().toISOString(),
+      })
+      return memorySummary(entry)
     },
   }
 }

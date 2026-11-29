@@ -179,6 +179,11 @@ export interface CliInvocationInput {
    * network open and nothing waiting for an approval. It takes the place of `commandTools`.
    */
   readonly fullAccess?: boolean
+  /**
+   * Write files in the checkout without a shell. Cursor needs `--force` for that; the permissions
+   * file still denies shell unless `commandTools` or `fullAccess` is set.
+   */
+  readonly fileEdits?: boolean
   readonly mcpServers?: readonly CliMcpServer[] | undefined
   /** A session this CLI reported earlier, to carry on with its context instead of starting cold. */
   readonly resume?: string | undefined

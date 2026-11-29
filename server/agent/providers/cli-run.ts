@@ -39,6 +39,8 @@ export interface CliRun {
   readonly runner?: CliRunner | undefined
   /** Workspace turns let the CLI start sandboxed tools. A heal leaves this unset. */
   readonly commandTools?: boolean
+  /** Write files without a shell. See `CliInvocationInput.fileEdits`. */
+  readonly fileEdits?: boolean
   /** What a sandboxed turn's tools may reach. A full-access turn leaves this unset. */
   readonly network?: CliNetwork | undefined
   /** The user gave this turn full access: the CLI runs outside its sandbox. */
@@ -54,6 +56,11 @@ export interface CliRun {
   readonly attachments?: TurnAttachments | undefined
   /** Each step, plan update and session id as the CLI reports it. */
   readonly onEvent?: ((event: CliEvent) => void) | undefined
+  /**
+   * Stage the checkout and return `git diff --cached`. A workspace turn leaves this false so the
+   * user's index is not rewritten; the files are already on disk.
+   */
+  readonly stagePatch?: boolean
   /** Git in `cwd`, with whatever hardening and cancellation the caller wants. */
   readonly git: (args: readonly string[]) => Promise<string>
   /** What a failure this provider's error table does not know becomes. */
@@ -89,6 +96,19 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
     path: join(cwd, file.path),
     content: file.content,
   }))
+  // A workspace turn runs in the user's folder, so a permissions file it replaces is put back.
+  const previous = await Promise.all(
+    files.map(async (file) => ({
+      path: file.path,
+      content: await readFile(file.path, 'utf8').catch(() => null),
+    })),
+  )
+  const restoreCheckoutFiles = async () => {
+    for (const file of previous) {
+      if (file.content === null) await rm(file.path, { force: true })
+      else await writeFile(file.path, file.content)
+    }
+  }
   for (const file of files) {
     await mkdir(dirname(file.path), { recursive: true })
     await writeFile(file.path, file.content)
@@ -122,6 +142,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
       effort: run.effort,
       lastMessageFile,
       ...(run.commandTools ? { commandTools: true, network: run.network } : {}),
+      ...(run.fileEdits === true ? { fileEdits: true } : {}),
       ...(run.fullAccess === true ? { fullAccess: true } : {}),
       ...(run.mcpServers === undefined ? {} : { mcpServers: run.mcpServers }),
       ...(run.resume === undefined ? {} : { resume: run.resume }),
@@ -138,8 +159,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
       ...(run.interactive === true ? { foreground: true } : {}),
       onLine,
     })
-    // Removed whatever happened, so a failed run leaves nothing of the harness in the checkout.
-    for (const file of files) await rm(file.path, { force: true })
+    await restoreCheckoutFiles()
     if (attached > 0) await clearAttachments(cwd)
     const reply = readCliReply(
       provider,
@@ -157,8 +177,13 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
         )
       throw known ?? run.unrecognised(reply.error)
     }
-    await run.git(['add', '-A'])
-    const patch = await run.git(['diff', '--cached', '--no-color', '--no-ext-diff', run.base])
+    const patch =
+      run.stagePatch === false
+        ? ''
+        : await (async () => {
+            await run.git(['add', '-A'])
+            return run.git(['diff', '--cached', '--no-color', '--no-ext-diff', run.base])
+          })()
     return { text: reply.text, patch, sessionId }
   } finally {
     // A failed run still spent what it reported.
@@ -167,7 +192,7 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
     if (spent !== null)
       await recordUsage(run.env, { at: Date.now(), provider, model: run.model || 'auto', ...spent })
     // Also on an abort, which never reaches the removal above.
-    for (const file of files) await rm(file.path, { force: true })
+    await restoreCheckoutFiles()
     if (attached > 0) await clearAttachments(cwd)
     await rm(scratch, { recursive: true, force: true })
   }

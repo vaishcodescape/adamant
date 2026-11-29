@@ -14,6 +14,9 @@ it('keeps concurrent starts and snapshot lookups scoped to their workspace', asy
   ])
   const hook = registerHooks({
     resolve(name, context, next) {
+      if (context.parentURL === moduleUrl && name === './workspace-edit') {
+        return { url: new URL('./workspace-edit.ts', moduleUrl).href, shortCircuit: true }
+      }
       const adapter = context.parentURL === moduleUrl ? adapters.get(name) : undefined
       return adapter === undefined
         ? next(name, context)
@@ -58,7 +61,7 @@ it('keeps concurrent starts and snapshot lookups scoped to their workspace', asy
       folderPath: folder,
       messageId: randomUUID(),
       text: 'Read the README',
-      mode: 'agent',
+      mode: 'plan',
       access: 'supervised',
       provider: 'codex',
     }

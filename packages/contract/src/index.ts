@@ -137,6 +137,10 @@ export const PublishLocalRunRequestSchema = z
   .strict()
 export type PublishLocalRunRequest = z.infer<typeof PublishLocalRunRequestSchema>
 
+/** A desktop heal may record that retrieve classified it as a deploy. Nothing else. */
+export const SetLocalRunKindRequestSchema = z.object({ kind: z.literal('cd') }).strict()
+export type SetLocalRunKindRequest = z.infer<typeof SetLocalRunKindRequestSchema>
+
 // ---------------------------------------------------------------------------
 // Audit event ingestion
 // ---------------------------------------------------------------------------
