@@ -60,7 +60,9 @@ export function registerLocalHostIpc(host: Pick<LocalHostClient, 'request'>): vo
     getAgentPrompt(host, folder, messageId),
   )
   handle(IpcChannel.AgentPromptStart, (_event, request: unknown) => startAgentPrompt(host, request))
-  handle(IpcChannel.AgentPromptCancel, (_event, folder: unknown) => cancelAgentPrompt(host, folder))
+  handle(IpcChannel.AgentPromptCancel, (_event, folder: unknown, messageId: unknown) =>
+    cancelAgentPrompt(host, folder, messageId),
+  )
   handle(IpcChannel.AgentTasksStart, (_event, request: unknown) => startAgentTasks(host, request))
   handle(IpcChannel.AgentTasksGet, (_event, folder: unknown, messageId: unknown) =>
     getAgentTasks(host, folder, messageId),

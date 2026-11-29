@@ -1,4 +1,5 @@
-// Run after pnpm build: pnpm exec electron scripts/smoke-local-host.mjs
+// Run after pnpm build with NEON_DATABASE_URL pointing at a migrated scratch database:
+// pnpm exec electron scripts/smoke-local-host.mjs
 import { app, utilityProcess } from 'electron'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -95,7 +96,7 @@ app.whenReady().then(async () => {
     assert.equal(cancelled.tasks[0].status, 'cancelled')
     await killHost(true)
     console.log(
-      'PASS: real Electron utility host boot, IPC, SQLite persistence, crash recovery, cancellation and shutdown',
+      'PASS: Electron utility host boot, IPC, PostgreSQL persistence, crash recovery, cancellation and shutdown',
     )
     clearTimeout(timeout)
     rmSync(directory, { recursive: true, force: true })

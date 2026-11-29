@@ -32,6 +32,7 @@ it('keeps concurrent starts and snapshot lookups scoped to their workspace', asy
     }
     let starts = 0
     let outage = false
+    let cancellations = 0
     const tasks: Array<{ name: string; status: string; output: { summary: string } }> = []
     const host = {
       async request(request: { method: string }) {
@@ -44,6 +45,10 @@ it('keeps concurrent starts and snapshot lookups scoped to their workspace', asy
           case 'snapshot':
             if (outage) throw new Error('Repository host restarted')
             return { workflow, tasks }
+          case 'cancel':
+            cancellations++
+            workflow.status = 'cancelled'
+            return undefined
           default:
             throw new Error('Unexpected host request ' + request.method)
         }
@@ -84,6 +89,11 @@ it('keeps concurrent starts and snapshot lookups scoped to their workspace', asy
     await api.startAgentTasks(host, confirm)
     assert.equal((await api.getAgentTasks(host, folder + '-other', activeId)).state, 'none')
     assert.equal((await api.cancelAgentTasks(host, folder + '-other', activeId)).state, 'none')
+    assert.equal((await api.cancelAgentPrompt(host, folder, randomUUID())).state, 'none')
+    assert.equal((await api.cancelAgentPrompt(host, folder + '-other', activeId)).state, 'none')
+    assert.equal(cancellations, 0)
+    assert.equal((await api.cancelAgentPrompt(host, folder, activeId)).state, 'cancelled')
+    assert.equal(cancellations, 1)
   } finally {
     hook.deregister()
   }

@@ -112,6 +112,7 @@ function replyError(status: number, body: unknown): ApiError {
 
 let status: AuthStatus = { state: 'signed-out', apiUrl }
 let pendingLogin: { id: string; abort: AbortController } | null = null
+let sessionVersion = 0
 
 function broadcast(next: AuthStatus) {
   status = next
@@ -136,26 +137,49 @@ async function request(
   options: { auth?: boolean } = { auth: true },
 ): Promise<{ status: number; body: unknown }> {
   const isRead = (init.method ?? 'GET') === 'GET' && init.body === undefined
-  const key = isRead ? `${options.auth ? 'auth' : 'anon'} ${path}` : null
-  return guard.run(key, () => send(path, init, options), isOutage)
+  if (!options.auth)
+    return guard.run(isRead ? `anon ${path}` : null, () => send(path, init, null), isOutage)
+
+  const version = sessionVersion
+  const expired = () =>
+    new ApiError('unauthorized', 401, 'Sign in to load your heals and repositories.')
+  const token = await loadToken()
+  if (!token || version !== sessionVersion) throw expired()
+
+  return guard.run(
+    isRead ? `auth ${version} ${path}` : null,
+    async () => {
+      if (version !== sessionVersion) throw expired()
+      try {
+        const result = await send(path, init, token)
+        if (version !== sessionVersion) throw expired()
+        return result
+      } catch (error) {
+        if (version !== sessionVersion) throw expired()
+        if (error instanceof ApiError && error.status === 401) {
+          sessionVersion++
+          void clearToken().catch(logSessionStorageError)
+          if (!pendingLogin) {
+            broadcast({ state: 'signed-out', apiUrl, error: 'Your session ended. Sign in again.' })
+          }
+        }
+        throw error
+      }
+    },
+    isOutage,
+  )
 }
 
 async function send(
   path: string,
   init: { method?: string; body?: unknown; headers?: Record<string, string> },
-  options: { auth?: boolean },
+  token: string | null,
 ): Promise<{ status: number; body: unknown }> {
   if (apiUrlError) throw new ApiError('misconfigured', 0)
 
   const headers: Record<string, string> = { Accept: 'application/json', ...init.headers }
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
-  let sentToken: string | null = null
-  if (options.auth) {
-    sentToken = (await loadToken()) ?? null
-    if (!sentToken)
-      throw new ApiError('unauthorized', 401, 'Sign in to load your heals and repositories.')
-    headers.Authorization = `Bearer ${sentToken}`
-  }
+  if (token !== null) headers.Authorization = `Bearer ${token}`
 
   let response: Response
   try {
@@ -174,11 +198,6 @@ async function send(
 
   const body: unknown = await response.json().catch(() => null)
 
-  // A late 401 for an old token must not sign out a session saved after the request left.
-  if (response.status === 401 && options.auth && (await loadToken()) === sentToken) {
-    await clearToken()
-    broadcast({ state: 'signed-out', apiUrl, error: 'Your session ended. Sign in again.' })
-  }
   if (!response.ok && response.status !== 202) throw replyError(response.status, body)
   return { status: response.status, body }
 }
@@ -201,9 +220,16 @@ async function refreshUser(): Promise<AuthStatus> {
 
 export async function getAuthStatus(): Promise<AuthStatus> {
   if (pendingLogin || status.state === 'signed-in') return status
+  const version = sessionVersion
   if (!(await loadToken())) return status
-  status = await refreshUser()
+  if (pendingLogin || version !== sessionVersion) return status
+  const refreshed = await refreshUser()
+  if (!pendingLogin && version === sessionVersion) status = refreshed
   return status
+}
+
+function logSessionStorageError(): void {
+  console.warn('[api] Could not update the stored session.')
 }
 
 const sleep = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal })
@@ -273,9 +299,13 @@ export async function startGithubSignIn(): Promise<AuthStatus> {
   void pollForToken(login, abort.signal)
     .then(async (token) => {
       if (pendingLogin?.id !== id) return
+      const { body } = await guard.run(null, () => send('/auth/me', {}, token), isOutage)
+      const user = parse.user(body)
+      if (pendingLogin?.id !== id) return
+      sessionVersion++
       pendingLogin = null
-      await saveToken(token)
-      broadcast(await refreshUser())
+      void saveToken(token).catch(logSessionStorageError)
+      broadcast({ state: 'signed-in', apiUrl, user })
     })
     .catch((error: unknown) => {
       if (pendingLogin?.id !== id) return
@@ -298,13 +328,19 @@ export function cancelSignIn(): AuthStatus {
 
 export async function signOut(): Promise<AuthStatus> {
   cancelSignIn()
-  const token = await loadToken()
-  if (token) {
-    // Revoke on the server too; a failure there must not keep the person signed in.
-    await request('/auth/logout', { method: 'POST' }).catch(() => undefined)
-  }
-  await clearToken()
+  sessionVersion++
+  const cleared = clearToken().catch(() => {
+    logSessionStorageError()
+    return null
+  })
   broadcast({ state: 'signed-out', apiUrl })
+  const token = await cleared
+  if (token) {
+    // Revoke the old token even if a new sign-in takes place while the API call is queued.
+    await guard
+      .run(null, () => send('/auth/logout', { method: 'POST' }, token), isOutage)
+      .catch(() => undefined)
+  }
   return status
 }
 

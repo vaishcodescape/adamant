@@ -10,29 +10,52 @@ import { app, safeStorage } from 'electron'
  */
 const sessionFile = () => join(app.getPath('userData'), 'session.bin')
 
-let cached: string | null = null
+let cached: string | null | undefined
+let diskWrite = Promise.resolve()
 
-export async function loadToken(): Promise<string | null> {
-  if (cached) return cached
+function updateDisk<Result>(update: () => Promise<Result>): Promise<Result> {
+  const result = diskWrite.then(update)
+  diskWrite = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
+}
+
+async function readStoredToken(): Promise<string | null> {
   if (!safeStorage.isEncryptionAvailable()) return null
   try {
-    cached = safeStorage.decryptString(await readFile(sessionFile()))
-    return cached
+    return safeStorage.decryptString(await readFile(sessionFile()))
   } catch {
     // Missing, unreadable or encrypted by another user: treat as signed out.
     return null
   }
 }
 
-export async function saveToken(token: string): Promise<void> {
-  cached = token
-  if (!safeStorage.isEncryptionAvailable()) return
-  const file = sessionFile()
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, safeStorage.encryptString(token), { mode: 0o600 })
+export async function loadToken(): Promise<string | null> {
+  if (cached !== undefined) return cached
+  const stored = await readStoredToken()
+  if (cached === undefined && stored !== null) cached = stored
+  return cached ?? null
 }
 
-export async function clearToken(): Promise<void> {
+export function saveToken(token: string): Promise<void> {
+  cached = token
+  return updateDisk(async () => {
+    if (!safeStorage.isEncryptionAvailable()) return
+    const file = sessionFile()
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, safeStorage.encryptString(token), { mode: 0o600 })
+  })
+}
+
+/** Clears the current session immediately and returns its token for server-side revocation. */
+export function clearToken(): Promise<string | null> {
+  const previous = cached
   cached = null
-  await rm(sessionFile(), { force: true })
+  return updateDisk(async () => {
+    const token = previous === undefined ? await readStoredToken() : previous
+    await rm(sessionFile(), { force: true })
+    return token
+  })
 }
