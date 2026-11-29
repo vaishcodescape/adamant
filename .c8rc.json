@@ -1,0 +1,22 @@
+{
+  "all": true,
+  "include": [
+    "packages/*/src/**/*.ts",
+    "server/**/*.ts",
+    "server/**/*.mts",
+    "apps/desktop/src/main/**/*.ts",
+    "apps/desktop/src/main/**/*.mts",
+    "apps/desktop/src/preload/**/*.ts"
+  ],
+  "exclude": [
+    "**/*.d.ts",
+    "**/*.d.mts",
+    "**/dist/**",
+    "server/db/drizzle/**",
+    "server/neon/smoke.mjs",
+    "apps/desktop/src/renderer/**"
+  ],
+  "reporter": ["text", "html", "lcov", "json-summary"],
+  "reports-dir": "reports/coverage/node",
+  "temp-directory": "reports/.c8-tmp"
+}

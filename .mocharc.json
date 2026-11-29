@@ -1,0 +1,6 @@
+{
+  "extension": ["ts"],
+  "spec": ["tests/mocha/**/*.spec.ts"],
+  "timeout": 10000,
+  "reporter": "spec"
+}

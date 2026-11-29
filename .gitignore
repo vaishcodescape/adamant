@@ -156,3 +156,9 @@ release/
 # Claude Code personal settings
 .claude/settings.local.json
 .neon
+
+# Testing & QA reports
+reports/
+.stryker-tmp/
+playwright-report/
+test-results/

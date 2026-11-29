@@ -2754,7 +2754,9 @@ app.listen(3000);`,
           process.env.PATH = `${winDockerPath}${path.delimiter}${process.env.PATH ?? ''}`
         }
       }
-      liveDocker = new DockerSandbox()
+      liveDocker = new DockerSandbox({
+        daemonWaitMs: process.env.ADAMANT_REQUIRE_DOCKER === '1' ? 15_000 : 0,
+      })
       const unavail = await liveDocker.unavailable()
       if (!unavail) {
         isDockerAvailable = true

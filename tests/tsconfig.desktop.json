@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": [
+    "./helpers/electron-mock.ts",
+    "./electron/preload/**/*.ts",
+    "./electron/ipc/**/*.ts",
+    "./electron/main-lifecycle-and-files.test.ts"
+  ]
+}

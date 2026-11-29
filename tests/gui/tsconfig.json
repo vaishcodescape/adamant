@@ -1,0 +1,46 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "typeRoots": [
+      "../../node_modules/@types",
+      "../../apps/desktop/node_modules/@types",
+      "../node_modules/@types"
+    ],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "paths": {
+      "@/*": ["../../apps/desktop/src/renderer/*"],
+      "@adamant/desktop-contract": ["../../packages/desktop-contract/src/index.ts"],
+      "@adamant/contract": ["../../packages/contract/src/index.ts"],
+      "@adamant/contract/*": ["../../packages/contract/src/*"],
+      "react": ["../../apps/desktop/node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["../../apps/desktop/node_modules/@types/react/jsx-runtime.d.ts"],
+      "react/jsx-dev-runtime": [
+        "../../apps/desktop/node_modules/@types/react/jsx-dev-runtime.d.ts"
+      ],
+      "react-dom": ["../../apps/desktop/node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["../../apps/desktop/node_modules/@types/react-dom/*"],
+      "@tanstack/react-query": ["../../apps/desktop/node_modules/@tanstack/react-query"],
+      "@tanstack/react-router": ["../../apps/desktop/node_modules/@tanstack/react-router"],
+      "zustand": ["../../apps/desktop/node_modules/zustand"],
+      "zustand/*": ["../../apps/desktop/node_modules/zustand/*"],
+      "vitest": ["../node_modules/vitest"],
+      "@testing-library/react": ["../node_modules/@testing-library/react"],
+      "@testing-library/user-event": ["../node_modules/@testing-library/user-event"],
+      "@testing-library/jest-dom/vitest": ["../node_modules/@testing-library/jest-dom/vitest"],
+      "axe-core": ["../node_modules/axe-core"]
+    }
+  },
+  "include": [
+    "../../apps/desktop/src/renderer/router.tsx",
+    "../../apps/desktop/src/renderer/vite-env.d.ts",
+    "./**/*.ts",
+    "./**/*.tsx",
+    "./**/*.d.ts"
+  ]
+}
