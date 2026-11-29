@@ -189,6 +189,8 @@ export class FakeBrowserWindow {
     return true
   }
   setTitleBarOverlay(_options: unknown): void {}
+  setMenuBarVisibility(_visible: boolean): void {}
+  setAutoHideMenuBar(_hide: boolean): void {}
 
   show(): void {}
   hide(): void {}
@@ -214,6 +216,9 @@ export class FakeBrowserWindow {
     return this.maximized
   }
   getBounds() {
+    return { ...this.bounds }
+  }
+  getNormalBounds() {
     return { ...this.bounds }
   }
   setBounds(next: Partial<{ x: number; y: number; width: number; height: number }>): void {
