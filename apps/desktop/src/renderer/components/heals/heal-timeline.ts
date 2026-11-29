@@ -117,6 +117,11 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['run.unfixable_failure', { stage: null, phase: 'fail' }],
   ['run.gave_up', { stage: null, phase: 'fail' }],
   ['run.resumed', { stage: null, phase: 'note' }],
+  ['run.escalated', { stage: 5, phase: 'start' }],
+  ['run.stopped', { stage: null, phase: 'fail' }],
+  ['run.hitl_approved', { stage: 5, phase: 'done' }],
+  ['run.hitl_feedback', { stage: 5, phase: 'note' }],
+  ['run.hitl_aborted', { stage: null, phase: 'fail' }],
   ['run.sandbox_unavailable', { stage: 3, phase: 'note' }],
   ['run.aborted', { stage: null, phase: 'fail' }],
   ['run.failed', { stage: null, phase: 'fail' }],
@@ -337,7 +342,17 @@ function describeEvent(event: AuditEvent): string {
       return at === null ? reason : `${reason}; tries again ${clockWords(at)}`
     }
     case 'run.resumed':
-      return 'Carrying on from where it left off'
+      return withReason('Carrying on from where it left off', textOf(payload, 'reason'))
+    case 'run.escalated':
+      return withReason('Escalated for maintainer review', textOf(payload, 'reason'))
+    case 'run.stopped':
+      return withReason('Cancelled by maintainer', textOf(payload, 'reason'))
+    case 'run.hitl_approved':
+      return 'Approved by maintainer for merge'
+    case 'run.hitl_feedback':
+      return withReason('Changes requested by maintainer', textOf(payload, 'reason'))
+    case 'run.hitl_aborted':
+      return withReason('Aborted by maintainer decision', textOf(payload, 'reason'))
     case 'run.gave_up':
       return gaveUpWords(payload)
     case 'run.aborted':

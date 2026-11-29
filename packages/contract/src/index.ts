@@ -1,5 +1,17 @@
 import { z } from 'zod'
 import { RunStatusSchema } from './run-status.ts'
+import {
+  HitlDecisionRecordSchema,
+  PatchAttemptSummarySchema,
+  RunCommandRecordSchema,
+  RunEvidenceSummarySchema,
+  RunTriageEvidenceSchema,
+  RunUsageSummarySchema,
+  RunWorkerLeaseSchema,
+  RunWorkerStateSchema,
+} from './run-supervision.ts'
+
+export * from './run-supervision.ts'
 
 const IdentifierSchema = z.string().min(1)
 const TimestampSchema = z.string().datetime({ offset: true })
@@ -54,6 +66,12 @@ export const RunSummarySchema = z
      * (treated as 'worker' by callers). Present on newly created runs.
      */
     execution: HealExecutionTargetSchema.optional(),
+    recoveryCount: z.number().int().nonnegative().optional(),
+    workerState: RunWorkerStateSchema.optional(),
+    hasUntestedCandidate: z.boolean().optional(),
+    escalationReason: z.string().nullable().optional(),
+    failureReason: z.string().nullable().optional(),
+    cancellationReason: z.string().nullable().optional(),
   })
   .strict()
 
@@ -78,6 +96,11 @@ export const SandboxResultSchema = z
     verdict: SandboxVerdictSchema,
     durationMs: z.number().int().nonnegative().nullable(),
     createdAt: TimestampSchema,
+    candidateHash: z.string().max(128).nullable().optional(),
+    baseSha: z.string().max(128).nullable().optional(),
+    commands: z.array(RunCommandRecordSchema).optional(),
+    exitCode: z.number().int().nullable().optional(),
+    artifactRef: z.string().max(512).nullable().optional(),
   })
   .strict()
 
@@ -222,8 +245,35 @@ export const RunDetailSchema = z
     prPublication: PrPublicationSchema.nullable(),
     /** The newest patch attempt that passed the sandbox. */
     latestPatch: LatestPatchSchema.nullable(),
+    worker: RunWorkerLeaseSchema.optional(),
+    triage: RunTriageEvidenceSchema.nullable().optional(),
+    patchAttempts: z.array(PatchAttemptSummarySchema).optional(),
+    hitlDecisions: z.array(HitlDecisionRecordSchema).optional(),
+    usage: RunUsageSummarySchema.optional(),
+    evidenceSummary: RunEvidenceSummarySchema.optional(),
   })
   .strict()
+
+export const EscalateRunResponseSchema = z
+  .object({
+    run: RunSummarySchema,
+    escalated: z.boolean(),
+  })
+  .strict()
+
+export type EscalateRunResponse = z.infer<typeof EscalateRunResponseSchema>
+
+export const RunListPageSchema = z
+  .object({
+    runs: z.array(RunSummarySchema),
+    total: z.number().int().nonnegative(),
+    limit: z.number().int().positive(),
+    offset: z.number().int().nonnegative(),
+    hasMore: z.boolean(),
+  })
+  .strict()
+
+export type RunListPage = z.infer<typeof RunListPageSchema>
 
 export type RunDetail = z.infer<typeof RunDetailSchema>
 

@@ -35,11 +35,14 @@ export function accessibleRepositories(db: Db, userId: string) {
     .where(isNull(githubInstallations.suspendedAt))
 }
 
+/**
+ * Repository-scoped run visibility aligned with `authorizeRunControl` and `mayDecideHitl`:
+ * a user with non-suspended installation owner/installer access to `runs.repositoryId`
+ * can inspect runs on that repository (including runs created by co-maintainers or webhooks),
+ * while revoked or unrelated users are excluded even if `runs.createdByUserId = userId`.
+ */
 export function visibleRun(db: Db, userId: string) {
-  return and(
-    inArray(runs.repositoryId, accessibleRepositories(db, userId)),
-    or(eq(runs.createdByUserId, userId), isNull(runs.createdByUserId)),
-  )
+  return inArray(runs.repositoryId, accessibleRepositories(db, userId))
 }
 
 export async function visibleActivity(db: Db, userId: string, events: ActivityEvent[]) {

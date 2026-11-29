@@ -3,7 +3,17 @@ import { join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { HealModelSettingsSchema } from '../../../../../packages/contract/src/heal-settings.ts'
 import { handle } from './handle'
-import { IpcChannel, type CreateRunRequest, type HealModelChoice } from '@adamant/desktop-contract'
+import {
+  IpcChannel,
+  type CreateRunRequest,
+  type EscalateRunRequest,
+  type HealModelChoice,
+  type HitlDecisionAction,
+  type HitlDecisionRequest,
+  type RunControlRequest,
+  type RunListQuery,
+  type RunStatus,
+} from '@adamant/desktop-contract'
 import * as api from '../api-client'
 import { localHealActivityMessage } from '../heal-activity.mts'
 import { localFailedChecks, localFailure } from '../local-heal'
@@ -78,8 +88,152 @@ function createRunRequest(value: unknown): CreateRunRequest {
 
 const activeLocalRuns = new Map<string, AbortController>()
 
+const VALID_STATUSES: readonly RunStatus[] = [
+  'queued',
+  'running',
+  'report_only',
+  'awaiting_hitl',
+  'changes_requested',
+  'publishing',
+  'succeeded',
+  'aborted',
+  'failed',
+]
+
+const VALID_HITL_ACTIONS: readonly HitlDecisionAction[] = ['approve', 'request_changes', 'abort']
+
+function optionalExpectedVersion(value: unknown): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new Error('Invalid expectedVersion')
+  }
+  return value
+}
+
+function optionalReason(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || value.length > 2000) {
+    throw new Error('Invalid reason')
+  }
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function parseControlRequest(value: unknown): RunControlRequest | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid run control options')
+  }
+  const rec = value as Record<string, unknown>
+  const expectedVersion = optionalExpectedVersion(rec.expectedVersion)
+  const reason = optionalReason(rec.reason)
+  return {
+    ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+    ...(reason !== undefined ? { reason } : {}),
+  }
+}
+
+function parseEscalateRequest(value: unknown): EscalateRunRequest {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Invalid escalation request')
+  }
+  const rec = value as Record<string, unknown>
+  const reason = optionalReason(rec.reason)
+  if (!reason) throw new Error('Escalation reason is required')
+  const expectedVersion = optionalExpectedVersion(rec.expectedVersion)
+  return {
+    reason,
+    ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+  }
+}
+
+function parseHitlRequest(value: unknown): HitlDecisionRequest {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Invalid HITL decision request')
+  }
+  const rec = value as Record<string, unknown>
+  if (!VALID_HITL_ACTIONS.includes(rec.action as HitlDecisionAction)) {
+    throw new Error('Invalid HITL decision action')
+  }
+  const reason = optionalReason(rec.reason)
+  const expectedVersion = optionalExpectedVersion(rec.expectedVersion)
+  return {
+    action: rec.action as HitlDecisionAction,
+    ...(reason !== undefined ? { reason } : {}),
+    ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+  }
+}
+
+function parseRunListQuery(value: unknown): RunListQuery | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid run filter query')
+  }
+  const rec = value as Record<string, unknown>
+  let status: RunStatus[] | undefined
+  if (rec.status !== undefined) {
+    if (!Array.isArray(rec.status)) throw new Error('Invalid status filter')
+    status = rec.status.map((item) => {
+      if (!VALID_STATUSES.includes(item as RunStatus)) throw new Error('Invalid status filter')
+      return item as RunStatus
+    })
+  }
+  const repositoryId =
+    typeof rec.repositoryId === 'string' && rec.repositoryId.trim().length > 0
+      ? rec.repositoryId.trim().slice(0, 128)
+      : undefined
+  const q =
+    typeof rec.q === 'string' && rec.q.trim().length > 0 ? rec.q.trim().slice(0, 100) : undefined
+  const from = typeof rec.from === 'string' && rec.from.length <= 64 ? rec.from : undefined
+  const to = typeof rec.to === 'string' && rec.to.length <= 64 ? rec.to : undefined
+  let limit: number | undefined
+  if (rec.limit !== undefined) {
+    if (
+      typeof rec.limit !== 'number' ||
+      !Number.isInteger(rec.limit) ||
+      rec.limit < 1 ||
+      rec.limit > 100
+    ) {
+      throw new Error('Invalid limit')
+    }
+    limit = rec.limit
+  }
+  let offset: number | undefined
+  if (rec.offset !== undefined) {
+    if (
+      typeof rec.offset !== 'number' ||
+      !Number.isInteger(rec.offset) ||
+      rec.offset < 0 ||
+      rec.offset > 10_000
+    ) {
+      throw new Error('Invalid offset')
+    }
+    offset = rec.offset
+  }
+  return {
+    ...(status && status.length > 0 ? { status } : {}),
+    ...(repositoryId ? { repositoryId } : {}),
+    ...(q ? { q } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(offset !== undefined ? { offset } : {}),
+  }
+}
+
+function abortActiveLocalRun(rId: string): void {
+  const localController = activeLocalRuns.get(rId)
+  if (localController) {
+    localController.abort()
+    activeLocalRuns.delete(rId)
+  }
+}
+
 export function registerRunsIpc(): void {
   handle(IpcChannel.RunsList, () => api.listRuns())
+  handle(IpcChannel.RunsListPage, (_event, query: unknown) =>
+    api.listRunsPage(parseRunListQuery(query)),
+  )
   handle(IpcChannel.RunsGet, (_event, id: unknown) => api.getRun(runId(id)))
   handle(IpcChannel.RunsCreate, async (_event, request: unknown) => {
     const input = createRunRequest(request)
@@ -134,16 +288,22 @@ export function registerRunsIpc(): void {
 
     return run
   })
-  handle(IpcChannel.RunsStop, async (_event, id: unknown) => {
+  handle(IpcChannel.RunsStop, async (_event, id: unknown, options: unknown) => {
     const rId = runId(id)
-    const localController = activeLocalRuns.get(rId)
-    if (localController) {
-      localController.abort()
-      activeLocalRuns.delete(rId)
-    }
-    return api.stopRun(rId)
+    abortActiveLocalRun(rId)
+    return api.stopRun(rId, parseControlRequest(options))
   })
-  handle(IpcChannel.RunsResume, (_event, id: unknown) => api.resumeRun(runId(id)))
+  handle(IpcChannel.RunsResume, (_event, id: unknown, options: unknown) =>
+    api.resumeRun(runId(id), parseControlRequest(options)),
+  )
+  handle(IpcChannel.RunsEscalate, async (_event, id: unknown, request: unknown) => {
+    const rId = runId(id)
+    abortActiveLocalRun(rId)
+    return api.escalateRun(rId, parseEscalateRequest(request))
+  })
+  handle(IpcChannel.RunsHitl, (_event, id: unknown, request: unknown) =>
+    api.hitlDecision(runId(id), parseHitlRequest(request)),
+  )
   handle(IpcChannel.HealModels, () => api.listHealModels())
   handle(IpcChannel.ReposList, () => api.listRepositories())
 }

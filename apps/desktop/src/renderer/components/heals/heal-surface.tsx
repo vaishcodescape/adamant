@@ -18,6 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useDataClient } from '@/hooks/api/use-data-client'
 import { useRunQuery } from '@/hooks/api/use-runs'
 import { HealPipelineStrip } from '@/components/heals/heal-pipeline-strip'
+import { HealSupervisionPanel } from '@/components/heals/heal-supervision-panel'
 import { deployJourneyOf, visibleHealKind } from '@/lib/heals/deploy-journey'
 import { cn } from '@/lib/utils'
 import { healTitle, useHealEntry, useRepositoryEntry } from '@/stores/heals/heal-directory-store'
@@ -162,7 +163,15 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
         case 'changes':
           return <HealChangesPane runId={runId} patch={detail.latestPatch} />
         case 'sandbox':
-          return <HealSandboxPane results={detail.sandboxResults} />
+          return (
+            <HealSandboxPane
+              results={detail.sandboxResults}
+              triage={detail.triage}
+              patchAttempts={detail.patchAttempts}
+              hitlDecisions={detail.hitlDecisions}
+              evidenceSummary={detail.evidenceSummary}
+            />
+          )
         case 'pull-request':
           return (
             <HealPullRequestPane
@@ -189,6 +198,12 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
             <RetryButton busy={query.isFetching} onRetry={retry} />
           </div>
         ) : null}
+        <HealSupervisionPanel
+          detail={detail}
+          repository={repository}
+          onRefresh={retry}
+          isRefreshing={query.isFetching}
+        />
         <HealWorkspace
           rail={
             <HealRail
