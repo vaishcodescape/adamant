@@ -54,7 +54,13 @@ async function start() {
   })
   parent.postMessage({ ready: true })
 }
-void start().catch(() => {
-  parent.postMessage({ fatal: true })
+void start().catch((error: unknown) => {
+  parent.postMessage({
+    fatal: true,
+    error: redactText(error instanceof Error ? error.message : 'Local host startup failed').slice(
+      0,
+      500,
+    ),
+  })
   process.exit(1)
 })
