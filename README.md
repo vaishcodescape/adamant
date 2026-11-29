@@ -7,8 +7,8 @@
 
 ### Heal your code as you ship your code.
 
-A desktop workspace for coding agents that keeps your repositories healthy. Adamant
-watches CI, proves each fix in a sandbox, opens the pull request and merges it.
+A desktop workspace for coding agents that keeps your repositories healthy.<br>
+Adamant watches CI, proves each fix in a sandbox, then opens the pull request and merges it.
 
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
@@ -16,152 +16,85 @@ watches CI, proves each fix in a sandbox, opens the pull request and merges it.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-<img src="docs/screenshots/workspace.png" alt="Adamant repository workspace with activity and the agent composer" width="900">
+[Features](#features) · [Architecture](#architecture) · [Getting started](#getting-started) ·
+[Contributing](#contributing)
+
+<br>
+
+<img src="docs/screenshots/workspace.png" alt="Adamant repository workspace with healing status, activity and the agent composer" width="100%">
 
 </div>
 
-## Contents
-
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Architecture](#architecture)
-- [Getting started](#getting-started)
-- [Repository layout](#repository-layout)
-- [Contributing](#contributing)
-- [Contributors](#contributors)
-- [License](#license)
-
 ## Features
 
-- **Self-healing CI.** When a check fails on the default branch, Adamant finds the cause,
-  writes a patch, proves it in a sandbox, opens a PR and merges it. You set the daily
-  limit, the model and the merge mode for each repository.
-- **One composer for every agent.** Run Codex, Claude Code, Cursor or any OpenRouter model
-  from the same prompt box, in Agent, Plan, Debug or Multi-task mode.
-- **Isolated worktrees.** Agent tasks run in their own Git worktrees, so they never touch
-  your checkout.
-- **A full workspace.** File explorer, CodeMirror editor, Git changes and staging,
-  terminals and a built-in browser, all in one window.
+### Heals failing CI on its own
+
+When a check fails on the default branch, Adamant finds the cause, writes a patch and
+proves it in a sandbox. Only then does it open the pull request and merge it.
+
+- **Healing you control.** Choose the model for each repository, the fallbacks to use at
+  a usage limit, a daily heal limit and whether Adamant merges its own pull requests.
 - **Security and performance scans.** Lockfiles are checked against the OSV advisory
-  database, and performance scans rank the hot spots in each repository.
-- **Live usage.** See each provider's session and weekly limits in the status bar, read
-  from the CLIs on your computer.
+  database when a repository is first opened and again every night. Performance scans
+  rank each repository's hot spots.
 
-## Screenshots
+<p align="center">
+  <img src="docs/screenshots/healing.png" width="49%" alt="Heals panel with the healing model, fallbacks and daily limit">
+  <img src="docs/screenshots/security.png" width="49%" alt="Security panel after a clean vulnerability scan">
+</p>
 
-<table>
-  <tr>
-    <td width="50%">
-      <img src="docs/screenshots/home.png" alt="Home screen with the task composer">
-      <p align="center"><b>Home</b> · start a task or switch to healing</p>
-    </td>
-    <td width="50%">
-      <img src="docs/screenshots/editor.png" alt="File explorer and code editor">
-      <p align="center"><b>Editor</b> · file explorer, editor and composer</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/screenshots/healing.png" alt="Healing settings for a repository">
-      <p align="center"><b>Healing</b> · model, fallbacks and daily limit per repository</p>
-    </td>
-    <td width="50%">
-      <img src="docs/screenshots/security.png" alt="Security panel showing no vulnerabilities">
-      <p align="center"><b>Security</b> · vulnerability scans on open and every night</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/screenshots/providers.png" alt="Provider settings for Codex">
-      <p align="center"><b>Providers</b> · Claude Code, Codex, Cursor and OpenRouter</p>
-    </td>
-    <td width="50%">
-      <img src="docs/screenshots/usage.png" alt="Provider usage limits popover">
-      <p align="center"><b>Usage</b> · live limits for every provider</p>
-    </td>
-  </tr>
-</table>
+### One composer for every agent
+
+- **One prompt box.** Run Claude Code, Codex, Cursor or any OpenRouter model in Agent,
+  Plan, Debug or Multi-task mode.
+- **Isolated worktrees.** Each task runs in its own Git worktree, so agents never touch
+  your checkout.
+- **A full workspace.** File explorer, CodeMirror editor, Git staging, terminals and a
+  built-in browser, all in one window.
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="49%" alt="Home screen with the task composer and current heals">
+  <img src="docs/screenshots/editor.png" width="49%" alt="File explorer and code editor next to the composer">
+</p>
+
+### Your agents, your accounts
+
+- **Bring your own providers.** Connect Claude Code, Codex, Cursor and OpenRouter with
+  the accounts and keys you already have, and pick each one's default model and effort.
+- **Live usage.** Each provider's session and weekly limits sit in the status bar. They
+  come from the CLIs on your computer, and no credentials are read.
+
+<p align="center">
+  <img src="docs/screenshots/providers.png" width="49%" alt="Provider settings for Codex">
+  <img src="docs/screenshots/usage.png" width="36%" alt="Usage popover with live limits for each provider">
+</p>
 
 ## Architecture
 
-Adamant has two halves. The **desktop app** runs agents on your machine. The **hosted
-healer** receives GitHub webhooks and repairs failing CI. Both store their state in
+Adamant has two halves. The **desktop app** runs coding agents on your computer. The
+**hosted healer** receives GitHub webhooks and repairs failing CI. Both keep their state in
 PostgreSQL and share their schemas through `@adamant/contract`.
 
-### System overview
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
+  <img alt="Architecture: the Electron renderer, main process and repository host on your computer run coding agents; the hosted API, worker and Docker sandbox heal failing CI on GitHub; both share PostgreSQL" src="docs/diagrams/architecture-light.svg" width="100%">
+</picture>
 
-```mermaid
-flowchart TB
-    subgraph Desktop["Adamant desktop · Electron"]
-        UI["Renderer<br/>React UI"]
-        Main["Main process<br/>windows · Git · terminals"]
-        Host["Repository host<br/>task scheduler"]
-        UI <-->|"window.adamant<br/>typed IPC"| Main
-        Main <--> Host
-    end
-
-    Agents["Coding agents<br/>Codex · Claude Code · Cursor · OpenRouter"]
-    DB[("PostgreSQL")]
-
-    subgraph Cloud["Hosted healer"]
-        API["Hono API"]
-        Worker["Worker<br/>heal graph"]
-        Sandbox["Docker sandbox"]
-        API -->|queue heal| Worker
-        Worker --> Sandbox
-    end
-
-    GitHub["GitHub<br/>checks · pull requests"]
-
-    Host --> Agents
-    Host --> DB
-    Main -->|runs · activity| API
-    Worker --> DB
-    GitHub -->|webhooks| API
-    Worker -->|branch · PR · merge| GitHub
-```
-
-The renderer never touches the file system, provider keys or the database. It calls the
-typed `window.adamant` bridge, and the main process and the repository host do the work.
+- The renderer never touches the file system, provider keys or the database. It calls the
+  typed `window.adamant` bridge, and the main process does the work.
+- The repository host is an Electron utility process. It schedules agent tasks, each in its
+  own worktree pinned to a commit, and keeps running when the window closes.
 
 ### How a heal works
 
-A failed check starts a heal. The worker runs a LangGraph state graph and publishes
-nothing until the sandbox passes.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/heal-flow-dark.svg">
+  <img alt="Heal flow: a failed check goes through retrieve, diagnose, plan, patch and the sandbox; a pass opens and merges a PR, a failure retries while attempts remain, then gives up and reports" src="docs/diagrams/heal-flow-light.svg" width="100%">
+</picture>
 
-```mermaid
-flowchart LR
-    Fail(["CI check fails"]) --> Retrieve --> Diagnose --> Plan --> Patch
-    Patch --> Check{"Sandbox<br/>passes?"}
-    Check -->|yes| PR["Open PR"] --> Merge(["Merge"])
-    Check -->|no| Retry{"Attempts<br/>left?"}
-    Retry -->|yes| Diagnose
-    Retry -->|no| Stop(["Give up and report"])
-```
-
-Heals push only to `adamant/*` branches, never force-push and merge only the PR they
-opened.
-
-### How an agent task runs
-
-```mermaid
-sequenceDiagram
-    actor You
-    participant UI as Renderer
-    participant Main as Main process
-    participant Host as Repository host
-    participant Agent as Agent CLI
-    participant DB as PostgreSQL
-
-    You->>UI: Describe a task
-    UI->>Main: window.adamant (typed IPC)
-    Main->>Host: Start the task
-    Host->>DB: Save the task and its commit
-    Host->>Agent: Run in its own worktree
-    Agent-->>Host: Stream events and changes
-    Host-->>UI: Live transcript
-    You->>UI: Review the diff
-```
+The worker runs each heal as a LangGraph state graph and publishes nothing until the
+sandbox passes. Heals push only to `adamant/*` branches, never force-push and merge only
+the pull request they opened.
 
 More detail: [local orchestration](docs/local-orchestrator.md),
 [backend architecture](docs/backend-architecture.md) and [tech stack](docs/tech-stack.md).
