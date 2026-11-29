@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { type Plugin } from 'vite'
@@ -5,6 +7,9 @@ import { defineConfig } from 'vitest/config'
 
 const rootDir = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
 const desktopRoot = `${rootDir}/apps/desktop`
+const requireDesktop = createRequire(`${desktopRoot}/package.json`)
+const reactDir = dirname(requireDesktop.resolve('react/package.json'))
+const reactDomDir = dirname(requireDesktop.resolve('react-dom/package.json'))
 
 /** Resolves desktop workspace dependencies (React Query, Router, Radix, etc.) for tests/gui imports. */
 function desktopDepsFallbackPlugin(): Plugin {
@@ -45,8 +50,8 @@ export default defineConfig({
         find: /^@adamant\/desktop-contract$/,
         replacement: `${rootDir}/packages/desktop-contract/src/index.ts`,
       },
-      { find: 'react', replacement: `${desktopRoot}/node_modules/react` },
-      { find: 'react-dom', replacement: `${desktopRoot}/node_modules/react-dom` },
+      { find: 'react', replacement: reactDir },
+      { find: 'react-dom', replacement: reactDomDir },
     ],
     dedupe: ['react', 'react-dom'],
   },
