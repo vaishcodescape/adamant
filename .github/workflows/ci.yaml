@@ -57,8 +57,9 @@ jobs:
           ADAMANT_TEST_DATABASE_URL: postgres://postgres:password@localhost:5432/adamant_test
         run: pnpm test
 
-      - name: Mocha, System, Acceptance & NFR Suites
+      - name: Mocha, Desktop Mock, System, Acceptance & NFR Suites
         run: |
+          pnpm test:desktop
           pnpm test:mocha
           pnpm test:system
           pnpm test:nfr

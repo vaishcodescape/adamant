@@ -9,16 +9,16 @@ import {
   getElectronMockState,
   installElectronMock,
   resetElectronMock,
-} from '../helpers/electron-mock.ts'
+} from '../../helpers/electron-mock.ts'
 
 const tempDir = mkdtempSync(join(tmpdir(), 'adamant-main-lifecycle-'))
 resetElectronMock({ userDataDir: tempDir })
 installElectronMock()
 
-const { LocalHostClient } = await import('../../apps/desktop/src/main/local-host-client.ts')
-const { createMainWindow } = await import('../../apps/desktop/src/main/window.ts')
+const { LocalHostClient } = await import('../../../apps/desktop/src/main/local-host-client.ts')
+const { createMainWindow } = await import('../../../apps/desktop/src/main/window.ts')
 const { getLocalSettingsSnapshot, saveChromeColors, savedChromeColors, setLocalSettingValue } =
-  await import('../../apps/desktop/src/main/local-settings-file.ts')
+  await import('../../../apps/desktop/src/main/local-settings-file.ts')
 
 describe('desktop main LocalHostClient, window creation, and settings persistence', () => {
   beforeEach(() => {

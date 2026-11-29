@@ -15,6 +15,6 @@
     "./helpers/electron-mock.ts",
     "./electron/preload/**",
     "./electron/ipc/**",
-    "./electron/main-lifecycle-and-files.test.ts"
+    "./electron/main/**"
   ]
 }
