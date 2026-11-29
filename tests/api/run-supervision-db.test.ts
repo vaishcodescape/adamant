@@ -25,6 +25,7 @@ import {
 } from '../../server/db/client.ts'
 import { createRunsRoute } from '../../server/api/routes/runs.ts'
 import { createAuthMiddleware } from '../../server/api/middleware/auth.ts'
+import { ensureJobQueueSchema } from '../../server/api/services/jobs.ts'
 import {
   createPostgresRunApiStore,
   RunRepairMetadataError,
@@ -66,11 +67,14 @@ describe(
       await migrate(database, {
         migrationsFolder: path.resolve(import.meta.dirname, '../../server/db/drizzle'),
       })
+      await ensureJobQueueSchema(url ?? '')
     })
 
     after(async () => {
       if (!database) return
       if (runIds.length > 0) {
+        await database.delete(approvals).where(inArray(approvals.runId, runIds))
+        await database.delete(hitlDecisions).where(inArray(hitlDecisions.runId, runIds))
         await database.delete(conflictResolutions).where(inArray(conflictResolutions.runId, runIds))
         await database.delete(securityFindings).where(inArray(securityFindings.runId, runIds))
         await database.delete(runs).where(inArray(runs.id, runIds))
@@ -192,7 +196,7 @@ describe(
         .insert(triageResults)
         .values({
           runId: r1.run.id,
-          category: 'test_failure',
+          category: 'repairable',
           reasonCode: 'ASSERTION',
           filePath: 'src/math.ts',
           lineNumber: 12,

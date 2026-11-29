@@ -5,9 +5,15 @@ import {
   type VulnerabilityRepair,
 } from '@adamant/contract'
 import { sql } from 'drizzle-orm'
+import { runMigrations } from 'graphile-worker'
 import { type Db } from '../../db/client.ts'
 
 type Executor = Pick<Db, 'execute'>
+
+/** Installs Graphile Worker's `graphile_worker` schema and functions idempotently. */
+export async function ensureJobQueueSchema(connectionString: string): Promise<void> {
+  await runMigrations({ connectionString })
+}
 
 /**
  * Asks the worker to read installations and red builds from GitHub now, instead of at
