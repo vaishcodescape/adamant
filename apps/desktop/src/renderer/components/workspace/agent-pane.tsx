@@ -37,10 +37,9 @@ export function WorkspaceAgentPane(props: {
         </div>
         <p className="text-ui-sm text-pretty text-muted-foreground">
           Write the command in the box at the bottom of this workspace. It stays there while you
-          look at a file, a terminal, or the diff. Sends run on the coding provider you picked, in
-          an isolated snapshot of this folder&apos;s HEAD, and come back as proposed changes you
-          choose from. Select code in a file and press {ASK_CHORD} to bring it, unsaved edits
-          included, into the prompt.
+          look at a file, a terminal, or the diff. Agent and Debug edit this folder with the CLI you
+          picked. Supervised asks before a file change. Plan only reads. Select code in a file and
+          press {ASK_CHORD} to bring it, unsaved edits included, into the prompt.
         </p>
         <AgentTranscript chatKey={props.workspaceKey} onOpenFile={props.onOpenFile} />
         {sent.length === 0 ? <TurnStatus turn={turn} /> : null}

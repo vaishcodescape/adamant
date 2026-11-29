@@ -58,8 +58,17 @@ export function createRequestGuard(options: RequestGuardOptions = {}): RequestGu
     else active--
   }
 
-  async function attempt<T>(send: () => Promise<T>, isOutage: (e: unknown) => boolean): Promise<T> {
+  async function attempt<T>(
+    key: string | null,
+    send: () => Promise<T>,
+    isOutage: (e: unknown) => boolean,
+  ): Promise<T> {
     await slot()
+    // Another request can start a cooldown while this read waits for its slot.
+    if (key !== null && now() < coolUntil && lastOutage !== null) {
+      release()
+      throw lastOutage
+    }
     try {
       const result = await send()
       failures = 0
@@ -83,11 +92,11 @@ export function createRequestGuard(options: RequestGuardOptions = {}): RequestGu
 
   return {
     run(key, send, isOutage) {
-      if (key === null) return attempt(send, isOutage)
+      if (key === null) return attempt(key, send, isOutage)
       const shared = inFlight.get(key)
       if (shared) return shared as Promise<never>
       if (now() < coolUntil && lastOutage !== null) return Promise.reject(lastOutage)
-      const started = attempt(send, isOutage).finally(() => inFlight.delete(key))
+      const started = attempt(key, send, isOutage).finally(() => inFlight.delete(key))
       inFlight.set(key, started)
       return started
     },

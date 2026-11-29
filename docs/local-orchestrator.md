@@ -1,24 +1,21 @@
 # Local repository orchestration
 
 Adamant's primary architecture is a local desktop host. Electron owns a long-lived
-utility process; that process owns a custom TypeScript task scheduler and SQLite.
+utility process that owns the custom TypeScript task scheduler and connects to
+PostgreSQL for durable state.
 Deep Agents is the first harness adapter. Closing a window leaves the host running.
 Quitting the application stops active work; reopening retries interrupted tasks from
 their committed repository snapshot. Work does not run while the app or machine is off.
 
-This supersedes the hosted-only direction in the original backend documents. The
-Hono API, Postgres schema, Graphile Worker and guarded CI healer remain compatibility
-components. They are not started by the desktop and are not required for local work.
-The deployment Dockerfiles and Compose configuration have been removed. The existing
-Docker validation adapter remains confined to the legacy CI healer; local workflows
-never invoke it.
+See [backend setup](db-and-worker-setup.md) for the database connection and migrations.
+The Hono API, Graphile worker and Docker validation adapter serve the hosted CI healer.
 
 ## Decisions
 
 | Boundary           | Choice                                                                         | Reason and trade-off                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | Ownership          | Electron utility process                                                       | Database and model calls survive renderer/window lifetime; crashes do not crash the UI.                                       |
-| Durable state      | `node:sqlite`, WAL, exclusive host connection                                  | No local database service or native npm binding. One host owns each state file.                                               |
+| Durable state      | PostgreSQL `orchestrator` schema                                               | A direct session holds an advisory lock for each host identity.                                                               |
 | Orchestration      | Custom TypeScript scheduler                                                    | Adamant owns dependencies, admission, retries, cancellation and messages independently of the model harness.                  |
 | Agent execution    | `AgentHarness.execute(TaskContext)`                                            | Deep Agents provides bounded reasoning/tool loops. Future CLI or SDK adapters implement this port.                            |
 | Parallelism        | Four active tasks globally; two per repository by default                      | Independent jobs overlap; slots count cancelled jobs until their execution settles. Per-repository registration accepts 1–16. |
@@ -36,7 +33,7 @@ never invoke it.
    and lists its dependencies. Unknown harnesses, cycles and missing dependencies
    are rejected before state is written.
 3. The host resolves committed `HEAD` once. Workflow identity, the SHA, all tasks and
-   dependency edges are inserted in one SQLite transaction. Reusing an idempotency
+   dependency edges are inserted in one database transaction. Reusing an idempotency
    key returns the same workflow; reusing it with different input is rejected.
 4. The scheduler claims runnable tasks within global and repository limits. It
    commits the claim before calling a model, and never holds a database transaction
@@ -49,13 +46,12 @@ never invoke it.
    Running recipients explicitly call `read_messages`; there is no interrupt injection.
 6. A task returns a schema-validated summary and optional unified diff. Result and
    status are committed together. Completion wakes the scheduler and unlocks joins.
-   SQLite results act as durable handoff artifacts; ephemeral Deep Agents scratch
-   is not the workflow's source of truth.
+   PostgreSQL stores the durable handoff results.
 7. A task error retries at most three executions, with exponential delayed wakeups.
    Terminal failure cancels the workflow's other pending and active tasks. Explicit
    cancellation aborts active harness calls and ignores late completions.
-8. The UI reads cursor-based event snapshots through IPC. Raw IPC channels, provider
-   keys, the SQLite handle and process objects never cross into the renderer.
+8. The UI reads cursor-based event snapshots through IPC. The main and utility
+   processes keep the IPC channels, provider keys, database connections and process objects.
 
 `repairWorkflow()` provides a deterministic planner: code and test investigators
 run concurrently, followed by an integrator that receives both outputs and proposes
@@ -67,14 +63,14 @@ model create an unbounded number of billable jobs.
 - **Window closes:** the Electron main process and repository host continue on all
   platforms. Reopening the application focuses or recreates the window.
 - **Explicit quit:** stop scheduling, abort active calls, retain retryable tasks and
-  close SQLite. The supervisor gives shutdown five seconds before terminating the
+  close the database connections. The supervisor gives shutdown five seconds before terminating the
   utility process. Durable claims are recovered on the next launch.
 - **Utility process crashes:** pending IPC requests fail clearly. Main attempts up
-  to three bounded restarts. Running task claims are requeued on opening SQLite;
+  to three bounded restarts. On connecting and acquiring its lock, the host requeues running tasks;
   an interrupted task at its retry limit fails its workflow. Completed tasks stay
   completed. Retried tasks can repeat model calls; execution is at least once.
-- **Two hosts:** SQLite exclusive locking rejects the second writer. Electron's
-  application single-instance lock is the first layer; the database is the second.
+- **Two hosts:** a PostgreSQL advisory lock allows one process per host identity.
+  Electron also takes its application single-instance lock at launch.
 - **Machine sleeps/offline:** no remote always-on guarantee. A disconnected model
   call fails or times out, consumes its bounded attempt and can retry.
 - **Unknown tools:** fail closed. Every model tool invocation is recorded with task
@@ -87,21 +83,17 @@ model create an unbounded number of billable jobs.
   on retries. They consume disk until removed explicitly with `git worktree remove`;
   automatic retention/GC is deferred so completed work is not silently destroyed.
 
-The host stores `orchestrator/state.sqlite` and `orchestrator/worktrees/<task_id>`
-under Electron's `app.getPath('userData')`. The database file is mode 0600 and the
-created state directory is mode 0700. A specification digest, not an unredacted copy
-of the original prompt, supports conflict detection. Schema migrations run atomically and are tracked with SQLite `user_version`.
-The unversioned first implementation upgrades in place to schema 2, preserving
-workflows, messages and completed results. Databases written by a newer application
-version are rejected without rewriting their data.
+The host stores `orchestrator/host-id` and `orchestrator/worktrees/` under Electron's
+`app.getPath('userData')`. PostgreSQL stores workflow specifications, tasks, messages,
+events and results. Run `pnpm --filter @adamant/server db:migrate` when setting up
+the database or updating the host to a version with schema changes.
 
 ## Integration surface
 
 `server/orchestrator` owns:
 
 - `contract.ts`: Zod validation, task/context/harness contracts, default repair graph.
-- `store.ts`: SQLite state, claims, retry admission, durable messages and event cursors.
-- `migrations.ts`: atomic, versioned SQLite schema upgrades.
+- `store.ts`: PostgreSQL state, claims, retry admission, durable messages and event cursors.
 - `runtime.ts`: event-driven scheduling, execution limits and cancellation.
 - `repository.ts`: Git snapshot and detached worktree access with no shell execution.
 - `deep-harness.ts`: Deep Agents adapter, tool boundary, model usage and budgets.
@@ -141,15 +133,16 @@ Environment settings:
 
 | Setting                         | Default                       | Meaning                                                                                   |
 | ------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
-| `ADAMANT_LOCAL_STATE_DIR`       | `~/.adamant/local-host`       | Absolute directory containing `state.sqlite` and task `worktrees`.                        |
+| `NEON_DATABASE_URL`             | `DATABASE_URL`                | PostgreSQL connection string.                                                             |
+| `NEON_DATABASE_URL_UNPOOLED`    | Derived from the main URL     | Direct connection for the host's advisory lock.                                           |
+| `ADAMANT_LOCAL_STATE_DIR`       | `~/.adamant/local-host`       | Absolute directory containing `host-id` and task `worktrees`.                             |
 | `ADAMANT_LOCAL_MAX_AGENTS`      | `4`                           | Global active execution limit, 1–32.                                                      |
 | `ADAMANT_LOCAL_TASK_TIMEOUT_MS` | `300000`                      | Task deadline, 1 ms–1 hour.                                                               |
 | `OPENAI_MODEL`                  | Codex CLI model, else `gpt-6` | Deep Agents uses the Codex CLI login on this machine. The login stays in the CLI's store. |
 
-Electron retains its own user-data state location. To operate the same database
-headlessly, set the directory to Electron's `userData/orchestrator` and stop the
-desktop host first. Exclusive SQLite ownership prevents two hosts from recovering
-the same live tasks. The default directories are separate.
+To resume the desktop's workflows headlessly, use the same database connection,
+set the state directory to Electron's `userData/orchestrator`, and stop the desktop
+host first. The database lock prevents two processes from recovering the same tasks.
 
 ### Choose OpenRouter for a local workflow
 
@@ -215,23 +208,20 @@ For programmatic embedding, import `createLocalHost`, `repairWorkflow` and the
 harness contracts from `@adamant/server/orchestrator`. Trusted callers can provide
 a harness registry, execution limits and task deadlines. Clients cannot register
 executable adapters through the transport. `stop()` is idempotent, aborts in-flight
-repository lookups and task calls, and closes SQLite after pending requests settle.
+repository lookups and task calls, and closes the database connections after pending requests settle.
 New requests are rejected as soon as shutdown starts.
 
 ## Plan and rollout
 
 1. **Foundation, implemented:** local task/harness contracts, validated bounded DAGs,
-   SQLite durability, idempotency, concurrency limits, retry and cancellation.
+   durable state, idempotency, concurrency limits, retry and cancellation.
 2. **Collaboration, implemented:** directed peer inboxes, dependency handoff results,
    isolated Git snapshots, Deep Agents adapter and per-task usage/tool telemetry.
 3. **Desktop ownership, implemented:** utility process, typed IPC/preload,
    crash supervision, background window lifecycle and explicit quit handling.
-4. **Verification, completed:** offline real-harness tests; temporary
-   Git worktree tests; SQLite recovery/concurrency tests; typecheck, lint, build,
-   formatting, existing repair publication regressions and a real Electron utility-process
-   smoke test (boot, request/reply, persistence, crash recovery, cancellation and stop).
-   Run the latter after building with `pnpm exec electron scripts/smoke-local-host.mjs`.
-   These checks use scripted models; no live model quality or packaged installer test is implied.
+4. **Verification:** run the repository checks and set `ADAMANT_TEST_DATABASE_URL`
+   to a migrated scratch database to exercise PostgreSQL recovery and concurrency tests.
+   Launch the built Electron app with a scratch database to check the utility-process startup.
 5. **Separate product scope:** repository/task UI, provider/account configuration,
    checkpointed conversation resume within one task, optional CLI harness adapters,
    worktree retention UI, approved local execution/OS isolation and a validated

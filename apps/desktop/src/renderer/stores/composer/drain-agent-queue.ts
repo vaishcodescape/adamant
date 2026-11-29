@@ -17,7 +17,7 @@ export interface DrainAgentQueueDeps<Message extends DrainQueuedMessage = DrainQ
   remove: (id: string) => void
   /** Holds the queue after the head ended without succeeding, so it shows Resume. */
   hold: (reason: DrainHold) => void
-  start: (message: Message) => Promise<AgentPromptTurn>
+  start: (message: Message) => Promise<AgentPromptTurn | null>
   get: (messageId: string) => Promise<AgentPromptTurn>
   onTurn: (turn: AgentPromptTurn) => void
   delay: (ms: number) => Promise<void>
@@ -37,19 +37,20 @@ export async function drainAgentQueue<Message extends DrainQueuedMessage>(
     const head = deps.getQueue()[0]
     if (head === undefined) return
     let turn = await deps.start(head)
-    deps.onTurn(turn)
-    while (turn.state === 'running' && turn.messageId !== head.id) {
+    if (turn === null) return
+    if (turn.state === 'running' && turn.messageId !== head.id) {
       await deps.delay(POLL_MS)
-      turn = await deps.start(head)
-      deps.onTurn(turn)
+      // The folder was busy, so this prompt has not started. Re-read the queue before retrying.
+      continue
     }
+    deps.onTurn(turn)
     while (turn.state === 'running') {
       await deps.delay(POLL_MS)
       turn = await deps.get(head.id)
       deps.onTurn(turn)
     }
     if (turn.state !== 'succeeded') {
-      deps.hold(turn.state === 'cancelled' ? 'stopped' : 'error')
+      if (!deps.isPaused()) deps.hold(turn.state === 'cancelled' ? 'stopped' : 'error')
       return
     }
     // By id, not position: the queue may have been reordered while it ran.

@@ -249,3 +249,80 @@ export async function loadRepositoryActivity(
     checkedAt: new Date().toISOString(),
   }
 }
+
+export interface LocalFailedStep {
+  workflowPath: string
+  job: string
+  step: string
+  workflowName?: string
+}
+
+const ShaRun = z.object({
+  id: z.number().int().positive(),
+  conclusion: z.string().nullable(),
+  path: z.string().optional(),
+  name: z.string().nullable().optional(),
+})
+
+const ShaJob = Job.extend({
+  steps: z.array(z.object({ name: z.string(), conclusion: z.string().nullable() })).optional(),
+})
+
+/**
+ * Failed-job logs and the failed steps at one commit, read with the user's `gh` login.
+ * An unreadable Actions API answers with nothing, and the heal says so itself.
+ */
+export async function loadFailedActionsAtSha(
+  owner: string,
+  name: string,
+  sha: string,
+  read: ReadGithub = readGithubActivity,
+): Promise<{ logs: string; steps: LocalFailedStep[] }> {
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return { logs: '', steps: [] }
+  const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+  let runs: z.infer<typeof ShaRun>[]
+  try {
+    const body = await read(
+      `${base}/actions/runs?head_sha=${encodeURIComponent(sha)}&status=completed&per_page=20`,
+    )
+    runs = z
+      .object({ workflow_runs: z.array(ShaRun).max(20) })
+      .parse(body)
+      .workflow_runs.filter((run) => run.conclusion === 'failure')
+  } catch {
+    return { logs: '', steps: [] }
+  }
+  const logs = await loadFailedJobLogs(
+    owner,
+    name,
+    runs.map((run) => String(run.id)),
+    read,
+  ).catch(() => '')
+  const jobLists = await Promise.allSettled(
+    runs.map((run) =>
+      read(`${base}/actions/runs/${String(run.id)}/jobs?filter=latest&per_page=100`).then(
+        (body) => z.object({ jobs: z.array(ShaJob) }).parse(body).jobs,
+      ),
+    ),
+  )
+  const steps: LocalFailedStep[] = []
+  for (const [index, list] of jobLists.entries()) {
+    const run = runs[index]
+    if (!run || list.status !== 'fulfilled' || !run.path) continue
+    const workflowPath = run.path.split('@')[0] ?? ''
+    if (workflowPath.length === 0) continue
+    for (const job of list.value) {
+      if (job.conclusion !== 'failure') continue
+      for (const step of job.steps ?? []) {
+        if (step.conclusion !== 'failure') continue
+        steps.push({
+          workflowPath,
+          job: job.name,
+          step: step.name,
+          ...(run.name ? { workflowName: run.name } : {}),
+        })
+      }
+    }
+  }
+  return { logs, steps }
+}

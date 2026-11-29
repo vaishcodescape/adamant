@@ -208,6 +208,8 @@ export const IpcChannel = {
   AgentPromptGet: 'agent:get-prompt',
   AgentPromptStart: 'agent:start-prompt',
   AgentPromptCancel: 'agent:cancel-prompt',
+  AgentApprovalRequest: 'agent:approval-request',
+  AgentApprovalRespond: 'agent:approval-respond',
   AgentTasksStart: 'agent:start-tasks',
   AgentTasksGet: 'agent:get-tasks',
   AgentTasksCancel: 'agent:cancel-tasks',
@@ -1245,7 +1247,7 @@ export interface AdamantApi {
   /** Switches healing off on every repository this user manages; resolves how many. */
   stopAllRepositoryHealing(): Promise<number>
   listRepositories(): Promise<Repository[]>
-  getRepositoryVulnerabilities(repositoryId: string): Promise<DesktopSecurityFinding[]>
+  getRepositoryVulnerabilities(repositoryId: string): Promise<RepositoryVulnerabilities>
   fixRepositoryVulnerability(
     repositoryId: string,
     findingId: string,
@@ -1477,7 +1479,10 @@ export interface AdamantApi {
   getAgentPrompt(folderPath: string, messageId?: string): Promise<AgentPromptTurn>
   /** Starts one prompt on the chosen provider; a turn already running in the folder is returned. */
   startAgentPrompt(request: AgentPromptRequest): Promise<AgentPromptTurn>
-  cancelAgentPrompt(folderPath: string): Promise<AgentPromptTurn>
+  cancelAgentPrompt(folderPath: string, messageId: string): Promise<AgentPromptTurn>
+  /** Fired in the renderer when a workspace turn needs a yes or no. */
+  onAgentApproval(callback: (request: AgentApprovalRequest) => void): () => void
+  respondAgentApproval(response: AgentApprovalResponse): Promise<void>
   /** Runs the plan a multi-task answer proposed, one task per worktree. */
   startAgentTasks(request: AgentTasksRequest): Promise<AgentTaskRun>
   getAgentTasks(folderPath: string, messageId: string): Promise<AgentTaskRun>
@@ -1696,6 +1701,19 @@ export interface AgentTasksRequest {
   review?: boolean
 }
 
+/** A file or command the workspace agent wants to run. The renderer answers with allow or deny. */
+export interface AgentApprovalRequest {
+  id: string
+  kind: 'command' | 'file-change' | 'turn'
+  description: string
+  cwd: string
+}
+
+export interface AgentApprovalResponse {
+  id: string
+  decision: 'allow' | 'deny'
+}
+
 export interface AgentPromptTurn {
   state: 'none' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   runId: string | null
@@ -1905,6 +1923,18 @@ export interface ConflictSettings {
 
 export interface ConflictSettingsStatus extends ConflictSettings {
   canManage: boolean
+}
+
+export interface RepositorySecurityScan {
+  status: 'queued' | 'running' | 'complete' | 'incomplete' | 'skipped'
+  scannedSha: string | null
+  finishedAt: string | null
+  error: string | null
+}
+
+export interface RepositoryVulnerabilities {
+  findings: DesktopSecurityFinding[]
+  scan: RepositorySecurityScan | null
 }
 
 export interface DesktopSecurityFinding {

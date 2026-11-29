@@ -20,7 +20,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "start": "pnpm build && electron .",
+    "start": "pnpm build && node --env-file-if-exists=.env --env-file-if-exists=.env.local node_modules/electron/cli.js .",
     "package": "pnpm build && electron-builder --config electron-builder.yml",
     "package:dir": "pnpm build && electron-builder --config electron-builder.yml --dir",
     "clean": "rm -rf release apps/desktop/dist apps/desktop/*.tsbuildinfo"

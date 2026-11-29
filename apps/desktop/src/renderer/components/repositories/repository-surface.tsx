@@ -484,7 +484,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
   const counts: Record<Panel, number> = {
     activity: health.openFailures.length + health.conflicts.length,
     heals: watching.length,
-    security: (vulnerabilities.data ?? []).filter(
+    security: (vulnerabilities.data?.findings ?? []).filter(
       (f) => f.status === 'open' || f.status === 'fixing',
     ).length,
     performance: findings.length,
@@ -1372,16 +1372,26 @@ function Overview(props: {
 
       <Section
         title="Security"
-        empty="No security vulnerabilities found."
+        empty={
+          vulnerabilities.data?.scan?.status === 'queued' ||
+          vulnerabilities.data?.scan?.status === 'running'
+            ? 'Scanning…'
+            : vulnerabilities.data?.scan?.status === 'complete'
+              ? 'This repository was scanned and nothing was stored.'
+              : 'No security vulnerabilities found.'
+        }
         count={
-          (vulnerabilities.data ?? []).filter((f) => f.status === 'open' || f.status === 'fixing')
-            .length
+          (vulnerabilities.data?.findings ?? []).filter(
+            (f) => f.status === 'open' || f.status === 'fixing',
+          ).length
         }
         onShowAll={
-          (vulnerabilities.data?.length ?? 0) > 5 ? () => props.onShowPanel('security') : null
+          (vulnerabilities.data?.findings.length ?? 0) > 5
+            ? () => props.onShowPanel('security')
+            : null
         }
       >
-        {(vulnerabilities.data ?? [])
+        {(vulnerabilities.data?.findings ?? [])
           .filter((f) => f.status === 'open' || f.status === 'fixing')
           .slice(0, 5)
           .map((finding) => (

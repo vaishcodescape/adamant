@@ -5,7 +5,7 @@ import { type SandboxOutcome, type SandboxProvider } from '../agent/deps.ts'
 import { CACHE_MOUNT, DockerSandbox } from '../sandbox/index.ts'
 import { type SandboxExecutionOptions, type SandboxResult } from '../sandbox/types.ts'
 import { NO_FAILED_CHECKS, type FailedChecks, type FailedCommand } from './failed-steps.ts'
-import { focusTestCommand } from './focus.ts'
+import { focusTestCommand, shellQuote } from './focus.ts'
 
 /**
  * Proves a candidate in a sealed container. The candidate is already in the
@@ -417,29 +417,14 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
    * `installMs` is the install that ran just before, so the verdict's time
    * covers it. With `focus`, the failing tests run first: a failure there is
    * the verdict, and only a pass goes on to the whole suite, which alone can
-   * say `pass`.
+   * say `pass`. The checks share one container and stop at the first failure.
    */
   async function runTests(installMs = 0, focus: readonly string[] = []): Promise<SandboxOutcome> {
     const timeoutMs = options.timeoutMs ?? DEFAULT_TEST_TIMEOUT_MS
     let spent = installMs
-
-    const focused = await focusedCommand(focus)
-    if (focused) {
-      const quick = await execute(focused, { network: 'none', timeoutMs })
-      spent += quick.durationMs
-      if (verdictFor(quick) !== 'pass') {
-        return {
-          verdict: verdictFor(quick),
-          commands: [...commands.slice(0, -1), focused],
-          output: combine(quick),
-          ...(quick.exitCode === null ? {} : { exitCode: quick.exitCode }),
-          durationMs: spent,
-        }
-      }
-    }
-
-    const failed = await loadChecks()
     const install = commands.slice(0, -1)
+    const focused = await focusedCommand(focus)
+    const failed = await loadChecks()
     // A step that cannot be re-run stays unproven, however green the tests are.
     if (failed.blocked.length > 0) {
       return {
@@ -451,34 +436,79 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
     }
 
     const checks = withoutTestCommand(failed.commands)
-    const verified = [...install, ...checks.map((check) => check.script), options.testCommand]
-    for (const [index, check] of checks.entries()) {
-      const result = await execute(check.command, {
-        network: 'none',
-        timeoutMs,
-        workdir: check.workdir,
-      })
-      spent += result.durationMs
-      if (verdictFor(result) !== 'pass') {
-        return {
-          verdict: verdictFor(result),
-          commands: [...install, ...checks.slice(0, index + 1).map((ran) => ran.script)],
-          output: combine(result),
-          ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-          durationMs: spent,
-        }
+    const steps: {
+      command: string
+      script: string
+      workdir?: string
+      kind: 'focus' | 'check' | 'suite'
+    }[] = [
+      ...(focused === null ? [] : [{ command: focused, script: focused, kind: 'focus' as const }]),
+      ...checks.map((check) => ({
+        command: check.command,
+        script: check.script,
+        ...(check.workdir && check.workdir !== '.' ? { workdir: check.workdir } : {}),
+        kind: 'check' as const,
+      })),
+      { command: options.testCommand, script: options.testCommand, kind: 'suite' as const },
+    ]
+    // One network-off container for the focused tests, the failed steps and the suite.
+    // The suite is still the only command that can say pass. Install stays separate.
+    const onlySuite = steps.length === 1
+    const script = onlySuite ? options.testCommand : checkScript(steps)
+    const result = await execute(script, {
+      network: 'none',
+      timeoutMs: timeoutMs * steps.length,
+    })
+    spent += result.durationMs
+    const raw = combine(result)
+    const output = stripStepMarkers(raw)
+    if (verdictFor(result) !== 'pass') {
+      const index = onlySuite ? 0 : failedStepIndex(raw, steps.length)
+      const ran = steps.slice(0, index + 1)
+      return {
+        verdict: verdictFor(result),
+        commands: [...install, ...ran.map((step) => step.script)],
+        output,
+        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+        durationMs: spent,
       }
     }
-
-    const tests = await execute(options.testCommand, { network: 'none', timeoutMs })
     return {
-      verdict: verdictFor(tests),
-      commands: verified,
-      output: combine(tests),
-      ...(tests.exitCode === null ? {} : { exitCode: tests.exitCode }),
-      durationMs: spent + tests.durationMs,
+      verdict: 'pass',
+      commands: [
+        ...install,
+        ...steps.filter((step) => step.kind !== 'focus').map((step) => step.script),
+      ],
+      output,
+      ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+      durationMs: spent,
     }
   }
+}
+
+/** One shell script: a marker, then each check, stopping at the first failure. */
+function checkScript(steps: readonly { command: string; workdir?: string | undefined }[]): string {
+  const lines = ['set -e']
+  for (const [index, step] of steps.entries()) {
+    lines.push(`printf 'ADAMANT_STEP %s\\n' ${String(index)}`)
+    const enter = step.workdir ? `cd ${shellQuote(step.workdir)} && ` : ''
+    lines.push(`${enter}(${step.command})`)
+  }
+  return lines.join('\n')
+}
+
+/** The step whose marker was printed last is the one that failed. */
+function failedStepIndex(output: string, count: number): number {
+  let index = 0
+  for (const match of output.matchAll(/^ADAMANT_STEP (\d+)$/gm)) {
+    const value = Number(match[1])
+    if (value >= 0 && value < count) index = value
+  }
+  return index
+}
+
+function stripStepMarkers(text: string): string {
+  return text.replace(/^ADAMANT_STEP \d+\n?/gm, '')
 }
 
 /**

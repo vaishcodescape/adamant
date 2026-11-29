@@ -33,6 +33,19 @@ const STOP_FAILED = 'The agent could not be stopped.'
 // One drain per chat, not per mounted composer: a queue keeps going while its chat is out of view,
 // and a composer mounting again finds the loop already running instead of starting a second.
 const draining = new Map<string, Promise<void>>()
+const activePrompts = new Map<
+  string,
+  { folder: string; messageId: string; start: Promise<AgentPromptTurn> }
+>()
+
+function canStartHead(chatKey: string, fallback: string | null): boolean {
+  const { queues } = useMessageQueueStore.getState()
+  const head = queueOf(queues, chatKey)[0]
+  return (
+    head !== undefined &&
+    (head.folderPath !== undefined || head.createFolder !== undefined || fallback !== null)
+  )
+}
 
 function contextOf(chatKey: string): { context?: AgentPromptContext } {
   const context = useAgentContextStore.getState().contexts[chatKey]
@@ -40,11 +53,18 @@ function contextOf(chatKey: string): { context?: AgentPromptContext } {
 }
 
 /** The last few answered turns of this chat, so a follow-up such as "fix it" has something to mean. */
-function recentHistory(chatKey: string, exceptId: string): AgentPromptHistoryTurn[] {
+function recentHistory(
+  chatKey: string,
+  folder: string,
+  exceptId: string,
+): AgentPromptHistoryTurn[] {
   return sentOf(useAgentRunStore.getState().sent, chatKey)
     .filter(
       (entry) =>
-        entry.id !== exceptId && entry.turn.state === 'succeeded' && entry.turn.summary !== null,
+        entry.folder === folder &&
+        entry.id !== exceptId &&
+        entry.turn.state === 'succeeded' &&
+        entry.turn.summary !== null,
     )
     .slice(-4)
     .map((entry) => ({
@@ -89,15 +109,13 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
- * `folderPending`: the folder does not exist yet but is being made for this prompt (a worktree
- * created on send). A prompt may be queued meanwhile; it runs once `folderPath` is set.
+ * A prompt sent to a new worktree carries its own creation request while it waits in the queue.
  */
 export function useAgentChat(
   chatKey: string,
   folderPath: string | null,
-  options: { readonly folderPending?: boolean } = {},
+  options: { readonly createFolder?: (() => Promise<string>) | undefined } = {},
 ) {
-  const folderPending = options.folderPending === true
   const enqueue = useMessageQueueStore((state) => state.enqueue)
   const promote = useMessageQueueStore((state) => state.promote)
   const renew = useMessageQueueStore((state) => state.renew)
@@ -125,22 +143,36 @@ export function useAgentChat(
   }, [folderPath])
 
   const runDrain = useCallback((): void => {
-    const folder = folderRef.current
     const bridge = desktopBridge()
-    if (folder === null || bridge === null) return
+    if (!canStartHead(chatKey, folderRef.current) || bridge === null) return
     if (draining.has(chatKey)) return
+    let turnFolder: string | null = null
+    const getQueue = () => queueOf(useMessageQueueStore.getState().queues, chatKey)
+    const isPaused = () => useMessageQueueStore.getState().paused[chatKey] ?? false
     const work = drainAgentQueue({
-      getQueue: () => queueOf(useMessageQueueStore.getState().queues, chatKey),
-      isPaused: () => useMessageQueueStore.getState().paused[chatKey] ?? false,
+      getQueue,
+      isPaused,
       remove: (id) => useMessageQueueStore.getState().remove(chatKey, id),
       // A failed or stopped turn holds the queue: what waits behind it should not run until the
       // person has seen how it ended and chosen to carry on.
       hold: (reason) => setPaused(chatKey, true, reason),
       start: async (message: QueuedMessage) => {
-        setStartingId(message.id)
+        turnFolder = null
+        let folder = message.folderPath ?? folderRef.current
         let started: AgentPromptTurn
         try {
-          started = await bridge.startAgentPrompt({
+          if (message.createFolder !== undefined) {
+            folder = await message.createFolder()
+            useMessageQueueStore.getState().bindFolder(chatKey, message.id, folder)
+            const head = getQueue()[0]
+            if (isPaused() || head?.id !== message.id) return null
+            // The queue item can be edited while its worktree is being created.
+            message = head
+          }
+          if (folder === null) return null
+          turnFolder = folder
+          setStartingId(message.id)
+          const start = bridge.startAgentPrompt({
             folderPath: folder,
             messageId: message.id,
             text: message.text,
@@ -149,13 +181,16 @@ export function useAgentChat(
             access,
             ...message.selection,
             ...contextOf(chatKey),
-            history: recentHistory(chatKey, message.id),
+            history: recentHistory(chatKey, folder, message.id),
             // Ids only: main keeps the files and decides what each id is.
             ...(message.attachments.length === 0
               ? {}
               : { attachments: message.attachments.map((attachment) => attachment.id) }),
           })
+          activePrompts.set(chatKey, { folder, messageId: message.id, start })
+          started = await start
         } catch (error) {
+          if (turnFolder === null && (isPaused() || getQueue()[0]?.id !== message.id)) return null
           started = {
             state: 'failed',
             runId: null,
@@ -167,18 +202,26 @@ export function useAgentChat(
             plan: null,
           }
         }
-        recordSent(
-          chatKey,
-          { ...message, provider: message.selection?.provider ?? provider },
-          started,
-          folder,
-        )
+        if (started.state === 'running' && started.messageId !== message.id) {
+          activePrompts.delete(chatKey)
+          setStartingId(null)
+          return started
+        }
+        if (folder !== null) {
+          recordSent(
+            chatKey,
+            { ...message, provider: message.selection?.provider ?? provider },
+            started,
+            folder,
+          )
+        }
         return started
       },
       get: async (messageId) => {
         let found: AgentPromptTurn
         try {
-          found = await readTurn(bridge, folder, messageId)
+          if (turnFolder === null) throw new Error(START_FAILED)
+          found = await readTurn(bridge, turnFolder, messageId)
         } catch (error) {
           found = {
             state: 'failed',
@@ -201,7 +244,10 @@ export function useAgentChat(
         // covers a folder main could not watch, so the changes list (and Undo all) is never
         // left behind the checkout.
         if (next.state !== 'running') {
-          void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(folder) })
+          activePrompts.delete(chatKey)
+          if (turnFolder !== null) {
+            void queryClient.invalidateQueries({ queryKey: filesQueryKeys.ofFolder(turnFolder) })
+          }
         }
         if (next.error !== null) setSendError(next.error)
         else setSendError(null)
@@ -214,14 +260,12 @@ export function useAgentChat(
         // A prompt queued in the moment the loop saw an empty queue found it still running and
         // was turned away; look again now it is gone, or that prompt would wait for the next
         // change.
-        const state = useMessageQueueStore.getState()
-        if (queueOf(state.queues, chatKey).length > 0 && !(state.paused[chatKey] ?? false)) {
-          runDrainRef.current()
-        }
+        if (!isPaused()) runDrainRef.current()
       },
       (error: unknown) => {
         // Not looked at again: a loop that threw would only throw the same way straight away.
         if (draining.get(chatKey) === work) draining.delete(chatKey)
+        activePrompts.delete(chatKey)
         setSendError(bridgeMessage(error, START_FAILED))
       },
     )
@@ -233,11 +277,11 @@ export function useAgentChat(
   }, [runDrain])
 
   useEffect(() => {
-    if (queueLength > 0 && !paused && folderPath !== null) runDrain()
+    if (queueLength > 0 && !paused) runDrain()
   }, [folderPath, paused, queueLength, runDrain])
 
   const blockedReason = (draft: string): string | null => {
-    if (folderPath === null && !folderPending) return NO_FOLDER
+    if (folderPath === null && options.createFolder === undefined) return NO_FOLDER
     if (draft.trim().length === 0) return EMPTY_PROMPT
     if (queueLength >= MAX_QUEUED_MESSAGES) return QUEUE_FULL
     if (provider === 'openrouter' && useComposerStore.getState().models.openrouter === 'default')
@@ -277,12 +321,22 @@ export function useAgentChat(
     const model = choices.models[provider]
     const selectedEffort = effectiveEffort(findModel(modelList.models, model), choices.effort)
     if (
-      !enqueue(chatKey, draft, mode, attachments, {
-        provider,
-        access,
-        ...(model === 'default' ? {} : { model }),
-        ...(provider === 'openrouter' && selectedEffort !== null ? { effort: selectedEffort } : {}),
-      })
+      !enqueue(
+        chatKey,
+        draft,
+        mode,
+        attachments,
+        {
+          provider,
+          access,
+          ...(model === 'default' ? {} : { model }),
+          ...(provider === 'openrouter' && selectedEffort !== null
+            ? { effort: selectedEffort }
+            : {}),
+        },
+        folderPath ?? undefined,
+        options.createFolder,
+      )
     )
       return false
     useComposerAttachmentStore.getState().clear(chatKey)
@@ -294,16 +348,23 @@ export function useAgentChat(
   }
 
   /** Stops the running turn and holds the queue; Resume carries on with what is waiting. */
-  const interrupt = async (): Promise<void> => {
-    const folder = folderRef.current
+  const interrupt = async (): Promise<boolean> => {
     const bridge = desktopBridge()
-    if (folder === null || bridge === null) return
+    const active = activePrompts.get(chatKey)
+    if (active === undefined) return true
+    if (bridge === null) return false
     try {
-      const stopped = await bridge.cancelAgentPrompt(folder)
-      setTurn(chatKey, stopped)
+      const started = await active.start.catch(() => null)
+      if (started?.messageId !== active.messageId || started.state !== 'running') return true
+      const stopped = await bridge.cancelAgentPrompt(active.folder, active.messageId)
       if (stopped.messageId !== null) settleSent(chatKey, stopped.messageId, stopped)
+      if (activePrompts.get(chatKey) === active && stopped.messageId === active.messageId) {
+        setTurn(chatKey, stopped)
+      }
+      return stopped.state !== 'running'
     } catch (error) {
       setSendError(bridgeMessage(error, STOP_FAILED))
+      return false
     }
   }
 
@@ -324,16 +385,17 @@ export function useAgentChat(
 
   /** Runs one waiting prompt next, stopping the running turn first when there is one. */
   const sendNow = (id: string): void => {
-    const interrupted = turn?.state === 'running' ? turn.messageId : null
+    const interrupted = activePrompts.get(chatKey)?.messageId ?? null
     void (async () => {
-      if (interrupted !== null) {
-        await interrupt()
+      if (interrupted !== null && interrupted !== id) {
+        setPaused(chatKey, true, 'stopped')
+        if (!(await interrupt())) return
         // The loop that was following the stopped turn ends on its next look; wait for it, or the
         // new one would be turned away as already running.
         await draining.get(chatKey)
         // The stopped prompt stays in the transcript as stopped. Left at the head of the queue it
         // would block everything behind it: its id is tied to the stopped run.
-        if (interrupted !== id) useMessageQueueStore.getState().remove(chatKey, interrupted)
+        useMessageQueueStore.getState().remove(chatKey, interrupted)
       }
       promote(chatKey, id)
       setPaused(chatKey, false)
@@ -355,7 +417,7 @@ export function useAgentChat(
 
   return {
     blockedReason,
-    pending: turn?.state === 'running',
+    pending: turn?.state === 'running' || startingId !== null,
     /** What the agent is on right now, for the line over the composer. */
     workingLabel: turn?.state === 'running' ? 'Channeling' : null,
     runningId: turn?.state === 'running' ? (turn.messageId ?? startingId) : startingId,

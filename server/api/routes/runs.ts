@@ -21,6 +21,7 @@ import {
   HealExecutionTargetSchema,
   IngestAuditEventsRequestSchema,
   PublishLocalRunRequestSchema,
+  SetLocalRunKindRequestSchema,
 } from '@adamant/contract'
 
 // The worker passes this to `git fetch` and `git checkout`. Anything but a full
@@ -218,6 +219,17 @@ export function createRunsRoute(
    * - Only LOCAL_RUNNER_EVENT_TYPES (heal progress) are accepted; run state events stay server-only.
    * - Payloads are accepted as-is; redaction happens at read time (same as worker path).
    */
+  /** A local heal's retrieve may classify a CI-shaped run as a deploy. Nothing else changes. */
+  route.post('/:id/kind', async (c) => {
+    const body = await c.req.json().catch(() => null)
+    if (!SetLocalRunKindRequestSchema.safeParse(body).success) {
+      return c.json({ error: 'Invalid kind' }, 400)
+    }
+    if (!store.setLocalRunKind) return c.json({ error: 'Run not found' }, 404)
+    const run = await store.setLocalRunKind(c.get('userId'), c.req.param('id'))
+    return run ? c.json(run) : c.json({ error: 'Run not found' }, 404)
+  })
+
   route.post('/:id/events', bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
     const body = await c.req.json().catch(() => null)
     const parsed = IngestAuditEventsRequestSchema.safeParse(body)

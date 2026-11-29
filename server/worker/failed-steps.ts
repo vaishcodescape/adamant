@@ -57,7 +57,8 @@ function jobEnvironment(job: Mapping): string | null {
  * A deploy named as one: `deploy`, `release` or `publish` starting a word, so `prerelease` and
  * `unpublished` are not, while `deploy-web` and `Deployment` are.
  */
-export const DEPLOY_KEYWORD = /(?<![a-z])(deploy|release|publish)/i
+/** Workflow file or name. `cd` is a whole word, so `codec` and `acid` are not deploys. */
+export const DEPLOY_KEYWORD = /(?<![a-z])(?:deploy|release|publish|cd(?![a-z]))/i
 
 /** An `environment:` that only scopes CI secrets is not a deploy target. */
 const CI_ENVIRONMENT = /^(ci|test|tests|testing)$/i

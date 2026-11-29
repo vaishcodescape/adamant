@@ -482,6 +482,36 @@ export function scanFileLines(filePath: string, source: string): CodeScanFinding
 // File filtering
 // ---------------------------------------------------------------------------
 
+const SOURCE_FIRST = ['server/', 'src/', 'app/', 'api/', 'routes/']
+
+/**
+ * Product source before tests and docs, so the file cap spends its fetches on
+ * the code a vulnerability is likely to be in.
+ */
+export function rankSourcePaths(paths: readonly string[]): string[] {
+  const rank = (file: string): number => {
+    const normalized = file.replace(/\\/g, '/').replace(/^\.\//, '')
+    const lower = normalized.toLowerCase()
+    if (
+      lower.includes('/test/') ||
+      lower.includes('/tests/') ||
+      lower.includes('/__tests__/') ||
+      lower.includes('.test.') ||
+      lower.includes('.spec.') ||
+      lower.startsWith('docs/') ||
+      lower.includes('/docs/')
+    ) {
+      return 2
+    }
+    const preferred = SOURCE_FIRST.some(
+      (prefix) =>
+        lower === prefix.slice(0, -1) || lower.startsWith(prefix) || lower.includes(`/${prefix}`),
+    )
+    return preferred ? 0 : 1
+  }
+  return [...paths].sort((left, right) => rank(left) - rank(right) || left.localeCompare(right))
+}
+
 /** Returns true when the file should be skipped before fetching its contents. */
 export function shouldSkipPath(filePath: string): boolean {
   if (!filePath) return true

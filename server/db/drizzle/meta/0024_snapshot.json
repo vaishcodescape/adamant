@@ -1,5 +1,5 @@
 {
-  "id": "79f97149-72d3-4058-a4d0-eaeac7180f77",
+  "id": "0f4687ec-fdce-44ee-92db-2422de4a7b3a",
   "prevId": "63a9f1a8-2694-4651-9f42-6ea6b94ab24e",
   "version": "7",
   "dialect": "postgresql",
@@ -823,50 +823,6 @@
           "notNull": true,
           "default": 1
         },
-        "lease_owner": {
-          "name": "lease_owner",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_token": {
-          "name": "lease_token",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_generation": {
-          "name": "lease_generation",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "leased_until": {
-          "name": "leased_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "heartbeat_at": {
-          "name": "heartbeat_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recovery_count": {
-          "name": "recovery_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "untested_candidate": {
-          "name": "untested_candidate",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -953,28 +909,6 @@
           ],
           "isUnique": false,
           "where": "\"runs\".\"status\" in ('queued','running')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "runs_lease_sweep_idx": {
-          "name": "runs_lease_sweep_idx",
-          "columns": [
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "leased_until",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"runs\".\"status\" = 'running'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3203,6 +3137,81 @@
         "provider_credentials_provider_check": {
           "name": "provider_credentials_provider_check",
           "value": "\"provider_credentials\".\"provider\" in ('cursor')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.repository_security_scans": {
+      "name": "repository_security_scans",
+      "schema": "",
+      "columns": {
+        "repository_id": {
+          "name": "repository_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scanned_sha": {
+          "name": "scanned_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "repository_security_scans_repository_id_repositories_id_fk": {
+          "name": "repository_security_scans_repository_id_repositories_id_fk",
+          "tableFrom": "repository_security_scans",
+          "tableTo": "repositories",
+          "columnsFrom": [
+            "repository_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "repository_security_scans_status_check": {
+          "name": "repository_security_scans_status_check",
+          "value": "\"repository_security_scans\".\"status\" in ('queued', 'running', 'complete', 'incomplete', 'skipped')"
         }
       },
       "isRLSEnabled": false

@@ -173,8 +173,15 @@
     {
       "idx": 24,
       "version": "7",
-      "when": 1795379401217,
-      "tag": "0024_durable_job_leases",
+      "when": 1795200000000,
+      "tag": "0024_repository_security_scans",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795957401069,
+      "tag": "0025_durable_job_leases",
       "breakpoints": true
     }
   ]

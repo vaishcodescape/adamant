@@ -27,17 +27,24 @@ describe('agent prompt workflow', () => {
     assert.equal(workflow.tasks[0]?.prompt, 'Fix the flaky test')
   })
 
-  it('keeps plan, multi-task and supervised turns read-only', () => {
+  it('keeps plan and multi-task turns read-only', () => {
     for (const prompt of [
       composeAgentTaskPrompt({ text: 'Ship it', mode: 'plan', access: 'full_access' }),
       composeAgentTaskPrompt({ text: 'Ship it', mode: 'multi-task', access: 'full_access' }),
-      composeAgentTaskPrompt({ text: 'Ship it', mode: 'agent', access: 'supervised' }),
     ]) {
       assert.match(prompt, /Do not edit files/)
       assert.doesNotMatch(prompt, /You may edit files/)
       assert.match(prompt, /Ship it/)
       assert.equal(sandboxCommands(prompt), false)
     }
+    const supervised = composeAgentTaskPrompt({
+      text: 'Ship it',
+      mode: 'agent',
+      access: 'supervised',
+    })
+    assert.match(supervised, /You may edit files/)
+    assert.match(supervised, /Do not run shell commands/)
+    assert.equal(sandboxCommands(supervised), false)
   })
 
   it('gives a full-access agent command tools, and keeps edit-only turns off the shell', () => {
@@ -132,7 +139,8 @@ describe('task plan', () => {
         ['b', 'codex', ['a']],
       ],
     )
-    assert.match(workflow.tasks[0]?.prompt ?? '', /Do not edit files/)
+    assert.match(workflow.tasks[0]?.prompt ?? '', /You may edit files/)
+    assert.match(workflow.tasks[0]?.prompt ?? '', /Do not run shell commands/)
   })
 })
 

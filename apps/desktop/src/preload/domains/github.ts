@@ -5,7 +5,7 @@ import {
   type CommitDetail,
   type ConflictResolution,
   type ConflictSettingsStatus,
-  type DesktopSecurityFinding,
+  type RepositoryVulnerabilities,
   type GithubAccountRepoList,
   type GithubInstall,
   type GithubInstallationStatus,
@@ -79,9 +79,10 @@ export const githubApi: Pick<
   connectGithubAccountRepo: (githubRepoId) =>
     ipcRenderer.invoke(IpcChannel.GithubAccountRepoConnect, githubRepoId) as Promise<void>,
   getRepositoryVulnerabilities: (repositoryId) =>
-    ipcRenderer.invoke(IpcChannel.RepositoryVulnerabilitiesGet, repositoryId) as Promise<
-      DesktopSecurityFinding[]
-    >,
+    ipcRenderer.invoke(
+      IpcChannel.RepositoryVulnerabilitiesGet,
+      repositoryId,
+    ) as Promise<RepositoryVulnerabilities>,
   fixRepositoryVulnerability: (repositoryId, findingId) =>
     ipcRenderer.invoke(IpcChannel.RepositoryVulnerabilityFix, repositoryId, findingId) as Promise<{
       runId: string

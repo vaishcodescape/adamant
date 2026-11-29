@@ -64,6 +64,8 @@ describe('git allowlist', () => {
       ['commit', '--message', 'fix'],
       ['push', 'origin', 'HEAD:refs/heads/adamant/run-1'],
       ['clean', '-fd'],
+      ['worktree', 'add', '--detach', '/tmp/adamant-wt', 'abc'],
+      ['worktree', 'prune'],
     ]) {
       assert.doesNotThrow(() => assertAllowed(args))
     }
@@ -264,6 +266,33 @@ describe('GitWorkspace', () => {
     await assert.rejects(fs.access(path.join(ws.dir, 'stale.txt')))
     assert.equal(calls[0]?.args[0], 'init')
   })
+
+  it('fetches through a bare mirror and keeps the token out of git arguments', async () => {
+    const { calls, exec } = recordingExec()
+    const mirrorRoot = await tempDir()
+    const dir = await tempDir()
+    const token = 'ghs_installationtokenvalue'
+    const ws = new GitWorkspace({
+      runId: 'run-1',
+      dir,
+      owner: 'acme',
+      name: 'eval',
+      token: async () => token,
+      mirrorRoot,
+      exec,
+    })
+    await ws.init()
+    await ws.fetchSha(SHA)
+    const fetch = calls.find((call) => call.args[0] === 'fetch' && call.args.includes('origin'))
+    const added = calls.find((call) => call.args[0] === 'worktree' && call.args[1] === 'add')
+    assert.equal(fetch?.env.ADAMANT_GIT_TOKEN, token)
+    assert.equal(added?.args[1], 'add')
+    assert.equal(added?.env.ADAMANT_GIT_TOKEN, undefined)
+    for (const call of calls) {
+      assert.equal(call.args.join(' ').includes(token), false)
+    }
+    assert.match(ws.remoteUrl, /^https:\/\/x-access-token@github.com\/acme\/eval\.git$/)
+  })
 })
 
 /**
@@ -275,6 +304,23 @@ describe('GitWorkspace against real git', () => {
     await Promise.all(
       workspaces.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })),
     )
+  })
+
+  it('writes the mirror remote without the installation token', async () => {
+    const mirrorRoot = await tempDir()
+    const token = 'ghs_installationtokenvalue'
+    const ws = new GitWorkspace({
+      runId: 'run-real',
+      dir: await tempDir(),
+      owner: 'acme',
+      name: 'eval',
+      token: async () => token,
+      mirrorRoot,
+    })
+    await ws.init()
+    const config = await fs.readFile(path.join(mirrorRoot, 'acme-eval.git', 'config'), 'utf8')
+    assert.equal(config.includes(token), false)
+    assert.match(config, /x-access-token@github.com\/acme\/eval\.git/)
   })
 
   async function repoWithBase() {

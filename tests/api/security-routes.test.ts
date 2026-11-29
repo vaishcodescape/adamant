@@ -129,7 +129,10 @@ describe('Security API routes: Step 3.5', () => {
         severity: 'low',
       }),
     ]
-    const { db } = fakeDb([rows])
+    const { db } = fakeDb([
+      rows,
+      [{ status: 'complete', scannedSha: SHA, error: null, finishedAt: new Date() }],
+    ])
 
     const route = createSecurityRoute({ db, findRepository })
     const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
@@ -293,6 +296,7 @@ describe('Security API routes: Step 3.5', () => {
           oracleStatus: 'passed',
         }),
       ],
+      [{ status: 'complete', scannedSha: SHA, error: null, finishedAt: new Date() }],
     ])
     const route = createSecurityRoute({ db, findRepository })
     const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
@@ -304,7 +308,7 @@ describe('Security API routes: Step 3.5', () => {
 
   it('GET asks for a scan when the repository has no findings yet, once per cooldown', async () => {
     const asked: string[] = []
-    const { db } = fakeDb([[], []])
+    const { db } = fakeDb([[], [], [], []])
     const route = createSecurityRoute({
       db,
       findRepository,

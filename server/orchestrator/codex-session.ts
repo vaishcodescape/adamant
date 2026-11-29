@@ -61,6 +61,13 @@ const Approval = z.object({
   proposedNetworkPolicyAmendments: z.unknown().optional(),
 })
 
+/** A command request may only be a command. A file request may omit its kind or name a file change. */
+function unexpectedApprovalKind(method: string, kind: string | undefined): boolean {
+  if (kind === undefined) return false
+  if (method === 'item/commandExecution/requestApproval') return kind !== 'command'
+  return kind !== 'file-change' && kind !== 'fileChange' && kind !== 'file_change'
+}
+
 const CAPABILITIES: HarnessCapabilities = Object.freeze({
   harness: 'codex',
   nativeResume: true,
@@ -377,7 +384,7 @@ class CodexSession implements HarnessSession {
       data.turnId !== active.nativeTurnId ||
       active.input.signal.aborted ||
       this.settings.approvals !== 'ask' ||
-      (data.kind !== undefined && data.kind !== 'command') ||
+      unexpectedApprovalKind(method, data.kind) ||
       data.grantRoot != null ||
       data.environmentId != null ||
       data.networkApprovalContext != null ||

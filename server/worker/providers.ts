@@ -124,6 +124,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     owner: run.owner,
     name: run.name,
     token: () => github.installationToken(run.installationId),
+    mirrorRoot: path.join(workspaceRoot, '.mirrors'),
   })
 
   const validation = createDetectingSandbox(

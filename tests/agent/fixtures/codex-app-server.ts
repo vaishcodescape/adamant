@@ -112,6 +112,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           command: 'pnpm test',
           reason: 'Verification',
           cwd: params?.cwd,
+          ...(mode === 'file-approval' ? { kind: 'fileChange' } : {}),
         },
       })
       return

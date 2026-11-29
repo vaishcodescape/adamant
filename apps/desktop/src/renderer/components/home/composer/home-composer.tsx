@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { AutomaticHealing } from '@/components/home/automatic-healing'
 import {
   ComposerAttachButton,
@@ -18,7 +26,6 @@ import { HarnessModelPicker } from '@/components/home/pickers/harness-model-pick
 import { PermissionsPicker } from '@/components/home/pickers/permissions-picker'
 import { ComposerToolbar } from '@/components/home/toolbar/composer-toolbar'
 import { AgentTranscript } from '@/components/chat/agent-transcript'
-import { toast } from 'sonner'
 import { useWorktreeCreateMutation } from '@/hooks/api/use-workspaces'
 import { useAgentChat } from '@/hooks/use-agent-chat'
 import { useComposerAttachments } from '@/hooks/use-composer-attachments'
@@ -55,7 +62,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
   const chosenFolder = useWorkspaceSelectionStore((state) => state.workspacePath)
   const worktreeOnSend = useWorktreeOnSend()
   const chat = useAgentChat(HOME_CHAT_KEY, agentFolder, {
-    folderPending: worktreeOnSend.pending,
+    createFolder: worktreeOnSend.create,
   })
   const attached = useComposerAttachments(HOME_CHAT_KEY)
 
@@ -100,8 +107,6 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
       return
     }
     hideReason()
-    // The prompt waits in the queue; it runs once the worktree exists and is chosen.
-    if (worktreeOnSend.pending) worktreeOnSend.create()
   }
   const steer = (): void => {
     if (attachingBlock(attached.adding) !== null || worktreeOnSend.reason !== null) {
@@ -113,7 +118,6 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
       return
     }
     hideReason()
-    if (worktreeOnSend.pending) worktreeOnSend.create()
   }
 
   return (
@@ -262,39 +266,49 @@ function useEditorFocusOnActivation(
 }
 
 /**
- * A prompt sent with the chip on New worktree makes the worktree first, at send:
- * the prompt is queued, the worktree is created from the draft name and start, and choosing it
- * gives the queue its folder. A failure leaves the prompt queued and says why.
+ * Capture the worktree draft when the prompt is sent. The queue uses the resulting checkout
+ * even if the workspace picker moves elsewhere while the worktree is being made.
  */
 function useWorktreeOnSend(): {
-  readonly pending: boolean
   readonly reason: string | null
-  readonly create: () => void
+  readonly create: (() => Promise<string>) | undefined
 } {
   const workspacePath = useWorkspaceSelectionStore((state) => state.workspacePath)
   const mode = useWorkspaceSelectionStore((state) => state.mode)
   const draftBranch = useWorkspaceSelectionStore((state) => state.draftBranch)
   const draftSource = useWorkspaceSelectionStore((state) => state.draftSource)
-  const create = useWorktreeCreateMutation()
+  const { isPending, mutateAsync } = useWorktreeCreateMutation()
   const pending = mode === 'new-worktree' && workspacePath !== null
   const name = worktreeBranchFor(draftSource, draftBranch)
   const nameError = pending ? worktreeBranchNameError(name) : null
-  return {
-    pending,
-    reason: create.isPending ? 'Creating the worktree…' : nameError,
-    create: () => {
-      if (!pending || create.isPending) return
-      create.mutateAsync(worktreeRequest(workspacePath, draftBranch, draftSource)).then(
-        (worktree) => {
+  const create = useMemo(() => {
+    if (!pending) return undefined
+    const request = worktreeRequest(workspacePath, draftBranch, draftSource)
+    // Prompts queued against the same draft use the same checkout. A failed creation can retry.
+    let creation: Promise<string> | undefined
+    return () => {
+      creation ??= mutateAsync(request)
+        .then((worktree) => {
           const selection = useWorkspaceSelectionStore.getState()
-          selection.selectWorktree(worktree.path)
-          selection.setDraftBranch('')
-        },
-        (error: unknown) =>
-          toast.error(error instanceof Error ? error.message : 'Could not create the worktree.'),
-      )
-    },
-  }
+          if (
+            selection.workspacePath === workspacePath &&
+            selection.mode === mode &&
+            selection.draftBranch === draftBranch &&
+            selection.draftSource === draftSource
+          ) {
+            selection.selectWorktree(worktree.path)
+            selection.setDraftBranch('')
+          }
+          return worktree.path
+        })
+        .catch((error: unknown) => {
+          creation = undefined
+          throw error
+        })
+      return creation
+    }
+  }, [draftBranch, draftSource, mode, mutateAsync, pending, workspacePath])
+  return { reason: pending && isPending ? 'Creating the worktree…' : nameError, create }
 }
 
 /**

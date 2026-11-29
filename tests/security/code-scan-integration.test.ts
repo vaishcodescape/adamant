@@ -447,6 +447,11 @@ describe('Phase B — CWE-22 Scanner Integration', () => {
     let codeScanRan = false
 
     const fakeDb = {
+      insert: () => ({
+        values: () => ({
+          onConflictDoUpdate: async () => undefined,
+        }),
+      }),
       select: () => ({
         from: () => ({
           where: () => ({

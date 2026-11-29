@@ -99,6 +99,16 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'failed', error }
       }
 
+      // The image the sandbox will actually run, pulled while the checks and sources are read.
+      const imageReady = (deps.sandbox.unavailable?.() ?? Promise.resolve(null)).catch(
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      )
+      const failure = parseFailure(logs)
+      const sourcesReady = readSources((file) => git.readFile(file), failure).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      )
+
       let deployEnvironment = state.deployEnvironment ?? null
       let deployWorkflow = state.deployWorkflow ?? null
       if (deps.sandbox.failedChecks && kind !== 'security') {
@@ -126,6 +136,8 @@ export const createNodes = (deps: AgentDependencies) => {
               blocked: checks.blocked,
               reason: error,
             })
+            void imageReady
+            void sourcesReady
             return { status: 'failed', error, kind, deployEnvironment, deployWorkflow }
           }
         } catch {
@@ -133,18 +145,17 @@ export const createNodes = (deps: AgentDependencies) => {
         }
       }
 
+      const loaded = await sourcesReady
+      if (!loaded.ok) throw loaded.error
+      const sources = loaded.value
       // Before any model is paid: a candidate the sandbox cannot test would only be thrown away.
-      const unavailable = await deps.sandbox.unavailable?.()
+      const unavailable = await imageReady
       if (unavailable) {
         throw new SandboxUnavailableError(
           unavailable,
           new Date(Date.now() + sandboxResumeDelay(unavailable)),
         )
       }
-
-      // Parsed here, once. Retries reuse it instead of re-downloading the log.
-      const failure = parseFailure(logs)
-      const sources = await readSources((path) => git.readFile(path), failure)
 
       let reproduction: string | null = state.reproduction ?? null
       if (!reproduction && deps.sandbox.reproduce && kind !== 'security') {

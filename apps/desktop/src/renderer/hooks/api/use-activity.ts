@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { useDataClient } from '@/hooks/api/use-data-client'
+import { activityRunId } from '@/lib/activity-run'
 import { createActivityBatcher } from '@/lib/activity-batcher'
 import { queryKeys } from '@/lib/query-keys'
 
@@ -37,8 +38,7 @@ export function useActivitySubscription(): void {
     })
     const stop = client.subscribeActivity((message, at) => {
       useActivityPulseStore.getState().note(at)
-      const runId = message.data.runId
-      batcher.note(typeof runId === 'string' ? runId : null)
+      batcher.note(activityRunId(message.data))
     })
     return () => {
       stop()

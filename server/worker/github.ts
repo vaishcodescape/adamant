@@ -526,6 +526,52 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
     return (await response.json()) as T
   }
 
+  /** Failed Actions runs and their jobs, shared by the log download and the step resolver. */
+  const actionListings = new Map<
+    string,
+    {
+      at: number
+      runs: { id: number; conclusion: string | null; path?: string; name?: string }[]
+      jobs: Map<number, WorkflowJob[]>
+    }
+  >()
+
+  async function failedActions(token: string, repo: string, headSha: string) {
+    const key = `${repo}\0${headSha}`
+    const cached = actionListings.get(key)
+    if (cached && Date.now() - cached.at < 60_000) return cached
+    try {
+      const listed = await json<{
+        workflow_runs?: { id: number; conclusion: string | null; path?: string; name?: string }[]
+      }>(
+        token,
+        'GET',
+        `/repos/${repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&status=completed&per_page=20`,
+      )
+      const runs = (listed.workflow_runs ?? []).filter((run) => run.conclusion === 'failure')
+      const jobLists = await Promise.all(
+        runs.map((run) =>
+          json<{ jobs?: WorkflowJob[] }>(
+            token,
+            'GET',
+            `/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+          ),
+        ),
+      )
+      const jobs = new Map(runs.map((run, index) => [run.id, jobLists[index]?.jobs ?? []]))
+      const entry = { at: Date.now(), runs, jobs }
+      if (actionListings.size >= 50) {
+        const oldest = actionListings.keys().next().value
+        if (oldest !== undefined) actionListings.delete(oldest)
+      }
+      actionListings.set(key, entry)
+      return entry
+    } catch (error) {
+      actionListings.delete(key)
+      throw error
+    }
+  }
+
   /** The newest commit on a branch, or null when the branch does not exist. */
   async function branchHeadSha(
     token: string,
@@ -621,31 +667,11 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
     async failedJobLogs({ installationId, owner, name, headSha }) {
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+      const listing = await failedActions(token, repo, headSha)
+      if (listing.runs.length === 0) return ''
 
-      const runs = await json<{ workflow_runs?: { id: number; conclusion: string | null }[] }>(
-        token,
-        'GET',
-        `/repos/${repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&status=completed&per_page=20`,
-      )
-
-      const failedRuns = (runs.workflow_runs ?? []).filter((run) => run.conclusion === 'failure')
-      if (failedRuns.length === 0) {
-        return ''
-      }
-
-      // Runs, then their jobs, then the failed jobs' logs: each level is fetched
-      // concurrently. Promise.all keeps the order, so the joined log is stable.
-      const jobLists = await Promise.all(
-        failedRuns.map((run) =>
-          json<{ jobs?: WorkflowJob[] }>(
-            token,
-            'GET',
-            `/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
-          ),
-        ),
-      )
-      const failedJobs = jobLists.flatMap((list) =>
-        (list.jobs ?? []).filter((job) => job.conclusion === 'failure'),
+      const failedJobs = listing.runs.flatMap((run) =>
+        (listing.jobs.get(run.id) ?? []).filter((job) => job.conclusion === 'failure'),
       )
 
       const sections = await mapLimit(failedJobs, LOG_DOWNLOAD_CONCURRENCY, async (job) => {
@@ -668,40 +694,25 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
     async failedSteps({ installationId, owner, name, headSha }) {
       const token = await client.installationToken(installationId)
       const repo = `${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
-      const runs = await json<{
-        workflow_runs?: { id: number; conclusion: string | null; path?: string; name?: string }[]
-      }>(
-        token,
-        'GET',
-        `/repos/${repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&status=completed&per_page=20`,
-      )
-
-      const perRun = await Promise.all(
-        (runs.workflow_runs ?? [])
-          .filter((run) => run.conclusion === 'failure' && run.path)
-          .map(async (run) => {
-            const { jobs } = await json<{ jobs?: WorkflowJob[] }>(
-              token,
-              'GET',
-              `/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+      const listing = await failedActions(token, repo, headSha)
+      return listing.runs
+        .filter((run) => run.path)
+        .flatMap((run) => {
+          // A run started from another ref reports its path as `file@ref`.
+          const workflowPath = (run.path ?? '').split('@')[0] ?? ''
+          return (listing.jobs.get(run.id) ?? [])
+            .filter((job) => job.conclusion === 'failure')
+            .flatMap((job) =>
+              (job.steps ?? [])
+                .filter((step) => step.conclusion === 'failure')
+                .map((step) => ({
+                  workflowPath,
+                  job: job.name,
+                  step: step.name,
+                  ...(run.name ? { workflowName: run.name } : {}),
+                })),
             )
-            // A run started from another ref reports its path as `file@ref`.
-            const workflowPath = (run.path ?? '').split('@')[0] ?? ''
-            return (jobs ?? [])
-              .filter((job) => job.conclusion === 'failure')
-              .flatMap((job) =>
-                (job.steps ?? [])
-                  .filter((step) => step.conclusion === 'failure')
-                  .map((step) => ({
-                    workflowPath,
-                    job: job.name,
-                    step: step.name,
-                    ...(run.name ? { workflowName: run.name } : {}),
-                  })),
-              )
-          }),
-      )
-      return perRun.flat()
+        })
     },
 
     async createPullRequest({ installationId, owner, name, head, base, title, body }) {

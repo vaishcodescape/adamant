@@ -1881,6 +1881,7 @@ export async function runWorkerReproductionCheck(
         owner: options.repository.owner,
         name: options.repository.name,
         token: options.repository.token ?? (async () => ''),
+        mirrorRoot: path.join(baseDir, '.mirrors'),
         ...(options.gitExec ? { exec: options.gitExec } : {}),
       })
 

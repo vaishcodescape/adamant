@@ -13,6 +13,8 @@ export const MAX_QUEUED_MESSAGES = 50
 
 export interface QueuedMessage {
   readonly selection?: Pick<AgentPromptRequest, 'provider' | 'model' | 'effort' | 'access'>
+  readonly folderPath?: string
+  readonly createFolder?: () => Promise<string>
   readonly id: string
   readonly text: string
   /** The mode it was sent in; changing the composer's mode later does not change it. */
@@ -43,7 +45,10 @@ interface MessageQueueState {
     mode: AgentMode,
     attachments?: ReadonlyArray<AgentAttachment>,
     selection?: QueuedMessage['selection'],
+    folderPath?: string,
+    createFolder?: QueuedMessage['createFolder'],
   ) => boolean
+  readonly bindFolder: (chatKey: string, id: string, folderPath: string) => void
   readonly update: (chatKey: string, id: string, text: string) => void
   readonly remove: (chatKey: string, id: string) => void
   /** Moves one prompt to where another is, as a drag drops it. */
@@ -95,7 +100,7 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
   queues: {},
   paused: {},
   pauseReasons: {},
-  enqueue: (chatKey, text, mode, attachments = [], selection) => {
+  enqueue: (chatKey, text, mode, attachments = [], selection, folderPath, createFolder) => {
     const trimmed = text.trim()
     const queue = queueOf(get().queues, chatKey)
     if (trimmed.length === 0 || queue.length >= MAX_QUEUED_MESSAGES) return false
@@ -105,10 +110,25 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => ({
       mode,
       attachments,
       ...(selection ? { selection } : {}),
+      ...(folderPath === undefined ? {} : { folderPath }),
+      ...(createFolder === undefined ? {} : { createFolder }),
     }
     set((state) => ({ queues: withQueue(state.queues, chatKey, [...queue, message]) }))
     return true
   },
+  bindFolder: (chatKey, id, folderPath) =>
+    set((state) => ({
+      queues: withQueue(
+        state.queues,
+        chatKey,
+        queueOf(state.queues, chatKey).map((message) => {
+          if (message.id !== id) return message
+          const { createFolder, ...bound } = message
+          if (createFolder === undefined) return message
+          return { ...bound, folderPath }
+        }),
+      ),
+    })),
   update: (chatKey, id, text) => {
     const trimmed = text.trim()
     if (trimmed.length === 0) return

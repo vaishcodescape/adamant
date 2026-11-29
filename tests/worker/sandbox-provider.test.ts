@@ -94,14 +94,12 @@ describe('sandbox provider failed CI steps', () => {
     const outcome = await sandbox.runValidation(attempt)
 
     assert.equal(outcome.verdict, 'pass')
-    assert.deepEqual(
-      seen.map((call) => [call.command, call.network, call.workdir]),
-      [
-        ['npm ci', 'bridge', undefined],
-        [lint.command, 'none', 'web'],
-        ['npm test', 'none', undefined],
-      ],
-    )
+    assert.equal(seen.length, 2, 'the failed step and the suite share one container')
+    assert.equal(seen[0]?.command, 'npm ci')
+    assert.equal(seen[0]?.network, 'bridge')
+    assert.match(seen[1]?.command ?? '', /npm run lint/)
+    assert.match(seen[1]?.command ?? '', /npm test/)
+    assert.equal(seen[1]?.network, 'none')
     assert.deepEqual(outcome.commands, ['npm ci', 'npm run lint', 'npm test'])
   })
 
@@ -134,7 +132,7 @@ describe('sandbox provider failed CI steps', () => {
 
     await sandbox.runValidation(attempt)
 
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 2, 'the other folder and the suite share one container')
   })
 
   it('never passes while a failed step could not be run', async () => {
@@ -405,17 +403,14 @@ describe('sandbox focused tests', () => {
 
       const outcome = await provider.runValidation({ attemptNumber: 2, candidateHash: 'b', focus })
 
-      assert.deepEqual(
-        seen.map((call) => [call.command, call.network]),
-        [
-          ['npm ci', 'bridge'],
-          [focused, 'none'],
-          ['npm test', 'none'],
-        ],
-      )
+      assert.equal(seen.length, 2, 'the focused tests and the suite share one container')
+      assert.equal(seen[0]?.command, 'npm ci')
+      assert.match(seen[1]?.command ?? '', /adds two numbers/)
+      assert.match(seen[1]?.command ?? '', /npm test/)
+      assert.equal(seen[1]?.network, 'none')
       assert.equal(outcome.verdict, 'pass')
       assert.deepEqual(outcome.commands, ['npm ci', 'npm test'], 'the suite is what was verified')
-      assert.equal(outcome.durationMs, 25, 'install, focused and full runs together')
+      assert.equal(outcome.durationMs, 20, 'install plus the one checks container')
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -438,9 +433,12 @@ describe('sandbox focused tests', () => {
 
       const outcome = await provider.runValidation({ attemptNumber: 2, candidateHash: 'b', focus })
 
-      assert.deepEqual(
-        seen.map((call) => call.command),
-        ['npm ci', focused],
+      assert.equal(seen[0]?.command, 'npm ci')
+      assert.match(seen[1]?.command ?? '', /adds two numbers/)
+      assert.equal(
+        seen.length,
+        2,
+        'the suite is in the same container and stops when the focus fails',
       )
       assert.equal(outcome.verdict, 'fail')
       assert.deepEqual(outcome.commands, ['npm ci', focused], 'says which run failed')
@@ -654,7 +652,11 @@ describe('sandbox checks inside a repair', () => {
       assert.deepEqual(check?.commands, ['npm ci', focused])
       const outcome = await provider.runValidation({ attemptNumber: 1, candidateHash: 'a', focus })
       assert.equal(outcome.verdict, 'pass')
-      assert.deepEqual(seen, ['npm ci', focused, focused, 'npm test'])
+      assert.deepEqual(outcome.commands, ['npm ci', 'npm test'])
+      assert.deepEqual(seen.slice(0, 2), ['npm ci', focused])
+      assert.match(seen[2] ?? '', /adds two numbers/)
+      assert.match(seen[2] ?? '', /\(npm test\)/)
+      assert.equal(seen.length, 3)
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -713,10 +715,12 @@ describe('sandbox checks inside a repair', () => {
       })
       assert.equal(finalResult.verdict, 'pass')
 
-      // Prove: full test suite ('npm test') was executed exactly once across the whole first-try pass lifecycle
-      const fullSuiteRuns = seen.filter((cmd) => cmd === 'npm test').length
-      assert.equal(fullSuiteRuns, 1)
-      assert.deepEqual(seen, ['npm ci', focused, focused, 'npm test'])
+      // The suite runs once, inside the validation container, and it is the command recorded as verified.
+      const validation = seen.at(-1) ?? ''
+      assert.equal((validation.match(/\(npm test\)/g) ?? []).length, 1)
+      assert.equal(seen.filter((cmd) => cmd === focused).length, 1)
+      assert.deepEqual(finalResult.commands, ['npm ci', 'npm test'])
+      assert.equal(seen.length, 3)
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }

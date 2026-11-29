@@ -1,8 +1,12 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { HealModelSettingsSchema } from '../../../../../packages/contract/src/heal-settings.ts'
 import { handle } from './handle'
 import { IpcChannel, type CreateRunRequest, type HealModelChoice } from '@adamant/desktop-contract'
 import * as api from '../api-client'
+import { localHealActivityMessage } from '../heal-activity.mts'
+import { localFailedChecks, localFailure } from '../local-heal'
 import { LocalHealRunner } from '../../../../../server/agent/local-runner.ts'
 import { registeredWorkspacePaths } from '../workspaces'
 
@@ -81,7 +85,12 @@ export function registerRunsIpc(): void {
     const input = createRunRequest(request)
     // Checked before the server records a run that nothing would then heal.
     const targetPath = input.execution === 'local' ? resolveWorkspacePath(input.repoPath) : ''
-    const run = await api.createRun(input)
+    const [run, failure] = await Promise.all([
+      api.createRun(input),
+      input.execution === 'local'
+        ? localFailure(targetPath, input.sourceSha).catch(() => ({ logs: '', steps: [] }))
+        : Promise.resolve({ logs: '', steps: [] }),
+    ])
 
     if (input.execution === 'local') {
       const controller = new AbortController()
@@ -91,12 +100,9 @@ export function registerRunsIpc(): void {
         publishCandidate: (rId, pub) => api.publishLocalRun(rId, pub),
         syncEvents: (rId, events) => api.ingestRunEvents(rId, events),
         onProgress: (event) => {
+          const message = localHealActivityMessage(run.id, event)
           for (const win of BrowserWindow.getAllWindows()) {
-            win.webContents.send(IpcChannel.ActivityEvent, {
-              id: run.id,
-              type: event.eventType,
-              data: event.payload,
-            })
+            win.webContents.send(IpcChannel.ActivityEvent, message)
           }
         },
       })
@@ -109,6 +115,10 @@ export function registerRunsIpc(): void {
           sourceSha: input.sourceSha,
           modelSettings: input.modelSettings,
           signal: controller.signal,
+          ...(failure.logs.length > 0 ? { failureLogs: failure.logs } : {}),
+          failedChecks: () => localFailedChecks(targetPath, input.sourceSha, failure.steps),
+          setRunKind: () => api.setLocalRunKind(run.id).catch(() => undefined),
+          cacheDir: join(tmpdir(), 'adamant-sandbox-cache', run.repositoryId),
         })
         .then(async (result) => {
           // Nothing else would end a run the runner gave up on: it would stay queued on the server.

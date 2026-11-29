@@ -43,10 +43,12 @@ export interface SseFrame {
  * Splits buffered SSE text into complete frames and the unfinished remainder.
  * Comment lines (heartbeats) and frames without data are dropped.
  */
-export function parseSse(buffer: string): { frames: SseFrame[]; rest: string } {
-  const normalized = buffer.replace(/\r\n?/g, '\n')
+export function parseSse(buffer: string, atEnd = false): { frames: SseFrame[]; rest: string } {
+  // The following chunk may start with the LF of a CRLF pair.
+  const pendingCR = !atEnd && buffer.endsWith('\r')
+  const normalized = (pendingCR ? buffer.slice(0, -1) : buffer).replace(/\r\n?/g, '\n')
   const blocks = normalized.split('\n\n')
-  const rest = blocks.pop() ?? ''
+  const rest = (blocks.pop() ?? '') + (pendingCR ? '\r' : '')
   const frames: SseFrame[] = []
 
   for (const block of blocks) {
