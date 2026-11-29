@@ -20,6 +20,20 @@ jobs:
     name: Check
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: adamant_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -39,6 +53,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test
+        env:
+          ADAMANT_TEST_DATABASE_URL: postgres://postgres:password@localhost:5432/adamant_test
         run: pnpm test
 
       - name: Verify Docker Engine Availability

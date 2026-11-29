@@ -73,6 +73,30 @@ export function publicRunReason(error: unknown): string {
 }
 
 /**
+ * True when an error reflects a transient infrastructure, network, timeout,
+ * rate-limit, or GitHub 5xx failure safe for queue retry rather than permanent failure.
+ */
+export function isTransientInfrastructureError(error: unknown): boolean {
+  const name = field(error, 'name')
+  const status = field(error, 'status')
+  if (name === 'GitHubApiError' && typeof status === 'number') {
+    return status === 429 || status >= 500
+  }
+  if (name === 'TimeoutError') return true
+  const code = field(error, 'code') ?? field(field(error, 'cause'), 'code')
+  if (typeof code === 'string' && NETWORK_CODES.has(code)) return true
+  if (
+    typeof code === 'string' &&
+    /^[0-9A-Z]{5}$/.test(code) &&
+    field(error, 'severity') !== undefined
+  ) {
+    return true
+  }
+  if (error instanceof TypeError && error.message === 'fetch failed') return true
+  return false
+}
+
+/**
  * The reason for an error that ends the run where it is, with nothing queued to try again. Only
  * the worker's own catch hands an error back to the queue; a publish or merge step that records
  * its failure does not, so it must not promise a retry.

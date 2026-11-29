@@ -38,7 +38,12 @@ export const compileHealGraph = (
       state.sandboxResult?.verdict === 'pass' ? 'openPrNode' : retryOrGiveUp(state),
     )
     .addConditionalEdges('openPrNode', (state: AgentState) =>
-      state.status === 'failed' || !state.prNumber ? END : 'mergePrNode',
+      state.status === 'failed' ||
+      state.status === 'awaiting_hitl' ||
+      state.status === 'completed' ||
+      !state.prNumber
+        ? END
+        : 'mergePrNode',
     )
     .addEdge('mergePrNode', END)
     .addEdge('giveUpNode', END)

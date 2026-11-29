@@ -91,6 +91,8 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
   const recorder = createPostgresRecorder(db, {
     runId: run.runId,
     repositoryId: run.repositoryId,
+    execution: run.execution ?? 'worker',
+    ...(run.lease ? { lease: run.lease } : {}),
   })
   const securityStore = options.securityStore ?? createPostgresSecurityStore(db)
 
@@ -396,6 +398,12 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         ...(run.codeVulnerabilityRepair
           ? { codeVulnerabilityRepair: run.codeVulnerabilityRepair }
           : {}),
+        db,
+        ...(run.lease ? { leaseContext: run.lease } : {}),
+        recorder,
+        ...(config ? { botAppId: config.appId } : {}),
+        ...(config?.appSlug ? { botLogin: `${config.appSlug.trim().toLowerCase()}[bot]` } : {}),
+        ...(config?.botUserId !== undefined ? { botUserId: config.botUserId } : {}),
       },
       workspace,
       github,

@@ -701,4 +701,16 @@ describe('GitHub App configuration', () => {
 
     assert.match(String(resolved?.privateKey), /BEGIN PRIVATE KEY-----\nabc\n-----END/)
   })
+
+  it('reads optional GITHUB_APP_SLUG and GITHUB_APP_BOT_USER_ID when configured', () => {
+    const resolved = readGitHubAppConfig({
+      GITHUB_APP_ID: '1',
+      GITHUB_APP_PRIVATE_KEY: privateKey,
+      GITHUB_APP_SLUG: 'adamant-ci',
+      GITHUB_APP_BOT_USER_ID: '77777',
+    })
+
+    assert.equal(resolved?.appSlug, 'adamant-ci')
+    assert.equal(resolved?.botUserId, '77777')
+  })
 })

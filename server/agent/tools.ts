@@ -150,11 +150,11 @@ export class SecureGitClient {
   }
 
   /** Resolves to the pushed commit, which the caller records with the PR. */
-  async push(branch: string): Promise<string> {
+  async push(branch: string, expectedRemoteSha?: string | null): Promise<string> {
     return this.guarded('git_push', { branch }, async () => {
       this.assertAgentBranch(branch, `Unauthorized push attempt to branch ${branch}.`)
       await this.assertSandboxPassed('push')
-      return this.git.push(branch)
+      return this.git.push(branch, expectedRemoteSha)
     })
   }
 
@@ -167,6 +167,11 @@ export class SecureGitClient {
       await this.assertSandboxPassed('open a pull request')
       return this.git.openPr(branch, base, title, body)
     })
+  }
+
+  async findPr(branch: string): Promise<PullRequestRef | null> {
+    this.assertAgentBranch(branch, `Unauthorized PR query for branch ${branch}.`)
+    return this.git.findPr ? this.git.findPr(branch) : null
   }
 
   /**

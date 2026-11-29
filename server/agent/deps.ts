@@ -4,6 +4,14 @@ import { type RunRecorder } from './recorder.ts'
 export interface PullRequestRef {
   readonly number: number
   readonly url: string
+  readonly headSha?: string | undefined
+  readonly state?: 'open' | 'closed' | undefined
+  readonly closedByMaintainer?: boolean | undefined
+  readonly outcomeReason?: string | undefined
+  readonly created?: boolean | undefined
+  readonly reopened?: boolean | undefined
+  readonly merged?: boolean | undefined
+  readonly mergeVerified?: boolean | undefined
 }
 
 export interface GitProvider {
@@ -17,8 +25,10 @@ export interface GitProvider {
   applyPatch(patch: string): Promise<void>
   commit(message: string): Promise<void>
   /** Resolves to the commit SHA that was pushed. */
-  push(branch: string): Promise<string>
+  push(branch: string, expectedRemoteSha?: string | null): Promise<string>
   openPr(branch: string, base: string, title: string, body: string): Promise<PullRequestRef>
+  /** Queries existing pull request for the branch without attempting creation or reopening. */
+  findPr?(branch: string): Promise<PullRequestRef | null>
   /** Merges only while the PR's head is still `headSha`, the commit the sandbox passed. */
   mergePr(prNumber: number, headSha: string): Promise<void>
   /**
