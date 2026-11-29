@@ -7,6 +7,7 @@ import { AppShell } from '@/components/layout/app-shell'
 import { SystemTabModalHost } from '@/components/layout/dialogs/system-tab-modal-host'
 import { OnboardingTour } from '@/components/onboarding/onboarding-tour'
 import { HealNotificationWatcher } from '@/components/notifications/heal-notification-watcher'
+import { AgentApprovalHost } from '@/components/workspace/agent-approval-host'
 import { PreventSleepController } from '@/components/root/prevent-sleep-controller'
 import { TrayBridge } from '@/components/root/tray-bridge'
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
@@ -65,6 +66,7 @@ function SignedInApp(): ReactNode {
         <AppShell>
           <Outlet />
         </AppShell>
+        <AgentApprovalHost />
         <SystemTabModalHost />
         <CommandPalette />
         <OnboardingTour open={open} onClose={() => setOpen(false)} />

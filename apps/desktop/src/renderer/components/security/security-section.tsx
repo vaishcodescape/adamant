@@ -119,7 +119,9 @@ export function SecuritySection(props: {
   readonly onNavigateHeal?: (runId: string) => void
 }): ReactNode {
   const navigate = useNavigate()
-  const { data: findings, isLoading, error } = useRepositoryVulnerabilities(props.repositoryId)
+  const { data: report, isLoading, error } = useRepositoryVulnerabilities(props.repositoryId)
+  const findings = report?.findings ?? []
+  const scanning = report?.scan?.status === 'queued' || report?.scan?.status === 'running'
   const fixMutation = useFixVulnerability(props.repositoryId)
 
   const handleOpenHeal = (runId: string) => {
@@ -197,9 +199,11 @@ export function SecuritySection(props: {
           <h3 className="font-semibold text-sm text-foreground">Security Vulnerabilities</h3>
         </div>
         <span className="text-xs text-muted-foreground">
-          {activeCount === 0
-            ? 'Clean'
-            : `${activeCount} active ${activeCount === 1 ? 'vulnerability' : 'vulnerabilities'}`}
+          {scanning
+            ? 'Scanning…'
+            : activeCount === 0
+              ? 'Clean'
+              : `${activeCount} active ${activeCount === 1 ? 'vulnerability' : 'vulnerabilities'}`}
         </span>
       </div>
 
@@ -207,10 +211,19 @@ export function SecuritySection(props: {
         {sorted.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
             <ShieldCheck className="w-12 h-12 text-emerald-500 mb-3" />
-            <h4 className="font-medium text-foreground text-sm">No vulnerabilities detected</h4>
+            <h4 className="font-medium text-foreground text-sm">
+              {scanning
+                ? 'Scanning…'
+                : report?.scan?.status === 'complete'
+                  ? 'No vulnerabilities stored'
+                  : 'No vulnerabilities yet'}
+            </h4>
             <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-              Nothing found yet. A scan runs when a repository is first opened and again every
-              night; this list refreshes by itself when it finishes.
+              {scanning
+                ? 'Looking through dependencies and source. This list updates when the scan finishes.'
+                : report?.scan?.status === 'complete'
+                  ? 'This repository was scanned and nothing was stored.'
+                  : (report?.scan?.error ?? 'A scan has not finished for this repository.')}
             </p>
           </div>
         ) : (

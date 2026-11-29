@@ -207,7 +207,7 @@ describe('Security scan: findings and idempotency', () => {
     }
 
     const result = await scanRepository(repoInput, deps)
-    assert.equal(result.status, 'skipped')
+    assert.equal(result.status, 'complete')
     assert.equal(result.reason, 'no_lockfile')
   })
 
@@ -255,6 +255,11 @@ describe('Security scan: findings and idempotency', () => {
     }
 
     const fakeDb = {
+      insert: () => ({
+        values: () => ({
+          onConflictDoUpdate: async () => undefined,
+        }),
+      }),
       select: () => ({
         from: () => ({
           where: () => ({
@@ -288,5 +293,85 @@ describe('Security scan: findings and idempotency', () => {
 
     assert.equal(logged.length, 1)
     assert.equal(logged[0]?.msg, 'security scan completed for repository')
+  })
+})
+
+describe('scan status', () => {
+  const repoInput = {
+    repositoryId: 'repo-1',
+    installationId: 'inst-1',
+    owner: 'acme',
+    name: 'eval',
+    defaultBranch: 'main',
+  }
+
+  it('finishes a clean scan with no lockfile and still scans source', async () => {
+    const marks: string[] = []
+    let listed = false
+    const result = await scanRepository(repoInput, {
+      store: createMemorySecurityStore(),
+      github: {
+        branchHead: async () => 'commit-sha-1',
+        getFileContents: async () => null,
+      },
+      codeScan: {
+        listFiles: async () => {
+          listed = true
+          return ['docs/readme.ts', 'server/app.ts', 'src/util.test.ts']
+        },
+        getFileContents: async () => 'const path = "fixed"\n',
+      },
+      scans: {
+        mark: async (update) => {
+          marks.push(update.status)
+        },
+      },
+    })
+    assert.equal(listed, true)
+    assert.equal(result.status, 'complete')
+    assert.equal(result.newFindings, 0)
+    assert.deepEqual(marks, ['running', 'complete'])
+  })
+
+  it('keeps an incomplete OSV result and still runs the source pass', async () => {
+    let listed = false
+    const marks: string[] = []
+    const result = await scanRepository(repoInput, {
+      store: createMemorySecurityStore(),
+      github: {
+        branchHead: async () => 'commit-sha-1',
+        getFileContents: async (file) =>
+          file.path === 'package-lock.json'
+            ? JSON.stringify({
+                lockfileVersion: 3,
+                packages: {
+                  '': { dependencies: { lodash: '4.17.20' } },
+                  'node_modules/lodash': { version: '4.17.20' },
+                },
+              })
+            : null,
+      },
+      queryOsv: async () => ({
+        status: 'incomplete',
+        error: 'OSV rate limited',
+        findings: [],
+      }),
+      codeScan: {
+        listFiles: async () => {
+          listed = true
+          return []
+        },
+        getFileContents: async () => null,
+      },
+      scans: {
+        mark: async (update) => {
+          marks.push(update.status)
+        },
+      },
+    })
+    assert.equal(listed, true)
+    assert.equal(result.status, 'incomplete')
+    assert.equal(result.error, 'OSV rate limited')
+    assert.deepEqual(marks, ['running', 'incomplete'])
   })
 })

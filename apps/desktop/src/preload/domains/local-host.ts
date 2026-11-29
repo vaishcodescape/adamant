@@ -2,6 +2,7 @@ import { ipcRenderer } from 'electron'
 import {
   IpcChannel,
   type AdamantApi,
+  type AgentApprovalRequest,
   type AgentAttachment,
   type AgentAttachmentBatch,
   type AgentPromptTurn,
@@ -26,6 +27,8 @@ export const localHostApi: Pick<
   | 'getAgentPrompt'
   | 'startAgentPrompt'
   | 'cancelAgentPrompt'
+  | 'onAgentApproval'
+  | 'respondAgentApproval'
   | 'startAgentTasks'
   | 'getAgentTasks'
   | 'cancelAgentTasks'
@@ -65,6 +68,17 @@ export const localHostApi: Pick<
       folderPath,
       messageId,
     ) as Promise<AgentPromptTurn>,
+  onAgentApproval: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, request: AgentApprovalRequest): void => {
+      callback(request)
+    }
+    ipcRenderer.on(IpcChannel.AgentApprovalRequest, listener)
+    return () => {
+      ipcRenderer.removeListener(IpcChannel.AgentApprovalRequest, listener)
+    }
+  },
+  respondAgentApproval: (response) =>
+    ipcRenderer.invoke(IpcChannel.AgentApprovalRespond, response) as Promise<void>,
   startAgentTasks: (request) =>
     ipcRenderer.invoke(IpcChannel.AgentTasksStart, {
       folderPath: request.folderPath,

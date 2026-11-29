@@ -25,6 +25,7 @@ import {
   type ConflictSettingsStatus,
   type CreateRunRequest,
   type DesktopSecurityFinding,
+  type RepositoryVulnerabilities,
   type GithubInstall,
   type GithubInstallationStatus,
   type Repository,
@@ -444,6 +445,14 @@ export async function publishLocalRun(
 }
 
 /** Ingests unprivileged audit events from a local interactive healing run into the VPS audit trail. */
+/** Records that a local heal's failure is a deploy. A run that is not local `ci` is left as it is. */
+export async function setLocalRunKind(id: string): Promise<void> {
+  await request(`/runs/${encodeURIComponent(id)}/kind`, {
+    method: 'POST',
+    body: { kind: 'cd' },
+  })
+}
+
 export async function ingestRunEvents(
   id: string,
   events: readonly { eventType: string; payload: Record<string, unknown> }[],
@@ -462,12 +471,39 @@ export async function listRepositories(): Promise<Repository[]> {
 
 export async function getRepositoryVulnerabilities(
   repositoryId: string,
-): Promise<DesktopSecurityFinding[]> {
+): Promise<RepositoryVulnerabilities> {
   const { body } = await request(
     `/repositories/${encodeURIComponent(repositoryId)}/vulnerabilities`,
   )
-  const parsed = (body as { findings?: unknown[] })?.findings
-  return Array.isArray(parsed) ? (parsed as DesktopSecurityFinding[]) : []
+  const record = body as { findings?: unknown; scan?: unknown }
+  const findings = Array.isArray(record.findings)
+    ? (record.findings as DesktopSecurityFinding[])
+    : []
+  const scan = record.scan
+  const status =
+    scan !== null && typeof scan === 'object' && 'status' in scan && typeof scan.status === 'string'
+      ? scan.status
+      : null
+  const known =
+    status === 'queued' ||
+    status === 'running' ||
+    status === 'complete' ||
+    status === 'incomplete' ||
+    status === 'skipped'
+  return {
+    findings,
+    scan:
+      known && scan !== null && typeof scan === 'object'
+        ? {
+            status,
+            scannedSha:
+              'scannedSha' in scan && typeof scan.scannedSha === 'string' ? scan.scannedSha : null,
+            finishedAt:
+              'finishedAt' in scan && typeof scan.finishedAt === 'string' ? scan.finishedAt : null,
+            error: 'error' in scan && typeof scan.error === 'string' ? scan.error : null,
+          }
+        : null,
+  }
 }
 
 export async function fixRepositoryVulnerability(

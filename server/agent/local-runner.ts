@@ -10,6 +10,7 @@ import { LocalRunRecorder } from './local-recorder.ts'
 import { checkCodexAuth, type CodexAuthCheck } from './local-codex.ts'
 import { createLocalSandboxProvider, type LocalSandboxOptions } from './local-sandbox.ts'
 import { type BoundedPatchLimits } from '../security/bounded-patch-policy.ts'
+import { type FailedChecks } from './deps.ts'
 
 export interface LocalHealRunRequest {
   readonly runId: string
@@ -19,6 +20,9 @@ export interface LocalHealRunRequest {
   readonly modelSettings?: HealModelSettings | undefined
   readonly defaultBranch?: string | undefined
   readonly failureLogs?: string | (() => Promise<string>) | undefined
+  readonly failedChecks?: (() => Promise<FailedChecks>) | undefined
+  readonly setRunKind?: ((kind: 'cd') => Promise<void>) | undefined
+  readonly cacheDir?: string | undefined
   readonly workspaceRoot?: string | undefined
   readonly signal?: AbortSignal | undefined
   readonly timeoutMs?: number | undefined
@@ -175,6 +179,8 @@ export class LocalHealRunner {
       sandboxInstance = this.createSandbox({
         runId,
         workspacePath: worktreePath,
+        ...(request.failedChecks ? { failedChecks: request.failedChecks } : {}),
+        ...(request.cacheDir ? { cacheDir: request.cacheDir } : {}),
       })
 
       // 5. Pre-flight check: verify sandbox availability
@@ -189,6 +195,9 @@ export class LocalHealRunner {
       }
 
       // 6. Compile and execute deep heal graph
+      const classifyLocalRun = async (kind: 'ci' | 'cd' | 'security' | 'conflict') => {
+        if (kind === 'cd') await request.setRunKind?.('cd')
+      }
       const graph = compileDeepHealGraph(
         {
           runId,
@@ -196,6 +205,7 @@ export class LocalHealRunner {
           sandbox: sandboxInstance,
           recorder,
           autoMerge: async () => false, // Local runs never auto-merge
+          ...(request.setRunKind ? { setRunKind: classifyLocalRun } : {}),
         },
         {
           workspacePath: worktreePath,

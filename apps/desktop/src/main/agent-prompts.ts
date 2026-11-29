@@ -39,6 +39,7 @@ import { type LocalHostClient } from './local-host-client'
 import { getWorkspaceFolder } from './workspace-files'
 import { loadFailedJobLogs } from './repository-activity.mjs'
 import { expandPrompt } from './slash-commands'
+import { assertWorkspaceEditor, runWorkspaceEdit } from './workspace-edit'
 
 type Host = Pick<LocalHostClient, 'request'>
 
@@ -140,6 +141,27 @@ const contextByMessage = new Map<string, PromptContext>()
 /** The files each prompt was sent with, which its confirmed plan's tasks get too. */
 const attachmentsByMessage = new Map<string, PromptAttachment[]>()
 
+interface DirectEdit {
+  folder: string
+  messageId: string
+  controller: AbortController
+  turn: AgentPromptTurn
+}
+
+/** Agent and Debug turns that edit the opened folder. They are not host workflows. */
+const directByMessage = new Map<string, DirectEdit>()
+
+function copyTurn(turn: AgentPromptTurn): AgentPromptTurn {
+  return { ...turn, steps: [...turn.steps] }
+}
+
+function runningDirect(folder: string): DirectEdit | undefined {
+  for (const direct of directByMessage.values()) {
+    if (direct.folder === folder && direct.turn.state === 'running') return direct
+  }
+  return undefined
+}
+
 function call(host: Host, request: unknown): Promise<unknown> {
   return host.request(HostRequest.parse(request))
 }
@@ -240,6 +262,8 @@ export async function getAgentPrompt(
   const folder = await listedFolder(folderPath)
   const requested =
     typeof messageId === 'string' && messageId.length > 0 ? MESSAGE_ID.parse(messageId) : null
+  const direct = requested === null ? undefined : directByMessage.get(messageKey(folder, requested))
+  if (direct) return copyTurn(direct.turn)
   const byMessage = requested !== null ? runByMessage.get(messageKey(folder, requested)) : undefined
   const latest = latestByFolder.get(folder)
   const mapped = requested === null ? latest : byMessage
@@ -326,24 +350,28 @@ async function startInFolder(host: Host, folder: string, request: Record<string,
   const mode = request.mode
   const access = request.access
   const provider = request.provider
-  const current = latestByFolder.get(folder)
-  if (current !== undefined) {
-    const found = await snapshotOrNull(host, current.runId)
-    if (found === null) latestByFolder.delete(folder)
-    else {
-      const latest = turnOf(folder, found, current.messageId)
-      if (latest.state === 'running') return latest
+  const editing = runningDirect(folder)
+  if (editing) return copyTurn(editing.turn)
+  const workspaceEdit = mode === 'agent' || mode === 'debug'
+  try {
+    const current = latestByFolder.get(folder)
+    if (current !== undefined) {
+      const found = await snapshotOrNull(host, current.runId)
+      if (found === null) latestByFolder.delete(folder)
+      else {
+        const latest = turnOf(folder, found, current.messageId)
+        if (latest.state === 'running') return latest
+      }
     }
-  }
-  const remembered = runByMessage.get(messageKey(folder, messageId))
-  if (remembered !== undefined) {
-    const found = await snapshotOrNull(host, remembered.runId)
-    if (found !== null) return turnOf(folder, found, messageId)
-    runByMessage.delete(messageKey(folder, messageId))
-  }
-  const repository = await hostRepository(host, folder, true)
-  if (repository === null) {
-    throw new PublicError('unavailable', 'The repository host could not take this folder.')
+    const remembered = runByMessage.get(messageKey(folder, messageId))
+    if (remembered !== undefined) {
+      const found = await snapshotOrNull(host, remembered.runId)
+      if (found !== null) return turnOf(folder, found, messageId)
+      runByMessage.delete(messageKey(folder, messageId))
+    }
+  } catch (error) {
+    // A stopped host must not block an edit of the folder the person has open.
+    if (!workspaceEdit) throw error
   }
   // Facts and history come from the user's own app; anything malformed is left out, not fatal.
   const context = PromptContext.safeParse(request.context)
@@ -366,6 +394,49 @@ async function startInFolder(host: Host, folder: string, request: Record<string,
     failureLogs,
     attachments,
   })
+  if (mode === 'agent' || mode === 'debug') {
+    if (provider === 'openrouter') {
+      throw new PublicError(
+        'unavailable',
+        'File changes in this folder need the Codex, Claude, or Cursor CLI. Plan can still answer without editing.',
+      )
+    }
+    const binary = await assertWorkspaceEditor(provider, process.env)
+    const controller = new AbortController()
+    const turn: AgentPromptTurn = {
+      state: 'running',
+      runId: `workspace:${messageId}`,
+      messageId,
+      summary: null,
+      patch: null,
+      error: null,
+      steps: [],
+      plan: null,
+    }
+    directByMessage.set(messageKey(folder, messageId), {
+      folder,
+      messageId,
+      controller,
+      turn,
+    })
+    void runWorkspaceEdit({
+      folder,
+      prompt,
+      mode,
+      access,
+      provider,
+      binary,
+      ...(selection.model === undefined ? {} : { model: selection.model }),
+      ...(selection.effort === undefined ? {} : { effort: selection.effort }),
+      signal: controller.signal,
+      turn,
+    })
+    return copyTurn(turn)
+  }
+  const repository = await hostRepository(host, folder, true)
+  if (repository === null) {
+    throw new PublicError('unavailable', 'The repository host could not take this folder.')
+  }
   let started: z.infer<typeof Workflow>
   try {
     started = Workflow.parse(
@@ -396,6 +467,12 @@ export async function cancelAgentPrompt(
 ): Promise<AgentPromptTurn> {
   const folder = await listedFolder(folderPath)
   const id = MESSAGE_ID.parse(messageId)
+  const direct = directByMessage.get(messageKey(folder, id))
+  if (direct) {
+    direct.controller.abort()
+    if (direct.turn.state === 'running') direct.turn.state = 'cancelled'
+    return copyTurn(direct.turn)
+  }
   const current = runByMessage.get(messageKey(folder, id))
   if (current === undefined) return emptyTurn()
   const found = await snapshotOrNull(host, current.runId)

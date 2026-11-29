@@ -7,12 +7,19 @@ import {
   type VulnerabilityRepair,
   type SecurityFinding as ContractSecurityFinding,
 } from '@adamant/contract'
-import { repositories, runs, securityFindings, type Db } from '../../db/client.ts'
+import {
+  repositories,
+  repositorySecurityScans,
+  runs,
+  securityFindings,
+  type Db,
+} from '../../db/client.ts'
 import { type AuthVariables } from '../middleware/auth.ts'
 import { explainQueueRefusal } from '../services/queueRefusal.ts'
 import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
 import { enqueueSecurityScan } from '../../security/enqueue.ts'
+import { scanIsFresh } from '../../security/scan-status.ts'
 
 export interface SecurityRepository {
   readonly id: string
@@ -98,7 +105,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
 
   route.get('/repositories/:id/vulnerabilities', async (c) => {
     if (!db || !findRepository) {
-      return c.json({ findings: [] })
+      return c.json({ findings: [], scan: null })
     }
 
     const repositoryId = c.req.param('id')
@@ -125,12 +132,23 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       )
       .limit(FINDINGS_LIMIT)
 
-    // Scans otherwise run once a night, so a newly connected repository would sit empty until
-    // 2am. A read that finds nothing, or only old results, asks for a scan; never blocks on it.
-    const newest = rows.reduce((max, r) => Math.max(max, r.lastSeenAt.getTime()), 0)
-    if (rows.length === 0 || Date.now() - newest > SCAN_STALE_MS) {
-      requestScanThrottled(repositoryId)
-    }
+    const scanRows = await db
+      .select()
+      .from(repositorySecurityScans)
+      .where(eq(repositorySecurityScans.repositoryId, repositoryId))
+      .limit(1)
+    const scanRow = scanRows[0]
+    // A read never waits on the job. A missing or stale row asks for one and says it is queued.
+    const fresh = scanIsFresh(scanRow, Date.now(), SCAN_STALE_MS)
+    if (!fresh) requestScanThrottled(repositoryId)
+    const scan = scanRow
+      ? {
+          status: scanRow.status,
+          scannedSha: scanRow.scannedSha,
+          finishedAt: scanRow.finishedAt?.toISOString() ?? null,
+          error: scanRow.error,
+        }
+      : { status: 'queued' as const, scannedSha: null, finishedAt: null, error: null }
 
     const findings: ContractSecurityFinding[] = rows.map((r) => ({
       id: r.id,
@@ -158,7 +176,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
         : {}),
     }))
 
-    return c.json({ findings })
+    return c.json({ findings, scan })
   })
 
   route.post('/repositories/:id/vulnerabilities/scan', async (c) => {

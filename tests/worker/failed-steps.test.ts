@@ -207,6 +207,38 @@ jobs:
     assert.equal(checksFromName.isDeploy, true)
   })
 
+  it('spots a workflow named cd and ignores codec', async () => {
+    const yaml = `
+jobs:
+  run:
+    steps:
+      - name: Build
+        run: npm run build
+`
+    const cd = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/cd.yml', job: 'run', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(cd.isDeploy, true)
+    const named = await commandsForFailedSteps(
+      [
+        {
+          workflowPath: '.github/workflows/pipeline.yml',
+          workflowName: 'cd-web',
+          job: 'run',
+          step: 'Build',
+        },
+      ],
+      reading(yaml),
+    )
+    assert.equal(named.isDeploy, true)
+    const codec = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/codec.yml', job: 'run', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(codec.isDeploy, undefined)
+  })
+
   it('does not take prerelease or unpublished for a deploy', async () => {
     const yaml = `
 name: Prerelease checks

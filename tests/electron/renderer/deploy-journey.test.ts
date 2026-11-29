@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { deployJourneyOf } from '../../../apps/desktop/src/renderer/lib/heals/deploy-journey.ts'
+import {
+  deployJourneyOf,
+  visibleHealKind,
+} from '../../../apps/desktop/src/renderer/lib/heals/deploy-journey.ts'
 
 let id = 0
 function event(eventType: string, payload: Record<string, unknown> = {}, minute = id) {
@@ -177,5 +180,16 @@ describe('deployJourneyOf', () => {
     const journey = deployJourneyOf(detail('running', [retrieved]))
     assert.equal(journey?.environment, null)
     assert.equal(journey?.steps[0]?.detail, '.github/workflows/ship.yml failed at a1b2c3d')
+  })
+})
+
+describe('visibleHealKind', () => {
+  it('lets a deploy classification replace a stale ci, and keeps security and conflict', () => {
+    assert.equal(visibleHealKind('ci', 'cd'), 'cd')
+    assert.equal(visibleHealKind('cd', 'ci'), 'cd')
+    assert.equal(visibleHealKind('security', 'cd'), 'security')
+    assert.equal(visibleHealKind('cd', 'conflict'), 'conflict')
+    assert.equal(visibleHealKind('ci', null), 'ci')
+    assert.equal(visibleHealKind(null, null), null)
   })
 })

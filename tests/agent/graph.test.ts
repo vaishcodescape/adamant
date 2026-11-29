@@ -299,7 +299,8 @@ describe('Agent System LangGraph Core', () => {
       /The failed check cannot be re-run in the sandbox to verify a fix.*needs CI secrets/,
     )
     assert.strictEqual(modelCalled, false)
-    assert.strictEqual(unavailableCalled, false)
+    // The image pull starts with the check lookup. An unfixable result does not wait on it.
+    assert.strictEqual(unavailableCalled, true)
     assert.strictEqual(reproduceCalled, false)
     assert.ok(
       deps.recorder.audits.some(

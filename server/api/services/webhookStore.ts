@@ -19,6 +19,8 @@ import {
   type Db,
 } from '../../db/client.ts'
 import { enqueueGraphStep } from './jobs.ts'
+import { enqueueSecurityScan } from '../../security/enqueue.ts'
+import { markRepositoryScan } from '../../security/scan-status.ts'
 
 /**
  * Everything the webhook handler writes. The Postgres implementation is what
@@ -199,11 +201,24 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             updatedAt: new Date(),
           },
         })
-        .returning({ id: repositories.id })
+        .returning({
+          id: repositories.id,
+          inserted: sql<boolean>`(xmax = 0)`.as('inserted'),
+        })
 
-      const id = rows[0]?.id
-      if (!id) throw new Error('Could not upsert the repository')
-      return id
+      const row = rows[0]
+      if (!row) throw new Error('Could not upsert the repository')
+      // xmax = 0 is an insert. A rename or a repeated delivery must not scan again.
+      const inserted = row.inserted === true || (row.inserted as unknown) === 't'
+      if (inserted) {
+        try {
+          await markRepositoryScan(db, { repositoryId: row.id, status: 'queued' })
+          await enqueueSecurityScan(db, row.id)
+        } catch {
+          // Connecting the repository still succeeds when the worker queue is absent.
+        }
+      }
+      return row.id
     },
 
     async recordDelivery(input) {

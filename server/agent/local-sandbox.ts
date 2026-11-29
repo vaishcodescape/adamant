@@ -1,4 +1,5 @@
 import { type FailedChecks, type SandboxOutcome, type SandboxProvider } from './deps.ts'
+import { NO_FAILED_CHECKS } from '../worker/failed-steps.ts'
 import { DockerSandbox } from '../sandbox/docker-sandbox.ts'
 import {
   createDockerSandboxProvider,
@@ -12,6 +13,8 @@ export interface LocalSandboxOptions {
   readonly workspacePath: string
   readonly sandboxSettings?: SandboxSettings | undefined
   readonly failedChecks?: (() => Promise<FailedChecks>) | undefined
+  /** The repository's install cache, reused across heals the way the worker's is. */
+  readonly cacheDir?: string | undefined
   readonly dockerSandbox?: DockerSandbox | undefined
   readonly timeoutMs?: number | undefined
   readonly installTimeoutMs?: number | undefined
@@ -48,6 +51,7 @@ export function createLocalSandboxProvider(
       ...(settings.user ? { user: settings.user } : {}),
       ...(settings.env ? { env: settings.env } : {}),
       ...(options.failedChecks ? { failedChecks: options.failedChecks } : {}),
+      ...(options.cacheDir ? { cacheDir: options.cacheDir } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(options.installTimeoutMs !== undefined
         ? { installTimeoutMs: options.installTimeoutMs }
@@ -60,7 +64,8 @@ export function createLocalSandboxProvider(
 
   return {
     async unavailable(): Promise<string | null> {
-      return docker.unavailable(defaultSettings.image)
+      // Detects the image this checkout will run, and pulls that rather than the boot default.
+      return (await detecting.unavailable?.()) ?? null
     },
 
     async runValidation(input: {
@@ -68,8 +73,7 @@ export function createLocalSandboxProvider(
       candidateHash: string
       focus?: readonly string[]
     }): Promise<SandboxOutcome> {
-      // Pre-flight check: ensure Docker engine is available before attempting validation
-      const reason = await docker.unavailable(defaultSettings.image)
+      const reason = await detecting.unavailable?.()
       if (reason) {
         return {
           verdict: 'error',
@@ -78,6 +82,19 @@ export function createLocalSandboxProvider(
         }
       }
       return detecting.runValidation(input)
+    },
+
+    async quickCheck(input: { candidateHash: string; focus?: readonly string[] }) {
+      if (detecting.quickCheck) return detecting.quickCheck(input)
+      return detecting.runValidation({ attemptNumber: 1, ...input })
+    },
+
+    async reproduce(focus?: readonly string[]) {
+      return (await detecting.reproduce?.(focus ?? [])) ?? null
+    },
+
+    async failedChecks() {
+      return (await detecting.failedChecks?.()) ?? NO_FAILED_CHECKS
     },
 
     async prepare(): Promise<void> {

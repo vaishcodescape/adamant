@@ -1,21 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type DesktopSecurityFinding } from '@adamant/desktop-contract'
+import { type RepositoryVulnerabilities } from '@adamant/desktop-contract'
+
+const EMPTY: RepositoryVulnerabilities = { findings: [], scan: null }
 
 export function useRepositoryVulnerabilities(repositoryId: string | undefined) {
-  return useQuery<DesktopSecurityFinding[]>({
+  return useQuery<RepositoryVulnerabilities>({
     queryKey: ['repositories', repositoryId, 'vulnerabilities'],
     queryFn: () =>
       repositoryId
         ? window.adamant.getRepositoryVulnerabilities(repositoryId)
-        : Promise.resolve([]),
+        : Promise.resolve(EMPTY),
     enabled: Boolean(repositoryId),
-    // A heal in flight changes the finding's status, and a repository nobody has scanned yet is
-    // filled by a scan the server queued on this read: poll for both instead of showing stale rows.
+    // Poll only while a scan is queued or running. A finished empty scan stays put.
     refetchInterval: (query) => {
-      const rows = query.state.data
-      if (!rows) return false
-      if (rows.length === 0) return 15_000
-      return rows.some((f) => f.status === 'fixing') ? 5_000 : false
+      const report = query.state.data
+      if (!report) return false
+      const status = report.scan?.status
+      if (status === 'queued' || status === 'running') return 2_000
+      return report.findings.some((finding) => finding.status === 'fixing') ? 5_000 : false
     },
   })
 }

@@ -67,3 +67,25 @@ export const securityFindings = pgTable(
     ),
   ],
 )
+
+/** One row per repository: the scan the panel reads, including a scan that stored nothing. */
+export const repositorySecurityScans = pgTable(
+  'repository_security_scans',
+  {
+    repositoryId: uuid('repository_id')
+      .primaryKey()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    status: text('status').notNull(),
+    scannedSha: text('scanned_sha'),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'repository_security_scans_status_check',
+      sql`${table.status} in ('queued', 'running', 'complete', 'incomplete', 'skipped')`,
+    ),
+  ],
+)

@@ -23,6 +23,7 @@ export type ExecGit = (
 const ALLOWED_SUBCOMMANDS = new Set([
   'init',
   'remote',
+  'worktree',
   'config',
   'fetch',
   'checkout',
@@ -70,6 +71,27 @@ const MAX_READ_BYTES = 256 * 1024
 // Full object ids only. Anything else could be read as an option by
 // `fetch` / `checkout`, and a short id cannot be fetched by want.
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
+
+/** One heal at a time per mirror, so two runs cannot init the same bare repo. */
+const mirrorLocks = new Map<string, Promise<unknown>>()
+
+function withMirrorLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const previous = mirrorLocks.get(key) ?? Promise.resolve()
+  const run = previous.then(fn, fn)
+  mirrorLocks.set(
+    key,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  )
+  return run
+}
+
+function mirrorDirectory(root: string, owner: string, name: string): string {
+  const safe = (value: string) => value.replace(/[^A-Za-z0-9._-]/g, '_')
+  return path.join(root, `${safe(owner)}-${safe(name)}.git`)
+}
 
 function assertCommitSha(sha: string): void {
   if (!COMMIT_SHA.test(sha)) {
@@ -204,6 +226,11 @@ export interface GitWorkspaceOptions {
   readonly token: () => Promise<string>
   readonly exec?: ExecGit
   readonly hostname?: string
+  /**
+   * One bare clone shared by every heal of this repository. The token is used
+   * only on the fetch into that mirror, then the run checks out from it.
+   */
+  readonly mirrorRoot?: string
 }
 
 /**
@@ -215,6 +242,7 @@ export class GitWorkspace {
   private readonly options: GitWorkspaceOptions
   private readonly exec: ExecGit
   private askpassPath: string | null = null
+  private mirrorPath: string | null = null
   private baseSha: string | null = null
   private conflictRepair: ConflictRepair | undefined
 
@@ -240,6 +268,12 @@ export class GitWorkspace {
     // A worker that died mid-run leaves this run's worktree behind, and the
     // retry would then fail on `remote add`. The path is this run's own.
     await fs.rm(this.options.dir, { recursive: true, force: true })
+    if (this.options.mirrorRoot) {
+      // The checkout is a worktree of the mirror, created once the commit is fetched.
+      const mirror = await this.ensureMirror()
+      await this.run(['worktree', 'prune'], { cwd: mirror }).catch(() => undefined)
+      return
+    }
     await fs.mkdir(this.options.dir, { recursive: true })
     await this.run(['init', '--quiet'])
     await this.run(['config', 'user.name', 'adamant[bot]'])
@@ -255,7 +289,25 @@ export class GitWorkspace {
   /** Shallow fetch of one commit. A full clone per run is the slow path. */
   async fetchSha(sha: string): Promise<void> {
     assertCommitSha(sha)
-    await this.run(['fetch', '--depth', '1', '--quiet', 'origin', sha], { authenticated: true })
+    if (!this.options.mirrorRoot) {
+      await this.run(['fetch', '--depth', '1', '--quiet', 'origin', sha], { authenticated: true })
+      return
+    }
+    const mirror = await this.ensureMirror()
+    // The secret stays on this child. The mirror's remote URL keeps the username placeholder.
+    await this.run(['fetch', '--depth', '1', '--quiet', 'origin', sha], {
+      authenticated: true,
+      cwd: mirror,
+    })
+    try {
+      await fs.access(path.join(this.options.dir, '.git'))
+    } catch {
+      await fs.mkdir(path.dirname(this.options.dir), { recursive: true })
+      await this.run(['worktree', 'add', '--detach', this.options.dir, sha], { cwd: mirror })
+      await this.configureCheckout()
+      return
+    }
+    await this.run(['fetch', '--depth', '1', '--quiet', mirror, sha])
   }
 
   async checkout(sha: string): Promise<void> {
@@ -477,17 +529,26 @@ export class GitWorkspace {
       this.askpassPath = null
     }
     await fs.rm(this.options.dir, { recursive: true, force: true })
+    // The mirror stays. Drop the registration for the worktree just removed.
+    if (this.mirrorPath) {
+      await this.run(['worktree', 'prune'], { cwd: this.mirrorPath }).catch(() => undefined)
+    }
   }
 
   private async run(
     args: readonly string[],
-    options?: { authenticated?: boolean; input?: string; allowedExitCodes?: readonly number[] },
+    options?: {
+      authenticated?: boolean
+      input?: string
+      allowedExitCodes?: readonly number[]
+      cwd?: string
+    },
   ): Promise<ExecResult> {
     assertAllowed(args)
 
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: this.options.dir,
+      HOME: options?.cwd ?? this.options.dir,
       GIT_TERMINAL_PROMPT: '0',
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
@@ -506,7 +567,7 @@ export class GitWorkspace {
     }
 
     const result = await this.exec(args, {
-      cwd: this.options.dir,
+      cwd: options?.cwd ?? this.options.dir,
       env,
       ...(options?.input === undefined ? {} : { input: options.input }),
     })
@@ -520,6 +581,37 @@ export class GitWorkspace {
     }
 
     return result
+  }
+
+  private ensureMirror(): Promise<string> {
+    const root = this.options.mirrorRoot
+    if (!root) throw new GitDeniedError('No mirror root was configured.')
+    const mirror = mirrorDirectory(root, this.options.owner, this.options.name)
+    this.mirrorPath = mirror
+    return withMirrorLock(mirror, async () => {
+      await fs.mkdir(root, { recursive: true })
+      try {
+        await fs.access(path.join(mirror, 'HEAD'))
+      } catch {
+        await this.run(['init', '--bare', '--quiet', mirror], { cwd: root })
+      }
+      const listed = await this.run(['remote'], { cwd: mirror })
+      if (!listed.stdout.split('\n').includes('origin')) {
+        await this.run(['remote', 'add', 'origin', this.remoteUrl], { cwd: mirror })
+      }
+      return mirror
+    })
+  }
+
+  /** Identity and the sandbox exclude, on a linked worktree whose `.git` is a file. */
+  private async configureCheckout(): Promise<void> {
+    await this.run(['config', 'user.name', 'adamant[bot]'])
+    await this.run(['config', 'user.email', 'adamant[bot]@users.noreply.github.com'])
+    await this.run(['config', 'commit.gpgsign', 'false'])
+    const info = (await this.run(['rev-parse', '--git-path', 'info'])).stdout.trim()
+    const dir = path.resolve(this.options.dir, info)
+    await fs.mkdir(dir, { recursive: true })
+    await fs.appendFile(path.join(dir, 'exclude'), `${SANDBOX_OWNED_PATHS.join('\n')}\n`)
   }
 
   private async ensureAskpass(): Promise<string> {
