@@ -33,6 +33,7 @@ import { type OracleResult, type OracleInputResult } from '@adamant/contract'
  * If realpath throws (file not found), falls back to the lexical result only.
  */
 export function isInsideRoot(root: string, userInput: string): boolean {
+  if (userInput.includes('\0')) return false
   const lexical = path.resolve(root, userInput)
   if (!lexicallyInside(root, lexical)) return false
   // Phase 2: resolve symlinks

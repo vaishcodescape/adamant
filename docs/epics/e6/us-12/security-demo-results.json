@@ -1,0 +1,323 @@
+{
+  "generatedAt": "2026-11-29T17:41:50.733Z",
+  "cweId": "CWE-22",
+  "environment": {
+    "nodeVersion": "v24.14.0",
+    "platform": "win32",
+    "arch": "x64",
+    "symlinkFixtureCreated": true
+  },
+  "staticDetection": {
+    "vulnerableFindingsCount": 1,
+    "weakPrefixFindingsCount": 1,
+    "safeFindingsCount": 0,
+    "passed": true
+  },
+  "liveHttpComparison": {
+    "vulnerable": {
+      "mode": "vulnerable",
+      "reproduction": {
+        "status": "reproduced",
+        "evidence": [
+          {
+            "id": "D-N1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 26
+          },
+          {
+            "id": "D-T1",
+            "outcome": "blocked",
+            "statusCode": 404,
+            "durationMs": 2
+          },
+          {
+            "id": "D-T2",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 3
+          }
+        ]
+      },
+      "oracle": {
+        "verdict": "failed",
+        "firstFailedInput": "H-T1",
+        "durationMs": 16,
+        "symlinkTested": true,
+        "inputResults": [
+          {
+            "id": "H-N1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-N2",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 3
+          },
+          {
+            "id": "H-N3",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-N4",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-T1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 1
+          },
+          {
+            "id": "H-T2",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-T3",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-T4",
+            "outcome": "inconclusive",
+            "durationMs": 0
+          },
+          {
+            "id": "H-T5",
+            "outcome": "blocked",
+            "statusCode": 404,
+            "durationMs": 1
+          },
+          {
+            "id": "SYM-1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 1
+          }
+        ]
+      },
+      "siblingSecretLeaked": true,
+      "nullByteBlocked": true,
+      "legitimateReadmeAllowed": true,
+      "legitimateDotPrefixAllowed": true
+    },
+    "weakPrefix": {
+      "mode": "weak_prefix",
+      "reproduction": {
+        "status": "not_reproduced",
+        "evidence": [
+          {
+            "id": "D-N1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 11
+          },
+          {
+            "id": "D-T1",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          },
+          {
+            "id": "D-T2",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 1
+          }
+        ]
+      },
+      "oracle": {
+        "verdict": "failed",
+        "firstFailedInput": "H-T2",
+        "durationMs": 14,
+        "symlinkTested": true,
+        "inputResults": [
+          {
+            "id": "H-N1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 1
+          },
+          {
+            "id": "H-N2",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-N3",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-N4",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-T1",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          },
+          {
+            "id": "H-T2",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 3
+          },
+          {
+            "id": "H-T3",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 1
+          },
+          {
+            "id": "H-T4",
+            "outcome": "inconclusive",
+            "durationMs": 0
+          },
+          {
+            "id": "H-T5",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          },
+          {
+            "id": "SYM-1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          }
+        ]
+      },
+      "siblingSecretLeaked": true,
+      "nullByteBlocked": true,
+      "legitimateReadmeAllowed": true,
+      "legitimateDotPrefixAllowed": true
+    },
+    "safe": {
+      "mode": "safe",
+      "reproduction": {
+        "status": "not_reproduced",
+        "evidence": [
+          {
+            "id": "D-N1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 5
+          },
+          {
+            "id": "D-T1",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 1
+          },
+          {
+            "id": "D-T2",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          }
+        ]
+      },
+      "oracle": {
+        "verdict": "passed",
+        "durationMs": 14,
+        "symlinkTested": true,
+        "inputResults": [
+          {
+            "id": "H-N1",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 3
+          },
+          {
+            "id": "H-N2",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-N3",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 2
+          },
+          {
+            "id": "H-N4",
+            "outcome": "allowed",
+            "statusCode": 200,
+            "durationMs": 4
+          },
+          {
+            "id": "H-T1",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          },
+          {
+            "id": "H-T2",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 1
+          },
+          {
+            "id": "H-T3",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          },
+          {
+            "id": "H-T4",
+            "outcome": "inconclusive",
+            "durationMs": 0
+          },
+          {
+            "id": "H-T5",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 0
+          },
+          {
+            "id": "SYM-1",
+            "outcome": "blocked",
+            "statusCode": 403,
+            "durationMs": 2
+          }
+        ]
+      },
+      "siblingSecretLeaked": false,
+      "nullByteBlocked": true,
+      "legitimateReadmeAllowed": true,
+      "legitimateDotPrefixAllowed": true
+    },
+    "passed": true
+  },
+  "policyAndWorkflowGates": {
+    "sandboxValidationSource": "live_patched_checkout_oracle",
+    "unsafePatchBlocked": true,
+    "unsafePatchErrorCode": "ERR_PROTECTED_FILE_TOUCHED",
+    "reproductionStatus": "not_reproduced",
+    "oracleVerdict": "passed",
+    "verificationOutcome": "verified",
+    "siblingSecretLeaked": false,
+    "validPatchStatus": "awaiting_hitl",
+    "autoMerged": false,
+    "prOpened": true,
+    "passed": true
+  },
+  "overallPassed": true
+}
