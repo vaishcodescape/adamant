@@ -48,6 +48,7 @@ import {
   createPostgresConflictRequestStore,
 } from './conflicts.ts'
 import { createRunProviders } from './providers.ts'
+import { normalizeCorrelationId } from '../shared/correlation.ts'
 import { createPostgresCredentialStore, credentialEnv } from '../shared/provider-credentials.ts'
 import {
   claimForMerge,
@@ -399,11 +400,24 @@ export async function graphStep(
     }
   }
 
-  if (activeLease) {
-    run = { ...run, lease: activeLease }
+  const payloadCorrelationId =
+    typeof payload === 'object' && payload !== null && 'correlationId' in payload
+      ? normalizeCorrelationId(payload.correlationId)
+      : null
+  const resolvedCorrelationId = payloadCorrelationId ?? normalizeCorrelationId(run.correlationId)
+
+  if (activeLease || resolvedCorrelationId) {
+    run = {
+      ...run,
+      ...(activeLease ? { lease: activeLease } : {}),
+      ...(resolvedCorrelationId ? { correlationId: resolvedCorrelationId } : {}),
+    }
   }
 
-  helpers.logger.info('graph_step invoking heal graph', { runId })
+  helpers.logger.info('graph_step invoking heal graph', {
+    runId,
+    ...(resolvedCorrelationId ? { correlationId: resolvedCorrelationId } : {}),
+  })
 
   // Built inside the try: the run is already `running`, so a factory that
   // throws on the last attempt must still mark it failed or it stays

@@ -93,6 +93,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     repositoryId: run.repositoryId,
     execution: run.execution ?? 'worker',
     ...(run.lease ? { lease: run.lease } : {}),
+    ...(run.correlationId ? { correlationId: run.correlationId } : {}),
   })
   const securityStore = options.securityStore ?? createPostgresSecurityStore(db)
 

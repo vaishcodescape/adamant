@@ -48,12 +48,14 @@ import {
   type Db,
 } from '../../db/client.ts'
 import { summarizePatch } from '../../shared/diff.ts'
+import { normalizeCorrelationId, withCorrelationPayload } from '../../shared/correlation.ts'
 import { redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { mayDecideHitl } from './hitl-access.ts'
 import { enqueueGraphStep, enqueueHitlMerge } from './jobs.ts'
 import { accessibleRepositories, visibleRun } from './repositoryAccess.ts'
 import { resolveDurableGraphStepPayload, RunRepairMetadataError } from './run-job-payload.ts'
+import { buildRunObservabilitySummary } from './run-observability.ts'
 import {
   aggregateRunUsage,
   buildEvidenceSummary,
@@ -71,6 +73,8 @@ export type CreateRunInput = {
   modelSettings?: HealModelSettings
   /** Where the heal executes. Defaults to 'worker' (Graphile Worker on VPS). */
   execution?: HealExecutionTarget
+  /** Optional caller trace/correlation identifier (`x-adamant-correlation-id`). */
+  correlationId?: string
 }
 
 /** The repository id is not a known repository. The route answers 404, not 500. */
@@ -723,10 +727,20 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             .where(eq(repositoryHealSettings.repositoryId, input.repositoryId))
             .limit(1)
           const modelSettings = input.modelSettings ?? policy?.modelSettings
+          const correlationId = normalizeCorrelationId(input.correlationId)
           // Local runs do not enqueue a Graphile Worker job: the desktop runner
           // picks up the run and calls POST /runs/:id/publish when it has a patch.
           if (execution === 'worker') {
-            await enqueueGraphStep(tx, runId, modelSettings)
+            await enqueueGraphStep(
+              tx,
+              runId,
+              modelSettings,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              correlationId ?? undefined,
+            )
           }
           // The webhook path records the same event. Without it a run started
           // here never reached `adamant watch`, and `adamant run` showed an
@@ -734,11 +748,11 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           await tx.insert(auditEvents).values({
             runId,
             eventType: 'run.queued',
-            payload: {
+            payload: withCorrelationPayload(correlationId, {
               sourceSha: input.sourceSha,
               execution,
               ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
-            },
+            }),
             actorUserId: input.userId,
           })
           return { run: toRunSummary(created), created: true }
@@ -1023,6 +1037,17 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         latestPatch,
         worker,
       })
+      const observability = buildRunObservabilitySummary({
+        run: {
+          ...baseSummary,
+          workerId: worker.leaseOwner,
+        },
+        auditEvents: mappedEvents,
+        sandboxResults: mappedSandbox,
+        prPublication: publication ?? null,
+        patchAttempts: mappedPatches,
+        toolInvocations: toolRows,
+      })
 
       return RunDetailSchema.parse({
         run: toRunSummary(run, {
@@ -1049,6 +1074,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         hitlDecisions: mappedDecisions,
         usage,
         evidenceSummary,
+        observability,
       })
     },
 
@@ -1576,6 +1602,7 @@ export function createMemoryRunApiStore(
       const id = randomUUID()
       const now = new Date()
       const execution = input.execution ?? 'worker'
+      const correlationId = normalizeCorrelationId(input.correlationId)
       const run = RunSummarySchema.parse({
         id,
         repositoryId: input.repositoryId,
@@ -1592,11 +1619,11 @@ export function createMemoryRunApiStore(
         id: randomUUID(),
         runId: id,
         eventType: 'run.queued',
-        payload: {
+        payload: withCorrelationPayload(correlationId, {
           sourceSha: input.sourceSha,
           execution,
           ...(input.modelSettings ? { modelSettings: input.modelSettings } : {}),
-        },
+        }),
         actorUserId: input.userId,
         createdAt: now,
       }
@@ -1782,6 +1809,17 @@ export function createMemoryRunApiStore(
         latestPatch,
         worker,
       })
+      const observability = buildRunObservabilitySummary({
+        run: {
+          ...baseSummary,
+          workerId: worker.leaseOwner,
+        },
+        auditEvents: entry.events,
+        sandboxResults: mappedSandbox,
+        prPublication: entry.publication,
+        patchAttempts: mappedPatches,
+        toolInvocations: entry.toolInvocations,
+      })
 
       return RunDetailSchema.parse({
         run: RunSummarySchema.parse({
@@ -1806,6 +1844,7 @@ export function createMemoryRunApiStore(
         hitlDecisions: [...entry.hitlDecisions],
         usage,
         evidenceSummary,
+        observability,
       })
     },
 

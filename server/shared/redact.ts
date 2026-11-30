@@ -20,9 +20,26 @@ export const REDACTED = '[redacted]'
  * bodies). A secret spanning lines keeps its line count, so a `file:line`
  * read off the redacted text still points at the right line.
  */
+const SECRET_KEY_VALUE_SHAPE =
+  /\b(lease[_-]?token|fence[_-]?token|api[_-]?key|secret|password|token)\s*[:=]\s*[^\s,;]+/gi
+
 export function redactText(value: string): string {
   return SECRET_VALUE_SHAPES.reduce(
     (text, shape) => text.replace(shape, (match) => REDACTED + match.replace(/[^\n]/g, '')),
     value,
   )
+}
+
+/**
+ * Redacts free text plus explicit secret/token values (for example active lease tokens)
+ * and `leaseToken=...` key-value pairs before any telemetry leaves the worker or API.
+ */
+export function redactTelemetryText(value: string, extraSecrets: readonly string[] = []): string {
+  let scrubbed = value.replace(SECRET_KEY_VALUE_SHAPE, `$1=${REDACTED}`)
+  for (const secret of extraSecrets) {
+    if (typeof secret === 'string' && secret.trim().length >= 6) {
+      scrubbed = scrubbed.split(secret).join(REDACTED)
+    }
+  }
+  return redactText(scrubbed)
 }

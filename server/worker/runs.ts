@@ -96,6 +96,8 @@ export type HealRun = {
   candidateHashes?: readonly string[]
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
   previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
+  /** Correlation identifier propagated from intake for run tracing. */
+  correlationId?: string
   /** US-08: Active worker lease context if leased. */
   lease?: WorkerLeaseContext
   /** US-08: Execution mode of the run ('worker' or 'local'). */

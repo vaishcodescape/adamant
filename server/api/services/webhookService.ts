@@ -1,6 +1,7 @@
 import { databaseUrl } from '../../db/url.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDb } from '../../db/client.ts'
+import { deriveWebhookCorrelationId } from '../../shared/correlation.ts'
 import {
   createMemoryWebhookStore,
   createPostgresWebhookStore,
@@ -172,6 +173,7 @@ export function createWebhookService(deps: WebhookDependencies) {
     deliveryId: string,
     payload: EventPayload,
     repositoryRowId: string | null,
+    correlationId?: string,
   ): Promise<string | null> {
     if (payload.action !== 'completed') return null
 
@@ -232,6 +234,7 @@ export function createWebhookService(deps: WebhookDependencies) {
       repositoryId: repositoryRowId,
       sourceSha: headSha,
       idempotencyKey: `workflow_run:${headSha}`,
+      ...(correlationId ? { correlationId } : {}),
     })
 
     if (!created) return awaitingCdRunId
@@ -240,6 +243,7 @@ export function createWebhookService(deps: WebhookDependencies) {
     await store.recordAudit(created, 'run.queued', {
       deliveryId,
       sourceSha: headSha,
+      ...(correlationId ? { correlationId } : {}),
       ...(payload.repository?.full_name ? { repository: payload.repository.full_name } : {}),
     })
     return created
@@ -275,10 +279,11 @@ export function createWebhookService(deps: WebhookDependencies) {
     event: string,
     payload: EventPayload,
     repositoryRowId: string | null,
+    correlationId?: string,
   ): Promise<string | null> {
     switch (event) {
       case 'workflow_run':
-        return handleWorkflowRun(store, deliveryId, payload, repositoryRowId)
+        return handleWorkflowRun(store, deliveryId, payload, repositoryRowId, correlationId)
       case 'pull_request':
         return handlePullRequest(store, deliveryId, payload, repositoryRowId)
       case 'installation':
@@ -297,6 +302,7 @@ export function createWebhookService(deps: WebhookDependencies) {
       event: string,
       rawPayload: unknown,
       rawBody?: string,
+      correlationHeader?: string | null,
     ): Promise<WebhookResult> {
       return deps.store.transaction(async (store) => {
         const payload = (rawPayload ?? {}) as EventPayload
@@ -314,7 +320,15 @@ export function createWebhookService(deps: WebhookDependencies) {
           throw new DuplicateDeliveryError()
         }
 
-        const runId = await dispatch(store, deliveryId, event, payload, repositoryRowId)
+        const correlationId = deriveWebhookCorrelationId(deliveryId, correlationHeader)
+        const runId = await dispatch(
+          store,
+          deliveryId,
+          event,
+          payload,
+          repositoryRowId,
+          correlationId,
+        )
         await store.markDeliveryProcessed(deliveryId, runId ? 'processed' : 'ignored')
 
         return { runId }

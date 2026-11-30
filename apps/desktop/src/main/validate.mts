@@ -4,11 +4,18 @@ import type {
   ApiRunDetail,
   ApiUser,
   AuditEvent,
+  CanonicalLifecycleEventType,
+  CanonicalTimelineEntry,
+  FailureCategory,
+  FailureClassification,
+  GitPublicationTelemetry,
   GithubInstallationStatus,
   HitlDecisionAction,
   HitlDecisionRecord,
   HitlDecisionResult,
   LatestPatch,
+  LeaseObservabilityEntry,
+  ObservabilityStage,
   PatchAttemptSummary,
   PatchFile,
   PrPublication,
@@ -16,6 +23,7 @@ import type {
   RunEvidenceSummary,
   RunKind,
   RunListPage,
+  RunObservabilitySummary,
   RunStatus,
   RunSummary,
   RunTriageEvidence,
@@ -24,7 +32,10 @@ import type {
   RunWorkerState,
   SandboxResult,
   SandboxVerdict,
+  TimelineProvenance,
   UserSettings,
+  ValidationCompleteness,
+  ValidationTelemetrySummary,
 } from '@adamant/desktop-contract'
 
 /**
@@ -386,6 +397,166 @@ function evidenceSummary(v: unknown): RunEvidenceSummary | undefined {
   }
 }
 
+const OBSERVABILITY_STAGES: readonly ObservabilityStage[] = [
+  'intake',
+  'authorization',
+  'reproduction',
+  'generation',
+  'validation',
+  'recovery',
+  'lease',
+  'cancellation',
+  'evidence',
+  'git',
+  'publication',
+  'failure',
+]
+
+const FAILURE_CATEGORIES: readonly FailureCategory[] = [
+  'infrastructure',
+  'reproduction',
+  'generation',
+  'validation',
+  'security',
+  'authorization',
+  'git',
+  'github',
+  'recovery',
+  'cancellation',
+  'unclassified',
+]
+
+const LEASE_TRANSITIONS: readonly LeaseObservabilityEntry['transition'][] = [
+  'acquired',
+  'renewed',
+  'expired',
+  'reclaimed',
+  'fenced',
+  'released',
+]
+
+const COMPLETENESS_VALUES: readonly ValidationCompleteness[] = ['complete', 'partial', 'unknown']
+
+function optInt(v: unknown): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null
+}
+
+function runObservabilitySummary(v: unknown): RunObservabilitySummary | undefined {
+  if (!isObject(v)) return undefined
+
+  const rawTimeline = Array.isArray(v.timeline) ? v.timeline : []
+  const timeline: CanonicalTimelineEntry[] = []
+  for (const item of rawTimeline) {
+    if (
+      !isObject(item) ||
+      !isString(item.id) ||
+      !isString(item.occurredAt) ||
+      !isCount(item.sequence) ||
+      !OBSERVABILITY_STAGES.includes(item.stage as ObservabilityStage) ||
+      !isString(item.canonicalType) ||
+      !isString(item.rawType) ||
+      !isString(item.summary) ||
+      (item.provenance !== 'recorded_event' && item.provenance !== 'inferred_state')
+    ) {
+      continue
+    }
+    const failCat = FAILURE_CATEGORIES.includes(item.failureCategory as FailureCategory)
+      ? (item.failureCategory as FailureCategory)
+      : null
+    timeline.push({
+      id: item.id,
+      occurredAt: item.occurredAt,
+      sequence: item.sequence,
+      stage: item.stage as ObservabilityStage,
+      canonicalType: item.canonicalType as CanonicalLifecycleEventType,
+      rawType: item.rawType,
+      summary: item.summary,
+      provenance: item.provenance as TimelineProvenance,
+      correlationId: optString(item.correlationId),
+      attemptNumber: optInt(item.attemptNumber),
+      failureCategory: failCat,
+    })
+  }
+
+  const rawLeaseEvents = Array.isArray(v.leaseEvents) ? v.leaseEvents : []
+  const leaseEvents: LeaseObservabilityEntry[] = []
+  for (const item of rawLeaseEvents) {
+    if (
+      !isObject(item) ||
+      !isString(item.occurredAt) ||
+      !LEASE_TRANSITIONS.includes(item.transition as LeaseObservabilityEntry['transition'])
+    ) {
+      continue
+    }
+    leaseEvents.push({
+      occurredAt: item.occurredAt,
+      transition: item.transition as LeaseObservabilityEntry['transition'],
+      workerId: optString(item.workerId),
+      leaseGeneration: optInt(item.leaseGeneration),
+      recoveryCount: optInt(item.recoveryCount),
+      detail: optString(item.detail),
+    })
+  }
+
+  const rawVal = isObject(v.validation) ? v.validation : {}
+  const validation: ValidationTelemetrySummary = {
+    stages: Array.isArray(rawVal.stages) ? stringList(rawVal.stages) : [],
+    total: optInt(rawVal.total),
+    passed: optInt(rawVal.passed),
+    failed: optInt(rawVal.failed),
+    skipped: optInt(rawVal.skipped),
+    durationMs: optInt(rawVal.durationMs),
+    environment: optString(rawVal.environment),
+    completeness: COMPLETENESS_VALUES.includes(rawVal.completeness as ValidationCompleteness)
+      ? (rawVal.completeness as ValidationCompleteness)
+      : 'unknown',
+    failureSummary: optString(rawVal.failureSummary),
+  }
+
+  const rawGit = isObject(v.gitPublication) ? v.gitPublication : {}
+  const gitPublication: GitPublicationTelemetry = {
+    branch: optString(rawGit.branch),
+    patchApplied: rawGit.patchApplied === true,
+    commitCreated: rawGit.commitCreated === true,
+    pushedHeadSha: optString(rawGit.pushedHeadSha),
+    remoteReconciled: rawGit.remoteReconciled === true,
+    prNumber: isCount(rawGit.prNumber) && rawGit.prNumber > 0 ? rawGit.prNumber : null,
+    prUrl: httpsUrl(rawGit.prUrl),
+    operations: Array.isArray(rawGit.operations) ? stringList(rawGit.operations) : [],
+    failures: Array.isArray(rawGit.failures) ? stringList(rawGit.failures) : [],
+  }
+
+  const rawFail = isObject(v.failureClassification) ? v.failureClassification : null
+  const failureClassification: FailureClassification | null =
+    rawFail && FAILURE_CATEGORIES.includes(rawFail.category as FailureCategory)
+      ? {
+          category: rawFail.category as FailureCategory,
+          confidence:
+            rawFail.confidence === 'high' ||
+            rawFail.confidence === 'medium' ||
+            rawFail.confidence === 'low'
+              ? rawFail.confidence
+              : 'low',
+          uncertain: rawFail.uncertain === true,
+          summary: optString(rawFail.summary),
+          evidenceSources: Array.isArray(rawFail.evidenceSources)
+            ? stringList(rawFail.evidenceSources)
+            : [],
+        }
+      : null
+
+  return {
+    correlationId: optString(v.correlationId),
+    timeline,
+    leaseEvents,
+    validation,
+    gitPublication,
+    failureClassification,
+    modelRetries: isCount(v.modelRetries) ? v.modelRetries : 0,
+    modelFailureClass: optString(v.modelFailureClass),
+  }
+}
+
 export function runDetail(body: unknown): ApiRunDetail {
   if (!isObject(body) || !Array.isArray(body.auditEvents)) throw new BadResponseError('run detail')
   const worker = workerLease(body.worker)
@@ -394,6 +565,7 @@ export function runDetail(body: unknown): ApiRunDetail {
   const hitlDecisions = hitlDecisionRecordList(body.hitlDecisions)
   const usage = runUsageSummary(body.usage)
   const evidence = evidenceSummary(body.evidenceSummary)
+  const observability = runObservabilitySummary(body.observability)
   return {
     run: runSummary(body.run),
     auditEvents: body.auditEvents.map(auditEvent),
@@ -409,6 +581,7 @@ export function runDetail(body: unknown): ApiRunDetail {
     ...(hitlDecisions !== undefined ? { hitlDecisions } : {}),
     ...(usage !== undefined ? { usage } : {}),
     ...(evidence !== undefined ? { evidenceSummary: evidence } : {}),
+    ...(observability !== undefined ? { observability } : {}),
   }
 }
 

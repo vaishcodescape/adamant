@@ -69,6 +69,7 @@ export interface QueuedRunInput {
   readonly vulnerabilityRepair?: VulnerabilityRepair
   readonly upgradeDiff?: string
   readonly codeVulnerabilityRepair?: CodeVulnerabilityRepair
+  readonly correlationId?: string
 }
 
 export interface AwaitingDeployInput {
@@ -328,6 +329,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
           input.vulnerabilityRepair,
           input.upgradeDiff,
           input.codeVulnerabilityRepair,
+          input.correlationId,
         )
         return runId
       })
