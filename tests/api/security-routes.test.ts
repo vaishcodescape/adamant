@@ -108,7 +108,10 @@ function fakeWebhookStore(queue: (runId: string) => string | null) {
     upsertRepository: async () => REPO_ID,
     findRunByPullRequest: async () => null,
     findAwaitingDeployRun: async () => null,
-    markRunSucceeded: async () => {},
+    rememberWorkflowCompletion: async () => {},
+    workflowCompletion: async () => null,
+    workflowPathFor: async () => null,
+    markRunSucceeded: async () => false,
     recordAudit: async () => {},
   }
   return { store, queued }

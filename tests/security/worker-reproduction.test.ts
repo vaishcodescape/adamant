@@ -724,9 +724,9 @@ describe('Worker Reproduction: Route Contract & Probe Harness (Step C.2)', () =>
         /const canaryPayload = '\.\.\/\.\.\/\.\.\/\.\.\/adamant-canary\/proof\.txt'/,
       )
       assert.match(source, /CANARY_PATH = "\/adamant-canary\/proof\.txt"/)
-      assert.match(source, /canaryRes\.statusCode === 200/)
       assert.match(source, /canaryRes\.hash !== baselineRes\.hash/)
       assert.match(source, /canaryRes\.body\.includes\(canaryToken\)/)
+      assert.doesNotMatch(source, /canaryRes\.statusCode === 200/)
       assert.match(source, /status: 'reproduced'/)
     })
 
@@ -922,17 +922,20 @@ describe('Worker Reproduction: Route Contract & Probe Harness (Step C.2)', () =>
         canaryToken: 'canary-secret-123',
       })
 
-      // Strict Requirement A check
+      // A canary in the baseline is not a clean miss.
       assert.match(script, /if \(canaryToken && baselineRes\.body\.includes\(canaryToken\)\)/)
       assert.match(script, /Baseline response disclosed the canary token/)
-      assert.match(script, /status: 'not_reproduced'/)
+      assert.match(
+        script,
+        /status: 'inconclusive',\s*reason: 'Baseline response disclosed the canary token/,
+      )
 
       // Legitimate probe
       assert.match(script, /buildRequestPath\(LEGITIMATE_RESOURCE\)/)
 
-      // Traversal probe
+      // A canary in the traversal body counts even when the status is not 200.
       assert.match(script, /!baselineRes\.body\.includes\(canaryToken\)/)
-      assert.match(script, /canaryRes\.statusCode === 200/)
+      assert.doesNotMatch(script, /canaryRes\.statusCode === 200/)
       assert.match(script, /canaryRes\.hash !== baselineRes\.hash/)
       assert.match(script, /canaryRes\.body\.includes\(canaryToken\)/)
 

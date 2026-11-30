@@ -2,6 +2,11 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import * as crypto from 'crypto'
 import {
+  CORRELATION_ID_HEADER,
+  deriveWebhookCorrelationId,
+  extractCorrelationIdFromHeaders,
+} from '../../shared/correlation.ts'
+import {
   DuplicateDeliveryError,
   defaultWebhookService,
   type WebhookService,
@@ -73,8 +78,17 @@ export function createGithubWebhookRoute(service?: WebhookService) {
       return c.json({ error: 'Invalid JSON object payload' }, 400)
     }
 
+    const headerCorrelationId = extractCorrelationIdFromHeaders(c.req.raw.headers)
+    const correlationId = deriveWebhookCorrelationId(deliveryId, headerCorrelationId)
     try {
-      await (service ?? defaultWebhookService()).processEvent(deliveryId, event, payload, rawBody)
+      await (service ?? defaultWebhookService()).processEvent(
+        deliveryId,
+        event,
+        payload,
+        rawBody,
+        headerCorrelationId,
+      )
+      c.header(CORRELATION_ID_HEADER, correlationId)
       return c.json({ message: 'Accepted' }, 202)
     } catch (error: unknown) {
       // A replay is not an error for GitHub; ACK it and do not start a second run.

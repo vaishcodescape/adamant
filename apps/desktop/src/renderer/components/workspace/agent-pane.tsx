@@ -1,7 +1,6 @@
 import { type ReactNode } from 'react'
 import { GitBranch, MessageSquareText } from 'lucide-react'
 import { type AgentPromptTurn, type WorkspaceFolder } from '@adamant/desktop-contract'
-import { AgentProposal } from '@/components/workspace/agent-proposal'
 import { focusWorkspaceAgentComposer } from '@/components/workspace/workspace-agent-composer'
 import { Button } from '@/components/ui/button'
 import { StartTruncatedText } from '@/components/ui/start-truncated-text'
@@ -43,14 +42,6 @@ export function WorkspaceAgentPane(props: {
         </p>
         <AgentTranscript chatKey={props.workspaceKey} onOpenFile={props.onOpenFile} />
         {sent.length === 0 ? <TurnStatus turn={turn} /> : null}
-        {turn?.state === 'succeeded' && turn.patch !== null ? (
-          <AgentProposal
-            folderPath={folder.path}
-            turnId={turn.messageId ?? turn.runId ?? 'turn'}
-            patch={turn.patch}
-            onOpenFile={props.onOpenFile}
-          />
-        ) : null}
         <Button
           type="button"
           variant="outline"

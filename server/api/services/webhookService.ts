@@ -1,6 +1,7 @@
 import { databaseUrl } from '../../db/url.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDb } from '../../db/client.ts'
+import { deriveWebhookCorrelationId } from '../../shared/correlation.ts'
 import { redactText } from '../../shared/redact.ts'
 import { sanitizeUntrustedExternalUrl } from '../../shared/url-safety.ts'
 import {
@@ -79,7 +80,13 @@ type EventPayload = {
     created_at?: string
     run_started_at?: string
   }
-  pull_request?: { merged?: boolean; number?: number }
+  pull_request?: {
+    merged?: boolean
+    merged_at?: string
+    merge_commit_sha?: string | null
+    number?: number
+    head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }
+  }
 }
 
 export class DuplicateDeliveryError extends Error {
@@ -189,11 +196,19 @@ export function createWebhookService(deps: WebhookDependencies) {
     deliveryId: string,
     payload: EventPayload,
     repositoryRowId: string | null,
+    correlationId?: string,
   ): Promise<string | null> {
     if (payload.action !== 'completed') return null
 
     const conclusion = payload.workflow_run?.conclusion
-    if (conclusion !== 'success' && conclusion !== 'failure') return null
+    if (
+      conclusion !== 'success' &&
+      conclusion !== 'failure' &&
+      conclusion !== 'cancelled' &&
+      conclusion !== 'timed_out'
+    ) {
+      return null
+    }
 
     const headSha = payload.workflow_run?.head_sha
     if (!repositoryRowId || !isSafeWebhookSha(headSha)) return null
@@ -215,34 +230,41 @@ export function createWebhookService(deps: WebhookDependencies) {
             repositoryId: repositoryRowId,
             workflowPath,
             startedAt,
+            headSha,
           })
         : null
 
-    if (conclusion === 'success') {
-      if (awaitingCdRunId) {
-        await store.recordAudit(awaitingCdRunId, 'run.deploy_recovered', {
+    if (!awaitingCdRunId && workflowPath && !Number.isNaN(startedAt.getTime())) {
+      await store.rememberWorkflowCompletion({
+        repositoryId: repositoryRowId,
+        workflowPath,
+        headSha,
+        startedAt,
+        conclusion,
+        workflowName: workflowName ?? null,
+        htmlUrl: safeHtmlUrl ?? null,
+      })
+    }
+
+    if (awaitingCdRunId) {
+      await store.recordAudit(
+        awaitingCdRunId,
+        conclusion === 'success' ? 'run.deploy_recovered' : 'run.deploy_failed',
+        {
           deliveryId,
           headSha,
+          startedAt: startedAt.toISOString(),
+          conclusion,
+          ...(conclusion === 'success' ? {} : { error: 'Deploy workflow failed after PR merged' }),
           ...(workflowName ? { workflowName } : {}),
           ...(workflowPath ? { workflowPath } : {}),
           ...(safeHtmlUrl ? { htmlUrl: safeHtmlUrl } : {}),
-        })
-        return awaitingCdRunId
-      }
-      return null
+        },
+      )
+      if (conclusion !== 'failure') return awaitingCdRunId
     }
 
-    // conclusion === 'failure'
-    if (awaitingCdRunId) {
-      await store.recordAudit(awaitingCdRunId, 'run.deploy_failed', {
-        deliveryId,
-        headSha,
-        error: 'Deploy workflow failed after PR merged',
-        ...(workflowName ? { workflowName } : {}),
-        ...(workflowPath ? { workflowPath } : {}),
-        ...(safeHtmlUrl ? { htmlUrl: safeHtmlUrl } : {}),
-      })
-    }
+    if (conclusion !== 'failure') return null
 
     // One heal per commit. Each failing workflow sends its own delivery, and
     // the heal already reads every failed job at this SHA, so a second run
@@ -253,6 +275,7 @@ export function createWebhookService(deps: WebhookDependencies) {
       repositoryId: repositoryRowId,
       sourceSha: headSha,
       idempotencyKey: `workflow_run:${headSha}`,
+      ...(correlationId ? { correlationId } : {}),
     })
 
     if (!created) return awaitingCdRunId
@@ -261,6 +284,7 @@ export function createWebhookService(deps: WebhookDependencies) {
     await store.recordAudit(created, 'run.queued', {
       deliveryId,
       sourceSha: headSha,
+      ...(correlationId ? { correlationId } : {}),
       ...(payload.repository?.full_name ? { repository: payload.repository.full_name } : {}),
     })
     return created
@@ -275,17 +299,60 @@ export function createWebhookService(deps: WebhookDependencies) {
     if (payload.action !== 'closed' || !payload.pull_request?.merged) return null
 
     const prNumber = payload.pull_request.number
+    const headSha = payload.pull_request.head?.sha
+    const headRef = payload.pull_request.head?.ref
+    const headRepo = payload.pull_request.head?.repo?.full_name
     if (!repositoryRowId || !prNumber) return null
 
-    // A merge confirms a run we opened. It never starts a heal, and it never
-    // merges anything a second time.
+    // A merge confirms a run we opened only when the merged head is the tested
+    // commit. It never starts a heal, and it never merges anything a second time.
+    const mergeCommitSha = payload.pull_request.merge_commit_sha ?? null
+    const mergedAt = payload.pull_request.merged_at ?? null
     const runId = await store.findRunByPullRequest(repositoryRowId, prNumber)
-    if (runId) await store.markRunSucceeded(runId)
+    if (runId && headSha && headRef && headRepo) {
+      await store.markRunSucceeded(runId, {
+        headSha,
+        headRef,
+        headRepoFullName: headRepo,
+      })
+    }
     await store.recordAudit(runId, 'pull_request.merged', {
       deliveryId,
       prNumber,
       ours: runId !== null,
+      ...(mergedAt ? { mergedAt } : {}),
+      ...(mergeCommitSha ? { mergeCommitSha } : {}),
     })
+    if (runId && mergeCommitSha) {
+      const workflowPath = await store.workflowPathFor(runId)
+      const completion = workflowPath
+        ? await store.workflowCompletion(repositoryRowId, workflowPath, mergeCommitSha)
+        : null
+      const mergedDate = mergedAt ? new Date(mergedAt) : null
+      if (
+        completion &&
+        (mergedDate === null ||
+          Number.isNaN(mergedDate.getTime()) ||
+          mergedDate < completion.startedAt)
+      ) {
+        await store.recordAudit(
+          runId,
+          completion.conclusion === 'success' ? 'run.deploy_recovered' : 'run.deploy_failed',
+          {
+            deliveryId,
+            headSha: completion.headSha,
+            startedAt: completion.startedAt.toISOString(),
+            conclusion: completion.conclusion,
+            ...(completion.conclusion === 'success'
+              ? {}
+              : { error: 'Deploy workflow failed after PR merged' }),
+            ...(completion.workflowName ? { workflowName: completion.workflowName } : {}),
+            workflowPath: completion.workflowPath,
+            ...(completion.htmlUrl ? { htmlUrl: completion.htmlUrl } : {}),
+          },
+        )
+      }
+    }
 
     return null
   }
@@ -296,10 +363,11 @@ export function createWebhookService(deps: WebhookDependencies) {
     event: string,
     payload: EventPayload,
     repositoryRowId: string | null,
+    correlationId?: string,
   ): Promise<string | null> {
     switch (event) {
       case 'workflow_run':
-        return handleWorkflowRun(store, deliveryId, payload, repositoryRowId)
+        return handleWorkflowRun(store, deliveryId, payload, repositoryRowId, correlationId)
       case 'pull_request':
         return handlePullRequest(store, deliveryId, payload, repositoryRowId)
       case 'installation':
@@ -318,6 +386,7 @@ export function createWebhookService(deps: WebhookDependencies) {
       event: string,
       rawPayload: unknown,
       rawBody?: string,
+      correlationHeader?: string | null,
     ): Promise<WebhookResult> {
       return deps.store.transaction(async (store) => {
         const payload = (rawPayload ?? {}) as EventPayload
@@ -335,7 +404,15 @@ export function createWebhookService(deps: WebhookDependencies) {
           throw new DuplicateDeliveryError()
         }
 
-        const runId = await dispatch(store, deliveryId, event, payload, repositoryRowId)
+        const correlationId = deriveWebhookCorrelationId(deliveryId, correlationHeader)
+        const runId = await dispatch(
+          store,
+          deliveryId,
+          event,
+          payload,
+          repositoryRowId,
+          correlationId,
+        )
         await store.markDeliveryProcessed(deliveryId, runId ? 'processed' : 'ignored')
 
         return { runId }

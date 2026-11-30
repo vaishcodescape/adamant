@@ -93,6 +93,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     repositoryId: run.repositoryId,
     execution: run.execution ?? 'worker',
     ...(run.lease ? { lease: run.lease } : {}),
+    ...(run.correlationId ? { correlationId: run.correlationId } : {}),
   })
   const securityStore = options.securityStore ?? createPostgresSecurityStore(db)
 
@@ -272,7 +273,12 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
             ...(options.docker ? { docker: options.docker } : {}),
           })
 
-          if (oracle.status === 'not_reproduced') {
+          const blockedProbe = (code: number | undefined) =>
+            code === 400 || code === 403 || code === 404
+          const probesBlocked =
+            blockedProbe(oracle.evidence?.canaryStatus) &&
+            blockedProbe(oracle.evidence?.passwdStatus)
+          if (oracle.status === 'not_reproduced' && probesBlocked) {
             await securityStore
               .markFindingOracleStatus(codeVuln.findingId, 'passed')
               .catch(() => {})
@@ -344,6 +350,29 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
               verdict: 'fail',
               commands: ['traversal oracle'],
               output: `Security candidate validation failed: ${oracle.reason ?? 'endpoint broken'}`,
+              oracleStatus: 'inconclusive',
+            }
+          }
+
+          if (oracle.status === 'not_reproduced') {
+            await securityStore
+              .markFindingOracleStatus(codeVuln.findingId, 'inconclusive')
+              .catch(() => {})
+            await recorder
+              .audit('run.oracle_evaluated', {
+                stage: 'sandbox',
+                attempt: input.attemptNumber,
+                candidateHash: input.candidateHash,
+                oracleVerdict: 'inconclusive',
+                reason: 'Traversal probes were not shown to be blocked',
+                canaryStatus: oracle.evidence?.canaryStatus,
+              })
+              .catch(() => {})
+            return {
+              verdict: 'fail',
+              commands: ['traversal oracle'],
+              output:
+                'Security candidate validation failed: traversal probes were not shown to be blocked',
               oracleStatus: 'inconclusive',
             }
           }

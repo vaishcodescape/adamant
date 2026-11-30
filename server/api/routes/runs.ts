@@ -33,6 +33,7 @@ import {
   UnknownRepositoryError,
   type RunApiStore,
 } from '../services/runStore.ts'
+import { CORRELATION_ID_HEADER, extractCorrelationIdFromHeaders } from '../../shared/correlation.ts'
 import { filterAndPaginateRuns } from '../services/run-telemetry.ts'
 
 // The worker passes this to `git fetch` and `git checkout`. Anything but a full
@@ -140,6 +141,7 @@ export function createRunsRoute(
     if (!executionParsed.success) {
       return c.json({ error: "execution must be 'worker' or 'local'" }, 400)
     }
+    const correlationId = extractCorrelationIdFromHeaders(c.req.raw.headers)
     try {
       const result = await store.create({
         repositoryId,
@@ -148,7 +150,9 @@ export function createRunsRoute(
         userId: c.get('userId'),
         execution: executionParsed.data,
         ...(body?.modelSettings === undefined ? {} : { modelSettings: modelSettings.data }),
+        ...(correlationId ? { correlationId } : {}),
       })
+      if (correlationId) c.header(CORRELATION_ID_HEADER, correlationId)
       return c.json({ run: result.run }, result.created ? 202 : 200)
     } catch (error) {
       if (error instanceof UnknownRepositoryError) {
@@ -503,7 +507,13 @@ export function createRunsRoute(
 
   route.get('/:id', async (c) => {
     const detail = await store.detail(c.get('userId'), c.req.param('id'))
-    return detail ? c.json(detail) : c.json({ error: 'Run not found' }, 404)
+    if (!detail) return c.json({ error: 'Run not found' }, 404)
+    const responseCorrelationId =
+      detail.observability?.correlationId ?? extractCorrelationIdFromHeaders(c.req.raw.headers)
+    if (responseCorrelationId) {
+      c.header(CORRELATION_ID_HEADER, responseCorrelationId)
+    }
+    return c.json(detail)
   })
   return route
 }

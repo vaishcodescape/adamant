@@ -132,15 +132,6 @@ export async function checkCodexAuth(
     }
   }
 
-  // 2. OpenAI API Key fallback (if user configured a key in auth.json)
-  if (typeof record.OPENAI_API_KEY === 'string' && record.OPENAI_API_KEY.trim().length > 0) {
-    return {
-      status: 'authenticated',
-      binary,
-      plan: 'OpenAI API Key',
-    }
-  }
-
   return {
     status: 'signed_out',
     binary,

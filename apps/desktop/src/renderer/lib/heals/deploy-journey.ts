@@ -31,7 +31,14 @@ export interface DeployStep {
 }
 
 export type DeployOutcome =
-  'fixing' | 'needs-review' | 'awaiting-deploy' | 'recovered' | 'still-failing' | 'stopped'
+  | 'fixing'
+  | 'needs-review'
+  | 'merging'
+  | 'merge-failed'
+  | 'awaiting-deploy'
+  | 'recovered'
+  | 'still-failing'
+  | 'stopped'
 
 export interface DeployJourney {
   /** The GitHub environment the failing workflow deploys to, when it names one. */
@@ -44,6 +51,8 @@ export interface DeployJourney {
 export const DEPLOY_OUTCOME_LABEL: Readonly<Record<DeployOutcome, string>> = {
   fixing: 'Preparing a fix',
   'needs-review': 'Needs your review',
+  merging: 'Merging',
+  'merge-failed': 'Merge failed',
   'awaiting-deploy': 'Waiting for the next deploy',
   recovered: 'Deploy recovered',
   'still-failing': 'Deploy still failing',
@@ -98,7 +107,7 @@ export function deployJourneyOf(
   const { run, auditEvents: events } = detail
   if (run.kind !== 'cd') return null
 
-  const retrieved = last(events, ['run.retrieved'])
+  const retrieved = last(events, ['run.retrieved']) ?? last(events, ['run.unfixable_failure'])
   const environment = text(retrieved, 'environment')
   const workflowPath = text(retrieved, 'workflowPath')
   const workflowName = text(retrieved, 'workflowName')
@@ -109,6 +118,7 @@ export function deployJourneyOf(
   const merged = last(events, MERGE_EVENTS)
   const mergeFailed = last(events, ['run.merge_failed'])
   const deployed = last(events, ['run.deploy_recovered', 'run.deploy_failed'])
+  const gaveUp = last(events, ['run.gave_up'])
   const stoppedEvent = last(events, [
     'run.gave_up',
     'run.unfixable_failure',
@@ -143,7 +153,8 @@ export function deployJourneyOf(
           ? 'Pull request opened'
           : `Pull request #${String(prNumber)} opened`
         : stopped
-          ? (text(stoppedEvent, 'error') ??
+          ? (text(gaveUp, 'lastFailure') ??
+            text(stoppedEvent, 'error') ??
             text(stoppedEvent, 'reason') ??
             'The heal stopped without a fix')
           : 'Writing and testing a fix',
@@ -158,17 +169,21 @@ export function deployJourneyOf(
           ? 'done'
           : mergeFailed !== null
             ? 'failed'
-            : hasPr && (run.status === 'awaiting_hitl' || run.status === 'changes_requested')
-              ? 'review'
-              : 'waiting',
+            : run.status === 'publishing'
+              ? 'running'
+              : hasPr && (run.status === 'awaiting_hitl' || run.status === 'changes_requested')
+                ? 'review'
+                : 'waiting',
       detail:
         merged !== null
           ? 'Merged'
           : mergeFailed !== null
             ? (text(mergeFailed, 'error') ?? 'The merge did not go through')
-            : run.status === 'changes_requested'
-              ? 'Changes requested on the pull request'
-              : 'Deploy fixes are never merged automatically',
+            : run.status === 'publishing'
+              ? 'Merging the pull request'
+              : run.status === 'changes_requested'
+                ? 'Changes requested on the pull request'
+                : 'Deploy fixes are never merged automatically',
       at: merged?.createdAt ?? mergeFailed?.createdAt ?? null,
       url: prUrl,
     },
@@ -205,9 +220,13 @@ export function deployJourneyOf(
           ? 'awaiting-deploy'
           : stopped
             ? 'stopped'
-            : hasPr
-              ? 'needs-review'
-              : 'fixing'
+            : run.status === 'publishing'
+              ? 'merging'
+              : mergeFailed !== null
+                ? 'merge-failed'
+                : hasPr
+                  ? 'needs-review'
+                  : 'fixing'
 
   return { environment, workflow, outcome, steps }
 }

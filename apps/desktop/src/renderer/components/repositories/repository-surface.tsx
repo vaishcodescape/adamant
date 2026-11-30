@@ -137,6 +137,7 @@ import {
   queueCheckFix,
   queuePerformanceFixes,
 } from '@/lib/agent/queue-fixes'
+import { queuedAgentSelection } from '@/lib/agent/queued-agent-selection'
 import { revealLine } from '@/lib/editor/editor-session'
 import { bufferKey } from '@/stores/editor/editor-buffers'
 import { useKeybindingStore } from '@/stores/settings/keybinding-store'
@@ -611,6 +612,7 @@ function RepositoryWorkspace({ repoId }: { readonly repoId: string }): ReactNode
                   chatKey,
                   scan.data?.findings ?? [],
                   scan.data?.baseSha ?? null,
+                  queuedAgentSelection(),
                 ) > 0
               )
                 actions.openPane('agent')
@@ -1347,7 +1349,11 @@ function Overview(props: {
               ? 'Scanning the code for performance problems…'
               : props.performance.state === 'succeeded'
                 ? 'The last scan found no performance problems.'
-                : 'Not scanned yet.'
+                : props.performance.state === 'failed'
+                  ? (props.performance.error ?? 'The performance scan failed.')
+                  : props.performance.state === 'cancelled'
+                    ? 'The performance scan was cancelled.'
+                    : 'Not scanned yet.'
           }
           count={props.performance.findings.length}
           onShowAll={
@@ -1376,13 +1382,13 @@ function Overview(props: {
           vulnerabilities.data?.scan?.status === 'queued' ||
           vulnerabilities.data?.scan?.status === 'running'
             ? 'Scanning…'
-            : vulnerabilities.data?.scan?.status === 'complete'
+            : vulnerabilities.data?.scan?.status === 'complete' && !vulnerabilities.data.scan.error
               ? 'This repository was scanned and nothing was stored.'
-              : 'No security vulnerabilities found.'
+              : (vulnerabilities.data?.scan?.error ?? 'The security scan has not finished.')
         }
         count={
           (vulnerabilities.data?.findings ?? []).filter(
-            (f) => f.status === 'open' || f.status === 'fixing',
+            (f) => f.status === 'open' || f.status === 'fixing' || f.status === 'reproduced',
           ).length
         }
         onShowAll={
@@ -1392,7 +1398,7 @@ function Overview(props: {
         }
       >
         {(vulnerabilities.data?.findings ?? [])
-          .filter((f) => f.status === 'open' || f.status === 'fixing')
+          .filter((f) => f.status === 'open' || f.status === 'fixing' || f.status === 'reproduced')
           .slice(0, 5)
           .map((finding) => (
             <FeedRow
@@ -1418,7 +1424,8 @@ function Overview(props: {
                   >
                     View Heal
                   </Button>
-                ) : finding.status === 'open' && finding.fixedVersion ? (
+                ) : (finding.status === 'open' || finding.status === 'reproduced') &&
+                  (finding.cweId || finding.fixedVersion) ? (
                   <Button
                     size="xs"
                     variant="secondary"
@@ -1919,7 +1926,7 @@ function CheckPane(props: {
               size="xs"
               title="Queue a fix in this repository's agent chat"
               onClick={() => {
-                if (queueCheckFix(chatKey, check)) props.onQueued()
+                if (queueCheckFix(chatKey, check, queuedAgentSelection())) props.onQueued()
                 else toast.error(QUEUE_FIX_REFUSED)
               }}
             >
@@ -2080,7 +2087,7 @@ function PerformanceAutoScan(props: {
 }
 
 /** The rail's Performance tool: the scan's state, its controls, and the ranked findings. */
-function PerformancePanel(props: {
+export function PerformancePanel(props: {
   readonly clonePath: string
   readonly scan: PerformanceScan | undefined
   readonly error: string | null
@@ -2166,7 +2173,7 @@ function PerformancePanel(props: {
               <Button
                 size="xs"
                 variant="outline"
-                disabled={props.busy || scan === undefined}
+                disabled={props.busy || (scan === undefined && !props.error)}
                 onClick={props.onStart}
               >
                 <Gauge />
@@ -2309,7 +2316,14 @@ function FindingPane(props: {
           <Button
             size="xs"
             onClick={() => {
-              if (queuePerformanceFixes(props.chatKey, [finding], props.scan?.baseSha ?? null) > 0)
+              if (
+                queuePerformanceFixes(
+                  props.chatKey,
+                  [finding],
+                  props.scan?.baseSha ?? null,
+                  queuedAgentSelection(),
+                ) > 0
+              )
                 props.onQueued()
               else toast.error(QUEUE_FIX_REFUSED)
             }}

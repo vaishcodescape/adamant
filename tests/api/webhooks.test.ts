@@ -293,12 +293,23 @@ describe('webhook triggers a heal', () => {
   it('records a merged pull request of ours without starting a heal', async () => {
     const { store, enqueued, webhooks } = service()
     store.publishedPrs.set('repository-1234#42', 'run-1')
+    store.publishedHeads.set('run-1', {
+      headSha: 'abc123',
+      headRef: 'adamant/run-1',
+      headRepoFullName: 'acme/eval',
+      owner: 'acme',
+      name: 'eval',
+    })
 
     const merged = await webhooks.processEvent('delivery-merged', 'pull_request', {
       action: 'closed',
       installation,
       repository,
-      pull_request: { merged: true, number: 42 },
+      pull_request: {
+        merged: true,
+        number: 42,
+        head: { sha: 'abc123', ref: 'adamant/run-1', repo: { full_name: 'acme/eval' } },
+      },
     })
 
     assert.equal(merged.runId, null)
@@ -307,15 +318,47 @@ describe('webhook triggers a heal', () => {
     assert.deepEqual(store.audits, [{ runId: 'run-1', eventType: 'pull_request.merged' }])
   })
 
+  it('does not mark a run succeeded when the merged head is not the tested commit', async () => {
+    const { store, webhooks } = service()
+    store.publishedPrs.set('repository-1234#42', 'run-1')
+    store.runStatuses.set('run-1', 'awaiting_hitl')
+    store.publishedHeads.set('run-1', {
+      headSha: 'abc123',
+      headRef: 'adamant/run-1',
+      headRepoFullName: 'acme/eval',
+      owner: 'acme',
+      name: 'eval',
+    })
+
+    await webhooks.processEvent('delivery-wrong-head', 'pull_request', {
+      action: 'closed',
+      installation,
+      repository,
+      pull_request: {
+        merged: true,
+        number: 42,
+        head: { sha: 'deadbeef', ref: 'adamant/run-1', repo: { full_name: 'acme/eval' } },
+      },
+    })
+
+    assert.equal(store.runStatuses.get('run-1'), 'awaiting_hitl')
+  })
+
   const mergedAt = new Date('2026-11-15T10:00:00Z')
   const deployPath = '.github/workflows/deploy.yml'
 
-  function mergedCdHeal(store: MemoryWebhookStore, runId = 'run-cd-1', path = deployPath) {
+  function mergedCdHeal(
+    store: MemoryWebhookStore,
+    runId = 'run-cd-1',
+    path = deployPath,
+    mergeCommit = 'cafe1234',
+  ) {
     store.runRepos.set(runId, 'repository-1234')
     store.runKinds.set(runId, 'cd')
     store.runStatuses.set(runId, 'succeeded')
     store.deployWorkflows.set(runId, path)
     store.mergedAtByRun.set(runId, mergedAt)
+    store.mergeCommitByRun.set(runId, mergeCommit)
   }
 
   const deployRun = (overrides: Record<string, unknown>) => ({
@@ -357,7 +400,7 @@ describe('webhook triggers a heal', () => {
     await webhooks.processEvent(
       'delivery-deploy-fail',
       'workflow_run',
-      deployRun({ conclusion: 'failure', head_sha: 'deadbeef2' }),
+      deployRun({ conclusion: 'failure' }),
     )
 
     assert.ok(

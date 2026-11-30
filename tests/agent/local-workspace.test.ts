@@ -204,6 +204,28 @@ describe('checkCodexAuth', () => {
     }
   })
 
+  it('does not treat an API key in auth.json as a subscription login', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'))
+    const mockBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex')
+    await writeFile(mockBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await chmod(mockBin, 0o755).catch(() => {})
+    await writeFile(
+      path.join(dir, 'auth.json'),
+      JSON.stringify({ OPENAI_API_KEY: 'sk-not-a-subscription' }),
+    )
+    try {
+      const res = await checkCodexAuth({
+        ADAMANT_CODEX_CLI: mockBin,
+        CODEX_HOME: dir,
+        OPENAI_API_KEY: 'sk-not-a-subscription',
+      })
+      assert.equal(res.status, 'signed_out')
+      assert.equal((res as unknown as Record<string, unknown>).plan, undefined)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('reports authenticated when subscription is active without exposing token', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'))
     const mockBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex')
