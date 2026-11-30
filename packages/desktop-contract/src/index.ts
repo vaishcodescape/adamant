@@ -79,10 +79,13 @@ export const IpcChannel = {
   AuthSignOut: 'auth:sign-out',
   AuthChanged: 'auth:changed',
   RunsList: 'runs:list',
+  RunsListPage: 'runs:list-page',
   RunsGet: 'runs:get',
   RunsCreate: 'runs:create',
   RunsStop: 'runs:stop',
   RunsResume: 'runs:resume',
+  RunsHitl: 'runs:hitl',
+  RunsEscalate: 'runs:escalate',
   HealModels: 'runs:models',
   RepositoryActivity: 'repos:activity',
   RepositoryCommitGet: 'repos:commit-get',
@@ -252,6 +255,136 @@ export type RunStatus =
 /** Mirrors `RunKindSchema` in contract/src/index.ts. */
 export type RunKind = 'ci' | 'cd' | 'security' | 'conflict'
 
+export type RunWorkerState = 'active' | 'expired' | 'unclaimed'
+
+export interface RunWorkerLease {
+  state: RunWorkerState
+  leaseOwner: string | null
+  leaseGeneration: number
+  leasedUntil: string | null
+  heartbeatAt: string | null
+  recoveryCount: number
+  hasUntestedCandidate: boolean
+}
+
+export interface RunTriageEvidence {
+  id: string
+  category: string | null
+  reasonCode: string | null
+  filePath: string | null
+  lineNumber: number | null
+  parsedError: string | null
+  failingTests: string[]
+  createdAt: string
+}
+
+export interface PatchAttemptSummary {
+  id: string
+  attemptNumber: number
+  candidateHash: string
+  outcome: 'pending' | 'passed' | 'failed' | 'error'
+  failureReason: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  createdAt: string
+}
+
+export type HitlDecisionAction = 'approve' | 'request_changes' | 'abort'
+
+export interface HitlDecisionRecord {
+  id: string
+  action: HitlDecisionAction
+  reason: string | null
+  decidedByUserId: string
+  decidedAt: string
+  runVersion: number
+  candidateHash: string | null
+  baseSha: string | null
+}
+
+export interface RunUsageSummary {
+  models: {
+    provider: string
+    model: string | null
+    transport: string | null
+    requests: number
+    inputTokens: number
+    cachedTokens: number
+    outputTokens: number
+    reasoningTokens: number
+    durationMs: number | null
+  }[]
+  totals: {
+    requests: number
+    inputTokens: number
+    cachedTokens: number
+    outputTokens: number
+    reasoningTokens: number
+    durationMs: number
+  }
+  tools: {
+    totalCalls: number
+    failedCalls: number
+    byTool: { toolName: string; count: number; failedCount: number }[]
+  }
+  cost: {
+    status: 'unavailable' | 'partial' | 'estimated'
+    currency: 'USD' | null
+    amountUsd: number | null
+    methodology: string
+  }
+}
+
+export interface RunEvidenceSummary {
+  testedChecks: string[]
+  untestedNote: string | null
+  uncertainItems: string[]
+  limitations: string[]
+  escalationReason: string | null
+  cancellationReason: string | null
+  failureReason: string | null
+}
+
+export interface RunListQuery {
+  status?: RunStatus[]
+  repositoryId?: string
+  q?: string
+  from?: string
+  to?: string
+  limit?: number
+  offset?: number
+}
+
+export interface RunListPage {
+  runs: RunSummary[]
+  total: number
+  limit: number
+  offset: number
+  hasMore: boolean
+}
+
+export interface RunControlRequest {
+  expectedVersion?: number
+  reason?: string
+}
+
+export interface EscalateRunRequest {
+  reason: string
+  expectedVersion?: number
+}
+
+export interface HitlDecisionRequest {
+  action: HitlDecisionAction
+  reason?: string
+  expectedVersion?: number
+}
+
+export interface HitlDecisionResult {
+  decisionId: string
+  action: HitlDecisionAction
+  runId: string
+}
+
 /** Mirrors `RunSummarySchema`. */
 export interface RunSummary {
   id: string
@@ -267,6 +400,14 @@ export interface RunSummary {
   /** The heal's pull request, once it opened one. */
   prNumber?: number
   prUrl?: string
+  sandboxVerdict?: SandboxVerdict
+  attempts?: number
+  recoveryCount?: number
+  workerState?: RunWorkerState
+  hasUntestedCandidate?: boolean
+  escalationReason?: string | null
+  failureReason?: string | null
+  cancellationReason?: string | null
 }
 
 /** Mirrors `AuditEventSchema`. */
@@ -288,6 +429,11 @@ export interface SandboxResult {
   verdict: SandboxVerdict
   durationMs: number | null
   createdAt: string
+  candidateHash?: string | null
+  baseSha?: string | null
+  commands?: string[]
+  exitCode?: number | null
+  artifactRef?: string | null
 }
 
 /** Mirrors `PrPublicationSchema`. `url` is https and is checked in main. */
@@ -321,6 +467,12 @@ export interface ApiRunDetail {
   sandboxResults: SandboxResult[]
   prPublication: PrPublication | null
   latestPatch: LatestPatch | null
+  worker?: RunWorkerLease
+  triage?: RunTriageEvidence | null
+  patchAttempts?: PatchAttemptSummary[]
+  hitlDecisions?: HitlDecisionRecord[]
+  usage?: RunUsageSummary
+  evidenceSummary?: RunEvidenceSummary
 }
 
 /** Mirrors `GithubRepositorySchema`. */
@@ -1208,12 +1360,17 @@ export interface AdamantApi {
   onAuthChanged(callback: (status: AuthStatus) => void): () => void
 
   listRuns(): Promise<RunSummary[]>
+  listRunsPage(query?: RunListQuery): Promise<RunListPage>
   getRun(id: string): Promise<ApiRunDetail>
   createRun(request: CreateRunRequest): Promise<RunSummary>
   /** Stops a queued or running heal; it publishes nothing more. */
-  stopRun(id: string): Promise<RunSummary>
+  stopRun(id: string, options?: RunControlRequest): Promise<RunSummary>
   /** Puts a stopped or failed heal back in the queue as the same run, to carry on from where it was. */
-  resumeRun(id: string): Promise<RunSummary>
+  resumeRun(id: string, options?: RunControlRequest): Promise<RunSummary>
+  /** Escalates an active or waiting run to `awaiting_hitl` with a maintainer reason. */
+  escalateRun(id: string, request: EscalateRunRequest): Promise<RunSummary>
+  /** Records an authorized HITL decision (`approve`, `request_changes`, `abort`). */
+  hitlDecision(id: string, request: HitlDecisionRequest): Promise<HitlDecisionResult>
   listHealModels(): Promise<HealProviderCatalog[]>
   getRepositoryActivity(repositoryId: string): Promise<RepositoryActivity>
   /** One commit of a connected repository with its diff, read through the user's `gh`. */

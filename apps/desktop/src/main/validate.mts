@@ -5,13 +5,23 @@ import type {
   ApiUser,
   AuditEvent,
   GithubInstallationStatus,
+  HitlDecisionAction,
+  HitlDecisionRecord,
+  HitlDecisionResult,
   LatestPatch,
+  PatchAttemptSummary,
   PatchFile,
   PrPublication,
   Repository,
+  RunEvidenceSummary,
   RunKind,
+  RunListPage,
   RunStatus,
   RunSummary,
+  RunTriageEvidence,
+  RunUsageSummary,
+  RunWorkerLease,
+  RunWorkerState,
   SandboxResult,
   SandboxVerdict,
   UserSettings,
@@ -49,6 +59,19 @@ type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isString = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 
+const WORKER_STATES: readonly RunWorkerState[] = ['active', 'expired', 'unclaimed']
+const HITL_ACTIONS: readonly HitlDecisionAction[] = ['approve', 'request_changes', 'abort']
+
+const optString = (v: unknown, maxLength = 4000): string | null =>
+  typeof v === 'string' ? (v.length > maxLength ? v.slice(0, maxLength) : v) : null
+const stringList = (v: unknown, maxItems = 200): string[] =>
+  Array.isArray(v)
+    ? v
+        .filter((item): item is string => typeof item === 'string')
+        .slice(0, maxItems)
+        .map((item) => (item.length > 512 ? item.slice(0, 512) : item))
+    : []
+
 function runSummary(v: unknown): RunSummary {
   if (
     !isObject(v) ||
@@ -84,6 +107,26 @@ function runSummary(v: unknown): RunSummary {
     /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(v.prUrl)
       ? { prNumber: v.prNumber, prUrl: v.prUrl }
       : {}),
+    ...(SANDBOX_VERDICTS.includes(v.sandboxVerdict as SandboxVerdict)
+      ? { sandboxVerdict: v.sandboxVerdict as SandboxVerdict }
+      : {}),
+    ...(typeof v.attempts === 'number' && Number.isInteger(v.attempts) && v.attempts >= 0
+      ? { attempts: v.attempts }
+      : {}),
+    ...(typeof v.recoveryCount === 'number' &&
+    Number.isInteger(v.recoveryCount) &&
+    v.recoveryCount >= 0
+      ? { recoveryCount: v.recoveryCount }
+      : {}),
+    ...(WORKER_STATES.includes(v.workerState as RunWorkerState)
+      ? { workerState: v.workerState as RunWorkerState }
+      : {}),
+    ...(typeof v.hasUntestedCandidate === 'boolean'
+      ? { hasUntestedCandidate: v.hasUntestedCandidate }
+      : {}),
+    ...('escalationReason' in v ? { escalationReason: optString(v.escalationReason) } : {}),
+    ...('failureReason' in v ? { failureReason: optString(v.failureReason) } : {}),
+    ...('cancellationReason' in v ? { cancellationReason: optString(v.cancellationReason) } : {}),
   }
 }
 
@@ -106,6 +149,16 @@ export function runList(body: unknown): RunSummary[] {
   return body.runs.map(runSummary)
 }
 
+export function runListPage(body: unknown): RunListPage {
+  if (!isObject(body) || !Array.isArray(body.runs)) throw new BadResponseError('run list page')
+  const mapped = body.runs.map(runSummary)
+  const total = isCount(body.total) ? body.total : mapped.length
+  const limit = isCount(body.limit) && body.limit > 0 ? body.limit : 50
+  const offset = isCount(body.offset) ? body.offset : 0
+  const hasMore = typeof body.hasMore === 'boolean' ? body.hasMore : offset + mapped.length < total
+  return { runs: mapped, total, limit, offset, hasMore }
+}
+
 const SANDBOX_VERDICTS: readonly SandboxVerdict[] = ['pass', 'fail', 'timeout', 'error']
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
@@ -119,11 +172,22 @@ function sandboxResult(v: unknown): SandboxResult {
   ) {
     throw new BadResponseError('sandbox result')
   }
+  const commands = Array.isArray(v.commands) ? stringList(v.commands) : undefined
   return {
     attempt: v.attempt,
     verdict: v.verdict as SandboxVerdict,
     durationMs: isCount(v.durationMs) ? v.durationMs : null,
     createdAt: v.createdAt,
+    ...('candidateHash' in v ? { candidateHash: optString(v.candidateHash) } : {}),
+    ...('baseSha' in v ? { baseSha: optString(v.baseSha) } : {}),
+    ...(commands !== undefined ? { commands } : {}),
+    ...('exitCode' in v
+      ? {
+          exitCode:
+            typeof v.exitCode === 'number' && Number.isInteger(v.exitCode) ? v.exitCode : null,
+        }
+      : {}),
+    ...('artifactRef' in v ? { artifactRef: optString(v.artifactRef) } : {}),
   }
 }
 
@@ -167,8 +231,169 @@ function latestPatch(v: unknown): LatestPatch | null {
   return { diff: v.diff, truncated: v.truncated === true, files: v.files.map(patchFile) }
 }
 
+function workerLease(v: unknown): RunWorkerLease | undefined {
+  if (!isObject(v) || !WORKER_STATES.includes(v.state as RunWorkerState)) return undefined
+  return {
+    state: v.state as RunWorkerState,
+    leaseOwner: optString(v.leaseOwner),
+    leaseGeneration: isCount(v.leaseGeneration) ? v.leaseGeneration : 0,
+    leasedUntil: optString(v.leasedUntil),
+    heartbeatAt: optString(v.heartbeatAt),
+    recoveryCount: isCount(v.recoveryCount) ? v.recoveryCount : 0,
+    hasUntestedCandidate: v.hasUntestedCandidate === true,
+  }
+}
+
+function triageEvidence(v: unknown): RunTriageEvidence | null | undefined {
+  if (v === undefined) return undefined
+  if (v === null) return null
+  if (!isObject(v) || !isString(v.id) || !isString(v.createdAt)) return null
+  return {
+    id: v.id,
+    category: optString(v.category),
+    reasonCode: optString(v.reasonCode),
+    filePath: optString(v.filePath),
+    lineNumber: typeof v.lineNumber === 'number' && v.lineNumber > 0 ? v.lineNumber : null,
+    parsedError: optString(v.parsedError),
+    failingTests: stringList(v.failingTests),
+    createdAt: v.createdAt,
+  }
+}
+
+function patchAttemptSummaryList(v: unknown): PatchAttemptSummary[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out: PatchAttemptSummary[] = []
+  for (const item of v) {
+    if (
+      !isObject(item) ||
+      !isString(item.id) ||
+      !isCount(item.attemptNumber) ||
+      !isString(item.createdAt)
+    ) {
+      continue
+    }
+    const outcome =
+      item.outcome === 'pending' ||
+      item.outcome === 'passed' ||
+      item.outcome === 'failed' ||
+      item.outcome === 'error'
+        ? item.outcome
+        : 'pending'
+    out.push({
+      id: item.id,
+      attemptNumber: item.attemptNumber,
+      candidateHash: optString(item.candidateHash) ?? '',
+      outcome,
+      failureReason: optString(item.failureReason),
+      startedAt: optString(item.startedAt),
+      finishedAt: optString(item.finishedAt),
+      createdAt: item.createdAt,
+    })
+  }
+  return out
+}
+
+function hitlDecisionRecordList(v: unknown): HitlDecisionRecord[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out: HitlDecisionRecord[] = []
+  for (const item of v) {
+    if (
+      !isObject(item) ||
+      !isString(item.id) ||
+      !HITL_ACTIONS.includes(item.action as HitlDecisionAction) ||
+      !isString(item.decidedByUserId) ||
+      !isString(item.decidedAt)
+    ) {
+      continue
+    }
+    out.push({
+      id: item.id,
+      action: item.action as HitlDecisionAction,
+      reason: optString(item.reason),
+      decidedByUserId: item.decidedByUserId,
+      decidedAt: item.decidedAt,
+      runVersion: isCount(item.runVersion) ? item.runVersion : 0,
+      candidateHash: optString(item.candidateHash),
+      baseSha: optString(item.baseSha),
+    })
+  }
+  return out
+}
+
+function runUsageSummary(v: unknown): RunUsageSummary | undefined {
+  if (!isObject(v) || !isObject(v.totals) || !isObject(v.tools) || !isObject(v.cost)) {
+    return undefined
+  }
+  const models = Array.isArray(v.models)
+    ? v.models.filter(isObject).map((m) => ({
+        provider: optString(m.provider) ?? 'unknown',
+        model: optString(m.model),
+        transport: optString(m.transport),
+        requests: isCount(m.requests) ? m.requests : 0,
+        inputTokens: isCount(m.inputTokens) ? m.inputTokens : 0,
+        cachedTokens: isCount(m.cachedTokens) ? m.cachedTokens : 0,
+        outputTokens: isCount(m.outputTokens) ? m.outputTokens : 0,
+        reasoningTokens: isCount(m.reasoningTokens) ? m.reasoningTokens : 0,
+        durationMs: isCount(m.durationMs) ? m.durationMs : null,
+      }))
+    : []
+  const byTool = Array.isArray(v.tools.byTool)
+    ? v.tools.byTool.filter(isObject).map((t) => ({
+        toolName: optString(t.toolName) ?? 'unknown',
+        count: isCount(t.count) ? t.count : 0,
+        failedCount: isCount(t.failedCount) ? t.failedCount : 0,
+      }))
+    : []
+  const costStatus =
+    v.cost.status === 'unavailable' || v.cost.status === 'partial' || v.cost.status === 'estimated'
+      ? v.cost.status
+      : 'unavailable'
+  return {
+    models,
+    totals: {
+      requests: isCount(v.totals.requests) ? v.totals.requests : 0,
+      inputTokens: isCount(v.totals.inputTokens) ? v.totals.inputTokens : 0,
+      cachedTokens: isCount(v.totals.cachedTokens) ? v.totals.cachedTokens : 0,
+      outputTokens: isCount(v.totals.outputTokens) ? v.totals.outputTokens : 0,
+      reasoningTokens: isCount(v.totals.reasoningTokens) ? v.totals.reasoningTokens : 0,
+      durationMs: isCount(v.totals.durationMs) ? v.totals.durationMs : 0,
+    },
+    tools: {
+      totalCalls: isCount(v.tools.totalCalls) ? v.tools.totalCalls : 0,
+      failedCalls: isCount(v.tools.failedCalls) ? v.tools.failedCalls : 0,
+      byTool,
+    },
+    cost: {
+      status: costStatus,
+      currency: v.cost.currency === 'USD' ? 'USD' : null,
+      amountUsd:
+        typeof v.cost.amountUsd === 'number' && v.cost.amountUsd >= 0 ? v.cost.amountUsd : null,
+      methodology: optString(v.cost.methodology) ?? 'Pricing methodology not reported.',
+    },
+  }
+}
+
+function evidenceSummary(v: unknown): RunEvidenceSummary | undefined {
+  if (!isObject(v)) return undefined
+  return {
+    testedChecks: stringList(v.testedChecks),
+    untestedNote: optString(v.untestedNote),
+    uncertainItems: stringList(v.uncertainItems),
+    limitations: stringList(v.limitations),
+    escalationReason: optString(v.escalationReason),
+    cancellationReason: optString(v.cancellationReason),
+    failureReason: optString(v.failureReason),
+  }
+}
+
 export function runDetail(body: unknown): ApiRunDetail {
   if (!isObject(body) || !Array.isArray(body.auditEvents)) throw new BadResponseError('run detail')
+  const worker = workerLease(body.worker)
+  const triage = triageEvidence(body.triage)
+  const patchAttempts = patchAttemptSummaryList(body.patchAttempts)
+  const hitlDecisions = hitlDecisionRecordList(body.hitlDecisions)
+  const usage = runUsageSummary(body.usage)
+  const evidence = evidenceSummary(body.evidenceSummary)
   return {
     run: runSummary(body.run),
     auditEvents: body.auditEvents.map(auditEvent),
@@ -178,6 +403,28 @@ export function runDetail(body: unknown): ApiRunDetail {
       : [],
     prPublication: prPublication(body.prPublication),
     latestPatch: latestPatch(body.latestPatch),
+    ...(worker !== undefined ? { worker } : {}),
+    ...(triage !== undefined ? { triage } : {}),
+    ...(patchAttempts !== undefined ? { patchAttempts } : {}),
+    ...(hitlDecisions !== undefined ? { hitlDecisions } : {}),
+    ...(usage !== undefined ? { usage } : {}),
+    ...(evidence !== undefined ? { evidenceSummary: evidence } : {}),
+  }
+}
+
+export function hitlDecisionResult(body: unknown): HitlDecisionResult {
+  if (
+    !isObject(body) ||
+    !isString(body.decisionId) ||
+    !HITL_ACTIONS.includes(body.action as HitlDecisionAction) ||
+    !isString(body.runId)
+  ) {
+    throw new BadResponseError('HITL decision')
+  }
+  return {
+    decisionId: body.decisionId,
+    action: body.action as HitlDecisionAction,
+    runId: body.runId,
   }
 }
 

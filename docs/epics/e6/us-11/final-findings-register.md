@@ -1,0 +1,6 @@
+# Adamant US-11 — Final Findings Register
+
+| ID                        | Description                                                                   | Final Status | Evidence & Provenance                                                                                                                                  | Remaining Action |
+| :------------------------ | :---------------------------------------------------------------------------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------- |
+| **E6-AUD-04 (US-11)**     | `tests/eval/*.test.ts` excluded from `pnpm test` and CI                       | **RESOLVED** | Added `tests/eval/*.test.ts` to `package.json:16`; confirmed execution in `pnpm test` (`2751` total, `0` failed) and CI `.github/workflows/ci.yaml:58` | None             |
+| **US-11 Strict CLI Gate** | Verify strict failure gating helper & track coverage without mock circularity | **RESOLVED** | `shouldFailStrictBenchmark` in `server/eval/report.ts`, `--strict` CLI run (`exit 0`), `tests/eval/benchmark.test.ts` (`5/5`)                          | None             |

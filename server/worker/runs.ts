@@ -1,12 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   type ConflictRepair,
+  type HealModelSettings,
   type VulnerabilityRepair,
   type CodeVulnerabilityRepair,
 } from '@adamant/contract'
 import { asc, and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { NO_CANDIDATE_HASH, redactText } from '../agent/recorder.ts'
 import { type UntestedCandidate } from '../agent/sandbox-unavailable.ts'
+import {
+  resolveDurableGraphStepPayload,
+  RunRepairMetadataError,
+} from '../api/services/run-job-payload.ts'
 import {
   approvals,
   auditEvents,
@@ -97,6 +102,10 @@ export type HealRun = {
   execution?: 'worker' | 'local'
   /** US-08: Staged candidate diff and metadata for re-validation on recovery. */
   untestedCandidate?: UntestedCandidate | null
+  /** E6-AUD-02: Durable model settings reconstructed for specialized/recovered runs. */
+  modelSettings?: HealModelSettings
+  /** E6-AUD-02: Fail-closed error recorded if specialized repair metadata is missing/corrupt. */
+  repairMetadataError?: string
 }
 
 export type FinishedStatus = 'succeeded' | 'failed' | 'awaiting_hitl'
@@ -110,7 +119,11 @@ export interface ReclaimExpiredLeasesOptions {
   readonly now?: Date
   readonly maxRecoveries?: number
   readonly limit?: number
-  readonly enqueueJob?: (executor: Pick<Db, 'execute'>, runId: string) => Promise<void>
+  readonly enqueueJob?: (
+    executor: Pick<Db, 'execute'>,
+    runId: string,
+    payload?: Record<string, unknown>,
+  ) => Promise<void>
 }
 
 export type RunStore = {
@@ -494,9 +507,13 @@ export async function reclaimExpiredLeases(
   const limit = options?.limit ?? 10
 
   return db.transaction(async (tx) => {
-    const query = tx
+    const expiredRows = await tx
       .select({
         id: runs.id,
+        kind: runs.kind,
+        repositoryId: runs.repositoryId,
+        sourceSha: runs.sourceSha,
+        idempotencyKey: runs.idempotencyKey,
         recoveryCount: runs.recoveryCount,
       })
       .from(runs)
@@ -508,14 +525,8 @@ export async function reclaimExpiredLeases(
           or(lt(runs.leasedUntil, now), eq(runs.leasedUntil, now)),
         ),
       )
-
-    type QueryWithFor = { for: (mode: string, config?: { skipLocked?: boolean }) => typeof query }
-    const executableQuery =
-      'for' in query && typeof (query as unknown as QueryWithFor).for === 'function'
-        ? (query as unknown as QueryWithFor).for('update', { skipLocked: true })
-        : query
-
-    const expiredRows = await executableQuery.limit(limit)
+      .for('update', { skipLocked: true })
+      .limit(limit)
     if (expiredRows.length === 0) {
       return { reclaimed: [], failed: [] }
     }
@@ -525,6 +536,60 @@ export async function reclaimExpiredLeases(
 
     for (const row of expiredRows) {
       if (row.recoveryCount < maxRecoveries) {
+        let resolvedJobPayload: Record<string, unknown> = { runId: row.id }
+        if (typeof row.kind === 'string') {
+          try {
+            const durable = await resolveDurableGraphStepPayload(
+              tx as unknown as Pick<Db, 'select'>,
+              {
+                id: row.id,
+                kind: row.kind,
+                repositoryId: row.repositoryId,
+                sourceSha: row.sourceSha,
+                idempotencyKey: row.idempotencyKey,
+              },
+            )
+            resolvedJobPayload = {
+              runId: row.id,
+              ...durable,
+            }
+          } catch (error: unknown) {
+            // Anything else (a query error) aborts the transaction: rethrow so the batch rolls
+            // back and the next sweep retries, instead of failing runs in an aborted transaction.
+            if (!(error instanceof RunRepairMetadataError)) throw error
+            // A plain heal needs no repair metadata; it was re-queued on its run id alone before.
+            if (row.kind !== 'conflict' && row.kind !== 'security') {
+              resolvedJobPayload = { runId: row.id }
+            } else {
+              await tx
+                .update(runs)
+                .set({
+                  status: 'failed',
+                  leaseOwner: null,
+                  leaseToken: null,
+                  leasedUntil: null,
+                  heartbeatAt: null,
+                  updatedAt: now,
+                  version: sql`${runs.version} + 1`,
+                })
+                .where(eq(runs.id, row.id))
+
+              await tx.insert(auditEvents).values({
+                runId: row.id,
+                eventType: 'run.failed',
+                payload: {
+                  recoveryCount: row.recoveryCount,
+                  reason: redactText(error.message).slice(0, MAX_REASON_LENGTH),
+                  failureCode: error.reason,
+                },
+              })
+
+              failed.push(row.id)
+              continue
+            }
+          }
+        }
+
         const nextRecoveryCount = row.recoveryCount + 1
         await tx
           .update(runs)
@@ -550,11 +615,11 @@ export async function reclaimExpiredLeases(
         })
 
         if (options?.enqueueJob) {
-          await options.enqueueJob(tx, row.id)
+          await options.enqueueJob(tx, row.id, resolvedJobPayload)
         } else {
           await tx.execute(sql`select graphile_worker.add_job(
             'graph_step',
-            ${JSON.stringify({ runId: row.id })}::json,
+            ${JSON.stringify(resolvedJobPayload)}::json,
             job_key := ${row.id},
             job_key_mode := 'replace',
             max_attempts := 3
@@ -603,6 +668,7 @@ export function createRunStore(db: Db): RunStore {
           baseSha: runs.sourceSha,
           kind: runs.kind,
           execution: runs.execution,
+          idempotencyKey: runs.idempotencyKey,
           repositoryId: runs.repositoryId,
           owner: repositories.owner,
           name: repositories.name,
@@ -670,9 +736,37 @@ export function createRunStore(db: Db): RunStore {
             }
           : undefined
 
+      let durablePayload: Awaited<ReturnType<typeof resolveDurableGraphStepPayload>> | undefined
+      let repairMetadataError: string | undefined
+      if (row.kind === 'conflict' || row.kind === 'security') {
+        try {
+          durablePayload = await resolveDurableGraphStepPayload(db, {
+            id: row.runId,
+            kind: row.kind,
+            repositoryId: row.repositoryId,
+            sourceSha: row.baseSha,
+            idempotencyKey: row.idempotencyKey ?? null,
+          })
+        } catch (error: unknown) {
+          repairMetadataError =
+            error instanceof Error ? error.message : 'Missing or corrupt repair metadata'
+        }
+      }
+
       return {
         ...(last ? { previous: last } : {}),
         ...(lease ? { lease } : {}),
+        ...(durablePayload?.modelSettings ? { modelSettings: durablePayload.modelSettings } : {}),
+        ...(durablePayload?.conflictRepair
+          ? { conflictRepair: durablePayload.conflictRepair }
+          : {}),
+        ...(durablePayload?.vulnerabilityRepair
+          ? { vulnerabilityRepair: durablePayload.vulnerabilityRepair }
+          : {}),
+        ...(durablePayload?.codeVulnerabilityRepair
+          ? { codeVulnerabilityRepair: durablePayload.codeVulnerabilityRepair }
+          : {}),
+        ...(repairMetadataError ? { repairMetadataError } : {}),
         candidateHashes,
         runId: row.runId,
         baseSha: row.baseSha,
@@ -863,7 +957,7 @@ async function lockRunForMutation(
   tx: Parameters<Parameters<Db['transaction']>[0]>[0],
   runId: string,
 ): Promise<LockedRunRow | undefined> {
-  const selectQuery = tx
+  const [row] = await tx
     .select({
       id: runs.id,
       execution: runs.execution,
@@ -877,13 +971,8 @@ async function lockRunForMutation(
     })
     .from(runs)
     .where(eq(runs.id, runId))
-
-  type QueryWithFor = { for: (mode: string) => typeof selectQuery }
-  const lockedQuery =
-    'for' in selectQuery && typeof (selectQuery as unknown as QueryWithFor).for === 'function'
-      ? (selectQuery as unknown as QueryWithFor).for('update')
-      : selectQuery
-  const [row] = await lockedQuery.limit(1)
+    .for('update')
+    .limit(1)
   return row
 }
 

@@ -25,11 +25,17 @@ import {
   type ConflictSettingsStatus,
   type CreateRunRequest,
   type DesktopSecurityFinding,
-  type RepositoryVulnerabilities,
+  type EscalateRunRequest,
   type GithubInstall,
   type GithubInstallationStatus,
+  type HitlDecisionRequest,
+  type HitlDecisionResult,
   type Repository,
+  type RepositoryVulnerabilities,
   type ResolveConflictRequest,
+  type RunControlRequest,
+  type RunListPage,
+  type RunListQuery,
   type RunSummary,
   type UserSettings,
 } from '@adamant/desktop-contract'
@@ -404,20 +410,64 @@ export async function listRuns(): Promise<RunSummary[]> {
   return parse.runList((await request('/runs')).body)
 }
 
+export async function listRunsPage(query?: RunListQuery): Promise<RunListPage> {
+  const params = new URLSearchParams()
+  params.set('includeMeta', '1')
+  if (query?.status && query.status.length > 0) params.set('status', query.status.join(','))
+  if (query?.repositoryId) params.set('repositoryId', query.repositoryId)
+  if (query?.q) params.set('q', query.q)
+  if (query?.from) params.set('from', query.from)
+  if (query?.to) params.set('to', query.to)
+  if (query?.limit !== undefined) params.set('limit', String(query.limit))
+  if (query?.offset !== undefined) params.set('offset', String(query.offset))
+  return parse.runListPage((await request(`/runs?${params.toString()}`)).body)
+}
+
 export async function getRun(id: string): Promise<ApiRunDetail> {
   return parse.runDetail((await request(`/runs/${encodeURIComponent(id)}`)).body)
 }
 
 /** Stops a queued or running heal. A heal that already finished is returned as it is. */
-export async function stopRun(id: string): Promise<RunSummary> {
-  const { body } = await request(`/runs/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+export async function stopRun(id: string, options?: RunControlRequest): Promise<RunSummary> {
+  const hasBody = options?.expectedVersion !== undefined || options?.reason !== undefined
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/stop`, {
+    method: 'POST',
+    ...(hasBody ? { body: options } : {}),
+  })
   return parse.createdRun(body)
 }
 
 /** Resumes a stopped or failed heal as the same run. Any other heal is returned as it is. */
-export async function resumeRun(id: string): Promise<RunSummary> {
-  const { body } = await request(`/runs/${encodeURIComponent(id)}/resume`, { method: 'POST' })
+export async function resumeRun(id: string, options?: RunControlRequest): Promise<RunSummary> {
+  const hasBody = options?.expectedVersion !== undefined || options?.reason !== undefined
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/resume`, {
+    method: 'POST',
+    ...(hasBody ? { body: options } : {}),
+  })
   return parse.createdRun(body)
+}
+
+/** Escalates an active or waiting run to `awaiting_hitl` with a maintainer reason. */
+export async function escalateRun(id: string, input: EscalateRunRequest): Promise<RunSummary> {
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/escalate`, {
+    method: 'POST',
+    body: input,
+  })
+  return parse.createdRun(body)
+}
+
+/** Records an authorized HITL decision (`approve`, `request_changes`, `abort`). */
+export async function hitlDecision(
+  id: string,
+  input: HitlDecisionRequest,
+): Promise<HitlDecisionResult> {
+  const { expectedVersion, ...payload } = input
+  const { body } = await request(`/runs/${encodeURIComponent(id)}/hitl`, {
+    method: 'POST',
+    ...(expectedVersion !== undefined ? { headers: { 'If-Match': String(expectedVersion) } } : {}),
+    body: payload,
+  })
+  return parse.hitlDecisionResult(body)
 }
 
 export async function createRun(input: CreateRunRequest): Promise<RunSummary> {

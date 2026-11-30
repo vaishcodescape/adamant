@@ -1,19 +1,37 @@
 import { useId, type ReactNode } from 'react'
-import { type SandboxResult } from '@adamant/desktop-contract'
+import {
+  type HitlDecisionRecord,
+  type PatchAttemptSummary,
+  type RunEvidenceSummary,
+  type RunTriageEvidence,
+  type SandboxResult,
+} from '@adamant/desktop-contract'
 import { HealDuration, HealEventTime, SandboxVerdictPill } from '@/components/heals/heal-glyphs'
+import { Badge } from '@/components/ui/badge'
 
 interface HealSandboxPaneProps {
   /** Oldest first, as the API returns them. */
   readonly results: ReadonlyArray<SandboxResult>
+  readonly triage?: RunTriageEvidence | null | undefined
+  readonly patchAttempts?: ReadonlyArray<PatchAttemptSummary> | undefined
+  readonly hitlDecisions?: ReadonlyArray<HitlDecisionRecord> | undefined
+  readonly evidenceSummary?: RunEvidenceSummary | undefined
 }
 
 const HEADING_CLASS = 'text-ui-xs font-medium tracking-wide text-muted-foreground uppercase'
 
-/** What the sandbox said about each attempt. */
+/** What the sandbox, triage, patch history, and decision ledger recorded about each attempt. */
 export function HealSandboxPane(props: HealSandboxPaneProps): ReactNode {
-  const { results } = props
+  const { results, triage, patchAttempts, hitlDecisions, evidenceSummary } = props
   const headingId = useId()
-  if (results.length === 0) {
+  const hasAnyEvidence =
+    results.length > 0 ||
+    (triage !== null && triage !== undefined) ||
+    (patchAttempts?.length ?? 0) > 0 ||
+    (hitlDecisions?.length ?? 0) > 0 ||
+    evidenceSummary !== undefined
+
+  if (!hasAnyEvidence) {
     return (
       <div
         data-testid="heal-sandbox-empty"
@@ -29,26 +47,202 @@ export function HealSandboxPane(props: HealSandboxPaneProps): ReactNode {
   return (
     <div data-testid="heal-sandbox" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4">
+        {evidenceSummary ? (
+          <section aria-labelledby={`${headingId}-coverage`} className="flex flex-col gap-2">
+            <h2 id={`${headingId}-coverage`} className={HEADING_CLASS}>
+              Verification coverage &amp; uncertainty
+            </h2>
+            <div className="flex flex-col gap-1.5 rounded-md border border-border/50 bg-card/40 p-3 text-ui-xs">
+              <div>
+                <span className="font-medium text-foreground">Tested checks: </span>
+                {evidenceSummary.testedChecks.length > 0 ? (
+                  <span className="font-mono text-muted-foreground">
+                    {evidenceSummary.testedChecks.join(', ')}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">None recorded</span>
+                )}
+              </div>
+              {evidenceSummary.untestedNote ? (
+                <p className="text-warning-foreground">
+                  <span className="font-medium">Untested: </span>
+                  {evidenceSummary.untestedNote}
+                </p>
+              ) : null}
+              {evidenceSummary.uncertainItems.map((item) => (
+                <p key={item} className="text-muted-foreground">
+                  <span className="font-medium text-foreground">Uncertain: </span>
+                  {item}
+                </p>
+              ))}
+              {evidenceSummary.limitations.map((item) => (
+                <p key={item} className="text-muted-foreground">
+                  <span className="font-medium text-foreground">Limitation: </span>
+                  {item}
+                </p>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {triage ? (
+          <section aria-labelledby={`${headingId}-triage`} className="flex flex-col gap-1.5">
+            <h2 id={`${headingId}-triage`} className={HEADING_CLASS}>
+              Baseline failure triage
+            </h2>
+            <div className="flex flex-col gap-1 rounded-md border border-border/50 bg-card/40 p-3 text-ui-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {triage.category ? (
+                  <Badge variant="muted" size="xs">
+                    {triage.category}
+                  </Badge>
+                ) : null}
+                {triage.reasonCode ? (
+                  <Badge variant="muted" size="xs">
+                    {triage.reasonCode}
+                  </Badge>
+                ) : null}
+                {triage.filePath ? (
+                  <span className="font-mono text-foreground">
+                    {triage.filePath}
+                    {triage.lineNumber !== null ? `:${triage.lineNumber}` : ''}
+                  </span>
+                ) : null}
+              </div>
+              {triage.parsedError ? (
+                <pre className="mt-1 overflow-x-auto rounded bg-muted/40 p-2 font-mono text-ui-xs text-foreground">
+                  {triage.parsedError}
+                </pre>
+              ) : null}
+              {triage.failingTests.length > 0 ? (
+                <p className="text-muted-foreground">
+                  Failing tests: {triage.failingTests.join(', ')}
+                </p>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
         <section aria-labelledby={`${headingId}-attempts`} className="flex flex-col gap-1">
           <h2 id={`${headingId}-attempts`} className={HEADING_CLASS}>
-            Attempts
+            Sandbox executions
           </h2>
-          <ul className="flex flex-col">
-            {results.map((result) => (
-              <li
-                // Attempt numbers repeat when the worker reruns one, so the time is in the key.
-                key={`${String(result.attempt)}-${result.createdAt}`}
-                data-verdict={result.verdict}
-                className="flex min-h-9 items-center gap-3 border-b border-border/40 px-1 text-ui-sm last:border-b-0"
-              >
-                <span className="min-w-0 flex-1 truncate">Attempt {result.attempt}</span>
-                <SandboxVerdictPill verdict={result.verdict} />
-                <HealDuration durationMs={result.durationMs} />
-                <HealEventTime at={result.createdAt} />
-              </li>
-            ))}
-          </ul>
+          {results.length === 0 ? (
+            <p className="text-ui-xs text-muted-foreground">No sandbox executions recorded yet.</p>
+          ) : (
+            <ul className="flex flex-col">
+              {results.map((result) => (
+                <li
+                  // Attempt numbers repeat when the worker reruns one, so the time is in the key.
+                  key={`${String(result.attempt)}-${result.createdAt}`}
+                  data-verdict={result.verdict}
+                  className="flex flex-col gap-1 border-b border-border/40 px-1 py-2 text-ui-sm last:border-b-0"
+                >
+                  <div className="flex min-h-7 items-center gap-3">
+                    <span className="min-w-0 flex-1 truncate">
+                      {result.attempt === 0 ? 'Baseline (attempt 0)' : `Attempt ${result.attempt}`}
+                    </span>
+                    {result.exitCode !== undefined && result.exitCode !== null ? (
+                      <Badge variant="muted" size="xs">
+                        exit {result.exitCode}
+                      </Badge>
+                    ) : null}
+                    <SandboxVerdictPill verdict={result.verdict} />
+                    <HealDuration durationMs={result.durationMs} />
+                    <HealEventTime at={result.createdAt} />
+                  </div>
+                  {(result.commands?.length ?? 0) > 0 ||
+                  result.candidateHash ||
+                  result.artifactRef ? (
+                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-ui-xs text-muted-foreground">
+                      {result.commands && result.commands.length > 0 ? (
+                        <span className="font-mono">cmd: {result.commands.join(' && ')}</span>
+                      ) : null}
+                      {result.candidateHash ? (
+                        <span className="font-mono">hash: {result.candidateHash.slice(0, 12)}</span>
+                      ) : null}
+                      {result.artifactRef ? (
+                        <span className="font-mono">artifact: {result.artifactRef}</span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
+
+        {patchAttempts && patchAttempts.length > 0 ? (
+          <section aria-labelledby={`${headingId}-patches`} className="flex flex-col gap-1">
+            <h2 id={`${headingId}-patches`} className={HEADING_CLASS}>
+              Patch attempt history
+            </h2>
+            <ul className="flex flex-col">
+              {patchAttempts.map((attempt) => (
+                <li
+                  key={attempt.id}
+                  className="flex flex-col gap-0.5 border-b border-border/40 px-1 py-2 text-ui-xs last:border-b-0"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-foreground">
+                      Attempt {attempt.attemptNumber}
+                    </span>
+                    <Badge
+                      variant={
+                        attempt.outcome === 'passed'
+                          ? 'success'
+                          : attempt.outcome === 'failed' || attempt.outcome === 'error'
+                            ? 'destructive'
+                            : 'muted'
+                      }
+                      size="xs"
+                    >
+                      {attempt.outcome}
+                    </Badge>
+                    <span className="font-mono text-muted-foreground">
+                      {attempt.candidateHash.slice(0, 12)}
+                    </span>
+                    <span className="ml-auto">
+                      <HealEventTime at={attempt.createdAt} />
+                    </span>
+                  </div>
+                  {attempt.failureReason ? (
+                    <p className="text-destructive">{attempt.failureReason}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {hitlDecisions && hitlDecisions.length > 0 ? (
+          <section aria-labelledby={`${headingId}-decisions`} className="flex flex-col gap-1">
+            <h2 id={`${headingId}-decisions`} className={HEADING_CLASS}>
+              Maintainer decision ledger
+            </h2>
+            <ul className="flex flex-col">
+              {hitlDecisions.map((decision) => (
+                <li
+                  key={decision.id}
+                  className="flex flex-col gap-0.5 border-b border-border/40 px-1 py-2 text-ui-xs last:border-b-0"
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" size="xs">
+                      {decision.action}
+                    </Badge>
+                    <span className="text-muted-foreground">
+                      by {decision.decidedByUserId.slice(0, 8)} · v{decision.runVersion}
+                    </span>
+                    <span className="ml-auto">
+                      <HealEventTime at={decision.decidedAt} />
+                    </span>
+                  </div>
+                  {decision.reason ? <p className="text-foreground">{decision.reason}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </div>
   )
