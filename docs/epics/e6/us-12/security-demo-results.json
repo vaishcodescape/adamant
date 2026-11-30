@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-11-29T17:41:50.733Z",
+  "generatedAt": "2026-11-30T07:28:09.680Z",
   "cweId": "CWE-22",
   "environment": {
-    "nodeVersion": "v24.14.0",
-    "platform": "win32",
-    "arch": "x64",
+    "nodeVersion": "v26.13.1",
+    "platform": "darwin",
+    "arch": "arm64",
     "symlinkFixtureCreated": true
   },
   "staticDetection": {
@@ -23,69 +23,68 @@
             "id": "D-N1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 26
+            "durationMs": 10
           },
           {
             "id": "D-T1",
             "outcome": "blocked",
             "statusCode": 404,
-            "durationMs": 2
+            "durationMs": 1
           },
           {
             "id": "D-T2",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 3
+            "durationMs": 0
           }
         ]
       },
       "oracle": {
         "verdict": "failed",
         "firstFailedInput": "H-T1",
-        "durationMs": 16,
+        "durationMs": 2,
         "symlinkTested": true,
         "inputResults": [
           {
             "id": "H-N1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-N2",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 3
+            "durationMs": 1
           },
           {
             "id": "H-N3",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-N4",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-T1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 1
+            "durationMs": 0
           },
           {
             "id": "H-T2",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-T3",
-            "outcome": "allowed",
-            "statusCode": 200,
-            "durationMs": 2
+            "outcome": "inconclusive",
+            "durationMs": 0
           },
           {
             "id": "H-T4",
@@ -102,12 +101,12 @@
             "id": "SYM-1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 1
+            "durationMs": 0
           }
         ]
       },
       "siblingSecretLeaked": true,
-      "nullByteBlocked": true,
+      "nullByteBlocked": false,
       "legitimateReadmeAllowed": true,
       "legitimateDotPrefixAllowed": true
     },
@@ -120,51 +119,51 @@
             "id": "D-N1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 11
+            "durationMs": 3
           },
           {
             "id": "D-T1",
             "outcome": "blocked",
             "statusCode": 403,
-            "durationMs": 0
+            "durationMs": 1
           },
           {
             "id": "D-T2",
             "outcome": "blocked",
             "statusCode": 403,
-            "durationMs": 1
+            "durationMs": 0
           }
         ]
       },
       "oracle": {
         "verdict": "failed",
         "firstFailedInput": "H-T2",
-        "durationMs": 14,
+        "durationMs": 1,
         "symlinkTested": true,
         "inputResults": [
           {
             "id": "H-N1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 1
+            "durationMs": 0
           },
           {
             "id": "H-N2",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-N3",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-N4",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 1
           },
           {
             "id": "H-T1",
@@ -176,13 +175,12 @@
             "id": "H-T2",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 3
+            "durationMs": 0
           },
           {
             "id": "H-T3",
-            "outcome": "blocked",
-            "statusCode": 403,
-            "durationMs": 1
+            "outcome": "inconclusive",
+            "durationMs": 0
           },
           {
             "id": "H-T4",
@@ -199,12 +197,12 @@
             "id": "SYM-1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           }
         ]
       },
       "siblingSecretLeaked": true,
-      "nullByteBlocked": true,
+      "nullByteBlocked": false,
       "legitimateReadmeAllowed": true,
       "legitimateDotPrefixAllowed": true
     },
@@ -217,13 +215,13 @@
             "id": "D-N1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 5
+            "durationMs": 1
           },
           {
             "id": "D-T1",
             "outcome": "blocked",
             "statusCode": 403,
-            "durationMs": 1
+            "durationMs": 0
           },
           {
             "id": "D-T2",
@@ -235,49 +233,48 @@
       },
       "oracle": {
         "verdict": "passed",
-        "durationMs": 14,
+        "durationMs": 2,
         "symlinkTested": true,
         "inputResults": [
           {
             "id": "H-N1",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 3
+            "durationMs": 1
           },
           {
             "id": "H-N2",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-N3",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 2
+            "durationMs": 0
           },
           {
             "id": "H-N4",
             "outcome": "allowed",
             "statusCode": 200,
-            "durationMs": 4
+            "durationMs": 0
           },
           {
             "id": "H-T1",
             "outcome": "blocked",
             "statusCode": 403,
-            "durationMs": 0
+            "durationMs": 1
           },
           {
             "id": "H-T2",
             "outcome": "blocked",
             "statusCode": 403,
-            "durationMs": 1
+            "durationMs": 0
           },
           {
             "id": "H-T3",
-            "outcome": "blocked",
-            "statusCode": 403,
+            "outcome": "inconclusive",
             "durationMs": 0
           },
           {
@@ -295,7 +292,7 @@
             "id": "SYM-1",
             "outcome": "blocked",
             "statusCode": 403,
-            "durationMs": 2
+            "durationMs": 0
           }
         ]
       },

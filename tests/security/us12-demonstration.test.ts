@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { describe, it } from 'node:test'
@@ -14,6 +14,23 @@ describe('US-12 supported security property demonstration', () => {
   it('blocks NUL bytes in isSafeFilePath containment check', () => {
     assert.equal(isSafeFilePath('/srv/files', 'readme.txt\0.png'), false)
     assert.equal(isSafeFilePath('/srv/files', 'static/index.html'), true)
+  })
+
+  it('refuses a not-yet-existing file reached through a symlink that leaves the root', async (t) => {
+    const base = await mkdtemp(path.join(tmpdir(), 'adamant-us12-symlink-'))
+    t.after(() => rm(base, { recursive: true, force: true }))
+    const root = path.join(base, 'files')
+    const outside = path.join(base, 'outside')
+    await mkdir(root, { recursive: true })
+    await mkdir(outside, { recursive: true })
+    try {
+      await symlink(outside, path.join(root, 'link'), 'dir')
+    } catch {
+      t.skip('symlinks are not available on this host')
+      return
+    }
+    assert.equal(isSafeFilePath(root, 'link/newfile.txt'), false)
+    assert.equal(isSafeFilePath(root, 'fresh/newfile.txt'), true)
   })
 
   it('proves vulnerable failure, weak-prefix sibling bypass, safe containment, bounded patch gate, and mandatory HITL end-to-end', async () => {

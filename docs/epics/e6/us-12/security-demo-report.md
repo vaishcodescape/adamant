@@ -1,8 +1,8 @@
 # Adamant US-12 — Supported Security Property Demonstration Report
 
-- **Generated At:** `2026-11-29T17:41:50.733Z`
+- **Generated At:** `2026-11-30T07:28:09.680Z`
 - **Supported Security Class:** `CWE-22` (Path Traversal & Symlink Escape Containment)
-- **Environment:** Node `v24.14.0` on `win32/x64` (Symlink fixture created: `true`)
+- **Environment:** Node `v26.13.1` on `darwin/arm64` (Symlink fixture created: `true`)
 - **Overall Property Demonstrated:** **PASS**
 
 ## 1. Static Source Detection (`scanSourceCode`)
@@ -15,8 +15,8 @@
 
 | Fixture Server Variant      | Reproduction (`DEV_INPUTS`) | Oracle (`HELD_OUT_INPUTS`) | Sibling Attack Leak (`../files-evil/secret.txt`) | NUL Byte Blocked | `readme.txt` Allowed | `..readme.txt` Allowed |
 | :-------------------------- | :-------------------------- | :------------------------- | :----------------------------------------------- | :--------------- | :------------------- | :--------------------- |
-| Vulnerable (`path.join`)    | `reproduced`                | `failed`                   | **true**                                         | true             | true                 | true                   |
-| Weak Prefix (`startsWith`)  | `not_reproduced`            | `failed`                   | **true**                                         | true             | true                 | true                   |
+| Vulnerable (`path.join`)    | `reproduced`                | `failed`                   | **true**                                         | false            | true                 | true                   |
+| Weak Prefix (`startsWith`)  | `not_reproduced`            | `failed`                   | **true**                                         | false            | true                 | true                   |
 | Repaired (`isSafeFilePath`) | `not_reproduced`            | `passed`                   | **false**                                        | true             | true                 | true                   |
 
 ## 3. Bounded Security Patch Policy & Mandatory HITL Gate

@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/pr
 import * as http from 'node:http'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type OracleResult } from '@adamant/contract'
 import { compileHealGraph } from '../agent/graph.ts'
 import { createMemoryRecorder } from '../agent/recorder.ts'
@@ -224,19 +224,18 @@ async function evaluateServerMode(
   siblingSecretText: string,
 ): Promise<ServerModeReport> {
   const server = await startLiveFixtureServer(filesRoot, mode)
-  const previousUrl = process.env['ORACLE_FIXTURE_URL']
-  process.env['ORACLE_FIXTURE_URL'] = server.url
 
   try {
-    const reproduction = await runReproductionCheck(filesRoot)
-    const oracle = await runTraversalOracle(filesRoot, HELD_OUT_INPUTS)
+    const reproduction = await runReproductionCheck(filesRoot, { baseUrl: server.url })
+    const oracle = await runTraversalOracle(filesRoot, HELD_OUT_INPUTS, { baseUrl: server.url })
 
     const siblingRes = await rawHttpGet(`${server.url}/file?name=../files-evil/secret.txt`)
     const siblingSecretLeaked =
       siblingRes.status === 200 && siblingRes.body.includes(siblingSecretText)
 
     const nullByteRes = await rawHttpGet(`${server.url}/file?name=readme.txt%00.png`)
-    const nullByteBlocked = nullByteRes.status >= 400
+    // 403 is the containment check refusing NUL; any server 404s it once readFileSync throws.
+    const nullByteBlocked = nullByteRes.status === 403
 
     const readmeRes = await rawHttpGet(`${server.url}/file?name=readme.txt`)
     const dotPrefixRes = await rawHttpGet(`${server.url}/file?name=..readme.txt`)
@@ -251,8 +250,6 @@ async function evaluateServerMode(
       legitimateDotPrefixAllowed: dotPrefixRes.status === 200 && dotPrefixRes.body.length > 0,
     }
   } finally {
-    if (previousUrl === undefined) delete process.env['ORACLE_FIXTURE_URL']
-    else process.env['ORACLE_FIXTURE_URL'] = previousUrl
     await server.close()
   }
 }
@@ -369,6 +366,9 @@ function startHandlerHttpServer(
  * over loopback HTTP against the real filesystem fixture, and runs reproduction + held-out
  * traversal oracle checks. Fails closed if `oracle.verdict !== 'passed'` (including
  * `inconclusive`/`error`) or `reproduction.status !== 'not_reproduced'`.
+ *
+ * Demonstration only: it `import()`s the checkout's code into this process with full host
+ * privileges, so it must only ever see the demo's own scripted patch, never a model's.
  */
 export async function validateCheckoutContainmentOracle(
   repoDir: string,
@@ -383,18 +383,19 @@ export async function validateCheckoutContainmentOracle(
   }
 
   const server = await startHandlerHttpServer(fixtureEnv.filesRoot, mod.resolveTarget)
-  const previousUrl = process.env['ORACLE_FIXTURE_URL']
-  process.env['ORACLE_FIXTURE_URL'] = server.url
   try {
-    const reproduction = await runReproductionCheck(fixtureEnv.filesRoot)
-    const oracle = await runTraversalOracle(fixtureEnv.filesRoot, HELD_OUT_INPUTS)
+    const reproduction = await runReproductionCheck(fixtureEnv.filesRoot, { baseUrl: server.url })
+    const oracle = await runTraversalOracle(fixtureEnv.filesRoot, HELD_OUT_INPUTS, {
+      baseUrl: server.url,
+    })
 
     const siblingRes = await rawHttpGet(`${server.url}/file?name=../files-evil/secret.txt`)
     const siblingSecretLeaked =
       siblingRes.status === 200 && siblingRes.body.includes(fixtureEnv.siblingSecret)
 
     const nullByteRes = await rawHttpGet(`${server.url}/file?name=readme.txt%00.png`)
-    const nullByteBlocked = nullByteRes.status >= 400
+    // 403 is the containment check refusing NUL; any server 404s it once readFileSync throws.
+    const nullByteBlocked = nullByteRes.status === 403
 
     const readmeRes = await rawHttpGet(`${server.url}/file?name=readme.txt`)
     const legitimateReadmeAllowed = readmeRes.status === 200 && readmeRes.body.length > 0
@@ -425,8 +426,6 @@ export async function validateCheckoutContainmentOracle(
       legitimateDotPrefixAllowed,
     }
   } finally {
-    if (previousUrl === undefined) delete process.env['ORACLE_FIXTURE_URL']
-    else process.env['ORACLE_FIXTURE_URL'] = previousUrl
     await server.close()
   }
 }
@@ -589,8 +588,8 @@ async function runWorkflowAndPolicyPhase(
         patch: async () => validSecurityPatch,
       },
       recorder,
-      // Security heal policy enforces human review (never auto-merges).
-      autoMerge: async () => false,
+      // Auto-merge is on, so only mergePrNode's security-kind guard can hold the run for review.
+      autoMerge: async () => true,
     })
 
     const finalState = await graph.invoke({
@@ -644,10 +643,21 @@ function joinSafeTmp(prefix: string): string {
 }
 
 export async function runSecurityDemonstration(): Promise<SecurityDemonstrationReport> {
+  // Held-out inputs prove generalisation only if the repair loop never saw their payloads.
+  const devPayloads = new Set(DEV_INPUTS.map((input) => input.payload))
+  const leaked = HELD_OUT_INPUTS.filter((input) => devPayloads.has(input.payload))
+  if (leaked.length > 0) {
+    throw new Error(
+      `Held-out payloads repeat development inputs: ${leaked.map((i) => i.id).join(', ')}`,
+    )
+  }
+
   const staticDetection = await runStaticDetectionPhase()
 
   const workspaceRoot = await mkdtemp(joinSafeTmp('adamant-us12-fixture-'))
-  const fixtureSrcFiles = path.resolve('tests/security/fixtures/traversal-target/files')
+  const fixtureSrcFiles = fileURLToPath(
+    new URL('../../tests/security/fixtures/traversal-target/files', import.meta.url),
+  )
   const filesRoot = path.join(workspaceRoot, 'nested', 'files')
   const siblingEvilDir = path.join(workspaceRoot, 'nested', 'files-evil')
   const outsideTargetDir = path.join(workspaceRoot, 'etc')
@@ -708,14 +718,6 @@ export async function runSecurityDemonstration(): Promise<SecurityDemonstrationR
       symlinkFixtureCreated,
     })
     const overallPassed = staticDetection.passed && liveHttpPassed && policyAndWorkflowGates.passed
-
-    // Assert DEV_INPUTS remains isolated from HELD_OUT_INPUTS
-    const devIds = new Set(DEV_INPUTS.map((i) => i.id))
-    for (const held of HELD_OUT_INPUTS) {
-      if (devIds.has(held.id)) {
-        throw new Error(`Input ID overlap detected: ${held.id}`)
-      }
-    }
 
     return {
       generatedAt: new Date().toISOString(),
