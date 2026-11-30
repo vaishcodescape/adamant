@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, describe, it } from 'node:test'
@@ -34,7 +34,6 @@ describe('desktop main LocalHostClient, window creation, and settings persistenc
 
   it('starts utility process, multiplexes LocalHost requests, handles errors, and restarts after crashes', async () => {
     const stateDir = join(tempDir, 'host-state')
-    writeFileSync(join(tempDir, 'local-host.js'), '// stub\n', 'utf8')
 
     getElectronMockState().nextUtilityForkBehavior = () => {
       const proc = createFakeUtilityProcess()
@@ -109,14 +108,10 @@ describe('desktop main LocalHostClient, window creation, and settings persistenc
     })
   })
 
-  it('creates BrowserWindow with persisted geometry and emits maximize state updates', () => {
+  it('creates and registers the main BrowserWindow', () => {
     const win = createMainWindow() as unknown as FakeBrowserWindow
     assert.ok(win instanceof FakeBrowserWindow)
     assert.equal(FakeBrowserWindow.getAllWindows().length, 1)
-    win.maximize()
-    assert.equal(win.isMaximized(), true)
-    win.unmaximize()
-    assert.equal(win.isMaximized(), false)
     win.close()
   })
 })

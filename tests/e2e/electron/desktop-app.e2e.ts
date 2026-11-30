@@ -42,7 +42,7 @@ function startMockApiServer(): Promise<{ server: Server; url: string }> {
 }
 
 test.describe('Electron Desktop App Real Binary E2E', () => {
-  test('launches securely, enforces contextIsolation/sandbox, renders Auth landing, and passes WCAG checks', async () => {
+  test('launches securely, enforces contextIsolation/sandbox, renders Auth landing, and keeps keyboard focus reachable', async () => {
     const userDataDir = mkdtempSync(join(tmpdir(), 'adamant-e2e-userdata-'))
     const { server, url: apiUrl } = await startMockApiServer()
 

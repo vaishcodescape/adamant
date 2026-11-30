@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { sql } from 'drizzle-orm'
 import {
   describeUnavailableReason,
   healChoices,
@@ -329,6 +328,5 @@ describe('security scan-status and enqueue helpers', () => {
       scannedSha: 'a'.repeat(40),
     })
     assert.equal(queries.length, 3)
-    assert.ok(sql`select 1`)
   })
 })

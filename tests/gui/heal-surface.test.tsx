@@ -77,13 +77,12 @@ describe('GUI: HealSurface lifecycle rendering and controls', () => {
       expect(screen.getAllByText('Running').length).toBeGreaterThan(0)
     })
 
-    const stopBtn = screen.queryByRole('button', { name: /stop/i })
-    if (stopBtn) {
-      await user.click(stopBtn)
-      await waitFor(() => {
-        expect(stopRun).toHaveBeenCalledWith('run-1')
-      })
-    }
+    // Stopping goes through the supervision panel: Cancel, then confirm.
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel run' }))
+    await waitFor(() => {
+      expect(stopRun).toHaveBeenCalledWith('run-1', { expectedVersion: 1 })
+    })
   })
 
   it('renders error notice when getRun fails while signed in', async () => {

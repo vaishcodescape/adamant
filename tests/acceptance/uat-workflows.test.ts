@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { afterEach, describe, it } from 'node:test'
 import { createServerApp } from '../../server/api/server.ts'
+import { createWebhookService } from '../../server/api/services/webhookService.ts'
+import { createMemoryWebhookStore } from '../../server/api/services/webhookStore.ts'
 import { createGithubWebhookRoute } from '../../server/api/webhooks/github.ts'
 import { SessionTextRedactor } from '../../server/orchestrator/session-redactor.ts'
 import { validateBoundedPatch } from '../../server/security/bounded-patch-policy.ts'
@@ -14,29 +16,28 @@ describe('Acceptance Testing (UAT End-to-End Workflows)', () => {
 
   it('AT-01: Signed failed workflow_run webhook queues heal run once and deduplicates replay', async () => {
     process.env.GITHUB_WEBHOOK_SECRET = 'uat-webhook-secret'
-    const deliveries = new Set<string>()
-    const queuedRuns: Array<{ id: string; sha: string }> = []
+    // The real webhook service and store, so the dedup under test is the product's, not a stub's.
+    const store = createMemoryWebhookStore()
+    const webhook = createGithubWebhookRoute(createWebhookService({ store }))
 
-    const webhook = createGithubWebhookRoute({
-      processEvent: async (deliveryId) => {
-        if (deliveries.has(deliveryId)) {
-          return { runId: null }
-        }
-        deliveries.add(deliveryId)
-        queuedRuns.push({ id: `run-${deliveryId}`, sha: 'abc123' })
-        return { runId: `run-${deliveryId}` }
-      },
-    })
-
+    const repository = {
+      id: 1,
+      name: 'app',
+      full_name: 'org/app',
+      default_branch: 'main',
+      owner: { login: 'org' },
+    }
     const payload = JSON.stringify({
       action: 'completed',
+      installation: { id: 7, account: { login: 'org', type: 'Organization' } },
+      repository,
       workflow_run: {
         id: 88,
         conclusion: 'failure',
         head_sha: 'abc123',
         head_branch: 'main',
+        head_repository: { id: repository.id },
       },
-      repository: { id: 1, full_name: 'org/app', default_branch: 'main' },
     })
     const sig = `sha256=${createHmac('sha256', 'uat-webhook-secret').update(payload).digest('hex')}`
     const headers = {
@@ -47,12 +48,15 @@ describe('Acceptance Testing (UAT End-to-End Workflows)', () => {
 
     const first = await webhook.request('/', { method: 'POST', body: payload, headers })
     assert.equal(first.status, 202)
-    const firstJson = (await first.json()) as Record<string, unknown>
-    assert.ok(firstJson && typeof firstJson === 'object')
+    assert.equal(store.queuedRuns.length, 1)
+    assert.equal(store.queuedRuns[0]?.sourceSha, 'abc123')
+    assert.equal(store.enqueuedRuns.length, 1)
 
     const replay = await webhook.request('/', { method: 'POST', body: payload, headers })
     assert.equal(replay.status, 202)
-    assert.equal(queuedRuns.length, 1)
+    assert.deepEqual(await replay.json(), { message: 'Duplicate delivery ignored' })
+    assert.equal(store.queuedRuns.length, 1)
+    assert.equal(store.enqueuedRuns.length, 1)
   })
 
   it('AT-02: Session authentication protects routes and blocks explicit invalid header fallback', async () => {

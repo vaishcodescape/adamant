@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -238,6 +237,5 @@ describe('desktop main IPC handle wrapper and all 16 domain handlers', () => {
       hostRequests.map((r) => r.method),
       ['repositories', 'workflows', 'cancel'],
     )
-    assert.ok(typeof EventEmitter === 'function')
   })
 })

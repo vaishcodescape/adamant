@@ -35,6 +35,14 @@ export default tseslint.config(
       'stryker.config.mjs',
     ],
     languageOptions: {
+      globals: { ...globals.node },
+    },
+  },
+
+  // GUI tests run in jsdom: browser globals there, and nowhere else outside the renderer.
+  {
+    files: ['tests/gui/**/*.{ts,tsx}'],
+    languageOptions: {
       globals: { ...globals.node, ...globals.browser },
     },
   },

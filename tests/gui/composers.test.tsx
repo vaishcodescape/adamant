@@ -45,8 +45,7 @@ describe('GUI: HomeComposer mode switching and prompt interactions', () => {
     useComposerStore.setState({ mode: 'agent' })
     renderWithProviders(<HomeComposer workspaceSlot={null} active={true} />)
 
-    await waitFor(() => {
-      expect(screen.getAllByRole('button').length).toBeGreaterThan(0)
-    })
+    const send = await screen.findByRole('button', { name: 'Send' })
+    expect(send).toHaveAttribute('aria-disabled', 'true')
   })
 })

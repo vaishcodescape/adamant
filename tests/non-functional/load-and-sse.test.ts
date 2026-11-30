@@ -15,7 +15,7 @@ describe('NFR Performance & Load: API throughput and SSE fan-out', () => {
     }
   })
 
-  it('sustains high-concurrency GET /health traffic with zero errors and sub-100ms p99 latency', async () => {
+  it('sustains high-concurrency GET /health traffic with zero errors and sub-250ms p99 latency', async () => {
     const app = createServerApp(undefined, {
       authenticate: async () => null,
     })
