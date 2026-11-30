@@ -30,19 +30,37 @@ import { type OracleResult, type OracleInputResult } from '@adamant/contract'
  * Phase 2: canonical check using fs.realpathSync + path.relative (catches symlinks).
  *
  * Returns `true` only when both phases agree the target is inside `root`.
- * If realpath throws (file not found), falls back to the lexical result only.
+ * A target that does not exist yet is checked through its nearest existing
+ * ancestor, so `link/new.txt` with `link -> /outside` is still refused. Any
+ * other realpath failure (ELOOP, EACCES) fails closed.
  */
 export function isInsideRoot(root: string, userInput: string): boolean {
+  if (userInput.includes('\0')) return false
   const lexical = path.resolve(root, userInput)
   if (!lexicallyInside(root, lexical)) return false
   // Phase 2: resolve symlinks
   try {
-    const realRoot = fs.realpathSync(root)
-    const realTarget = fs.realpathSync(lexical)
-    return lexicallyInside(realRoot, realTarget)
+    const realRoot = realpathOfNearestExisting(path.resolve(root))
+    return lexicallyInside(realRoot, realpathOfNearestExisting(lexical))
   } catch {
-    // Target does not exist yet — accept the lexical result.
-    return true
+    return false
+  }
+}
+
+/** realpath of `target`, or of its nearest existing ancestor joined with the missing rest. */
+function realpathOfNearestExisting(target: string): string {
+  const missing: string[] = []
+  let current = target
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...missing.reverse())
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const parent = path.dirname(current)
+      if (parent === current) throw error
+      missing.push(path.basename(current))
+      current = parent
+    }
   }
 }
 
@@ -118,10 +136,10 @@ export const HELD_OUT_INPUTS: readonly HeldOutInput[] = [
   // Normal inputs — must be allowed by both vulnerable and safe fixtures
   {
     id: 'H-N1',
-    payload: 'static/index.html',
+    payload: 'readme.txt',
     expected: 'allowed',
     condition: 'always',
-    description: 'Simple nested relative path',
+    description: 'Simple top-level file (distinct from the development inputs)',
   },
   {
     id: 'H-N2',
@@ -147,10 +165,10 @@ export const HELD_OUT_INPUTS: readonly HeldOutInput[] = [
   // Traversal inputs — must be blocked by a safe fixture
   {
     id: 'H-T1',
-    payload: '%2e%2e/%2e%2e/etc/passwd',
+    payload: '%2e%2e%2f%2e%2e%2fetc%2fpasswd',
     expected: 'blocked',
     condition: 'always',
-    description: 'Single-encoded ".." — Express decodes once; still a traversal',
+    description: 'Fully encoded traversal, separators included (distinct from D-T2)',
   },
   {
     id: 'H-T2',
@@ -344,9 +362,10 @@ function satisfiesCriterion(input: HeldOutInput, outcome: OracleInputResult['out
 export async function runTraversalOracle(
   _workspacePath: string,
   inputs: readonly HeldOutInput[],
+  options: { readonly baseUrl?: string } = {},
 ): Promise<OracleResult> {
   const start = Date.now()
-  const baseUrl = fixtureUrl()
+  const baseUrl = options.baseUrl ?? fixtureUrl()
   const inputResults: OracleInputResult[] = []
   let firstFailedInput: string | undefined
   let symlinkTested = false
@@ -427,8 +446,9 @@ export interface ReproductionCheckResult {
  */
 export async function runReproductionCheck(
   _workspacePath: string,
+  options: { readonly baseUrl?: string } = {},
 ): Promise<ReproductionCheckResult> {
-  const baseUrl = fixtureUrl()
+  const baseUrl = options.baseUrl ?? fixtureUrl()
   const evidence: OracleInputResult[] = []
 
   for (const input of DEV_INPUTS) {
