@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
-import { type Db } from '../../server/db/client.ts'
+import { runs, type Db } from '../../server/db/client.ts'
 import { createPostgresRunApiStore } from '../../server/api/services/runStore.ts'
 import { createTestFaultInjector } from '../../server/shared/fault-injection.ts'
 import {
@@ -206,9 +206,12 @@ describe('E7 US-02 — Job Creation and Coordinator Crash Recovery', () => {
                 }),
               }),
             }),
-            update: () => ({
+            update: (table: unknown) => ({
               set: (values: Record<string, unknown>) => ({
                 where: () => {
+                  // Only the runs row is modelled. Ending a run also reopens its
+                  // security findings (status 'open'), which must not land on the run.
+                  if (table !== runs) return { returning: async () => [] }
                   Object.assign(runState, {
                     ...(values.status !== undefined ? { status: String(values.status) } : {}),
                     ...(values.leaseOwner !== undefined
