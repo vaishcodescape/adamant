@@ -495,6 +495,7 @@ export function compileDeepHealGraph(
     recorder: RunRecorder
     autoMerge?: () => Promise<boolean>
     setRunKind?: (kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
+    faultInjector?: Parameters<typeof compileHealGraph>[0]['faultInjector']
   },
   options: DeepRepairOptions & HealRouteOptions & { checkpointer?: BaseCheckpointSaver } = {},
 ) {

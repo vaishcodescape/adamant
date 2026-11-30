@@ -1,5 +1,6 @@
 import { type FailureContext } from './triage.ts'
 import { type RunRecorder } from './recorder.ts'
+import { type FaultInjector } from '../shared/fault-injection.ts'
 
 export interface PullRequestRef {
   readonly number: number
@@ -212,6 +213,8 @@ interface RunDependencies {
    * Updates the run kind ('ci', 'cd', 'security', 'conflict') in the database.
    */
   readonly setRunKind?: (kind: 'ci' | 'cd' | 'security' | 'conflict') => Promise<void>
+  /** Test-only deterministic fault injection hook (no-op in production). */
+  readonly faultInjector?: FaultInjector | undefined
 }
 
 export type AgentDependencies = RunDependencies &

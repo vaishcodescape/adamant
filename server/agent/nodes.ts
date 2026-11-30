@@ -19,6 +19,7 @@ import {
   unfixableFailureReason,
 } from './public-errors.ts'
 import { NO_CANDIDATE_HASH, redactText } from './recorder.ts'
+import { resolveFaultInjector } from '../shared/fault-injection.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
@@ -44,6 +45,7 @@ function previousAttempt(state: AgentState): PreviousAttempt | null {
 }
 
 export const createNodes = (deps: AgentDependencies) => {
+  const faults = resolveFaultInjector(deps.faultInjector)
   const gateway = (state: AgentState) =>
     new SecureGitClient(deps.git, state.runId, deps.recorder, {
       kind: state.kind,
@@ -52,6 +54,7 @@ export const createNodes = (deps: AgentDependencies) => {
 
   return {
     retrieveNode: async (state: AgentState): Promise<Partial<AgentState>> => {
+      await faults.check('repair.retrieve.before', { runId: state.runId })
       const git = gateway(state)
       const startTime = performance.now()
       let kind = state.kind ?? 'ci'
@@ -165,6 +168,7 @@ export const createNodes = (deps: AgentDependencies) => {
 
       let reproduction: string | null = state.reproduction ?? null
       if (!reproduction && deps.sandbox.reproduce && kind !== 'security') {
+        await faults.check('validation.repro.before', { runId: state.runId })
         try {
           const outcome = await deps.sandbox.reproduce(failure.failingTests)
           if (outcome?.verdict === 'pass') {
@@ -287,6 +291,10 @@ export const createNodes = (deps: AgentDependencies) => {
       let findings: Partial<AgentState> = { untestedCandidate: null }
       const untested = state.untestedCandidate
       try {
+        await faults.check('repair.generate.before', {
+          runId: state.runId,
+          attempt: attemptNumber,
+        })
         if (untested) {
           await deps.recorder.audit('run.candidate_resumed', { attempt: attemptNumber })
           findings = {
@@ -314,6 +322,10 @@ export const createNodes = (deps: AgentDependencies) => {
             previousAttempt: previousAttempt(state),
           })
         }
+        await faults.check('repair.generate.after', {
+          runId: state.runId,
+          attempt: attemptNumber,
+        })
       } catch (error) {
         // A reply the model did not finish or a candidate refused during repair is a
         // spent attempt with a known cause, not a crashed run; anything else is still one.
@@ -374,6 +386,7 @@ export const createNodes = (deps: AgentDependencies) => {
       }
 
       try {
+        await faults.check('repair.patch.apply', { runId: state.runId, attempt: attemptNumber })
         await gateway(state).applyPatch(patch)
       } catch (error) {
         const failureReason = error instanceof Error ? error.message : String(error)
@@ -443,6 +456,10 @@ export const createNodes = (deps: AgentDependencies) => {
           ? { focus: state.failure.failingTests }
           : {}),
       }
+      await faults.check('validation.sandbox.before', {
+        runId: state.runId,
+        attempt: state.attemptNumber,
+      })
       let outcome = await deps.sandbox.runValidation(validation)
 
       // `docker run` does not start the daemon. A dead engine is an infra error here, so start
@@ -477,6 +494,10 @@ export const createNodes = (deps: AgentDependencies) => {
         )
       }
 
+      await faults.check('validation.sandbox.after', {
+        runId: state.runId,
+        attempt: state.attemptNumber,
+      })
       // The merge gate reads this row back, so it is written before any push.
       await deps.recorder.sandboxResult({
         attemptNumber: state.attemptNumber,
@@ -488,6 +509,10 @@ export const createNodes = (deps: AgentDependencies) => {
         ...(outcome.durationMs === undefined ? {} : { durationMs: outcome.durationMs }),
       })
 
+      await faults.check('validation.sandbox.persist', {
+        runId: state.runId,
+        attempt: state.attemptNumber,
+      })
       await deps.recorder.patchAttempt({
         attemptNumber: state.attemptNumber,
         candidateHash: state.candidateHash,
@@ -661,6 +686,10 @@ export const createNodes = (deps: AgentDependencies) => {
 
         // Pre-flight lookup: fail transparently on API/network errors (do NOT convert to null)
         // and halt safely without committing/pushing on merged, human-closed, unverified, or diverged PRs.
+        await faults.check('github.pr.find', {
+          runId: state.runId,
+          attempt: state.attemptNumber,
+        })
         const existingPr = await git.findPr(branch)
         if (existingPr) {
           const preflightOutcome = await dispatchPullRequestOutcome(existingPr, 'preflight')
@@ -668,10 +697,26 @@ export const createNodes = (deps: AgentDependencies) => {
         }
 
         // One push, after the pass. See docs/performance.md.
+        await faults.check('git.commit.before', {
+          runId: state.runId,
+          attempt: state.attemptNumber,
+        })
         await git.commit(buildCommitMessage(state.failure, state.runId, state.kind))
+        await faults.check('git.push.before', {
+          runId: state.runId,
+          attempt: state.attemptNumber,
+        })
         const headSha = await git.push(branch)
+        await faults.check('git.push.after', {
+          runId: state.runId,
+          attempt: state.attemptNumber,
+        })
 
         const body = buildBody()
+        await faults.check('github.pr.open', {
+          runId: state.runId,
+          attempt: state.attemptNumber,
+        })
         const pr = await git.openPr(
           branch,
           state.repository.defaultBranch,
@@ -763,6 +808,10 @@ export const createNodes = (deps: AgentDependencies) => {
         // graph state, so passing state to both sides cannot make the gateway's
         // cross-check vacuous.
         const published = await deps.recorder.publishedPrNumber()
+        await faults.check('github.pr.merge', {
+          runId: state.runId,
+          attempt: state.attemptNumber,
+        })
         await gateway(state).mergePr(state.prNumber, published)
         await deps.recorder.audit('run.merged', { prNumber: state.prNumber, prUrl: state.prUrl })
 
