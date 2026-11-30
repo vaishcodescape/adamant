@@ -6,3 +6,7 @@ pnpm-lock.yaml
 # would only create churn.
 server/db/drizzle
 apps/desktop/src/renderer/routeTree.gen.ts
+reports
+.stryker-tmp
+playwright-report
+test-results

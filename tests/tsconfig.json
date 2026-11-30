@@ -9,5 +9,12 @@
     "noEmit": true
   },
   "include": ["./**/*.ts"],
-  "exclude": ["./security/fixtures/**"]
+  "exclude": [
+    "./security/fixtures/**",
+    "./gui/**",
+    "./helpers/electron-mock.ts",
+    "./electron/preload/**",
+    "./electron/ipc/**",
+    "./electron/main/**"
+  ]
 }

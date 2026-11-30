@@ -37,10 +37,13 @@ export class LocalHostClient {
   private startedAt = 0
   private abandonRestart: (() => void) | undefined
 
-  constructor(
-    private directory: string,
-    private controlEnv: Record<string, string> = {},
-  ) {
+  private directory: string
+  private controlEnv: Record<string, string>
+
+  // Plain fields, not parameter properties, so Node's type stripping can load this file in tests.
+  constructor(directory: string, controlEnv: Record<string, string> = {}) {
+    this.directory = directory
+    this.controlEnv = controlEnv
     this.launch()
   }
 

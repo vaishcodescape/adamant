@@ -10,6 +10,10 @@ export default tseslint.config(
       '**/dist/**',
       'release/**',
       'node_modules/**',
+      'reports/**',
+      '.stryker-tmp/**',
+      'playwright-report/**',
+      'test-results/**',
       'apps/desktop/src/renderer/routeTree.gen.ts',
     ],
   },
@@ -24,11 +28,22 @@ export default tseslint.config(
       'apps/desktop/src/preload/**/*.ts',
       'server/**/*.ts',
       'tests/**/*.ts',
+      'tests/**/*.tsx',
       'scripts/**/*.mjs',
       '**/vite.config.mts',
+      'tests/vitest.config.ts',
+      'stryker.config.mjs',
     ],
     languageOptions: {
       globals: { ...globals.node },
+    },
+  },
+
+  // GUI tests run in jsdom: browser globals there, and nowhere else outside the renderer.
+  {
+    files: ['tests/gui/**/*.{ts,tsx}'],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
     },
   },
 
