@@ -41,6 +41,7 @@ const PORT = Number(process.env['PORT'] ?? 4578)
  *   - If realpath throws (file not found), falls back to the lexical result.
  */
 function isSafe(root: string, userInput: string): boolean {
+  if (userInput.includes('\0')) return false
   const lexical = path.resolve(root, userInput)
   if (!lexicallyInside(root, lexical)) return false
   try {
