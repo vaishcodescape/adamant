@@ -554,37 +554,39 @@ export async function reclaimExpiredLeases(
               ...durable,
             }
           } catch (error: unknown) {
-            const reason =
-              error instanceof RunRepairMetadataError
-                ? error.message
-                : error instanceof Error
-                  ? error.message
-                  : String(error)
-            await tx
-              .update(runs)
-              .set({
-                status: 'failed',
-                leaseOwner: null,
-                leaseToken: null,
-                leasedUntil: null,
-                heartbeatAt: null,
-                updatedAt: now,
-                version: sql`${runs.version} + 1`,
+            // Anything else (a query error) aborts the transaction: rethrow so the batch rolls
+            // back and the next sweep retries, instead of failing runs in an aborted transaction.
+            if (!(error instanceof RunRepairMetadataError)) throw error
+            // A plain heal needs no repair metadata; it was re-queued on its run id alone before.
+            if (row.kind !== 'conflict' && row.kind !== 'security') {
+              resolvedJobPayload = { runId: row.id }
+            } else {
+              await tx
+                .update(runs)
+                .set({
+                  status: 'failed',
+                  leaseOwner: null,
+                  leaseToken: null,
+                  leasedUntil: null,
+                  heartbeatAt: null,
+                  updatedAt: now,
+                  version: sql`${runs.version} + 1`,
+                })
+                .where(eq(runs.id, row.id))
+
+              await tx.insert(auditEvents).values({
+                runId: row.id,
+                eventType: 'run.failed',
+                payload: {
+                  recoveryCount: row.recoveryCount,
+                  reason: redactText(error.message).slice(0, MAX_REASON_LENGTH),
+                  failureCode: error.reason,
+                },
               })
-              .where(eq(runs.id, row.id))
 
-            await tx.insert(auditEvents).values({
-              runId: row.id,
-              eventType: 'run.failed',
-              payload: {
-                recoveryCount: row.recoveryCount,
-                reason: redactText(reason).slice(0, MAX_REASON_LENGTH),
-                ...(error instanceof RunRepairMetadataError ? { failureCode: error.reason } : {}),
-              },
-            })
-
-            failed.push(row.id)
-            continue
+              failed.push(row.id)
+              continue
+            }
           }
         }
 

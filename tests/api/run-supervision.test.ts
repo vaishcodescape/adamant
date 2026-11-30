@@ -5,6 +5,7 @@ import { createActivityRoute } from '../../server/api/routes/activity.ts'
 import { createRunsRoute } from '../../server/api/routes/runs.ts'
 import { createActivityService } from '../../server/api/services/activityService.ts'
 import { createMemoryRunApiStore } from '../../server/api/services/runStore.ts'
+import { extractRunReasons } from '../../server/api/services/run-telemetry.ts'
 import { Hono } from 'hono'
 
 const REPO_A = '11111111-1111-4111-8111-111111111111'
@@ -449,5 +450,72 @@ describe('US-10 run supervision API & store', () => {
       reason: 'Maintainer stopped',
     })
     assert.equal(stopRes?.stopped, true)
+  })
+})
+
+describe('US-10 review follow-ups', () => {
+  const event = (eventType: string, payload: Record<string, unknown> = {}, minute = 0) => ({
+    id: `evt-${eventType}-${minute}`,
+    runId: 'run-1',
+    eventType,
+    payload,
+    actorUserId: null,
+    createdAt: new Date(Date.UTC(2026, 10, 30, 12, minute)).toISOString(),
+  })
+
+  it('reports a maintainer HITL abort reason from the run.hitl_aborted event', () => {
+    const reasons = extractRunReasons(
+      [event('run.hitl_aborted', { reason: 'unsafe migration' })],
+      [],
+    )
+    assert.equal(reasons.cancellationReason, 'unsafe migration')
+    const fallback = extractRunReasons([event('run.hitl_aborted', { reason: null })], [])
+    assert.equal(fallback.cancellationReason, 'Aborted by maintainer decision')
+  })
+
+  it('drops failure, cancellation, and escalation reasons recorded before a resume', () => {
+    const reasons = extractRunReasons(
+      [
+        event('run.failed', { reason: 'sandbox fail' }, 0),
+        event('run.stopped', { reason: 'paused' }, 1),
+        event('run.escalated', { reason: 'needs review' }, 2),
+        event('run.resumed', {}, 3),
+      ],
+      [],
+    )
+    assert.deepEqual(reasons, {
+      escalationReason: null,
+      cancellationReason: null,
+      failureReason: null,
+    })
+  })
+
+  it('rejects an If-Match header that is not a run version instead of ignoring it', async () => {
+    const store = createMemoryRunApiStore()
+    const created = await store.create({
+      repositoryId: REPO_A,
+      sourceSha: SHA_A,
+      idempotencyKey: 'k-if-match',
+      userId: 'user-1',
+    })
+    const app = buildApp(store)
+    for (const [path, body] of [
+      ['stop', undefined],
+      ['escalate', { reason: 'Needs a maintainer' }],
+      ['hitl', { action: 'approve' }],
+    ] as const) {
+      const res = await app.request(`/${created.run.id}/${path}`, {
+        method: 'POST',
+        headers: {
+          ...authHeader(),
+          'If-Match': 'W/"5"',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+      assert.equal(res.status, 400, `${path} must reject a malformed If-Match`)
+    }
+    const after = await store.detail('user-1', created.run.id)
+    assert.equal(after?.run.status, created.run.status)
   })
 })

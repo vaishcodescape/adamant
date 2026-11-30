@@ -424,7 +424,14 @@ export async function graphStep(
   }
 
   try {
-    if (run.repairMetadataError) {
+    const payloadCarriesRepair =
+      typeof payload === 'object' &&
+      payload !== null &&
+      ('conflictRepair' in payload ||
+        'vulnerabilityRepair' in payload ||
+        'codeVulnerabilityRepair' in payload)
+    // The DB copy is only a fallback; the kind checks below still fail closed without either.
+    if (run.repairMetadataError && !payloadCarriesRepair) {
       throw new RunRepairMetadataError(run.repairMetadataError)
     }
 

@@ -255,6 +255,8 @@ export async function syncGithub(
                     await tx.recordAudit(queued, 'run.queued', {
                       via: 'security-sync',
                       vulnerabilityRepair,
+                      // Resume and lease recovery rebuild the job from this event.
+                      ...(upgradeDiff ? { upgradeDiff } : {}),
                       repository: `${repo.owner}/${repo.name}`,
                     })
                     await store.markFindingFixing?.(vuln.findingId, queued)

@@ -298,8 +298,11 @@ export function registerRunsIpc(): void {
   )
   handle(IpcChannel.RunsEscalate, async (_event, id: unknown, request: unknown) => {
     const rId = runId(id)
+    // Abort only once the server has accepted: a refused escalation (stale version, 403) must
+    // not leave a run the server still calls running with no local runner behind it.
+    const result = await api.escalateRun(rId, parseEscalateRequest(request))
     abortActiveLocalRun(rId)
-    return api.escalateRun(rId, parseEscalateRequest(request))
+    return result
   })
   handle(IpcChannel.RunsHitl, (_event, id: unknown, request: unknown) =>
     api.hitlDecision(runId(id), parseHitlRequest(request)),

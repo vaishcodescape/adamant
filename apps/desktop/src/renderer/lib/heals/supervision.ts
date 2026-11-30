@@ -189,11 +189,8 @@ export const HISTORY_STATUS_OPTIONS: readonly RunStatus[] = [
   'report_only',
 ]
 
-const ATTENTION_STATUSES: ReadonlySet<RunStatus> = new Set([
-  'awaiting_hitl',
-  'changes_requested',
-  'failed',
-])
+/** The statuses `healTone` calls 'attention': the heals waiting on the user. */
+const ATTENTION_STATUSES: ReadonlySet<RunStatus> = new Set(['awaiting_hitl', 'changes_requested'])
 
 export function isStatusInHistoryScope(status: RunStatus, scope: HistoryScope): boolean {
   if (scope === 'all') return true

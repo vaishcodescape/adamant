@@ -255,12 +255,17 @@ export function extractRunReasons(
   // Walk oldest-to-newest so latest reason wins when retries happen.
   for (const event of auditEvents) {
     const p = event.payload
-    if (event.eventType === 'run.escalated') {
+    if (event.eventType === 'run.resumed') {
+      // A resume starts the run over: reasons from before it no longer describe the run.
+      escalationReason = null
+      cancellationReason = null
+      failureReason = null
+    } else if (event.eventType === 'run.escalated') {
       escalationReason = asOptionalText(p.reason) ?? escalationReason
-    } else if (event.eventType === 'run.stopped' || event.eventType === 'run.hitl_abort') {
+    } else if (event.eventType === 'run.stopped' || event.eventType === 'run.hitl_aborted') {
       cancellationReason =
         asOptionalText(p.reason) ??
-        (event.eventType === 'run.hitl_abort'
+        (event.eventType === 'run.hitl_aborted'
           ? 'Aborted by maintainer decision'
           : 'Stopped by maintainer')
     } else if (

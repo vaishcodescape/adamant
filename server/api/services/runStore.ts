@@ -589,6 +589,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
               'run.escalated',
               'run.stopped',
               'run.hitl_aborted',
+              'run.resumed',
               'run.failed',
               'heal.failed',
               'agent.failed',
@@ -762,8 +763,9 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
 
     // Every window asks on each activity burst; identical reads in flight share one set of queries.
     list: async (userId, query) => {
+      // The unpaginated list (desktop heal directory, CLI) has always returned up to RUN_LIST_LIMIT.
       const page = await listOnce(JSON.stringify([userId, query ?? null]), () =>
-        readListPage(userId, query),
+        readListPage(userId, query ?? { limit: RUN_LIST_LIMIT }),
       )
       return page.runs
     },

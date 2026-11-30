@@ -147,11 +147,14 @@ export function createRunsRoute(
     }
   })
 
-  function parseExpectedVersionHeader(c: Context): number | undefined {
+  const INVALID_IF_MATCH = 'If-Match must be a single run version number'
+
+  /** The run version in `If-Match`; 'invalid' when the header is present but is not one. */
+  function parseExpectedVersionHeader(c: Context): number | undefined | 'invalid' {
     const raw = c.req.header('if-match')
-    if (!raw) return undefined
+    if (raw === undefined || raw.trim().length === 0) return undefined
     const cleaned = raw.trim().replace(/^"|"$/g, '')
-    if (!/^\d+$/.test(cleaned)) return undefined
+    if (!/^\d+$/.test(cleaned)) return 'invalid'
     return Number.parseInt(cleaned, 10)
   }
 
@@ -160,6 +163,7 @@ export function createRunsRoute(
   ): Promise<{ ok: true; data: RunControlBody } | { ok: false; error: string }> {
     const raw = await c.req.text()
     const headerVersion = parseExpectedVersionHeader(c)
+    if (headerVersion === 'invalid') return { ok: false, error: INVALID_IF_MATCH }
     if (raw.trim().length === 0) {
       return {
         ok: true,
@@ -311,6 +315,7 @@ export function createRunsRoute(
       return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400)
     }
     const headerVersion = parseExpectedVersionHeader(c)
+    if (headerVersion === 'invalid') return c.json({ error: INVALID_IF_MATCH }, 400)
     const escalateBody =
       parsed.data.expectedVersion === undefined && headerVersion !== undefined
         ? { ...parsed.data, expectedVersion: headerVersion }
@@ -345,6 +350,7 @@ export function createRunsRoute(
       return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400)
     }
     const expectedVersion = parseExpectedVersionHeader(c)
+    if (expectedVersion === 'invalid') return c.json({ error: INVALID_IF_MATCH }, 400)
     try {
       const result = await store.hitlDecision(
         c.get('userId'),

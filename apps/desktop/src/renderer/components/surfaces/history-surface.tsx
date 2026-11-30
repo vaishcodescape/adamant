@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { History, WifiOff } from 'lucide-react'
 import { type RunListQuery, type RunStatus } from '@adamant/desktop-contract'
@@ -53,6 +53,9 @@ export function HistorySurface(): ReactNode {
   const [offset, setOffset] = useState(0)
 
   const trimmedSearch = searchText.trim()
+  // Computed once per preset: a fresh Date.now() each render changed the query key every render,
+  // so the page refetched without end.
+  const timeBounds = useMemo(() => historyTimeBounds(timePreset), [timePreset])
   const { availableStatuses, effectiveStatusFilter, queryStatuses } = resolveHistoryStatusQuery(
     scope,
     statusFilter,
@@ -61,7 +64,7 @@ export function HistorySurface(): ReactNode {
     ...(queryStatuses !== undefined ? { status: queryStatuses } : {}),
     ...(repoFilter !== 'all' ? { repositoryId: repoFilter } : {}),
     ...(trimmedSearch.length > 0 ? { q: trimmedSearch } : {}),
-    ...historyTimeBounds(timePreset),
+    ...timeBounds,
     limit: PAGE_SIZE,
     offset,
   }
