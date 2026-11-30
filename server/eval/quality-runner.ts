@@ -123,6 +123,7 @@ export interface QualityCaseEvaluationResult {
   readonly changedLines: number
   readonly withinMinimalityBudget: boolean
   readonly baselineConfirmedFailing: boolean
+  readonly baselineTimedOut?: boolean | undefined
   readonly visiblePassed: boolean
   readonly regressionEvaluated: boolean
   readonly regressionPassed: boolean
@@ -209,6 +210,7 @@ export async function evaluateQualityCases(
     let changedLines = 0
     let withinMinimalityBudget = true
     let baselineConfirmedFailing = false
+    let baselineTimedOut = false
     let visiblePassed = false
     let regressionEvaluated = false
     let regressionPassed = false
@@ -219,6 +221,7 @@ export async function evaluateQualityCases(
     try {
       const baseline = await runNodeTestsInRepo(repoDir, fixture.visibleTestArgs, timeoutMs)
       sandboxRuns += 1
+      if (baseline.timedOut) baselineTimedOut = true
 
       if (baseline.ok) {
         actualOutcome = 'rejected_not_reproduced'
@@ -349,6 +352,7 @@ export async function evaluateQualityCases(
       changedLines,
       withinMinimalityBudget,
       baselineConfirmedFailing,
+      baselineTimedOut,
       visiblePassed,
       regressionEvaluated,
       regressionPassed,
@@ -466,7 +470,7 @@ export function summarizeBaselineFromResults(
       category: row.category,
       expectedFailing,
       actualFailing,
-      timedOut: row.category === 'flaky_or_timeout',
+      timedOut: row.baselineTimedOut ?? false,
       refusedBecausePassing: !actualFailing,
       matchedExpectation: actualFailing === expectedFailing,
       durationMs: row.durationMs,

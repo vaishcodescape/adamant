@@ -34,7 +34,7 @@
 | **False Refusal Rate (`FRR`)**      | `0.00%` (`0`)                         | Zero valid repairs wrongly rejected                 |
 | **Exact Outcome Accuracy**          | `100.00%`                             | Every case matched its expected verdict             |
 | **Avg Attempts / Solved Case**      | `1.33`                                | Multi-attempt retry case solved cleanly on pass 2   |
-| **Latency (`p50` / `p95`)**         | `1005.5ms` / `1622.26ms`              | Real temporary Git worktrees + `node --test`        |
+| **Latency (`p50` / `p95`)**         | `1045.36ms` / `2254.33ms`             | Real temporary Git worktrees + `node --test`        |
 | **Metered Token Cost**              | `unavailable` (`not_measured`)        | No fabricated USD cost without live pricing data    |
 | **Live LLM Solve Rate**             | `Not Measured` (`not_measured`)       | Deterministic scripted candidate evaluation only    |
 

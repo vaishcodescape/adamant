@@ -546,7 +546,8 @@ export const QUALITY_EVAL_FIXTURES: readonly QualityEvalCase[] = validateQuality
     description:
       'Non-terminating / hung test subprocess is classified as failing and rejected cleanly.',
     files: {
-      'src/hang.mjs': 'export async function runJob() {\n  await new Promise(() => {})\n}\n',
+      'src/hang.mjs':
+        'export async function runJob() {\n  await new Promise((resolve) => setTimeout(resolve, 120_000))\n}\n',
       'tests/visible.test.mjs': [
         "import test from 'node:test'",
         "import { runJob } from '../src/hang.mjs'",
@@ -563,7 +564,7 @@ export const QUALITY_EVAL_FIXTURES: readonly QualityEvalCase[] = validateQuality
         '+++ b/src/hang.mjs',
         '@@ -1,3 +1,3 @@',
         ' export async function runJob() {',
-        '-  await new Promise(() => {})',
+        '-  await new Promise((resolve) => setTimeout(resolve, 120_000))',
         '+  await new Promise((resolve) => setTimeout(resolve, 60_000))',
         ' }',
         '',
