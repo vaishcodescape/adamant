@@ -27,6 +27,8 @@ function verifySignature(signature: string | null, rawBody: string, secret: stri
 // GitHub caps webhook payloads at 25 MB. The body is buffered before the HMAC
 // can be checked, so anything larger is refused unread.
 const MAX_WEBHOOK_BYTES = 25 * 1024 * 1024
+const SAFE_DELIVERY_ID = /^[A-Za-z0-9._:-]{1,128}$/
+const SAFE_EVENT_NAME = /^[A-Za-z0-9_.-]{1,64}$/
 
 /** `service` is injectable so tests can drive the handler without a database. */
 export function createGithubWebhookRoute(service?: WebhookService) {
@@ -45,13 +47,13 @@ export function createGithubWebhookRoute(service?: WebhookService) {
     const event = c.req.header('x-github-event') ?? ''
     const deliveryId = c.req.header('x-github-delivery') ?? ''
 
-    if (!deliveryId) {
-      return c.json({ error: 'Missing delivery ID' }, 400)
+    if (!deliveryId || !SAFE_DELIVERY_ID.test(deliveryId)) {
+      return c.json({ error: 'Invalid or missing delivery ID' }, 400)
     }
     // GitHub always names the event. Without it the delivery would be stored
     // with an empty `event_type` and shown to `adamant watch` as `webhook:`.
-    if (!event) {
-      return c.json({ error: 'Missing event name' }, 400)
+    if (!event || !SAFE_EVENT_NAME.test(event)) {
+      return c.json({ error: 'Invalid or missing event name' }, 400)
     }
 
     // We need the raw text to verify the HMAC signature
@@ -66,6 +68,9 @@ export function createGithubWebhookRoute(service?: WebhookService) {
       payload = JSON.parse(rawBody)
     } catch {
       return c.json({ error: 'Invalid JSON' }, 400)
+    }
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      return c.json({ error: 'Invalid JSON object payload' }, 400)
     }
 
     try {

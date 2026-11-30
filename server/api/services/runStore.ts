@@ -48,7 +48,7 @@ import {
   type Db,
 } from '../../db/client.ts'
 import { summarizePatch } from '../../shared/diff.ts'
-import { redactText } from '../../shared/redact.ts'
+import { redactStructuredValue, redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
 import { mayDecideHitl } from './hitl-access.ts'
 import { enqueueGraphStep, enqueueHitlMerge } from './jobs.ts'
@@ -493,7 +493,7 @@ function toAuditEvent(event: typeof auditEvents.$inferSelect): AuditEvent {
     id: event.id,
     runId: event.runId,
     eventType: event.eventType,
-    payload: event.payload,
+    payload: redactStructuredValue(event.payload),
     actorUserId: event.actorUserId,
     createdAt: event.createdAt.toISOString(),
   })
@@ -1250,7 +1250,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         const rows = await tx
           .select()
           .from(runs)
-          .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId)))
+          .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId), visibleRun(db, userId)))
           .limit(1)
           .for('update')
         const run = rows[0]
@@ -1334,7 +1334,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       const rows = await db
         .select({ execution: runs.execution })
         .from(runs)
-        .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId)))
+        .where(and(eq(runs.id, runId), eq(runs.createdByUserId, userId), visibleRun(db, userId)))
         .limit(1)
       const run = rows[0]
       if (!run) return null
@@ -1364,6 +1364,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           and(
             eq(runs.id, runId),
             eq(runs.createdByUserId, userId),
+            visibleRun(db, userId),
             eq(runs.execution, 'local'),
             eq(runs.kind, 'ci'),
           ),
@@ -1375,7 +1376,12 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         .select()
         .from(runs)
         .where(
-          and(eq(runs.id, runId), eq(runs.createdByUserId, userId), eq(runs.execution, 'local')),
+          and(
+            eq(runs.id, runId),
+            eq(runs.createdByUserId, userId),
+            visibleRun(db, userId),
+            eq(runs.execution, 'local'),
+          ),
         )
         .limit(1)
       const row = existing[0]
@@ -1932,7 +1938,7 @@ export function createMemoryRunApiStore(
 
     async publishLocal(userId, runId, input) {
       const entry = entries.get(runId)
-      if (!entry || entry.userId !== userId) return null
+      if (!entry || !isVisible(userId, entry) || entry.userId !== userId) return null
 
       if (input.patch.length > PATCH_DIFF_MAX_LENGTH) {
         throw new PublishLocalRunError('patch_too_large', 'Patch exceeds the maximum allowed size')
@@ -2008,7 +2014,7 @@ export function createMemoryRunApiStore(
 
     async ingestEvents(userId, runId, events) {
       const entry = entries.get(runId)
-      if (!entry || entry.userId !== userId) return null
+      if (!entry || !isVisible(userId, entry) || entry.userId !== userId) return null
 
       assertLocalRunnerEvents(events)
       assertLocalRun(entry.run.execution)
@@ -2034,7 +2040,13 @@ export function createMemoryRunApiStore(
 
     async setLocalRunKind(userId, runId) {
       const entry = entries.get(runId)
-      if (!entry || entry.userId !== userId || entry.run.execution !== 'local') return null
+      if (
+        !entry ||
+        !isVisible(userId, entry) ||
+        entry.userId !== userId ||
+        entry.run.execution !== 'local'
+      )
+        return null
       if (entry.run.kind === 'cd') return memorySummary(entry)
       if (entry.run.kind !== 'ci') return null
       entry.run = RunSummarySchema.parse({

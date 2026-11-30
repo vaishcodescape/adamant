@@ -1,3 +1,5 @@
+import { redactText } from '../../shared/redact.ts'
+
 export const DATABASE_UNAVAILABLE = 'The database is unavailable'
 
 // Postgres is down, restarting, out of connections or unreachable. SQLSTATE
@@ -66,13 +68,24 @@ export function redactDatabaseError(error: unknown): unknown {
   const fromDatabase = causes.some(
     (cause) => 'params' in cause || 'detail' in cause || 'severity' in cause,
   )
-  if (!fromDatabase || !(error instanceof Error)) return error
+  if (!(error instanceof Error)) {
+    return typeof error === 'string' ? redactText(error) : error
+  }
+  if (!fromDatabase) {
+    const cleanMsg = redactText(error.message)
+    if (cleanMsg === error.message) return error
+    const scrubbed = new Error(cleanMsg)
+    scrubbed.name = error.name
+    const frames = (error.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line))
+    scrubbed.stack = [`${scrubbed.name}: ${scrubbed.message}`, ...frames].join('\n')
+    return scrubbed
+  }
 
   const summary = causes.slice(0, 5).map((cause) => {
     const code = (cause as { code?: unknown }).code
     const query = (cause as { query?: unknown }).query
     const message = typeof query === 'string' ? `Failed query: ${query}` : cause.message
-    return `${cause.name}${typeof code === 'string' ? ` ${code}` : ''}: ${message}`
+    return redactText(`${cause.name}${typeof code === 'string' ? ` ${code}` : ''}: ${message}`)
   })
   const redacted = new Error(summary.join('\n  caused by '))
   redacted.name = 'DatabaseError'

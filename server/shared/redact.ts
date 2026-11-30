@@ -9,8 +9,15 @@ const SECRET_VALUE_SHAPES: readonly RegExp[] = [
   // Project and Anthropic keys (`sk-proj-…`, `sk-ant-…`) carry `_`; without it
   // the match stopped at the first one and printed the rest of the key.
   /\bsk-[A-Za-z0-9_-]{16,}/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /\bnpm_[A-Za-z0-9]{16,}/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /\bBearer\s+[A-Za-z0-9._-]{12,}/gi,
+  // URL-embedded credentials (`https://user:secret@host`, `postgres://user:secret@host`).
+  /(\b(?:https?|postgres(?:ql)?):\/\/[^\s/:@]+:)[^\s/@]+(@)/gi,
+  // Explicit high-sensitivity env / config assignments.
+  /(\b(?:GITHUB_WEBHOOK_SECRET|GITHUB_APP_PRIVATE_KEY|ADAMANT_GIT_TOKEN|ADAMANT_SESSION|OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|CURSOR_API_KEY|AWS_SECRET_ACCESS_KEY)\s*=\s*)([^\s"';]+|"[^"\n]*"|'[^'\n]*')/gi,
 ]
 
 export const REDACTED = '[redacted]'
@@ -20,9 +27,47 @@ export const REDACTED = '[redacted]'
  * bodies). A secret spanning lines keeps its line count, so a `file:line`
  * read off the redacted text still points at the right line.
  */
-export function redactText(value: string): string {
-  return SECRET_VALUE_SHAPES.reduce(
-    (text, shape) => text.replace(shape, (match) => REDACTED + match.replace(/[^\n]/g, '')),
-    value,
-  )
+export function redactText(value: string, extraSecrets: readonly string[] = []): string {
+  let out = SECRET_VALUE_SHAPES.reduce((text, shape) => {
+    return text.replace(shape, (match, prefix?: string, suffix?: string) => {
+      // Patterns with capture groups keep key names/URL scheme visible while scrubbing the secret value.
+      if (typeof prefix === 'string' && typeof suffix === 'string') {
+        if (prefix.endsWith(':')) {
+          return `${prefix}${REDACTED}${suffix}`
+        }
+        return `${prefix}${REDACTED}${suffix.replace(/[^\n]/g, '')}`
+      }
+      return REDACTED + match.replace(/[^\n]/g, '')
+    })
+  }, value)
+  for (const secret of extraSecrets) {
+    if (secret.length >= 6 && out.includes(secret)) {
+      out = out.split(secret).join(REDACTED)
+    }
+  }
+  return out
+}
+
+/**
+ * Recursively scrubs strings inside structured payloads (audit events, metadata objects)
+ * without mutating the original object or exceeding safe nesting bounds.
+ */
+export function redactStructuredValue(
+  value: unknown,
+  extraSecrets: readonly string[] = [],
+  depth = 0,
+): unknown {
+  if (depth > 8) return REDACTED
+  if (typeof value === 'string') return redactText(value, extraSecrets)
+  if (Array.isArray(value)) {
+    return value.map((item) => redactStructuredValue(item, extraSecrets, depth + 1))
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = redactStructuredValue(item, extraSecrets, depth + 1)
+    }
+    return out
+  }
+  return value
 }

@@ -1,6 +1,7 @@
 import { ConflictRepairSchema, type ConflictRepair } from '@adamant/contract'
 import { z } from 'zod'
 import { createPrivateKey, createSign } from 'node:crypto'
+import { UnsafeOutboundUrlError, validateSafeOutboundHttpsUrl } from '../shared/url-safety.ts'
 
 /**
  * The GitHub App side of the agent's tools. An installation token is minted
@@ -274,8 +275,17 @@ export interface AppWebhook {
   readonly permissions: Readonly<Record<string, string>>
 }
 
+export interface InstallationTokenScope {
+  /** Restricts the minted token to specific repository names under this installation (max 20). */
+  readonly repositories?: readonly string[] | undefined
+  /** Narrows installation permissions to an explicit least-privilege subset. */
+  readonly permissions?: Readonly<Record<string, 'read' | 'write'>> | undefined
+}
+
 export interface GitHubClient {
-  installationToken(installationId: string): Promise<string>
+  installationToken(installationId: string, scope?: InstallationTokenScope): Promise<string>
+  /** Evicts cached installation token(s) for `installationId` (or all if omitted), forcing fresh mint on next call. */
+  invalidateInstallationToken(installationId?: string): void
   failedJobLogs(input: {
     installationId: string
     owner: string
@@ -526,7 +536,17 @@ function parseBotLogin(login: unknown): string | null {
 }
 
 export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLike): GitHubClient {
-  const api = (config.apiBaseUrl ?? DEFAULT_API).replace(/\/$/, '')
+  let api: string
+  try {
+    api = validateSafeOutboundHttpsUrl(config.apiBaseUrl ?? DEFAULT_API, {
+      label: 'GitHub API base URL',
+    })
+  } catch (error) {
+    if (error instanceof UnsafeOutboundUrlError) {
+      throw new GitHubApiError(400, error.message)
+    }
+    throw error
+  }
   const doFetch: FetchLike = fetchImpl ?? ((url, init) => fetch(url, init))
 
   async function call(
@@ -536,6 +556,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
     body?: unknown,
     accept = 'application/vnd.github+json',
     timeoutMs = API_TIMEOUT_MS,
+    allowRedirect = false,
   ): Promise<Response> {
     const response = await doFetch(`${api}${path}`, {
       method,
@@ -547,10 +568,15 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: allowRedirect ? 'follow' : 'error',
       signal: AbortSignal.timeout(timeoutMs),
     })
 
     if (!response.ok) {
+      if (response.status === 401) {
+        // Evict revoked/expired installation token immediately so subsequent retries re-mint cleanly.
+        evictCachedTokenValue(token)
+      }
       // The body can echo request headers; only the status and path are kept.
       throw new GitHubApiError(
         response.status,
@@ -775,16 +801,127 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
    * so the next call tries again; concurrent first callers share one mint.
    */
   const tokens = new Map<string, Promise<{ token: string; expiresAt: number }>>()
+  const cacheKeyByToken = new Map<string, string>()
+  const activeTokenByKey = new Map<string, string>()
 
-  async function mint(installationId: string): Promise<{ token: string; expiresAt: number }> {
-    const response = await doFetch(`${api}/app/installations/${installationId}/access_tokens`, {
+  function evictCachedTokenValue(token: string): void {
+    const cacheKey = cacheKeyByToken.get(token)
+    if (!cacheKey) return
+    cacheKeyByToken.delete(token)
+    if (activeTokenByKey.get(cacheKey) === token) {
+      tokens.delete(cacheKey)
+      activeTokenByKey.delete(cacheKey)
+    }
+  }
+
+  function evictInstallationCache(installationId?: string): void {
+    if (installationId === undefined) {
+      tokens.clear()
+      cacheKeyByToken.clear()
+      activeTokenByKey.clear()
+      return
+    }
+    const prefix = `${installationId}\0`
+    for (const key of [...tokens.keys()]) {
+      if (key === installationId || key.startsWith(prefix)) {
+        tokens.delete(key)
+        activeTokenByKey.delete(key)
+      }
+    }
+    for (const [tok, key] of [...cacheKeyByToken.entries()]) {
+      if (key === installationId || key.startsWith(prefix)) {
+        cacheKeyByToken.delete(tok)
+      }
+    }
+  }
+
+  function assertSafeInstallationId(installationId: string): string {
+    const trimmed = installationId.trim()
+    if (!/^[A-Za-z0-9._-]+$/.test(trimmed) || trimmed === '.' || trimmed === '..') {
+      throw new GitHubApiError(400, 'Invalid GitHub App installation ID.')
+    }
+    return trimmed
+  }
+
+  const ALLOWED_TOKEN_SCOPE_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = {
+    contents: 'write',
+    pull_requests: 'write',
+    actions: 'read',
+    metadata: 'read',
+    checks: 'read',
+    issues: 'read',
+    vulnerability_alerts: 'read',
+  }
+
+  function normalizeTokenScope(scope: InstallationTokenScope | undefined): {
+    cacheKeySuffix: string
+    body?: { repositories?: string[]; permissions?: Record<string, 'read' | 'write'> }
+  } {
+    if (!scope) return { cacheKeySuffix: '' }
+    const body: { repositories?: string[]; permissions?: Record<string, 'read' | 'write'> } = {}
+    let repoKey = ''
+    if (scope.repositories !== undefined) {
+      if (scope.repositories.length === 0 || scope.repositories.length > 20) {
+        throw new GitHubApiError(400, 'Token repository scope must list 1 to 20 repositories.')
+      }
+      const normalizedRepos = [...new Set(scope.repositories)].sort()
+      for (const repo of normalizedRepos) {
+        if (!/^[A-Za-z0-9._-]+$/.test(repo) || repo === '.' || repo === '..') {
+          throw new GitHubApiError(400, `Invalid repository name in token scope: ${repo}`)
+        }
+      }
+      body.repositories = normalizedRepos
+      repoKey = normalizedRepos.join(',')
+    }
+    let permKey = ''
+    if (scope.permissions !== undefined) {
+      const normalizedPerms: Record<string, 'read' | 'write'> = {}
+      const entries = Object.entries(scope.permissions).sort(([a], [b]) => a.localeCompare(b))
+      if (entries.length === 0) {
+        throw new GitHubApiError(400, 'Token permission scope must not be empty.')
+      }
+      for (const [rawPerm, level] of entries) {
+        const perm = rawPerm.trim().toLowerCase()
+        const maxLevel = ALLOWED_TOKEN_SCOPE_PERMISSIONS[perm]
+        if (!maxLevel) {
+          throw new GitHubApiError(
+            403,
+            `Permission "${perm}" is excluded from least-privilege token scoping.`,
+          )
+        }
+        if (maxLevel === 'read' && level !== 'read') {
+          throw new GitHubApiError(
+            403,
+            `Permission "${perm}:${level}" exceeds read-only least-privilege boundary.`,
+          )
+        }
+        normalizedPerms[perm] = level
+      }
+      body.permissions = normalizedPerms
+      permKey = entries.map(([k, v]) => `${k.trim().toLowerCase()}:${v}`).join(',')
+    }
+    return {
+      cacheKeySuffix: `\0repos=${repoKey}\0perms=${permKey}`,
+      ...(Object.keys(body).length > 0 ? { body } : {}),
+    }
+  }
+
+  async function mint(
+    installationId: string,
+    scopeBody?: { repositories?: string[]; permissions?: Record<string, 'read' | 'write'> },
+  ): Promise<{ token: string; expiresAt: number }> {
+    const safeId = encodeURIComponent(assertSafeInstallationId(installationId))
+    const response = await doFetch(`${api}/app/installations/${safeId}/access_tokens`, {
       method: 'POST',
       headers: {
         accept: 'application/vnd.github+json',
         authorization: `Bearer ${appJwt(config)}`,
         'user-agent': USER_AGENT,
         'x-github-api-version': '2022-11-28',
+        ...(scopeBody ? { 'content-type': 'application/json' } : {}),
       },
+      ...(scopeBody ? { body: JSON.stringify(scopeBody) } : {}),
+      redirect: 'error',
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     })
 
@@ -805,20 +942,34 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
   }
 
   const client: GitHubClient = {
-    async installationToken(installationId) {
+    invalidateInstallationToken(installationId) {
+      evictInstallationCache(installationId)
+    },
+
+    async installationToken(installationId, scope) {
+      const safeId = assertSafeInstallationId(installationId)
+      const normalized = normalizeTokenScope(scope)
+      const cacheKey = `${safeId}${normalized.cacheKeySuffix}`
       // Looked up before any await, so two callers in the same tick see one mint.
-      const pending = tokens.get(installationId)
+      const pending = tokens.get(cacheKey)
       if (pending) {
         const held = await pending.catch(() => null)
         if (held && held.expiresAt - Date.now() > TOKEN_REUSE_MARGIN_MS) return held.token
       }
 
-      const minted = mint(installationId)
-      tokens.set(installationId, minted)
+      const minted = mint(safeId, normalized.body)
+      tokens.set(cacheKey, minted)
       try {
-        return (await minted).token
+        const result = await minted
+        const previous = activeTokenByKey.get(cacheKey)
+        if (previous && previous !== result.token) {
+          cacheKeyByToken.delete(previous)
+        }
+        activeTokenByKey.set(cacheKey, result.token)
+        cacheKeyByToken.set(result.token, cacheKey)
+        return result.token
       } catch (error) {
-        tokens.delete(installationId)
+        tokens.delete(cacheKey)
         throw error
       }
     },
@@ -844,6 +995,7 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
           undefined,
           'application/vnd.github+json',
           LOG_TIMEOUT_MS,
+          true,
         )
         return `=== job: ${job.name} ===\n${await readTail(logs, MAX_JOB_LOG_CHARS)}`
       })

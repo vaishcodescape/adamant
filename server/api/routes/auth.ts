@@ -320,6 +320,7 @@ async function providerJson(
   try {
     response = await fetchProvider(url, {
       ...init,
+      redirect: 'error',
       signal: AbortSignal.timeout(OAUTH_REQUEST_TIMEOUT_MS),
     })
   } catch {

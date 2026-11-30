@@ -56,6 +56,8 @@ const RESERVED_KEY_PREFIXES = ['conflict:', 'security:']
 // network does not share one budget and a second address does not double it.
 const RUN_START_BURST = 10
 const RUN_STARTS_PER_MINUTE = 2
+const RUN_RESUME_BURST = 10
+const RUN_RESUMES_PER_MINUTE = 4
 
 function readString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
@@ -66,6 +68,7 @@ export function createRunsRoute(
   requireSession: MiddlewareHandler = createAuthMiddleware(),
   options: {
     limitRunStarts?: MiddlewareHandler
+    limitRunResumes?: MiddlewareHandler
     limits?: ProviderLimitStore
     /** The environment this user's heals run with: their own Cursor key among it. */
     providerEnv?: (userId: string) => Promise<NodeJS.ProcessEnv>
@@ -82,6 +85,14 @@ export function createRunsRoute(
       // After requireSession, so the user is known.
       clientKey: (c) => `user:${String(c.get('userId'))}`,
       message: 'Too many runs started. Try again in a minute.',
+    })
+  const limitRunResumes =
+    options.limitRunResumes ??
+    createRateLimit({
+      burst: RUN_RESUME_BURST,
+      perMinute: RUN_RESUMES_PER_MINUTE,
+      clientKey: (c) => `resume:${String(c.get('userId'))}`,
+      message: 'Too many run resumes requested. Try again in a minute.',
     })
 
   // Reading the catalog asks each provider for its models, which can mean running a CLI. Two
@@ -381,7 +392,7 @@ export function createRunsRoute(
     }
   })
   // Resuming puts back a heal that ended without a result; it works on the same run and history.
-  route.post('/:id/resume', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+  route.post('/:id/resume', limitRunResumes, bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
     const control = await parseOptionalControlBody(c)
     if (!control.ok) return c.json({ error: control.error }, 400)
     try {
