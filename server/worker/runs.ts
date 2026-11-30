@@ -494,7 +494,7 @@ export async function reclaimExpiredLeases(
   const limit = options?.limit ?? 10
 
   return db.transaction(async (tx) => {
-    const query = tx
+    const expiredRows = await tx
       .select({
         id: runs.id,
         recoveryCount: runs.recoveryCount,
@@ -508,14 +508,8 @@ export async function reclaimExpiredLeases(
           or(lt(runs.leasedUntil, now), eq(runs.leasedUntil, now)),
         ),
       )
-
-    type QueryWithFor = { for: (mode: string, config?: { skipLocked?: boolean }) => typeof query }
-    const executableQuery =
-      'for' in query && typeof (query as unknown as QueryWithFor).for === 'function'
-        ? (query as unknown as QueryWithFor).for('update', { skipLocked: true })
-        : query
-
-    const expiredRows = await executableQuery.limit(limit)
+      .for('update', { skipLocked: true })
+      .limit(limit)
     if (expiredRows.length === 0) {
       return { reclaimed: [], failed: [] }
     }
@@ -863,7 +857,7 @@ async function lockRunForMutation(
   tx: Parameters<Parameters<Db['transaction']>[0]>[0],
   runId: string,
 ): Promise<LockedRunRow | undefined> {
-  const selectQuery = tx
+  const [row] = await tx
     .select({
       id: runs.id,
       execution: runs.execution,
@@ -877,13 +871,8 @@ async function lockRunForMutation(
     })
     .from(runs)
     .where(eq(runs.id, runId))
-
-  type QueryWithFor = { for: (mode: string) => typeof selectQuery }
-  const lockedQuery =
-    'for' in selectQuery && typeof (selectQuery as unknown as QueryWithFor).for === 'function'
-      ? (selectQuery as unknown as QueryWithFor).for('update')
-      : selectQuery
-  const [row] = await lockedQuery.limit(1)
+    .for('update')
+    .limit(1)
   return row
 }
 
