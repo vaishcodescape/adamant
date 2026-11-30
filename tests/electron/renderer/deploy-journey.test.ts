@@ -156,6 +156,37 @@ describe('deployJourneyOf', () => {
     assert.equal(journey?.steps[3]?.detail, 'Deploy workflow failed after PR merged')
   })
 
+  it('does not call a failed merge a review, and shows a merge in progress', () => {
+    const failed = event('run.merge_failed', { error: 'The base branch moved' })
+    const refused = deployJourneyOf(detail('failed', [RETRIEVED, OPENED, REVIEW, failed]))
+    assert.equal(refused?.outcome, 'merge-failed')
+    assert.equal(refused?.steps[2]?.state, 'failed')
+    const merging = deployJourneyOf(detail('publishing', [RETRIEVED, OPENED, REVIEW]))
+    assert.equal(merging?.outcome, 'merging')
+    assert.equal(merging?.steps[2]?.detail, 'Merging the pull request')
+  })
+
+  it('reads the workflow from an unfixable deploy and the real give-up reason', () => {
+    const unfixable = event('run.unfixable_failure', {
+      reason: 'The deploy failed on a secret',
+      environment: 'production',
+      workflowPath: '.github/workflows/deploy.yml',
+      workflowName: 'Deploy',
+    })
+    const secret = deployJourneyOf(detail('failed', [unfixable]))
+    assert.equal(secret?.environment, 'production')
+    assert.equal(secret?.workflow?.path, '.github/workflows/deploy.yml')
+    const gaveUp = event('run.gave_up', { attempts: 2, lastFailure: 'sandbox still red' })
+    const stopped = deployJourneyOf(
+      detail('failed', [
+        RETRIEVED,
+        gaveUp,
+        event('run.failed', { reason: 'stopped after 2 attempts' }),
+      ]),
+    )
+    assert.equal(stopped?.steps[1]?.detail, 'sandbox still red')
+  })
+
   it('marks a heal that stopped before any pull request', () => {
     const gaveUp = event('run.gave_up', { error: 'Gave up after 2 attempts' })
     const journey = deployJourneyOf(detail('failed', [RETRIEVED, gaveUp]))

@@ -486,13 +486,17 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
   }
 }
 
-/** One shell script: a marker, then each check, stopping at the first failure. */
+/**
+ * One shell script: a marker, then each check, stopping at the first failure.
+ * `cd` stays inside the step's subshell. A bare `cd dir && (command)` would leave
+ * the shell in that directory, so the suite that follows would run there too.
+ */
 function checkScript(steps: readonly { command: string; workdir?: string | undefined }[]): string {
   const lines = ['set -e']
   for (const [index, step] of steps.entries()) {
     lines.push(`printf 'ADAMANT_STEP %s\\n' ${String(index)}`)
-    const enter = step.workdir ? `cd ${shellQuote(step.workdir)} && ` : ''
-    lines.push(`${enter}(${step.command})`)
+    const body = step.workdir ? `cd ${shellQuote(step.workdir)} && ${step.command}` : step.command
+    lines.push(`(${body})`)
   }
   return lines.join('\n')
 }

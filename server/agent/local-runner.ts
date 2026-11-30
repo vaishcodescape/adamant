@@ -155,6 +155,10 @@ export class LocalHealRunner {
     })
 
     let sandboxInstance: (SandboxProvider & { dispose(): Promise<void> }) | null = null
+    const stopSandbox = () => {
+      void sandboxInstance?.dispose()
+    }
+    signal?.addEventListener('abort', stopSandbox)
 
     try {
       // 4. Setup local providers
@@ -211,6 +215,8 @@ export class LocalHealRunner {
           workspacePath: worktreePath,
           settings: request.modelSettings ?? { provider: 'codex' },
           env: this.env,
+          cliOnly: true,
+          ...(signal ? { signal } : {}),
           ...(request.kind ? { kind: request.kind } : {}),
           ...(this.repairOptions ?? {}),
         },
@@ -285,6 +291,7 @@ export class LocalHealRunner {
         error: isAbort ? 'Run was aborted' : err instanceof Error ? err.message : String(err),
       }
     } finally {
+      signal?.removeEventListener('abort', stopSandbox)
       if (sandboxInstance) {
         await sandboxInstance.dispose().catch(() => {})
       }

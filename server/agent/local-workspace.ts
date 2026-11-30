@@ -3,6 +3,7 @@ import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { disabledFilterArgs } from './git-filters.ts'
 
 const execute = promisify(execFile)
 
@@ -31,12 +32,23 @@ export async function runGit(
     input?: string | undefined
   },
 ): Promise<string> {
+  const env = secureGitEnv()
+  const filters = await disabledFilterArgs(cwd, env, options?.signal)
   const { stdout } = await execute(
     'git',
-    ['-c', 'core.hooksPath=', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', ...args],
+    [
+      '-c',
+      'core.hooksPath=',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'diff.external=',
+      ...filters,
+      ...args,
+    ],
     {
       cwd,
-      env: secureGitEnv(),
+      env,
       timeout: options?.timeoutMs ?? 60_000,
       maxBuffer: 4 * 1024 * 1024,
       ...(options?.signal ? { signal: options.signal } : {}),
@@ -117,14 +129,23 @@ export class LocalGitWorkspaceManager {
       // Path does not exist; ready to create.
     }
 
-    // Create detached worktree at sourceSha
-    await runGit(repoPath, ['worktree', 'add', '--detach', worktreePath, sourceSha], {
-      signal,
-    }).catch(async () => {
-      // If index.lock or worktree registration failed, attempt a prune and retry once
+    // A full checkout would run smudge filters. Populate the tree afterwards with those drivers off.
+    try {
+      await runGit(
+        repoPath,
+        ['worktree', 'add', '--no-checkout', '--detach', worktreePath, sourceSha],
+        { signal },
+      )
+    } catch (error) {
+      if (signal?.aborted) throw error
       await runGit(repoPath, ['worktree', 'prune']).catch(() => {})
-      return runGit(repoPath, ['worktree', 'add', '--detach', worktreePath, sourceSha], { signal })
-    })
+      await runGit(
+        repoPath,
+        ['worktree', 'add', '--no-checkout', '--detach', worktreePath, sourceSha],
+        { signal },
+      )
+    }
+    await runGit(worktreePath, ['reset', '--quiet', '--hard', sourceSha], { signal })
 
     return worktreePath
   }

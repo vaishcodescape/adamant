@@ -207,6 +207,7 @@ export function HomeComposer(props: HomeComposerProps): ReactNode {
                       <ComposerSendButton
                         blockedReason={blockedReason}
                         pending={chat.pending}
+                        draft={agentDraft}
                         onStop={chat.pending ? chat.stop : null}
                         reasonRevealed={reasonRevealed}
                         onReasonDismiss={hideReason}

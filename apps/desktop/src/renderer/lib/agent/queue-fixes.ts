@@ -1,6 +1,10 @@
 import type { PerformanceFinding, PerfImpact, RepositoryActivity } from '@adamant/desktop-contract'
 import { useAgentRunStore } from '../../stores/composer/agent-run-store.ts'
-import { queueOf, useMessageQueueStore } from '../../stores/composer/message-queue-store.ts'
+import {
+  queueOf,
+  useMessageQueueStore,
+  type QueuedMessage,
+} from '../../stores/composer/message-queue-store.ts'
 
 const IMPACT_RANK: Readonly<Record<PerfImpact, number>> = {
   critical: 0,
@@ -42,6 +46,13 @@ export function isFixQueued(chatKey: string, finding: PerformanceFinding): boole
  * with nothing running. The failed prompt goes again under a new id (its old id is tied to the
  * finished run). A hold set by hand, or by Stop, is left for the person to lift with Resume.
  */
+function enqueueFix(chatKey: string, text: string, selection: QueuedMessage['selection']): boolean {
+  const { enqueue } = useMessageQueueStore.getState()
+  return selection === undefined
+    ? enqueue(chatKey, text, 'agent', [])
+    : enqueue(chatKey, text, 'agent', [], selection)
+}
+
 function liftErrorHold(chatKey: string): void {
   const queue = useMessageQueueStore.getState()
   if (queue.paused[chatKey] !== true || queue.pauseReasons[chatKey] !== 'error') return
@@ -61,13 +72,13 @@ export function queuePerformanceFixes(
   chatKey: string,
   findings: ReadonlyArray<PerformanceFinding>,
   baseSha: string | null,
+  selection?: QueuedMessage['selection'],
 ): number {
-  const { enqueue } = useMessageQueueStore.getState()
   let added = 0
   const ranked = [...findings].sort((a, b) => IMPACT_RANK[a.impact] - IMPACT_RANK[b.impact])
   for (const finding of ranked) {
     if (isFixQueued(chatKey, finding)) continue
-    if (!enqueue(chatKey, performanceFixPrompt(finding, baseSha), 'agent')) break
+    if (!enqueueFix(chatKey, performanceFixPrompt(finding, baseSha), selection)) break
     added += 1
   }
   if (added > 0) liftErrorHold(chatKey)
@@ -94,9 +105,13 @@ export function isCheckFixQueued(chatKey: string, check: Check): boolean {
 }
 
 /** Queues an agent fix for a failing check unless one is waiting. True when it was added. */
-export function queueCheckFix(chatKey: string, check: Check): boolean {
+export function queueCheckFix(
+  chatKey: string,
+  check: Check,
+  selection?: QueuedMessage['selection'],
+): boolean {
   if (isCheckFixQueued(chatKey, check)) return false
-  const added = useMessageQueueStore.getState().enqueue(chatKey, checkFixPrompt(check), 'agent')
+  const added = enqueueFix(chatKey, checkFixPrompt(check), selection)
   if (added) liftErrorHold(chatKey)
   return added
 }

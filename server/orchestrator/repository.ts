@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { realpath, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { disabledFilterArgs } from '../agent/git-filters.ts'
 import { redactText } from '../agent/recorder.ts'
 
 const execute = promisify(execFile)
@@ -18,12 +19,23 @@ export async function localGit(
   args: readonly string[],
   signal?: AbortSignal,
 ): Promise<string> {
+  const env = gitEnv()
+  const filters = await disabledFilterArgs(cwd, env, signal)
   const { stdout } = await execute(
     'git',
-    ['-c', 'core.hooksPath=', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', ...args],
+    [
+      '-c',
+      'core.hooksPath=',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'diff.external=',
+      ...filters,
+      ...args,
+    ],
     {
       cwd,
-      env: gitEnv(),
+      env,
       timeout: 30_000,
       // A diff past the review limit must reach the harness's own "too large" message.
       maxBuffer: 4 * 1024 * 1024,

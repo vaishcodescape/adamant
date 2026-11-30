@@ -110,8 +110,19 @@ export class LocalGitProvider implements GitProvider {
         stderr += chunk.toString()
       })
 
+      const onAbort = () => {
+        child.kill()
+      }
+      this.signal?.addEventListener('abort', onAbort)
       child.on('error', reject)
       child.on('close', (code) => {
+        this.signal?.removeEventListener('abort', onAbort)
+        if (this.signal?.aborted) {
+          const aborted = new Error('Run was aborted')
+          aborted.name = 'AbortError'
+          reject(aborted)
+          return
+        }
         if (code === 0) {
           resolve()
         } else {
@@ -119,6 +130,7 @@ export class LocalGitProvider implements GitProvider {
         }
       })
 
+      if (this.signal?.aborted) onAbort()
       child.stdin.end(input)
     })
   }
@@ -211,6 +223,9 @@ export class LocalGitProvider implements GitProvider {
         signal: this.signal,
       })
     } catch (error) {
+      if (this.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        throw error
+      }
       if (error && typeof error === 'object' && 'code' in error && error.code === 1) {
         return ''
       }

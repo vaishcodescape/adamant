@@ -725,7 +725,7 @@ describe('agent task harnesses', () => {
       { ANTHROPIC_API_KEY: 'k', CODEX_HOME: '/nonexistent/adamant-codex' },
       (provider) => (provider === 'cursor' ? '/bin/cursor-agent' : null),
     )
-    assert.deepEqual([...harnesses.keys()].sort(), ['claude', 'cursor', 'deepagents', 'openrouter'])
+    assert.deepEqual([...harnesses.keys()].sort(), ['cursor', 'deepagents', 'openrouter'])
   })
 
   it('moves a task to the next provider at a limit', async () => {

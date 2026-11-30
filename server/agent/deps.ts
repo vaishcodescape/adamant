@@ -33,6 +33,17 @@ export interface GitProvider {
   /** Merges only while the PR's head is still `headSha`, the commit the sandbox passed. */
   mergePr(prNumber: number, headSha: string): Promise<void>
   /**
+   * The pull request as GitHub reports it now. Null when the read fails. Used after a merge
+   * error to tell a landed, tested head from a refusal.
+   */
+  pullRequestHead?(prNumber: number): Promise<{
+    merged: boolean
+    state: string
+    headSha: string
+    headRef: string
+    headRepoFullName: string | null
+  } | null>
+  /**
    * The newest commit on the default branch now, or null when it cannot be told. Absent where a
    * run does not target the default branch.
    */

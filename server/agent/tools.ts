@@ -1,5 +1,10 @@
 import { type GitProvider, type PullRequestRef } from './deps.ts'
-import { patchPolicyViolations, settingsFilesIn, settingsViolations } from './patch-policy.ts'
+import {
+  dependencyRepairViolations,
+  patchPolicyViolations,
+  settingsFilesIn,
+  settingsViolations,
+} from './patch-policy.ts'
 import { type RunRecorder } from './recorder.ts'
 import {
   validateBoundedPatch,
@@ -100,6 +105,14 @@ export class SecureGitClient {
     await this.guarded('git_apply_patch', { bytes: patch.length }, async () => {
       const isSecurity = (options?.kind ?? this.kind) === 'security'
       const isDependency = options?.dependencyRepair ?? this.dependencyRepair ?? false
+      if (isDependency) {
+        const reasons = dependencyRepairViolations(patch)
+        if (reasons.length > 0) {
+          throw new ToolDeniedError(
+            `Patch refused: ${reasons.join('; ')}. A dependency repair may only change the manifest and lockfile.`,
+          )
+        }
+      }
       if (isSecurity && !isDependency) {
         const effectiveLimits = options?.limits ?? this.limits ?? DEFAULT_BOUNDED_PATCH_LIMITS
         const bounded = validateBoundedPatch(patch, effectiveLimits)

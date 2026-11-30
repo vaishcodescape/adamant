@@ -47,6 +47,7 @@ import {
   userIdentities,
   type Db,
 } from '../../db/client.ts'
+import { reopenFindingsForDeadRun } from '../../security/scan.ts'
 import { summarizePatch } from '../../shared/diff.ts'
 import { redactText } from '../../shared/redact.ts'
 import { auditEvent, type ActivityService } from './activityService.ts'
@@ -806,6 +807,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             ? { reason: redactText(options.reason).slice(0, 500), previousStatus: current.status }
             : { previousStatus: current.status },
         })
+        await reopenFindingsForDeadRun(tx, runId)
         // A job no worker has claimed is removed. A claimed one sees the cleared lease & aborted
         // status via assertActiveLease and publishes nothing further.
         await tx.execute(sql`select graphile_worker.remove_job(${runId})`)
@@ -1221,6 +1223,7 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
             actorUserId: userId,
             payload: { reason: body.reason ? redactText(body.reason).slice(0, 500) : null },
           })
+          await reopenFindingsForDeadRun(tx, runId)
         }
 
         return { decisionId, action: body.action, runId }

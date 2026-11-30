@@ -160,10 +160,10 @@ Thanks to everyone who has built Adamant.
       <a href="https://github.com/madhavthesiya"><img src="https://github.com/madhavthesiya.png?size=96" width="72" alt=""><br><b>Madhav Thesiya</b></a><br><sub>@madhavthesiya</sub>
     </td>
     <td align="center" width="120">
-      <a href="https://github.com/ompatelz"><img src="https://github.com/ompatelz.png?size=96" width="72" alt=""><br><b>ompatelz</b></a><br><sub>@ompatelz</sub>
+      <a href="https://github.com/ompatelz"><img src="https://github.com/ompatelz.png?size=96" width="72" alt=""><br><b>Om Patel</b></a><br><sub>@ompatelz</sub>
     </td>
     <td align="center" width="120">
-      <a href="https://github.com/Yuvansh1234"><img src="https://github.com/Yuvansh1234.png?size=96" width="72" alt=""><br><b>Yuvansh1234</b></a><br><sub>@Yuvansh1234</sub>
+      <a href="https://github.com/Yuvansh1234"><img src="https://github.com/Yuvansh1234.png?size=96" width="72" alt=""><br><b>Yuvansh Vaghasiya</b></a><br><sub>@Yuvansh1234</sub>
     </td>
   </tr>
   <tr>
@@ -177,10 +177,10 @@ Thanks to everyone who has built Adamant.
       <a href="https://github.com/chirag-v007"><img src="https://github.com/chirag-v007.png?size=96" width="72" alt=""><br><b>Chirag Vaghela</b></a><br><sub>@chirag-v007</sub>
     </td>
     <td align="center" width="120">
-      <a href="https://github.com/RajKachhadiya-10"><img src="https://github.com/RajKachhadiya-10.png?size=96" width="72" alt=""><br><b>RajKachhadiya-10</b></a><br><sub>@RajKachhadiya-10</sub>
+      <a href="https://github.com/RajKachhadiya-10"><img src="https://github.com/RajKachhadiya-10.png?size=96" width="72" alt=""><br><b>Raj Kachhadiya</b></a><br><sub>@RajKachhadiya-10</sub>
     </td>
     <td align="center" width="120">
-      <a href="https://github.com/HarshPatel-404"><img src="https://github.com/HarshPatel-404.png?size=96" width="72" alt=""><br><b>Harsh</b></a><br><sub>@HarshPatel-404</sub>
+      <a href="https://github.com/HarshPatel-404"><img src="https://github.com/HarshPatel-404.png?size=96" width="72" alt=""><br><b>Harsh Patel</b></a><br><sub>@HarshPatel-404</sub>
     </td>
   </tr>
 </table>

@@ -101,8 +101,16 @@ describe('agent fix queue', () => {
       /^Fix the failing CI check "test \(node 22\)" on main \(0123456\)\./,
     )
     assert.match(checkFixPrompt(check), /actions\/runs\/1/)
-    assert.equal(queueCheckFix('repo', check), true)
+    assert.equal(
+      queueCheckFix('repo', check, { provider: 'cursor', access: 'supervised', model: 'composer' }),
+      true,
+    )
     assert.equal(isCheckFixQueued('repo', check), true)
+    assert.deepEqual(queued('repo')[0]?.selection, {
+      provider: 'cursor',
+      access: 'supervised',
+      model: 'composer',
+    })
     assert.equal(queueCheckFix('repo', check), false)
     assert.equal(queued('repo').length, 1)
     assert.equal(queued('repo')[0]?.mode, 'agent')

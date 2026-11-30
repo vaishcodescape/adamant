@@ -172,7 +172,12 @@ describe('server/worker/github configuration and client edge cases', () => {
         sha: 'sq4',
         parents: [{ sha: 'base0' }],
         commit: { message: 'fix: resolve issue (#4)' },
+        tree: { sha: 'tree-cand4' },
       }),
+    )
+    routes.set(
+      '/repos/org/repo/commits/cand4',
+      jsonResponse({ sha: 'cand4', tree: { sha: 'tree-cand4' } }),
     )
     routes.set(
       '/repos/org/repo/compare/base0...sq4',

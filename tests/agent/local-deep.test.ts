@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { ToolMessage } from '@langchain/core/messages'
 import { type TaskContext } from '../../server/orchestrator/contract.ts'
 import { stdioTool } from '../../server/agent/tool-session.ts'
+import { CliAgentHarness } from '../../server/orchestrator/cli-harness.ts'
 import { DeepAgentsHarness } from '../../server/orchestrator/deep-harness.ts'
 import { defaultTaskHarnesses } from '../../server/orchestrator/harnesses.ts'
 import { createTaskWorkspace } from '../../server/orchestrator/repository.ts'
@@ -268,6 +269,29 @@ describe('local Deep Agents harness', () => {
 
       assert.equal(workspace.startsWith(f.workspaceRoot), true)
       await assert.rejects(readFile(marker))
+
+      const taskId = randomUUID()
+      await new CliAgentHarness('claude', {
+        workspaceRoot: f.workspaceRoot,
+        binary: '/bin/claude',
+        env: {},
+        runner: async () => ({
+          code: 0,
+          stdout: '{"result":"read"}',
+          stderr: '',
+          timedOut: false,
+        }),
+      }).execute({
+        ...f.context,
+        task: { ...f.context.task, id: taskId, harness: 'claude' },
+        workflow: { ...f.context.workflow, baseSha: sha },
+      })
+
+      await assert.rejects(readFile(marker))
+      assert.equal(
+        await readFile(path.join(f.workspaceRoot, taskId, 'filtered.txt'), 'utf8'),
+        'tracked filter content\n',
+      )
     } finally {
       await f.close()
     }
