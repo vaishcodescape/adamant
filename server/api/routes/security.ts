@@ -17,6 +17,7 @@ import {
 import { type AuthVariables } from '../middleware/auth.ts'
 import { explainQueueRefusal } from '../services/queueRefusal.ts'
 import { accessibleRepositories } from '../services/repositoryAccess.ts'
+import { codeFindingLine } from '../services/run-job-payload.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
 import { enqueueSecurityScan } from '../../security/enqueue.ts'
 import { scanIsFresh } from '../../security/scan-status.ts'
@@ -53,15 +54,6 @@ const FINDINGS_LIMIT = 500
  * finding: it goes back to open so the user can try again.
  */
 const DEAD_RUN_STATUSES = ['failed', 'aborted']
-
-/** `CWE-22:<file>:<line>` -> the line, when the advisory id carries one. */
-function codeFindingLine(advisoryId: string, cweId: string): number | undefined {
-  const rest = advisoryId.slice(cweId.length + 1)
-  const colon = rest.lastIndexOf(':')
-  if (colon === -1) return undefined
-  const line = Number(rest.slice(colon + 1))
-  return Number.isInteger(line) && line > 0 ? line : undefined
-}
 
 // Both ids are uuid columns: anything else cannot name a row, and asking Postgres would be a 500.
 const uuid = z.uuid()
@@ -314,6 +306,11 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
 
     if (queued) {
       await markFixing(queued)
+      await deps.webhookStore.recordAudit?.(queued, 'run.queued', {
+        via: codeVulnerabilityRepair ? 'code-security' : 'security',
+        ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
+        ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
+      })
       return c.json({ runId: queued, status: 'queued' }, 201)
     }
 

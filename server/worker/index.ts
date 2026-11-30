@@ -55,6 +55,7 @@ import {
   createWorkerDb,
   failAbandonedRuns,
   FencedWorkerError,
+  MissingWorkerLeaseError,
   reclaimExpiredLeases,
   recoverPublishingRun,
   revertClaim,
@@ -65,6 +66,7 @@ import {
   type HitlMergeInput,
   type WorkerLeaseContext,
 } from './runs.ts'
+import { RunRepairMetadataError } from '../api/services/run-job-payload.ts'
 import { startHeartbeat, type HeartbeatHandle } from './heartbeat.ts'
 import { createPostgresSyncStore, syncGithub, type SyncGitHub, type SyncStore } from './sync.ts'
 import {
@@ -139,6 +141,8 @@ export type GraphStepDependencies = {
     workerId: string,
     options?: { ttlMs?: number; now?: Date; retry?: boolean },
   ) => Promise<WorkerLeaseContext | null>
+  /** E6-AUD-01: Active lease assertion primitive checked immediately before publishing mutations. */
+  assertActiveLease?: (context: WorkerLeaseContext, now?: Date) => Promise<void>
   /** US-08: Lease release primitive. */
   releaseLease?: (
     context: WorkerLeaseContext,
@@ -324,9 +328,14 @@ export { RunStoppedError }
  * merge. A stop takes effect at the next of these, so a stopped heal never publishes, whatever
  * the model was doing when it was stopped.
  */
-export function guardPublishing(git: GitProvider, stopped: () => Promise<boolean>): GitProvider {
+export function guardPublishing(
+  git: GitProvider,
+  stopped: () => Promise<boolean>,
+  assertCanPublish?: () => Promise<void>,
+): GitProvider {
   const wanted = async (): Promise<void> => {
     if (await stopped()) throw new RunStoppedError()
+    if (assertCanPublish) await assertCanPublish()
   }
   const findPr = git.findPr
   return {
@@ -415,21 +424,44 @@ export async function graphStep(
   }
 
   try {
-    const conflictRepair =
+    const payloadCarriesRepair =
+      typeof payload === 'object' &&
+      payload !== null &&
+      ('conflictRepair' in payload ||
+        'vulnerabilityRepair' in payload ||
+        'codeVulnerabilityRepair' in payload)
+    // The DB copy is only a fallback; the kind checks below still fail closed without either.
+    if (run.repairMetadataError && !payloadCarriesRepair) {
+      throw new RunRepairMetadataError(run.repairMetadataError)
+    }
+
+    const rawConflictRepair =
       typeof payload === 'object' && payload !== null && 'conflictRepair' in payload
-        ? ConflictRepairSchema.parse(payload.conflictRepair)
-        : undefined
+        ? payload.conflictRepair
+        : run.conflictRepair
+    const conflictRepair =
+      rawConflictRepair !== undefined ? ConflictRepairSchema.parse(rawConflictRepair) : undefined
     if (conflictRepair && conflictRepair.sourceSha !== run.baseSha)
       throw new Error('Conflict repair source does not match the queued run')
-    const vulnerabilityRepair =
+
+    const rawVulnerabilityRepair =
       typeof payload === 'object' && payload !== null && 'vulnerabilityRepair' in payload
-        ? VulnerabilityRepairSchema.parse(payload.vulnerabilityRepair)
+        ? payload.vulnerabilityRepair
+        : run.vulnerabilityRepair
+    const vulnerabilityRepair =
+      rawVulnerabilityRepair !== undefined
+        ? VulnerabilityRepairSchema.parse(rawVulnerabilityRepair)
         : undefined
     if (vulnerabilityRepair && vulnerabilityRepair.targetSha !== run.baseSha)
       throw new Error('Vulnerability repair target does not match the queued run')
-    const codeVulnerabilityRepair =
+
+    const rawCodeVulnerabilityRepair =
       typeof payload === 'object' && payload !== null && 'codeVulnerabilityRepair' in payload
-        ? CodeVulnerabilityRepairSchema.parse(payload.codeVulnerabilityRepair)
+        ? payload.codeVulnerabilityRepair
+        : run.codeVulnerabilityRepair
+    const codeVulnerabilityRepair =
+      rawCodeVulnerabilityRepair !== undefined
+        ? CodeVulnerabilityRepairSchema.parse(rawCodeVulnerabilityRepair)
         : undefined
     if (codeVulnerabilityRepair && codeVulnerabilityRepair.targetSha !== run.baseSha)
       throw new Error('Code vulnerability repair targetSha does not match the queued run baseSha')
@@ -437,6 +469,18 @@ export async function graphStep(
       throw new Error(
         'Ambiguous payload: vulnerabilityRepair and codeVulnerabilityRepair are mutually exclusive',
       )
+    if (run.kind === 'conflict' && !conflictRepair) {
+      throw new RunRepairMetadataError(
+        `Conflict run ${runId} cannot execute without conflictRepair metadata`,
+        'missing_conflict_repair',
+      )
+    }
+    if (run.kind === 'security' && !vulnerabilityRepair && !codeVulnerabilityRepair) {
+      throw new RunRepairMetadataError(
+        `Security run ${runId} cannot execute without vulnerability repair metadata`,
+        'missing_security_repair',
+      )
+    }
 
     let preHealReproductionSummary: string | null = null
 
@@ -629,8 +673,24 @@ export async function graphStep(
     const autoMerge = deps.autoMerge
     const isStopped = deps.isStopped
     const setRunKind = deps.setRunKind
+    const assertLease = deps.assertActiveLease
+    const assertCanPublish =
+      assertLease && run.execution !== 'local'
+        ? activeLease
+          ? () => assertLease(activeLease)
+          : async () => {
+              throw new MissingWorkerLeaseError(runId)
+            }
+        : undefined
     const runTools = {
-      git: isStopped ? guardPublishing(tools.git, () => isStopped(runId)) : tools.git,
+      git:
+        isStopped || assertCanPublish
+          ? guardPublishing(
+              tools.git,
+              isStopped ? () => isStopped(runId) : async () => false,
+              assertCanPublish,
+            )
+          : tools.git,
       sandbox: tools.sandbox,
       recorder: tools.recorder,
       ...(autoMerge ? { autoMerge: () => autoMerge(runId) } : {}),
@@ -641,11 +701,14 @@ export async function graphStep(
           }
         : {}),
     }
-    const chosen = HealModelSettingsSchema.parse(
-      typeof payload === 'object' && payload !== null && 'modelSettings' in payload
+    const rawModelSettings =
+      typeof payload === 'object' &&
+      payload !== null &&
+      'modelSettings' in payload &&
+      payload.modelSettings !== undefined
         ? payload.modelSettings
-        : {},
-    )
+        : run.modelSettings
+    const chosen = HealModelSettingsSchema.parse(rawModelSettings ?? {})
     const providerEnv = deps.providerEnv ? await deps.providerEnv(runId) : undefined
     const graph = compileDeepHealGraph(
       { runId, ...runTools },
@@ -702,12 +765,18 @@ export async function graphStep(
       helpers.logger.info('graph_step stopped by the user', { runId })
       return
     }
-    if (error instanceof FencedWorkerError) {
+    if (
+      error instanceof FencedWorkerError ||
+      abortController.signal.reason instanceof FencedWorkerError
+    ) {
       helpers.logger.warn?.(
         'graph_step worker was fenced or lease expired; aborting without updating run status',
         {
           runId,
-          error: error.message,
+          error:
+            error instanceof FencedWorkerError
+              ? error.message
+              : (abortController.signal.reason as FencedWorkerError).message,
         },
       )
       return

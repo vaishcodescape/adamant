@@ -104,3 +104,93 @@ describe('run summary pull request link', () => {
     }
   })
 })
+
+describe('US-10 extended supervision response parsing', () => {
+  it('parses worker lease, triage, patch attempts, hitl decisions, usage, and list pagination metadata', async () => {
+    const { hitlDecisionResult, runListPage } =
+      await import('../../apps/desktop/src/main/validate.mts')
+
+    const enriched = runDetail({
+      ...full,
+      run: {
+        ...run,
+        recoveryCount: 2,
+        workerState: 'active',
+        hasUntestedCandidate: true,
+        escalationReason: 'Need review',
+      },
+      sandboxResults: [
+        {
+          attempt: 1,
+          verdict: 'fail',
+          durationMs: 4200,
+          createdAt: '2026-11-10T10:02:00.000Z',
+          candidateHash: 'sha256:abc',
+          baseSha: 'a'.repeat(40),
+          commands: ['pnpm test'],
+          exitCode: 1,
+          artifactRef: 's3://logs/1',
+        },
+      ],
+      worker: {
+        state: 'active',
+        leaseOwner: 'worker-1',
+        leaseGeneration: 3,
+        leasedUntil: '2026-11-10T10:10:00.000Z',
+        heartbeatAt: '2026-11-10T10:05:00.000Z',
+        recoveryCount: 2,
+        hasUntestedCandidate: true,
+      },
+      triage: {
+        id: 'tri-1',
+        category: 'repairable',
+        reasonCode: 'assertion',
+        filePath: 'src/a.ts',
+        lineNumber: 10,
+        parsedError: 'boom',
+        failingTests: ['test A'],
+        createdAt: '2026-11-10T10:01:00.000Z',
+      },
+      usage: {
+        models: [],
+        totals: {
+          requests: 1,
+          inputTokens: 100,
+          cachedTokens: 0,
+          outputTokens: 50,
+          reasoningTokens: 0,
+          durationMs: 900,
+        },
+        tools: { totalCalls: 1, failedCalls: 0, byTool: [] },
+        cost: {
+          status: 'unavailable',
+          currency: null,
+          amountUsd: null,
+          methodology: 'No pricing table configured.',
+        },
+      },
+    })
+
+    assert.equal(enriched.run.recoveryCount, 2)
+    assert.equal(enriched.worker?.leaseOwner, 'worker-1')
+    assert.deepEqual(enriched.sandboxResults[0]?.commands, ['pnpm test'])
+    assert.equal(enriched.triage?.filePath, 'src/a.ts')
+    assert.equal(enriched.usage?.cost.status, 'unavailable')
+
+    const page = runListPage({
+      runs: [run],
+      total: 10,
+      limit: 1,
+      offset: 0,
+      hasMore: true,
+    })
+    assert.equal(page.total, 10)
+    assert.equal(page.hasMore, true)
+
+    const hitl = hitlDecisionResult({ decisionId: 'dec-1', action: 'approve', runId: 'run-1' })
+    assert.equal(hitl.action, 'approve')
+    assert.throws(() =>
+      hitlDecisionResult({ decisionId: 'dec-1', action: 'bogus', runId: 'run-1' }),
+    )
+  })
+})

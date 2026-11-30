@@ -1,6 +1,6 @@
 import { databaseUrl } from '../../db/url.ts'
 import { createSingleFlight } from './singleFlight.ts'
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   AuditEventSchema,
@@ -10,15 +10,23 @@ import {
   RunDetailSchema,
   RunSummarySchema,
   SandboxVerdictSchema,
+  type EscalateRunBody,
   type HealExecutionTarget,
   type HealModelSettings,
   type AuditEvent,
   type HitlDecisionBody,
+  type HitlDecisionRecord,
   type HitlDecisionResponse,
   type LatestPatch,
+  type PatchAttemptSummary,
   type PrPublication,
+  type RunControlBody,
   type RunDetail,
+  type RunListPage,
+  type RunListQuery,
   type RunSummary,
+  type RunTriageEvidence,
+  type RunWorkerLease,
   type SandboxResult,
   type SandboxVerdict,
 } from '@adamant/contract'
@@ -34,6 +42,8 @@ import {
   runs,
   repositoryHealSettings,
   sandboxResults,
+  toolInvocations,
+  triageResults,
   userIdentities,
   type Db,
 } from '../../db/client.ts'
@@ -43,6 +53,15 @@ import { auditEvent, type ActivityService } from './activityService.ts'
 import { mayDecideHitl } from './hitl-access.ts'
 import { enqueueGraphStep, enqueueHitlMerge } from './jobs.ts'
 import { accessibleRepositories, visibleRun } from './repositoryAccess.ts'
+import { resolveDurableGraphStepPayload, RunRepairMetadataError } from './run-job-payload.ts'
+import {
+  aggregateRunUsage,
+  buildEvidenceSummary,
+  deriveWorkerLease,
+  extractRunReasons,
+  filterAndPaginateRuns,
+  normalizeRunListQuery,
+} from './run-telemetry.ts'
 
 export type CreateRunInput = {
   repositoryId: string
@@ -69,6 +88,8 @@ export class RunNotFoundError extends Error {
     this.name = 'RunNotFoundError'
   }
 }
+
+export { RunRepairMetadataError }
 
 /**
  * Reasons a local-run publication is rejected (HTTP 400 / 409 depending on caller).
@@ -110,6 +131,28 @@ export class RunDecisionForbiddenError extends Error {
       'Only the person who started this run, or the GitHub installation owner or installer, can decide it.',
     )
     this.name = 'RunDecisionForbiddenError'
+  }
+}
+
+/** The run exists, is visible to the caller, and is in a state that cannot be escalated. */
+export class RunNotEscalateableError extends Error {
+  readonly currentStatus: string
+  constructor(status: string) {
+    super(`Run in status '${status}' cannot be escalated`)
+    this.name = 'RunNotEscalateableError'
+    this.currentStatus = status
+  }
+}
+
+/** Optimistic concurrency mismatch: another maintainer or worker modified the run first. */
+export class RunVersionConflictError extends Error {
+  readonly expectedVersion: number
+  readonly actualVersion: number
+  constructor(expectedVersion: number, actualVersion: number) {
+    super(`Run changed from version ${expectedVersion} to ${actualVersion}`)
+    this.name = 'RunVersionConflictError'
+    this.expectedVersion = expectedVersion
+    this.actualVersion = actualVersion
   }
 }
 
@@ -176,34 +219,48 @@ function isForeignKeyViolation(error: unknown): boolean {
 
 export interface RunApiStore {
   create(input: CreateRunInput): Promise<{ run: RunSummary; created: boolean }>
-  list(userId: string): Promise<readonly RunSummary[]>
+  list(userId: string, query?: RunListQuery): Promise<readonly RunSummary[]>
+  listPage?(userId: string, query?: RunListQuery): Promise<RunListPage>
   detail(userId: string, runId: string): Promise<RunDetail | null>
   /**
    * Stops a heal that has not finished: a queued one never starts, and a running one publishes
    * nothing more (the worker checks before every push, PR and merge). Null for a run the user
    * cannot see; `stopped: false` with the run as it is when it had already finished.
    */
-  stop(userId: string, runId: string): Promise<{ run: RunSummary; stopped: boolean } | null>
+  stop(
+    userId: string,
+    runId: string,
+    options?: RunControlBody,
+  ): Promise<{ run: RunSummary; stopped: boolean } | null>
+  /**
+   * Escalates an active or waiting run to `awaiting_hitl` with a maintainer reason,
+   * fencing off active worker execution so a human decides the next action.
+   */
+  escalate?(
+    userId: string,
+    runId: string,
+    body: EscalateRunBody,
+  ): Promise<{ run: RunSummary; escalated: boolean }>
   /**
    * Records a human HITL decision (approve / request_changes / abort) for a run
-   * that is currently in `awaiting_hitl`. Throws `RunNotFoundError` when the run
-   * does not exist, `RunDecisionForbiddenError` when this user neither started it
-   * nor owns or installed its GitHub App, and `RunNotAwaitingHitlError` when it
-   * exists but is not in an eligible state.
-   *
-   * - approve: creates/activates an approval row and enqueues `hitl_merge` in the
-   *   same transaction. The run stays in `awaiting_hitl` until the worker settles it.
-   * - request_changes: soft-invalidates any active approval and records reviewer
-   *   feedback. Run stays in `awaiting_hitl`. Does NOT enqueue `graph_step`.
-   * - abort: soft-invalidates any active approval and transitions the run to `aborted`.
+   * that is currently in `awaiting_hitl`.
    */
-  hitlDecision(userId: string, runId: string, body: HitlDecisionBody): Promise<HitlDecisionResponse>
+  hitlDecision(
+    userId: string,
+    runId: string,
+    body: HitlDecisionBody,
+    options?: { expectedVersion?: number },
+  ): Promise<HitlDecisionResponse>
   /**
    * Puts a stopped or failed heal back in the queue as the same run, so its earlier attempts stay
    * on record and the worker carries on from them. Null for a run the user cannot see;
    * `resumed: false` with the run as it is when it is not stopped or failed.
    */
-  resume(userId: string, runId: string): Promise<{ run: RunSummary; resumed: boolean } | null>
+  resume(
+    userId: string,
+    runId: string,
+    options?: RunControlBody,
+  ): Promise<{ run: RunSummary; resumed: boolean } | null>
   /**
    * Records that a local heal's retrieve classified the failure as a deploy.
    * Only `ci` becomes `cd`, and only for a local run this user started.
@@ -234,6 +291,8 @@ export interface RunApiStore {
 
 /** The states a resume applies to: the heal ended without a result and can be picked up again. */
 const RESUMABLE = ['aborted', 'failed'] as const
+/** The states a maintainer escalation applies to: active or awaiting changes before HITL. */
+const ESCALATABLE = ['queued', 'running', 'changes_requested'] as const
 /** A local run accepts its patch only while it is still being healed. */
 const LOCAL_PUBLISHABLE = ['queued', 'running'] as const
 
@@ -245,6 +304,9 @@ type RunProgress = {
   pr?: { number: number; url: string } | undefined
   sandboxVerdict?: string | undefined
   attempts?: number | undefined
+  escalationReason?: string | null | undefined
+  failureReason?: string | null | undefined
+  cancellationReason?: string | null | undefined
 }
 
 // Absent rather than null or zero, so a run with nothing recorded yet reads the
@@ -254,10 +316,26 @@ function progressFields(progress: RunProgress) {
     ...(progress.pr ? { prNumber: progress.pr.number, prUrl: progress.pr.url } : {}),
     ...(progress.sandboxVerdict ? { sandboxVerdict: progress.sandboxVerdict } : {}),
     ...(progress.attempts ? { attempts: progress.attempts } : {}),
+    ...(progress.escalationReason !== undefined
+      ? { escalationReason: progress.escalationReason }
+      : {}),
+    ...(progress.failureReason !== undefined ? { failureReason: progress.failureReason } : {}),
+    ...(progress.cancellationReason !== undefined
+      ? { cancellationReason: progress.cancellationReason }
+      : {}),
   }
 }
 
 function toRunSummary(run: typeof runs.$inferSelect, progress: RunProgress = {}): RunSummary {
+  const lease = deriveWorkerLease({
+    status: run.status as RunSummary['status'],
+    leaseOwner: run.leaseOwner,
+    leaseGeneration: run.leaseGeneration,
+    leasedUntil: run.leasedUntil,
+    heartbeatAt: run.heartbeatAt,
+    recoveryCount: run.recoveryCount,
+    untestedCandidate: run.untestedCandidate,
+  })
   return RunSummarySchema.parse({
     id: run.id,
     repositoryId: run.repositoryId,
@@ -269,6 +347,9 @@ function toRunSummary(run: typeof runs.$inferSelect, progress: RunProgress = {})
     createdAt: run.createdAt.toISOString(),
     updatedAt: run.updatedAt.toISOString(),
     ...(run.execution ? { execution: run.execution as HealExecutionTarget } : {}),
+    ...(lease.recoveryCount > 0 ? { recoveryCount: lease.recoveryCount } : {}),
+    ...(lease.state !== 'unclaimed' ? { workerState: lease.state } : {}),
+    ...(lease.hasUntestedCandidate ? { hasUntestedCandidate: true } : {}),
     ...progressFields(progress),
   })
 }
@@ -312,13 +393,26 @@ function toLatestPatch(diff: string): LatestPatch {
   }
 }
 
+function toSandboxCommands(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((cmd) => redactText(cmd).slice(0, 500))
+}
+
 function toSandboxResult(row: {
   attemptNumber: number
   verdict: string
+  candidateHash?: string | null
+  baseSha?: string | null
+  commands?: unknown
+  exitCode?: number | null
+  artifactRef?: string | null
   startedAt: Date
   finishedAt: Date | null
   createdAt: Date
 }): SandboxResult {
+  const commands = toSandboxCommands(row.commands)
   return {
     attempt: row.attemptNumber,
     verdict: SandboxVerdictSchema.parse(row.verdict),
@@ -328,6 +422,69 @@ function toSandboxResult(row: {
       : null,
     // A retried attempt rewrites its row; created_at is still the first try's.
     createdAt: (row.finishedAt ?? row.createdAt).toISOString(),
+    ...(row.candidateHash !== undefined ? { candidateHash: row.candidateHash } : {}),
+    ...(row.baseSha !== undefined ? { baseSha: row.baseSha } : {}),
+    ...(commands.length > 0 ? { commands } : {}),
+    ...(row.exitCode !== undefined ? { exitCode: row.exitCode } : {}),
+    ...(row.artifactRef !== undefined
+      ? { artifactRef: row.artifactRef ? redactText(row.artifactRef).slice(0, 512) : null }
+      : {}),
+  }
+}
+
+function toPatchAttemptOutcome(outcome: string): PatchAttemptSummary['outcome'] {
+  if (outcome === 'success') return 'passed'
+  if (outcome === 'failed_validation') return 'failed'
+  if (outcome === 'generation_error') return 'error'
+  return 'pending'
+}
+
+function toPatchAttemptSummary(row: typeof patchAttempts.$inferSelect): PatchAttemptSummary {
+  return {
+    id: row.id,
+    attemptNumber: row.attemptNumber,
+    candidateHash: row.candidateHash,
+    outcome: toPatchAttemptOutcome(row.outcome),
+    failureReason: row.failureReason ? redactText(row.failureReason).slice(0, 2000) : null,
+    startedAt: row.startedAt.toISOString(),
+    finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
+    createdAt: (row.finishedAt ?? row.startedAt).toISOString(),
+  }
+}
+
+function toTriageEvidence(row: typeof triageResults.$inferSelect): RunTriageEvidence {
+  const failingTests = Array.isArray(row.failingTests)
+    ? row.failingTests
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, 200)
+        .map((item) => redactText(item).slice(0, 512))
+    : []
+  return {
+    id: row.id,
+    category: row.category,
+    reasonCode: row.reasonCode,
+    filePath: row.filePath ? redactText(row.filePath).slice(0, 512) : null,
+    lineNumber: row.lineNumber ?? null,
+    parsedError: row.parsedError ? redactText(row.parsedError).slice(0, 4000) : null,
+    failingTests,
+    createdAt: row.createdAt.toISOString(),
+  }
+}
+
+function toHitlDecisionRecord(row: typeof hitlDecisions.$inferSelect): HitlDecisionRecord {
+  const action =
+    row.action === 'approve' || row.action === 'request_changes' || row.action === 'abort'
+      ? row.action
+      : 'request_changes'
+  return {
+    id: row.id,
+    action,
+    reason: row.reason ? redactText(row.reason).slice(0, 2000) : null,
+    decidedByUserId: row.decidedByUserId,
+    decidedAt: row.decidedAt.toISOString(),
+    runVersion: row.runVersion,
+    candidateHash: row.candidateHash,
+    baseSha: row.baseSha || null,
   }
 }
 
@@ -345,18 +502,57 @@ function toAuditEvent(event: typeof auditEvents.$inferSelect): AuditEvent {
 export function createPostgresRunApiStore(db: Db): RunApiStore {
   const listOnce = createSingleFlight()
 
-  async function readList(userId: string): Promise<RunSummary[]> {
-    const rows = await db
-      .select()
-      .from(runs)
-      .where(visibleRun(db, userId))
-      .orderBy(desc(runs.createdAt))
-      .limit(RUN_LIST_LIMIT)
-    if (rows.length === 0) return []
+  async function readListPage(userId: string, rawQuery?: RunListQuery): Promise<RunListPage> {
+    const query = normalizeRunListQuery(rawQuery)
+    if (query.repositoryId && !UUID.test(query.repositoryId)) {
+      return { runs: [], total: 0, limit: query.limit, offset: query.offset, hasMore: false }
+    }
+
+    const conditions = [visibleRun(db, userId)]
+    if (query.status && query.status.length > 0) {
+      conditions.push(inArray(runs.status, [...query.status]))
+    }
+    if (query.repositoryId) {
+      conditions.push(eq(runs.repositoryId, query.repositoryId))
+    }
+    if (query.from) {
+      const fromDate = new Date(query.from)
+      if (!Number.isNaN(fromDate.getTime())) conditions.push(gte(runs.updatedAt, fromDate))
+    }
+    if (query.to) {
+      const toDate = new Date(query.to)
+      if (!Number.isNaN(toDate.getTime())) conditions.push(lte(runs.updatedAt, toDate))
+    }
+    if (query.q) {
+      const pattern = `%${query.q.replace(/[%_\\]/g, '\\$&')}%`
+      const textMatch = or(
+        sql`${runs.id}::text ilike ${pattern}`,
+        ilike(runs.sourceSha, pattern),
+        ilike(runs.targetBranch, pattern),
+      )
+      if (textMatch) conditions.push(textMatch)
+    }
+
+    const whereClause = and(...conditions)
+    const [countRows, rows] = await Promise.all([
+      db.select({ total: count() }).from(runs).where(whereClause),
+      db
+        .select()
+        .from(runs)
+        .where(whereClause)
+        .orderBy(desc(runs.createdAt))
+        .limit(query.limit)
+        .offset(query.offset),
+    ])
+
+    const total = Number(countRows[0]?.total ?? 0)
+    if (rows.length === 0) {
+      return { runs: [], total, limit: query.limit, offset: query.offset, hasMore: false }
+    }
 
     // One query per table for the whole page, never one per run.
     const ids = rows.map((run) => run.id)
-    const [publications, verdicts, attempts] = await Promise.all([
+    const [publications, verdicts, attempts, reasonEvents] = await Promise.all([
       db
         .select({
           runId: prPublications.runId,
@@ -383,18 +579,102 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
         .from(patchAttempts)
         .where(inArray(patchAttempts.runId, ids))
         .groupBy(patchAttempts.runId),
+      db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(
+            inArray(auditEvents.runId, ids),
+            inArray(auditEvents.eventType, [
+              'run.escalated',
+              'run.stopped',
+              'run.hitl_aborted',
+              'run.resumed',
+              'run.failed',
+              'heal.failed',
+              'agent.failed',
+              'worker.failed',
+            ]),
+          ),
+        )
+        .orderBy(auditEvents.createdAt),
     ])
+
+    const eventsByRun = new Map<string, AuditEvent[]>()
+    for (const row of reasonEvents) {
+      if (!row.runId) continue
+      const bucket = eventsByRun.get(row.runId) ?? []
+      bucket.push(toAuditEvent(row))
+      eventsByRun.set(row.runId, bucket)
+    }
 
     const prs = new Map(publications.map((row) => [row.runId, row]))
     const verdictOf = new Map(verdicts.map((row) => [row.runId, row.verdict]))
     const attemptsOf = new Map(attempts.map((row) => [row.runId, row.attempts]))
-    return rows.map((run) =>
-      toRunSummary(run, {
+    const summaries = rows.map((run) => {
+      const reasons = extractRunReasons(eventsByRun.get(run.id) ?? [], [])
+      return toRunSummary(run, {
         pr: prs.get(run.id),
         sandboxVerdict: verdictOf.get(run.id),
         attempts: attemptsOf.get(run.id),
-      }),
-    )
+        ...(reasons.escalationReason ? { escalationReason: reasons.escalationReason } : {}),
+        ...(reasons.failureReason ? { failureReason: reasons.failureReason } : {}),
+        ...(reasons.cancellationReason ? { cancellationReason: reasons.cancellationReason } : {}),
+      })
+    })
+    return {
+      runs: summaries,
+      total,
+      limit: query.limit,
+      offset: query.offset,
+      hasMore: query.offset + summaries.length < total,
+    }
+  }
+
+  async function authorizeRunControl(
+    tx: Pick<Db, 'select' | 'execute'>,
+    userId: string,
+    runId: string,
+    expectedVersion?: number,
+  ): Promise<typeof runs.$inferSelect | null> {
+    await tx.execute(sql`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`)
+
+    const runRows = await tx
+      .select({
+        run: runs,
+        accountGithubId: githubInstallations.accountGithubId,
+        installedByGithubId: githubInstallations.installedByGithubId,
+      })
+      .from(runs)
+      .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
+      .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+      .where(
+        and(eq(runs.id, runId), inArray(runs.repositoryId, accessibleRepositories(db, userId))),
+      )
+      .limit(1)
+    const row = runRows[0]
+    if (!row) return null
+
+    const identityRows = await tx
+      .select({ providerUserId: userIdentities.providerUserId })
+      .from(userIdentities)
+      .where(and(eq(userIdentities.userId, userId), eq(userIdentities.provider, 'github')))
+    if (
+      !mayDecideHitl({
+        userId,
+        createdByUserId: row.run.createdByUserId,
+        accountGithubId: row.accountGithubId,
+        installedByGithubId: row.installedByGithubId,
+        githubUserIds: identityRows.map((identity) => identity.providerUserId),
+      })
+    ) {
+      throw new RunDecisionForbiddenError()
+    }
+
+    if (expectedVersion !== undefined && row.run.version !== expectedVersion) {
+      throw new RunVersionConflictError(expectedVersion, row.run.version)
+    }
+    return row.run
   }
 
   return {
@@ -482,66 +762,152 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
     },
 
     // Every window asks on each activity burst; identical reads in flight share one set of queries.
-    list: (userId) => listOnce(userId, () => readList(userId)),
+    list: async (userId, query) => {
+      // The unpaginated list (desktop heal directory, CLI) has always returned up to RUN_LIST_LIMIT.
+      const page = await listOnce(JSON.stringify([userId, query ?? null]), () =>
+        readListPage(userId, query ?? { limit: RUN_LIST_LIMIT }),
+      )
+      return page.runs
+    },
 
-    async stop(userId, runId) {
+    listPage: (userId, query) =>
+      listOnce(JSON.stringify([userId, query ?? null]), () => readListPage(userId, query)),
+
+    async stop(userId, runId, options) {
       if (!UUID.test(runId)) return null
       return db.transaction(async (tx) => {
+        const current = await authorizeRunControl(tx, userId, runId, options?.expectedVersion)
+        if (!current) return null
+        if (!STOPPABLE.some((status) => status === current.status)) {
+          return { run: toRunSummary(current), stopped: false }
+        }
         const stopped = await tx
           .update(runs)
-          .set({ status: 'aborted', updatedAt: new Date(), version: sql`${runs.version} + 1` })
-          .where(and(eq(runs.id, runId), visibleRun(db, userId), inArray(runs.status, STOPPABLE)))
+          .set({
+            status: 'aborted',
+            updatedAt: new Date(),
+            version: sql`${runs.version} + 1`,
+            leaseOwner: null,
+            leaseToken: null,
+            leasedUntil: null,
+            heartbeatAt: null,
+          })
+          .where(and(eq(runs.id, runId), inArray(runs.status, STOPPABLE)))
           .returning()
         const run = stopped[0]
-        if (run) {
-          await tx
-            .insert(auditEvents)
-            .values({ runId, eventType: 'run.stopped', actorUserId: userId, payload: {} })
-          // A job no worker has claimed is removed. A claimed one is locked and stays; its run
-          // is aborted now, so it publishes nothing and its result is not recorded.
-          await tx.execute(sql`select graphile_worker.remove_job(${runId})`)
-          return { run: toRunSummary(run), stopped: true }
+        if (!run) {
+          return { run: toRunSummary(current), stopped: false }
         }
-        const rows = await tx
-          .select()
-          .from(runs)
-          .where(and(eq(runs.id, runId), visibleRun(db, userId)))
-          .limit(1)
-        return rows[0] ? { run: toRunSummary(rows[0]), stopped: false } : null
+        await tx.insert(auditEvents).values({
+          runId,
+          eventType: 'run.stopped',
+          actorUserId: userId,
+          payload: options?.reason
+            ? { reason: redactText(options.reason).slice(0, 500), previousStatus: current.status }
+            : { previousStatus: current.status },
+        })
+        // A job no worker has claimed is removed. A claimed one sees the cleared lease & aborted
+        // status via assertActiveLease and publishes nothing further.
+        await tx.execute(sql`select graphile_worker.remove_job(${runId})`)
+        return { run: toRunSummary(run), stopped: true }
       })
     },
 
-    async resume(userId, runId) {
+    async escalate(userId, runId, body) {
+      if (!UUID.test(runId)) throw new RunNotFoundError()
+      return db.transaction(async (tx) => {
+        const current = await authorizeRunControl(tx, userId, runId, body.expectedVersion)
+        if (!current) throw new RunNotFoundError()
+        if (current.status === 'awaiting_hitl') {
+          return { run: toRunSummary(current), escalated: false }
+        }
+        if (!ESCALATABLE.some((status) => status === current.status)) {
+          throw new RunNotEscalateableError(current.status)
+        }
+        const escalatedRows = await tx
+          .update(runs)
+          .set({
+            status: 'awaiting_hitl',
+            updatedAt: new Date(),
+            version: sql`${runs.version} + 1`,
+            leaseOwner: null,
+            leaseToken: null,
+            leasedUntil: null,
+            heartbeatAt: null,
+          })
+          .where(and(eq(runs.id, runId), inArray(runs.status, ESCALATABLE)))
+          .returning()
+        const run = escalatedRows[0]
+        if (!run) {
+          throw new RunNotEscalateableError(current.status)
+        }
+        const reason = redactText(body.reason).slice(0, 1000)
+        await tx.insert(auditEvents).values({
+          runId,
+          eventType: 'run.escalated',
+          actorUserId: userId,
+          payload: {
+            reason,
+            previousStatus: current.status,
+            runVersion: current.version,
+          },
+        })
+        await tx.execute(sql`select graphile_worker.remove_job(${runId})`)
+        return {
+          run: toRunSummary(run, { escalationReason: reason }),
+          escalated: true,
+        }
+      })
+    },
+
+    async resume(userId, runId, options) {
       if (!UUID.test(runId)) return null
       return db.transaction(async (tx) => {
+        const current = await authorizeRunControl(tx, userId, runId, options?.expectedVersion)
+        if (!current) return null
+        if (!RESUMABLE.some((status) => status === current.status)) {
+          return { run: toRunSummary(current), resumed: false }
+        }
+        const jobPayload = await resolveDurableGraphStepPayload(tx, current)
         const resumed = await tx
           .update(runs)
-          .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
-          .where(and(eq(runs.id, runId), visibleRun(db, userId), inArray(runs.status, RESUMABLE)))
+          .set({
+            status: 'queued',
+            updatedAt: new Date(),
+            version: sql`${runs.version} + 1`,
+            leaseOwner: null,
+            leaseToken: null,
+            leasedUntil: null,
+            heartbeatAt: null,
+          })
+          .where(and(eq(runs.id, runId), inArray(runs.status, RESUMABLE)))
           .returning()
         const run = resumed[0]
-        if (run) {
-          const [policy] = await tx
-            .select({ modelSettings: repositoryHealSettings.modelSettings })
-            .from(repositoryHealSettings)
-            .where(eq(repositoryHealSettings.repositoryId, run.repositoryId))
-            .limit(1)
-          // A local run belongs to the desktop runner; handing it to the worker would have
-          // both of them heal it. The runner picks a queued local run up again on its own.
-          if (run.execution === 'worker') {
-            await enqueueGraphStep(tx, runId, policy?.modelSettings)
-          }
-          await tx
-            .insert(auditEvents)
-            .values({ runId, eventType: 'run.resumed', actorUserId: userId, payload: {} })
-          return { run: toRunSummary(run), resumed: true }
+        if (!run) {
+          return { run: toRunSummary(current), resumed: false }
         }
-        const rows = await tx
-          .select()
-          .from(runs)
-          .where(and(eq(runs.id, runId), visibleRun(db, userId)))
-          .limit(1)
-        return rows[0] ? { run: toRunSummary(rows[0]), resumed: false } : null
+        // A local run belongs to the desktop runner; handing it to the worker would have
+        // both of them heal it. The runner picks a queued local run up again on its own.
+        if (run.execution === 'worker') {
+          await enqueueGraphStep(
+            tx,
+            runId,
+            jobPayload.modelSettings,
+            jobPayload.conflictRepair,
+            jobPayload.vulnerabilityRepair,
+            jobPayload.upgradeDiff,
+            jobPayload.codeVulnerabilityRepair,
+          )
+        }
+        await tx.insert(auditEvents).values({
+          runId,
+          eventType: 'run.resumed',
+          actorUserId: userId,
+          payload: options?.reason
+            ? { reason: redactText(options.reason).slice(0, 500), previousStatus: current.status }
+            : { previousStatus: current.status },
+        })
+        return { run: toRunSummary(run), resumed: true }
       })
     },
 
@@ -558,66 +924,135 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
       if (!run) return null
 
       // Independent reads, once the run is known to be visible.
-      const [events, sandboxRows, publications, patches] = await Promise.all([
-        db
-          .select()
-          .from(auditEvents)
-          .where(eq(auditEvents.runId, runId))
-          .orderBy(auditEvents.createdAt),
-        db
-          .select({
-            attemptNumber: sandboxResults.attemptNumber,
-            verdict: sandboxResults.verdict,
-            startedAt: sandboxResults.startedAt,
-            finishedAt: sandboxResults.finishedAt,
-            createdAt: sandboxResults.createdAt,
-          })
-          .from(sandboxResults)
-          .where(eq(sandboxResults.runId, runId))
-          .orderBy(sandboxResults.startedAt, sandboxResults.attemptNumber),
-        db
-          .select({
-            number: prPublications.githubPrNumber,
-            url: prPublications.prUrl,
-            headSha: prPublications.headSha,
-            body: prPublications.body,
-          })
-          .from(prPublications)
-          .where(eq(prPublications.runId, runId))
-          .limit(1),
-        // Every attempt is counted, but only a passing diff is read: the failed
-        // ones can be as large and are never shown.
-        db
-          .select({
-            outcome: patchAttempts.outcome,
-            diff: sql<
-              string | null
-            >`case when ${patchAttempts.outcome} = 'success' then ${patchAttempts.patchDiff} end`,
-          })
-          .from(patchAttempts)
-          .where(eq(patchAttempts.runId, runId))
-          .orderBy(
-            sql`${patchAttempts.finishedAt} desc nulls last`,
-            desc(patchAttempts.attemptNumber),
-          ),
-      ])
+      const [events, sandboxRows, publications, patches, triageRows, decisionRows, toolRows] =
+        await Promise.all([
+          db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.runId, runId))
+            .orderBy(auditEvents.createdAt),
+          db
+            .select({
+              attemptNumber: sandboxResults.attemptNumber,
+              verdict: sandboxResults.verdict,
+              candidateHash: sandboxResults.candidateHash,
+              baseSha: sandboxResults.baseSha,
+              commands: sandboxResults.commands,
+              exitCode: sandboxResults.exitCode,
+              artifactRef: sandboxResults.artifactRef,
+              startedAt: sandboxResults.startedAt,
+              finishedAt: sandboxResults.finishedAt,
+              createdAt: sandboxResults.createdAt,
+            })
+            .from(sandboxResults)
+            .where(eq(sandboxResults.runId, runId))
+            .orderBy(sandboxResults.startedAt, sandboxResults.attemptNumber),
+          db
+            .select({
+              number: prPublications.githubPrNumber,
+              url: prPublications.prUrl,
+              headSha: prPublications.headSha,
+              body: prPublications.body,
+            })
+            .from(prPublications)
+            .where(eq(prPublications.runId, runId))
+            .limit(1),
+          // Every attempt metadata is read; passing diff is read only for successful attempts.
+          db
+            .select({
+              id: patchAttempts.id,
+              runId: patchAttempts.runId,
+              attemptNumber: patchAttempts.attemptNumber,
+              candidateHash: patchAttempts.candidateHash,
+              outcome: patchAttempts.outcome,
+              failureReason: patchAttempts.failureReason,
+              patchDiff: sql<
+                string | null
+              >`case when ${patchAttempts.outcome} = 'success' then ${patchAttempts.patchDiff} end`,
+              startedAt: patchAttempts.startedAt,
+              finishedAt: patchAttempts.finishedAt,
+            })
+            .from(patchAttempts)
+            .where(eq(patchAttempts.runId, runId))
+            .orderBy(asc(patchAttempts.attemptNumber)),
+          db.select().from(triageResults).where(eq(triageResults.runId, runId)).limit(1),
+          db
+            .select()
+            .from(hitlDecisions)
+            .where(eq(hitlDecisions.runId, runId))
+            .orderBy(hitlDecisions.decidedAt),
+          db
+            .select({
+              toolName: toolInvocations.toolName,
+              outcome: toolInvocations.outcome,
+            })
+            .from(toolInvocations)
+            .where(eq(toolInvocations.runId, runId)),
+        ])
 
       const publication = publications[0]
-      const passed = patches.find((patch) => patch.outcome === 'success')
+      const passed = patches.findLast((patch) => patch.outcome === 'success')
+      const mappedEvents = events.map(toAuditEvent)
+      const mappedSandbox = sandboxRows.map(toSandboxResult)
+      const mappedPatches = patches.map(toPatchAttemptSummary)
+      const mappedTriage = triageRows[0] ? toTriageEvidence(triageRows[0]) : null
+      const mappedDecisions = decisionRows.map(toHitlDecisionRecord)
+      const latestPatch = passed ? toLatestPatch(passed.patchDiff ?? '') : null
+      const worker = deriveWorkerLease({
+        status: run.status as RunSummary['status'],
+        leaseOwner: run.leaseOwner,
+        leaseGeneration: run.leaseGeneration,
+        leasedUntil: run.leasedUntil,
+        heartbeatAt: run.heartbeatAt,
+        recoveryCount: run.recoveryCount,
+        untestedCandidate: run.untestedCandidate,
+      })
+      const usage = aggregateRunUsage(mappedEvents, toolRows)
+      const baseSummary = toRunSummary(run, {
+        pr: publication,
+        sandboxVerdict: sandboxRows.at(-1)?.verdict,
+        attempts: patches.length,
+      })
+      const evidenceSummary = buildEvidenceSummary({
+        run: baseSummary,
+        triage: mappedTriage,
+        sandboxResults: mappedSandbox,
+        patchAttempts: mappedPatches,
+        hitlDecisions: mappedDecisions,
+        auditEvents: mappedEvents,
+        latestPatch,
+        worker,
+      })
+
       return RunDetailSchema.parse({
         run: toRunSummary(run, {
           pr: publication,
           sandboxVerdict: sandboxRows.at(-1)?.verdict,
           attempts: patches.length,
+          ...(evidenceSummary.escalationReason
+            ? { escalationReason: evidenceSummary.escalationReason }
+            : {}),
+          ...(evidenceSummary.failureReason
+            ? { failureReason: evidenceSummary.failureReason }
+            : {}),
+          ...(evidenceSummary.cancellationReason
+            ? { cancellationReason: evidenceSummary.cancellationReason }
+            : {}),
         }),
-        auditEvents: events.map(toAuditEvent),
-        sandboxResults: sandboxRows.map(toSandboxResult),
+        auditEvents: mappedEvents,
+        sandboxResults: mappedSandbox,
         prPublication: publication ? toPrPublication(publication) : null,
-        latestPatch: passed ? toLatestPatch(passed.diff ?? '') : null,
+        latestPatch,
+        worker,
+        triage: mappedTriage,
+        patchAttempts: mappedPatches,
+        hitlDecisions: mappedDecisions,
+        usage,
+        evidenceSummary,
       })
     },
 
-    async hitlDecision(userId, runId, body) {
+    async hitlDecision(userId, runId, body, options) {
       if (!UUID.test(runId)) throw new RunNotFoundError()
 
       return db.transaction(async (tx) => {
@@ -663,7 +1098,12 @@ export function createPostgresRunApiStore(db: Db): RunApiStore {
           throw new RunDecisionForbiddenError()
         }
 
-        // 2. The run must be in awaiting_hitl. publishing means a merge is already
+        // 2. Check optimistic version before acting so stale UI actions do not apply silently.
+        if (options?.expectedVersion !== undefined && run.version !== options.expectedVersion) {
+          throw new RunVersionConflictError(options.expectedVersion, run.version)
+        }
+
+        // 3. The run must be in awaiting_hitl. publishing means a merge is already
         //    in progress (the hitl_merge worker claimed it) — answer 409.
         if (run.status !== 'awaiting_hitl') throw new RunNotAwaitingHitlError(run.status)
 
@@ -957,19 +1397,81 @@ type PatchOutcome = 'success' | 'failed_validation' | 'generation_error'
 export interface MemoryRunRecords {
   sandboxResult(
     runId: string,
-    record: { attemptNumber: number; verdict: SandboxVerdict; durationMs?: number },
+    record: {
+      attemptNumber: number
+      verdict: SandboxVerdict
+      durationMs?: number
+      candidateHash?: string | null
+      baseSha?: string | null
+      commands?: string[]
+      exitCode?: number | null
+      artifactRef?: string | null
+    },
   ): void
   patchAttempt(
     runId: string,
-    record: { attemptNumber: number; outcome: PatchOutcome; patchDiff: string },
+    record: {
+      attemptNumber: number
+      outcome: PatchOutcome
+      patchDiff: string
+      candidateHash?: string
+      failureReason?: string | null
+    },
   ): void
   prPublication(
     runId: string,
     record: { prNumber: number; prUrl: string; headSha?: string; body?: string },
   ): void
+  triageResult?(
+    runId: string,
+    record: {
+      category: string
+      reasonCode: string
+      filePath?: string | null
+      lineNumber?: number | null
+      parsedError?: string | null
+      failingTests?: string[]
+    },
+  ): void
+  toolInvocation?(runId: string, record: { toolName: string; outcome: string }): void
+  workerLease?(
+    runId: string,
+    lease: Partial<{
+      leaseOwner: string | null
+      leaseGeneration: number
+      leasedUntil: Date | string | null
+      heartbeatAt: Date | string | null
+      recoveryCount: number
+      hasUntestedCandidate: boolean
+    }>,
+  ): void
+  auditEvent?(
+    runId: string,
+    record: { eventType: string; payload: Record<string, unknown>; actorUserId?: string | null },
+  ): void
 }
 
 export type MemoryRunApiStore = RunApiStore & MemoryRunRecords
+
+type MemoryPatchRecord = {
+  id: string
+  attemptNumber: number
+  candidateHash: string
+  outcome: PatchOutcome
+  failureReason: string | null
+  patchDiff: string
+  startedAt: string
+  finishedAt: string | null
+}
+
+type MemoryWorkerMeta = {
+  leaseOwner: string | null
+  leaseGeneration: number
+  leasedUntil: string | null
+  heartbeatAt: string | null
+  recoveryCount: number
+  hasUntestedCandidate: boolean
+}
 
 type MemoryEntry = {
   run: RunSummary
@@ -978,17 +1480,53 @@ type MemoryEntry = {
   events: AuditEvent[]
   // Newest last, as Postgres orders them; a rewritten attempt moves to the end.
   sandboxResults: SandboxResult[]
-  patches: { attemptNumber: number; outcome: PatchOutcome; patchDiff: string }[]
+  patches: MemoryPatchRecord[]
   publication: StoredPublication | null
+  triage: RunTriageEvidence | null
+  toolInvocations: { toolName: string; outcome: string }[]
+  hitlDecisions: HitlDecisionRecord[]
+  workerMeta: MemoryWorkerMeta
+}
+
+function memoryWorkerLease(entry: MemoryEntry): RunWorkerLease {
+  return deriveWorkerLease({
+    status: entry.run.status,
+    leaseOwner: entry.workerMeta.leaseOwner,
+    leaseGeneration: entry.workerMeta.leaseGeneration,
+    leasedUntil: entry.workerMeta.leasedUntil,
+    heartbeatAt: entry.workerMeta.heartbeatAt,
+    recoveryCount: entry.workerMeta.recoveryCount,
+    untestedCandidate: entry.workerMeta.hasUntestedCandidate,
+  })
 }
 
 function memorySummary(entry: MemoryEntry): RunSummary {
+  const lease = memoryWorkerLease(entry)
+  const reasons = extractRunReasons(
+    entry.events,
+    entry.patches.map((patch) => ({
+      id: patch.id,
+      attemptNumber: patch.attemptNumber,
+      candidateHash: patch.candidateHash,
+      outcome: toPatchAttemptOutcome(patch.outcome),
+      failureReason: patch.failureReason,
+      startedAt: patch.startedAt,
+      finishedAt: patch.finishedAt,
+      createdAt: patch.finishedAt ?? patch.startedAt,
+    })),
+  )
   return RunSummarySchema.parse({
     ...entry.run,
+    ...(lease.recoveryCount > 0 ? { recoveryCount: lease.recoveryCount } : {}),
+    ...(lease.state !== 'unclaimed' ? { workerState: lease.state } : {}),
+    ...(lease.hasUntestedCandidate ? { hasUntestedCandidate: true } : {}),
     ...progressFields({
       pr: entry.publication ?? undefined,
       sandboxVerdict: entry.sandboxResults.at(-1)?.verdict,
       attempts: entry.patches.length,
+      ...(reasons.escalationReason ? { escalationReason: reasons.escalationReason } : {}),
+      ...(reasons.failureReason ? { failureReason: reasons.failureReason } : {}),
+      ...(reasons.cancellationReason ? { cancellationReason: reasons.cancellationReason } : {}),
     }),
   })
 }
@@ -999,12 +1537,35 @@ function memorySummary(entry: MemoryEntry): RunSummary {
  * shape and `adamant runs` failed on it. No worker claims these runs.
  */
 export function createMemoryRunApiStore(
-  options: { activity?: Pick<ActivityService, 'publish'> } = {},
+  options: {
+    activity?: Pick<ActivityService, 'publish'>
+    /**
+     * Optional override for testing repository maintainer visibility or 403 refusals.
+     * Defaults to owner-only visibility (`entry.userId === userId`).
+     */
+    canView?: (userId: string, entry: { userId: string; run: RunSummary }) => boolean
+    canControl?: (userId: string, entry: { userId: string; run: RunSummary }) => boolean
+  } = {},
 ): MemoryRunApiStore {
   const entries = new Map<string, MemoryEntry>()
   const idsByKey = new Map<string, string>()
   const keyOf = (repositoryId: string, idempotencyKey: string) =>
     JSON.stringify([repositoryId, idempotencyKey])
+
+  const isVisible = (userId: string, entry: MemoryEntry): boolean =>
+    options.canView ? options.canView(userId, entry) : entry.userId === userId
+
+  const assertAuthorizedControl = (
+    userId: string,
+    entry: MemoryEntry,
+    expectedVersion?: number,
+  ) => {
+    const allowed = options.canControl ? options.canControl(userId, entry) : entry.userId === userId
+    if (!allowed) throw new RunDecisionForbiddenError()
+    if (expectedVersion !== undefined && entry.run.version !== expectedVersion) {
+      throw new RunVersionConflictError(expectedVersion, entry.run.version)
+    }
+  }
 
   return {
     async create(input) {
@@ -1047,6 +1608,17 @@ export function createMemoryRunApiStore(
         sandboxResults: [],
         patches: [],
         publication: null,
+        triage: null,
+        toolInvocations: [],
+        hitlDecisions: [],
+        workerMeta: {
+          leaseOwner: null,
+          leaseGeneration: 0,
+          leasedUntil: null,
+          heartbeatAt: null,
+          recoveryCount: 0,
+          hasUntestedCandidate: false,
+        },
       })
       idsByKey.set(key, id)
       if (entries.size > MEMORY_RUN_LIMIT) {
@@ -1060,21 +1632,35 @@ export function createMemoryRunApiStore(
       return { run, created: true }
     },
 
-    async list(userId) {
-      return [...entries.values()]
-        .filter((entry) => entry.userId === userId)
+    async list(userId, query) {
+      const visible = [...entries.values()]
+        .filter((entry) => isVisible(userId, entry))
         .reverse()
-        .slice(0, RUN_LIST_LIMIT)
         .map(memorySummary)
+      if (!query) return visible.slice(0, RUN_LIST_LIMIT)
+      return filterAndPaginateRuns(visible, query).runs
     },
 
-    async stop(userId, runId) {
+    async listPage(userId, query) {
+      const visible = [...entries.values()]
+        .filter((entry) => isVisible(userId, entry))
+        .reverse()
+        .map(memorySummary)
+      return filterAndPaginateRuns(visible, query)
+    },
+
+    async stop(userId, runId, control) {
       const entry = entries.get(runId)
-      if (!entry || entry.userId !== userId) return null
+      if (!entry || !isVisible(userId, entry)) return null
+      assertAuthorizedControl(userId, entry, control?.expectedVersion)
       if (!STOPPABLE.some((status) => status === entry.run.status)) {
         return { run: memorySummary(entry), stopped: false }
       }
       const now = new Date()
+      const previousStatus = entry.run.status
+      entry.workerMeta.leaseOwner = null
+      entry.workerMeta.leasedUntil = null
+      entry.workerMeta.heartbeatAt = null
       entry.run = RunSummarySchema.parse({
         ...entry.run,
         status: 'aborted',
@@ -1085,7 +1671,9 @@ export function createMemoryRunApiStore(
         id: randomUUID(),
         runId,
         eventType: 'run.stopped',
-        payload: {},
+        payload: control?.reason
+          ? { reason: redactText(control.reason).slice(0, 500), previousStatus }
+          : { previousStatus },
         actorUserId: userId,
         createdAt: now,
       }
@@ -1094,13 +1682,56 @@ export function createMemoryRunApiStore(
       return { run: memorySummary(entry), stopped: true }
     },
 
-    async resume(userId, runId) {
+    async escalate(userId, runId, body) {
       const entry = entries.get(runId)
-      if (!entry || entry.userId !== userId) return null
+      if (!entry || !isVisible(userId, entry)) throw new RunNotFoundError()
+      assertAuthorizedControl(userId, entry, body.expectedVersion)
+      if (entry.run.status === 'awaiting_hitl') {
+        return { run: memorySummary(entry), escalated: false }
+      }
+      if (!ESCALATABLE.some((status) => status === entry.run.status)) {
+        throw new RunNotEscalateableError(entry.run.status)
+      }
+      const now = new Date()
+      const previousStatus = entry.run.status
+      const reason = redactText(body.reason).slice(0, 1000)
+      entry.workerMeta.leaseOwner = null
+      entry.workerMeta.leasedUntil = null
+      entry.workerMeta.heartbeatAt = null
+      entry.run = RunSummarySchema.parse({
+        ...entry.run,
+        status: 'awaiting_hitl',
+        version: entry.run.version + 1,
+        updatedAt: now.toISOString(),
+      })
+      const event = {
+        id: randomUUID(),
+        runId,
+        eventType: 'run.escalated',
+        payload: { reason, previousStatus, runVersion: entry.run.version - 1 },
+        actorUserId: userId,
+        createdAt: now,
+      }
+      entry.events.push(toAuditEvent(event))
+      options.activity?.publish(auditEvent(event))
+      return {
+        run: RunSummarySchema.parse({ ...memorySummary(entry), escalationReason: reason }),
+        escalated: true,
+      }
+    },
+
+    async resume(userId, runId, control) {
+      const entry = entries.get(runId)
+      if (!entry || !isVisible(userId, entry)) return null
+      assertAuthorizedControl(userId, entry, control?.expectedVersion)
       if (!RESUMABLE.some((status) => status === entry.run.status)) {
         return { run: memorySummary(entry), resumed: false }
       }
       const now = new Date()
+      const previousStatus = entry.run.status
+      entry.workerMeta.leaseOwner = null
+      entry.workerMeta.leasedUntil = null
+      entry.workerMeta.heartbeatAt = null
       entry.run = RunSummarySchema.parse({
         ...entry.run,
         status: 'queued',
@@ -1111,7 +1742,9 @@ export function createMemoryRunApiStore(
         id: randomUUID(),
         runId,
         eventType: 'run.resumed',
-        payload: {},
+        payload: control?.reason
+          ? { reason: redactText(control.reason).slice(0, 500), previousStatus }
+          : { previousStatus },
         actorUserId: userId,
         createdAt: now,
       }
@@ -1122,15 +1755,58 @@ export function createMemoryRunApiStore(
 
     async detail(userId, runId) {
       const entry = entries.get(runId)
-      if (!entry || entry.userId !== userId) return null
+      if (!entry || !isVisible(userId, entry)) return null
       const passed = entry.patches.findLast((patch) => patch.outcome === 'success')
-      return {
-        run: memorySummary(entry),
+      const mappedPatches: PatchAttemptSummary[] = entry.patches.map((patch) => ({
+        id: patch.id,
+        attemptNumber: patch.attemptNumber,
+        candidateHash: patch.candidateHash,
+        outcome: toPatchAttemptOutcome(patch.outcome),
+        failureReason: patch.failureReason ? redactText(patch.failureReason).slice(0, 2000) : null,
+        startedAt: patch.startedAt,
+        finishedAt: patch.finishedAt,
+        createdAt: patch.finishedAt ?? patch.startedAt,
+      }))
+      const mappedSandbox = entry.sandboxResults.map((result) => ({ ...result }))
+      const latestPatch = passed ? toLatestPatch(passed.patchDiff) : null
+      const worker = memoryWorkerLease(entry)
+      const usage = aggregateRunUsage(entry.events, entry.toolInvocations)
+      const baseSummary = memorySummary(entry)
+      const evidenceSummary = buildEvidenceSummary({
+        run: baseSummary,
+        triage: entry.triage,
+        sandboxResults: mappedSandbox,
+        patchAttempts: mappedPatches,
+        hitlDecisions: entry.hitlDecisions,
+        auditEvents: entry.events,
+        latestPatch,
+        worker,
+      })
+
+      return RunDetailSchema.parse({
+        run: RunSummarySchema.parse({
+          ...baseSummary,
+          ...(evidenceSummary.escalationReason
+            ? { escalationReason: evidenceSummary.escalationReason }
+            : {}),
+          ...(evidenceSummary.failureReason
+            ? { failureReason: evidenceSummary.failureReason }
+            : {}),
+          ...(evidenceSummary.cancellationReason
+            ? { cancellationReason: evidenceSummary.cancellationReason }
+            : {}),
+        }),
         auditEvents: [...entry.events],
-        sandboxResults: entry.sandboxResults.map((result) => ({ ...result })),
+        sandboxResults: mappedSandbox,
         prPublication: entry.publication ? toPrPublication(entry.publication) : null,
-        latestPatch: passed ? toLatestPatch(passed.patchDiff) : null,
-      }
+        latestPatch,
+        worker,
+        triage: entry.triage,
+        patchAttempts: mappedPatches,
+        hitlDecisions: [...entry.hitlDecisions],
+        usage,
+        evidenceSummary,
+      })
     },
 
     async hitlDecision(_userId, _runId, _body) {
@@ -1144,6 +1820,7 @@ export function createMemoryRunApiStore(
     sandboxResult(runId, record) {
       const entry = entries.get(runId)
       if (!entry) return
+      const commands = toSandboxCommands(record.commands)
       entry.sandboxResults = [
         ...entry.sandboxResults.filter((result) => result.attempt !== record.attemptNumber),
         {
@@ -1151,6 +1828,17 @@ export function createMemoryRunApiStore(
           verdict: record.verdict,
           durationMs: record.durationMs ?? null,
           createdAt: new Date().toISOString(),
+          ...(record.candidateHash !== undefined ? { candidateHash: record.candidateHash } : {}),
+          ...(record.baseSha !== undefined ? { baseSha: record.baseSha } : {}),
+          ...(commands.length > 0 ? { commands } : {}),
+          ...(record.exitCode !== undefined ? { exitCode: record.exitCode } : {}),
+          ...(record.artifactRef !== undefined
+            ? {
+                artifactRef: record.artifactRef
+                  ? redactText(record.artifactRef).slice(0, 512)
+                  : null,
+              }
+            : {}),
         },
       ]
     },
@@ -1158,14 +1846,76 @@ export function createMemoryRunApiStore(
     patchAttempt(runId, record) {
       const entry = entries.get(runId)
       if (!entry) return
+      const nowIso = new Date().toISOString()
       entry.patches = [
         ...entry.patches.filter((patch) => patch.attemptNumber !== record.attemptNumber),
         {
+          id: randomUUID(),
           attemptNumber: record.attemptNumber,
+          candidateHash: record.candidateHash ?? `sha256:attempt-${record.attemptNumber}`,
           outcome: record.outcome,
+          failureReason: record.failureReason ?? null,
           patchDiff: record.patchDiff,
+          startedAt: nowIso,
+          finishedAt: nowIso,
         },
       ]
+    },
+
+    triageResult(runId, record) {
+      const entry = entries.get(runId)
+      if (!entry) return
+      entry.triage = {
+        id: randomUUID(),
+        category: record.category,
+        reasonCode: record.reasonCode,
+        filePath: record.filePath ? redactText(record.filePath).slice(0, 512) : null,
+        lineNumber: record.lineNumber ?? null,
+        parsedError: record.parsedError ? redactText(record.parsedError).slice(0, 4000) : null,
+        failingTests: (record.failingTests ?? []).map((t) => redactText(t).slice(0, 512)),
+        createdAt: new Date().toISOString(),
+      }
+    },
+
+    toolInvocation(runId, record) {
+      const entry = entries.get(runId)
+      if (!entry) return
+      entry.toolInvocations.push({ toolName: record.toolName, outcome: record.outcome })
+    },
+
+    workerLease(runId, lease) {
+      const entry = entries.get(runId)
+      if (!entry) return
+      if (lease.leaseOwner !== undefined) entry.workerMeta.leaseOwner = lease.leaseOwner
+      if (lease.leaseGeneration !== undefined)
+        entry.workerMeta.leaseGeneration = lease.leaseGeneration
+      if (lease.leasedUntil !== undefined) {
+        entry.workerMeta.leasedUntil =
+          lease.leasedUntil instanceof Date ? lease.leasedUntil.toISOString() : lease.leasedUntil
+      }
+      if (lease.heartbeatAt !== undefined) {
+        entry.workerMeta.heartbeatAt =
+          lease.heartbeatAt instanceof Date ? lease.heartbeatAt.toISOString() : lease.heartbeatAt
+      }
+      if (lease.recoveryCount !== undefined) entry.workerMeta.recoveryCount = lease.recoveryCount
+      if (lease.hasUntestedCandidate !== undefined) {
+        entry.workerMeta.hasUntestedCandidate = lease.hasUntestedCandidate
+      }
+    },
+
+    auditEvent(runId, record) {
+      const entry = entries.get(runId)
+      if (!entry) return
+      entry.events.push(
+        toAuditEvent({
+          id: randomUUID(),
+          runId,
+          eventType: record.eventType,
+          payload: record.payload,
+          actorUserId: record.actorUserId ?? null,
+          createdAt: new Date(),
+        }),
+      )
     },
 
     // One PR per run; the first publication stays, as the unique index keeps it.
@@ -1219,9 +1969,19 @@ export function createMemoryRunApiStore(
         )
       }
 
-      entry.patches.push({ attemptNumber: 1, outcome: 'success', patchDiff: input.patch })
-
       const now = new Date()
+      const nowIso = now.toISOString()
+      entry.patches.push({
+        id: randomUUID(),
+        attemptNumber: 1,
+        candidateHash: serverHash,
+        outcome: 'success',
+        failureReason: null,
+        patchDiff: input.patch,
+        startedAt: nowIso,
+        finishedAt: nowIso,
+      })
+
       entry.run = RunSummarySchema.parse({
         ...entry.run,
         status: 'awaiting_hitl',

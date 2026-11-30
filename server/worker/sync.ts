@@ -14,6 +14,7 @@ import {
   type Db,
 } from '../db/client.ts'
 import { enqueueGraphStep } from '../api/services/jobs.ts'
+import { resolveDurableGraphStepPayload } from '../api/services/run-job-payload.ts'
 import { type GitHubClient } from './github.ts'
 import { createUnifiedDiff, updatePackageLockJson } from '../security/upgrade.ts'
 
@@ -254,6 +255,8 @@ export async function syncGithub(
                     await tx.recordAudit(queued, 'run.queued', {
                       via: 'security-sync',
                       vulnerabilityRepair,
+                      // Resume and lease recovery rebuild the job from this event.
+                      ...(upgradeDiff ? { upgradeDiff } : {}),
                       repository: `${repo.owner}/${repo.name}`,
                     })
                     await store.markFindingFixing?.(vuln.findingId, queued)
@@ -397,7 +400,13 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
     retryFailed(repositoryId, sourceSha) {
       return db.transaction(async (tx) => {
         const [failed] = await tx
-          .select({ id: runs.id })
+          .select({
+            id: runs.id,
+            kind: runs.kind,
+            repositoryId: runs.repositoryId,
+            sourceSha: runs.sourceSha,
+            idempotencyKey: runs.idempotencyKey,
+          })
           .from(runs)
           .where(
             and(
@@ -413,7 +422,6 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
         const [policy] = await tx
           .select({
             automatic: repositoryHealSettings.automatic,
-            modelSettings: repositoryHealSettings.modelSettings,
           })
           .from(repositoryHealSettings)
           .where(eq(repositoryHealSettings.repositoryId, repositoryId))
@@ -424,11 +432,20 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
           .from(auditEvents)
           .where(and(eq(auditEvents.runId, failed.id), eq(auditEvents.eventType, 'run.resumed')))
         if ((tried?.retries ?? 0) >= MAX_AUTOMATIC_RETRIES) return null
+        const jobPayload = await resolveDurableGraphStepPayload(tx, failed)
         await tx
           .update(runs)
           .set({ status: 'queued', updatedAt: new Date(), version: sql`${runs.version} + 1` })
           .where(eq(runs.id, failed.id))
-        await enqueueGraphStep(tx, failed.id, policy?.modelSettings)
+        await enqueueGraphStep(
+          tx,
+          failed.id,
+          jobPayload.modelSettings,
+          jobPayload.conflictRepair,
+          jobPayload.vulnerabilityRepair,
+          jobPayload.upgradeDiff,
+          jobPayload.codeVulnerabilityRepair,
+        )
         await tx.insert(auditEvents).values({
           runId: failed.id,
           eventType: 'run.resumed',

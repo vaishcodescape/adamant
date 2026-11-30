@@ -1,9 +1,22 @@
-import { HealModelSettingsSchema, HitlDecisionBodySchema } from '@adamant/contract'
+import {
+  EscalateRunBodySchema,
+  HealExecutionTargetSchema,
+  HealModelSettingsSchema,
+  HitlDecisionBodySchema,
+  IngestAuditEventsRequestSchema,
+  PublishLocalRunRequestSchema,
+  RunControlBodySchema,
+  RunListQuerySchema,
+  RunStatusSchema,
+  SetLocalRunKindRequestSchema,
+  type RunControlBody,
+  type RunListQuery,
+  type RunStatus,
+} from '@adamant/contract'
 import { createSingleFlight } from '../services/singleFlight.ts'
 import { readHealCatalog } from '../../agent/heal-models.ts'
 import { type ProviderLimitStore } from '../../agent/providers/limits.ts'
-import { Hono } from 'hono'
-import { type MiddlewareHandler } from 'hono'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createAuthMiddleware, type AuthVariables } from '../middleware/auth.ts'
 import { createRateLimit } from '../middleware/rateLimit.ts'
@@ -13,16 +26,14 @@ import {
   PublishLocalRunError,
   RunDecisionForbiddenError,
   RunNotAwaitingHitlError,
+  RunNotEscalateableError,
   RunNotFoundError,
+  RunRepairMetadataError,
+  RunVersionConflictError,
   UnknownRepositoryError,
   type RunApiStore,
 } from '../services/runStore.ts'
-import {
-  HealExecutionTargetSchema,
-  IngestAuditEventsRequestSchema,
-  PublishLocalRunRequestSchema,
-  SetLocalRunKindRequestSchema,
-} from '@adamant/contract'
+import { filterAndPaginateRuns } from '../services/run-telemetry.ts'
 
 // The worker passes this to `git fetch` and `git checkout`. Anything but a full
 // hex object id could be read as an option, and a short one cannot be fetched.
@@ -136,11 +147,200 @@ export function createRunsRoute(
     }
   })
 
-  route.get('/', async (c) => c.json({ runs: await store.list(c.get('userId')) }))
+  const INVALID_IF_MATCH = 'If-Match must be a single run version number'
+
+  /** The run version in `If-Match`; 'invalid' when the header is present but is not one. */
+  function parseExpectedVersionHeader(c: Context): number | undefined | 'invalid' {
+    const raw = c.req.header('if-match')
+    if (raw === undefined || raw.trim().length === 0) return undefined
+    const cleaned = raw.trim().replace(/^"|"$/g, '')
+    if (!/^\d+$/.test(cleaned)) return 'invalid'
+    return Number.parseInt(cleaned, 10)
+  }
+
+  async function parseOptionalControlBody(
+    c: Context,
+  ): Promise<{ ok: true; data: RunControlBody } | { ok: false; error: string }> {
+    const raw = await c.req.text()
+    const headerVersion = parseExpectedVersionHeader(c)
+    if (headerVersion === 'invalid') return { ok: false, error: INVALID_IF_MATCH }
+    if (raw.trim().length === 0) {
+      return {
+        ok: true,
+        data: headerVersion !== undefined ? { expectedVersion: headerVersion } : {},
+      }
+    }
+    let json: unknown
+    try {
+      json = JSON.parse(raw)
+    } catch {
+      return { ok: false, error: 'Malformed JSON body' }
+    }
+    const parsed = RunControlBodySchema.safeParse(json)
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid control request body' }
+    }
+    return {
+      ok: true,
+      data: {
+        ...parsed.data,
+        ...(parsed.data.expectedVersion === undefined && headerVersion !== undefined
+          ? { expectedVersion: headerVersion }
+          : {}),
+      },
+    }
+  }
+
+  function parseListQuery(c: Context): {
+    usePageShape: boolean
+    query: RunListQuery | undefined
+    invalid?: string
+  } {
+    const statusParams = c.req.queries('status') ?? []
+    const repositoryId = c.req.query('repositoryId')?.trim()
+    const q = c.req.query('q')?.trim()
+    const from = c.req.query('from')?.trim()
+    const to = c.req.query('to')?.trim()
+    const limitRaw = c.req.query('limit')
+    const offsetRaw = c.req.query('offset')
+    const includeMeta = c.req.query('includeMeta')
+
+    const hasAny =
+      statusParams.length > 0 ||
+      Boolean(repositoryId) ||
+      Boolean(q) ||
+      Boolean(from) ||
+      Boolean(to) ||
+      limitRaw !== undefined ||
+      offsetRaw !== undefined ||
+      includeMeta !== undefined
+
+    if (!hasAny) {
+      return { usePageShape: false, query: undefined }
+    }
+
+    const statuses: RunStatus[] = []
+    for (const item of statusParams) {
+      for (const part of item.split(',')) {
+        const trimmed = part.trim()
+        if (!trimmed) continue
+        const parsedStatus = RunStatusSchema.safeParse(trimmed)
+        if (!parsedStatus.success) {
+          return {
+            usePageShape: true,
+            query: undefined,
+            invalid: `Invalid status filter '${trimmed}'`,
+          }
+        }
+        if (!statuses.includes(parsedStatus.data)) statuses.push(parsedStatus.data)
+      }
+    }
+
+    const candidate: Record<string, unknown> = {}
+    if (statuses.length > 0) candidate.status = statuses
+    if (repositoryId) candidate.repositoryId = repositoryId
+    if (q) candidate.q = q
+    if (from) candidate.from = from
+    if (to) candidate.to = to
+    if (limitRaw !== undefined) {
+      const parsedLimit = Number(limitRaw)
+      if (!Number.isInteger(parsedLimit)) {
+        return { usePageShape: true, query: undefined, invalid: 'Invalid limit parameter' }
+      }
+      candidate.limit = parsedLimit
+    }
+    if (offsetRaw !== undefined) {
+      const parsedOffset = Number(offsetRaw)
+      if (!Number.isInteger(parsedOffset)) {
+        return { usePageShape: true, query: undefined, invalid: 'Invalid offset parameter' }
+      }
+      candidate.offset = parsedOffset
+    }
+
+    const parsed = RunListQuerySchema.safeParse(candidate)
+    if (!parsed.success) {
+      return {
+        usePageShape: true,
+        query: undefined,
+        invalid: parsed.error.issues[0]?.message ?? 'Invalid query parameters',
+      }
+    }
+    return { usePageShape: true, query: parsed.data }
+  }
+
+  route.get('/', async (c) => {
+    const parsed = parseListQuery(c)
+    if (parsed.invalid) {
+      return c.json({ error: parsed.invalid }, 400)
+    }
+    const userId = c.get('userId')
+    if (!parsed.usePageShape) {
+      return c.json({ runs: await store.list(userId) })
+    }
+    const page = store.listPage
+      ? await store.listPage(userId, parsed.query)
+      : filterAndPaginateRuns(await store.list(userId, parsed.query), parsed.query)
+    return c.json(page)
+  })
   // Stopping only ever makes a run do less, so it needs no budget of its own beyond the session.
-  route.post('/:id/stop', async (c) => {
-    const result = await store.stop(c.get('userId'), c.req.param('id'))
-    return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+  route.post('/:id/stop', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    const control = await parseOptionalControlBody(c)
+    if (!control.ok) return c.json({ error: control.error }, 400)
+    try {
+      const result = await store.stop(c.get('userId'), c.req.param('id'), control.data)
+      return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+    } catch (error) {
+      if (error instanceof RunDecisionForbiddenError) return c.json({ error: error.message }, 403)
+      if (error instanceof RunVersionConflictError) {
+        return c.json(
+          {
+            error: error.message,
+            expectedVersion: error.expectedVersion,
+            actualVersion: error.actualVersion,
+          },
+          409,
+        )
+      }
+      throw error
+    }
+  })
+  // Maintainer escalation pauses/hands active healing to human supervision with an auditable reason.
+  route.post('/:id/escalate', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    if (!store.escalate) {
+      return c.json({ error: 'Escalation is not supported by this run store' }, 501)
+    }
+    const body = await c.req.json().catch(() => null)
+    const parsed = EscalateRunBodySchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400)
+    }
+    const headerVersion = parseExpectedVersionHeader(c)
+    if (headerVersion === 'invalid') return c.json({ error: INVALID_IF_MATCH }, 400)
+    const escalateBody =
+      parsed.data.expectedVersion === undefined && headerVersion !== undefined
+        ? { ...parsed.data, expectedVersion: headerVersion }
+        : parsed.data
+    try {
+      const result = await store.escalate(c.get('userId'), c.req.param('id'), escalateBody)
+      return c.json(result)
+    } catch (error) {
+      if (error instanceof RunNotFoundError) return c.json({ error: 'Run not found' }, 404)
+      if (error instanceof RunDecisionForbiddenError) return c.json({ error: error.message }, 403)
+      if (error instanceof RunNotEscalateableError) {
+        return c.json({ error: error.message, status: error.currentStatus }, 409)
+      }
+      if (error instanceof RunVersionConflictError) {
+        return c.json(
+          {
+            error: error.message,
+            expectedVersion: error.expectedVersion,
+            actualVersion: error.actualVersion,
+          },
+          409,
+        )
+      }
+      throw error
+    }
   })
   // A HITL decision is a single write per reviewer action — no separate rate limit beyond auth.
   route.post('/:id/hitl', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
@@ -149,13 +349,30 @@ export function createRunsRoute(
     if (!parsed.success) {
       return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400)
     }
+    const expectedVersion = parseExpectedVersionHeader(c)
+    if (expectedVersion === 'invalid') return c.json({ error: INVALID_IF_MATCH }, 400)
     try {
-      const result = await store.hitlDecision(c.get('userId'), c.req.param('id'), parsed.data)
+      const result = await store.hitlDecision(
+        c.get('userId'),
+        c.req.param('id'),
+        parsed.data,
+        expectedVersion !== undefined ? { expectedVersion } : undefined,
+      )
       return c.json(result)
     } catch (error) {
       if (error instanceof RunNotFoundError) return c.json({ error: 'Run not found' }, 404)
       if (error instanceof RunDecisionForbiddenError) {
         return c.json({ error: error.message }, 403)
+      }
+      if (error instanceof RunVersionConflictError) {
+        return c.json(
+          {
+            error: error.message,
+            expectedVersion: error.expectedVersion,
+            actualVersion: error.actualVersion,
+          },
+          409,
+        )
       }
       if (error instanceof RunNotAwaitingHitlError) {
         return c.json({ error: 'Run is not awaiting HITL', status: error.currentStatus }, 409)
@@ -164,9 +381,29 @@ export function createRunsRoute(
     }
   })
   // Resuming puts back a heal that ended without a result; it works on the same run and history.
-  route.post('/:id/resume', async (c) => {
-    const result = await store.resume(c.get('userId'), c.req.param('id'))
-    return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+  route.post('/:id/resume', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    const control = await parseOptionalControlBody(c)
+    if (!control.ok) return c.json({ error: control.error }, 400)
+    try {
+      const result = await store.resume(c.get('userId'), c.req.param('id'), control.data)
+      return result ? c.json(result) : c.json({ error: 'Run not found' }, 404)
+    } catch (error) {
+      if (error instanceof RunDecisionForbiddenError) return c.json({ error: error.message }, 403)
+      if (error instanceof RunRepairMetadataError) {
+        return c.json({ error: error.message, reason: error.reason }, 409)
+      }
+      if (error instanceof RunVersionConflictError) {
+        return c.json(
+          {
+            error: error.message,
+            expectedVersion: error.expectedVersion,
+            actualVersion: error.actualVersion,
+          },
+          409,
+        )
+      }
+      throw error
+    }
   })
 
   /**
