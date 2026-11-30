@@ -405,8 +405,18 @@ export async function graphStep(
 
   const faults = resolveFaultInjector(deps.faultInjector)
 
-  if (activeLease) {
-    run = { ...run, lease: activeLease }
+  const payloadCorrelationId =
+    typeof payload === 'object' && payload !== null && 'correlationId' in payload
+      ? normalizeCorrelationId(payload.correlationId)
+      : null
+  const resolvedCorrelationId = payloadCorrelationId ?? normalizeCorrelationId(run.correlationId)
+
+  if (activeLease || resolvedCorrelationId) {
+    run = {
+      ...run,
+      ...(activeLease ? { lease: activeLease } : {}),
+      ...(resolvedCorrelationId ? { correlationId: resolvedCorrelationId } : {}),
+    }
   }
 
   helpers.logger.info('graph_step invoking heal graph', {
