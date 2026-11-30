@@ -5,7 +5,11 @@ import { runAllBenchmarks } from '../server/eval/runner.ts'
 
 function readArg(flag) {
   const index = process.argv.indexOf(flag)
-  return index >= 0 && index + 1 < process.argv.length ? process.argv[index + 1] : null
+  const value = index >= 0 ? process.argv[index + 1] : undefined
+  if (index >= 0 && (value === undefined || value.startsWith('--'))) {
+    throw new Error(`${flag} needs a value`)
+  }
+  return value ?? null
 }
 
 const outDir = resolve(readArg('--out') ?? 'docs/epics/e6/us-11')

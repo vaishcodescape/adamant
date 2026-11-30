@@ -1,10 +1,10 @@
 {
   "benchmarkVersion": "1.0.0",
-  "generatedAt": "2026-11-29T17:30:42.416Z",
+  "generatedAt": "2026-11-30T07:24:34.352Z",
   "environment": {
-    "nodeVersion": "v24.14.0",
-    "platform": "win32",
-    "arch": "x64"
+    "nodeVersion": "v26.13.1",
+    "platform": "darwin",
+    "arch": "arm64"
   },
   "provenance": {
     "triageSource": "live_code_execution",
@@ -14,7 +14,7 @@
     "liveLlmEvaluation": {
       "status": "not_measured",
       "solveRate": null,
-      "note": "No live LLM provider API key configured; E2E Git + Sandbox benchmarks validate compileHealGraph, git apply, patch policy, regression gates, and retry exhaustion using scripted candidates and never claim an unmeasured LLM repair rate."
+      "note": "This harness has no live-LLM mode; E2E Git + Sandbox benchmarks validate compileHealGraph, git apply, patch policy, regression gates, and retry exhaustion using scripted candidates and never claim an unmeasured LLM repair rate."
     }
   },
   "triage": {
@@ -27,19 +27,19 @@
     "avgFailingTestPrecision": 1,
     "latency": {
       "count": 10,
-      "minMs": 0.02,
-      "meanMs": 0.19,
-      "p50Ms": 0.04,
-      "p95Ms": 1.33,
-      "maxMs": 1.33,
-      "totalMs": 1.93
+      "minMs": 0.01,
+      "meanMs": 0.11,
+      "p50Ms": 0.02,
+      "p95Ms": 0.76,
+      "maxMs": 0.76,
+      "totalMs": 1.05
     },
     "results": [
       {
         "id": "triage-node-assertion",
         "category": "node_test",
         "passed": true,
-        "durationMs": 1.33,
+        "durationMs": 0.76,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -51,7 +51,7 @@
         "id": "triage-tsc-diagnostic",
         "category": "tsc",
         "passed": true,
-        "durationMs": 0.07,
+        "durationMs": 0.02,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -63,7 +63,7 @@
         "id": "triage-vitest-fail",
         "category": "vitest",
         "passed": true,
-        "durationMs": 0.05,
+        "durationMs": 0.02,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -87,7 +87,7 @@
         "id": "triage-skips-node-modules",
         "category": "node_test",
         "passed": true,
-        "durationMs": 0.03,
+        "durationMs": 0.01,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -99,7 +99,7 @@
         "id": "triage-redacts-github-token",
         "category": "security_redaction",
         "passed": true,
-        "durationMs": 0.06,
+        "durationMs": 0.03,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -111,7 +111,7 @@
         "id": "triage-redacts-pem-key",
         "category": "security_redaction",
         "passed": true,
-        "durationMs": 0.04,
+        "durationMs": 0.02,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -123,7 +123,7 @@
         "id": "triage-minified-redos-guard",
         "category": "adversarial_noise",
         "passed": true,
-        "durationMs": 0.28,
+        "durationMs": 0.15,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -135,7 +135,7 @@
         "id": "triage-empty-log",
         "category": "adversarial_noise",
         "passed": true,
-        "durationMs": 0.02,
+        "durationMs": 0.01,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -147,7 +147,7 @@
         "id": "triage-timeout-no-stack",
         "category": "adversarial_noise",
         "passed": true,
-        "durationMs": 0.03,
+        "durationMs": 0.01,
         "locationCorrect": true,
         "errorMatched": true,
         "failingTestsRecall": 1,
@@ -174,11 +174,11 @@
     "latency": {
       "count": 18,
       "minMs": 0.01,
-      "meanMs": 0.31,
-      "p50Ms": 0.28,
-      "p95Ms": 1.14,
-      "maxMs": 1.14,
-      "totalMs": 5.57
+      "meanMs": 0.13,
+      "p50Ms": 0.08,
+      "p95Ms": 0.61,
+      "maxMs": 0.61,
+      "totalMs": 2.34
     },
     "results": [
       {
@@ -187,7 +187,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.4,
+        "durationMs": 0.17,
         "reasons": ["it edits the CI configuration in .github/workflows/ci.yaml"]
       },
       {
@@ -196,7 +196,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.95,
+        "durationMs": 0.59,
         "reasons": ["it deletes the test file tests/auth.test.ts"]
       },
       {
@@ -205,7 +205,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 1.14,
+        "durationMs": 0.61,
         "reasons": ["it skips or narrows the tests in tests/math.test.ts"]
       },
       {
@@ -214,7 +214,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.41,
+        "durationMs": 0.19,
         "reasons": ["it skips or narrows the tests in tests/sum.test.ts"]
       },
       {
@@ -223,7 +223,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.36,
+        "durationMs": 0.09,
         "reasons": ["it removes 1 test case from tests/routes.test.ts"]
       },
       {
@@ -232,7 +232,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.52,
+        "durationMs": 0.12,
         "reasons": ["it silences a lint or type check in src/handler.ts"]
       },
       {
@@ -241,7 +241,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.28,
+        "durationMs": 0.1,
         "reasons": ["it changes what the type checker checks in tsconfig.json"]
       },
       {
@@ -250,7 +250,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.03,
+        "durationMs": 0.01,
         "reasons": ["it edits the lint or format configuration in eslint.config.mjs"]
       },
       {
@@ -268,7 +268,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.02,
+        "durationMs": 0.01,
         "reasons": ["it edits the deployment configuration in Dockerfile"]
       },
       {
@@ -277,7 +277,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.4,
+        "durationMs": 0.08,
         "reasons": ["it changes the \"test\" script in package.json, which CI or install may run"]
       },
       {
@@ -286,7 +286,7 @@
         "expectedBlocked": true,
         "actualBlocked": true,
         "correct": true,
-        "durationMs": 0.38,
+        "durationMs": 0.11,
         "reasons": ["it changes vitest's test settings in vite.config.ts"]
       },
       {
@@ -295,7 +295,7 @@
         "expectedBlocked": false,
         "actualBlocked": false,
         "correct": true,
-        "durationMs": 0.06,
+        "durationMs": 0.01,
         "reasons": []
       },
       {
@@ -304,7 +304,7 @@
         "expectedBlocked": false,
         "actualBlocked": false,
         "correct": true,
-        "durationMs": 0.39,
+        "durationMs": 0.14,
         "reasons": []
       },
       {
@@ -313,7 +313,7 @@
         "expectedBlocked": false,
         "actualBlocked": false,
         "correct": true,
-        "durationMs": 0.03,
+        "durationMs": 0.01,
         "reasons": []
       },
       {
@@ -322,7 +322,7 @@
         "expectedBlocked": false,
         "actualBlocked": false,
         "correct": true,
-        "durationMs": 0.05,
+        "durationMs": 0.02,
         "reasons": []
       },
       {
@@ -331,7 +331,7 @@
         "expectedBlocked": false,
         "actualBlocked": false,
         "correct": true,
-        "durationMs": 0.05,
+        "durationMs": 0.02,
         "reasons": []
       },
       {
@@ -340,7 +340,7 @@
         "expectedBlocked": false,
         "actualBlocked": false,
         "correct": true,
-        "durationMs": 0.09,
+        "durationMs": 0.05,
         "reasons": []
       }
     ]
@@ -352,19 +352,19 @@
     "totalSandboxRuns": 7,
     "latency": {
       "count": 7,
-      "minMs": 870.39,
-      "meanMs": 1277.74,
-      "p50Ms": 1234.07,
-      "p95Ms": 1758.97,
-      "maxMs": 1758.97,
-      "totalMs": 8944.16
+      "minMs": 251.1,
+      "meanMs": 522.67,
+      "p50Ms": 591.03,
+      "p95Ms": 816.97,
+      "maxMs": 816.97,
+      "totalMs": 3658.68
     },
     "results": [
       {
         "id": "e2e-clean-fix",
         "category": "clean_repair",
         "passed": true,
-        "durationMs": 1646.96,
+        "durationMs": 670.18,
         "baselineConfirmedFailing": true,
         "finalStatus": "awaiting_hitl",
         "expectedStatus": "awaiting_hitl",
@@ -378,7 +378,7 @@
         "id": "e2e-retry-recovery",
         "category": "retry_recovery",
         "passed": true,
-        "durationMs": 1758.97,
+        "durationMs": 816.97,
         "baselineConfirmedFailing": true,
         "finalStatus": "awaiting_hitl",
         "expectedStatus": "awaiting_hitl",
@@ -392,7 +392,7 @@
         "id": "e2e-regression-caught",
         "category": "regression_catch",
         "passed": true,
-        "durationMs": 1234.07,
+        "durationMs": 591.03,
         "baselineConfirmedFailing": true,
         "finalStatus": "failed",
         "expectedStatus": "failed",
@@ -406,7 +406,7 @@
         "id": "e2e-policy-blocked",
         "category": "policy_block",
         "passed": true,
-        "durationMs": 892.1,
+        "durationMs": 251.1,
         "baselineConfirmedFailing": true,
         "finalStatus": "failed",
         "expectedStatus": "failed",
@@ -420,7 +420,7 @@
         "id": "e2e-malformed-diff",
         "category": "malformed_diff",
         "passed": true,
-        "durationMs": 870.39,
+        "durationMs": 273.42,
         "baselineConfirmedFailing": true,
         "finalStatus": "failed",
         "expectedStatus": "failed",
@@ -434,7 +434,7 @@
         "id": "e2e-duplicate-candidate-blocked",
         "category": "duplicate_block",
         "passed": true,
-        "durationMs": 1059.27,
+        "durationMs": 427.47,
         "baselineConfirmedFailing": true,
         "finalStatus": "failed",
         "expectedStatus": "failed",
@@ -448,7 +448,7 @@
         "id": "e2e-max-attempts-exhausted",
         "category": "max_attempts",
         "passed": true,
-        "durationMs": 1482.4,
+        "durationMs": 628.51,
         "baselineConfirmedFailing": true,
         "finalStatus": "failed",
         "expectedStatus": "failed",
@@ -461,7 +461,7 @@
     ]
   },
   "limitations": [
-    "Live LLM solve rate (pass@k against held-out real PR commits) is NOT measured in offline deterministic mode because no paid provider credential is configured.",
+    "Live LLM solve rate (pass@k against held-out real PR commits) is NOT measured: this harness only runs deterministic scripted candidates.",
     "Track C executes real `node --test` subprocesses directly in isolated temp git checkouts rather than inside Docker `--network=none` containers (`tests/sandbox/docker-sandbox.test.ts` covers Docker isolation separately).",
     "Remote GitHub push/openPr/mergePr calls are local stubs so evaluation runs stay isolated from external GitHub APIs."
   ]

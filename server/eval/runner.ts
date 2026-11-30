@@ -1,11 +1,12 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { promisify } from 'node:util'
 import { type GitProvider, type SandboxOutcome } from '../agent/deps.ts'
 import { compileHealGraph } from '../agent/graph.ts'
+import { secureGitEnv } from '../agent/local-workspace.ts'
 import { patchPolicyViolations, settingsViolations } from '../agent/patch-policy.ts'
 import { createMemoryRecorder } from '../agent/recorder.ts'
 import { parseFailure } from '../agent/triage.ts'
@@ -250,22 +251,59 @@ export function runPolicyBenchmark(): BenchmarkRunReport['policy'] {
   }
 }
 
+const GIT_TIMEOUT_MS = 30_000
+
+/**
+ * Git in a benchmark repo, isolated like production `runGit`: no global/system config (so no
+ * commit signing, templates, or hooks from the developer's machine), no hooks, and a timeout.
+ */
+function gitSync(cwd: string, args: readonly string[], options: { input?: string } = {}): string {
+  return execFileSync(
+    'git',
+    ['-c', 'core.hooksPath=', '-c', 'commit.gpgsign=false', '-c', 'core.fsmonitor=false', ...args],
+    {
+      cwd,
+      env: secureGitEnv(),
+      timeout: GIT_TIMEOUT_MS,
+      ...(options.input !== undefined ? { input: options.input } : {}),
+      stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    },
+  )
+}
+
+/** True when `full` is strictly inside `root` (a sibling sharing the prefix is not). */
+function isInsideRoot(root: string, full: string): boolean {
+  const rel = relative(root, full)
+  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
 async function runNodeTestsInRepo(
   repoDir: string,
   args: readonly string[],
-): Promise<{ ok: boolean; exitCode: number; output: string }> {
+): Promise<{ ok: boolean; timedOut: boolean; exitCode: number; output: string }> {
   const cleanEnv = { ...process.env }
   delete cleanEnv.NODE_TEST_CONTEXT
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [...args], {
       cwd: repoDir,
       timeout: 15_000,
+      maxBuffer: 16 * 1024 * 1024,
       env: cleanEnv,
     })
-    return { ok: true, exitCode: 0, output: `${stdout}\n${stderr}`.trim() }
+    return { ok: true, timedOut: false, exitCode: 0, output: `${stdout}\n${stderr}`.trim() }
   } catch (error) {
-    const err = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: string }
-    const exitCode = typeof err.code === 'number' ? err.code : 1
+    const err = error as {
+      code?: unknown
+      killed?: unknown
+      signal?: unknown
+      stdout?: unknown
+      stderr?: unknown
+      message?: string
+    }
+    // A child killed by the timeout has no exit code; report it as a timeout, not a failing test.
+    const timedOut = err.killed === true && err.signal !== null && err.signal !== undefined
+    const exitCode = typeof err.code === 'number' ? err.code : timedOut ? 124 : 1
     const out = [
       typeof err.stdout === 'string' ? err.stdout : '',
       typeof err.stderr === 'string' ? err.stderr : '',
@@ -273,7 +311,7 @@ async function runNodeTestsInRepo(
     ]
       .filter(Boolean)
       .join('\n')
-    return { ok: false, exitCode, output: out.trim() }
+    return { ok: false, timedOut, exitCode, output: out.trim() }
   }
 }
 
@@ -285,29 +323,17 @@ async function createTempGitRepo(files: Readonly<Record<string, string>>): Promi
   try {
     for (const [relPath, content] of Object.entries(files)) {
       const full = resolve(repoDir, relPath)
-      if (!full.startsWith(repoDir)) throw new Error(`Unsafe fixture path ${relPath}`)
+      if (!isInsideRoot(repoDir, full)) throw new Error(`Unsafe fixture path ${relPath}`)
       const parent = resolve(full, '..')
       await import('node:fs/promises').then((fs) => fs.mkdir(parent, { recursive: true }))
       await writeFile(full, content, 'utf8')
     }
-    execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['config', 'user.email', 'eval@adamant.local'], {
-      cwd: repoDir,
-      stdio: 'ignore',
-    })
-    execFileSync('git', ['config', 'user.name', 'Adamant Eval'], {
-      cwd: repoDir,
-      stdio: 'ignore',
-    })
-    execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['commit', '-m', 'baseline failing commit'], {
-      cwd: repoDir,
-      stdio: 'ignore',
-    })
-    const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: repoDir,
-      encoding: 'utf8',
-    }).trim()
+    gitSync(repoDir, ['init'])
+    gitSync(repoDir, ['config', 'user.email', 'eval@adamant.local'])
+    gitSync(repoDir, ['config', 'user.name', 'Adamant Eval'])
+    gitSync(repoDir, ['add', '.'])
+    gitSync(repoDir, ['commit', '-m', 'baseline failing commit'])
+    const baseSha = gitSync(repoDir, ['rev-parse', 'HEAD']).trim()
     return { repoDir, baseSha }
   } catch (error) {
     await rm(repoDir, { recursive: true, force: true })
@@ -332,24 +358,19 @@ async function runSingleGitE2ECase(item: GitE2EBenchmarkCase): Promise<GitE2ECas
     const git: GitProvider = {
       fetch: async () => {},
       checkout: async (sha) => {
-        execFileSync('git', ['checkout', '-f', sha], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['clean', '-fd'], { cwd: repoDir, stdio: 'ignore' })
+        gitSync(repoDir, ['checkout', '-f', sha])
+        gitSync(repoDir, ['clean', '-fd'])
       },
       applyPatch: async (patch) => {
-        execFileSync('git', ['checkout', '-f', baseSha], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['clean', '-fd'], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['apply', '--whitespace=nowarn', '-'], {
-          cwd: repoDir,
-          input: patch,
-          stdio: ['pipe', 'ignore', 'pipe'],
-        })
+        gitSync(repoDir, ['checkout', '-f', baseSha])
+        gitSync(repoDir, ['clean', '-fd'])
+        gitSync(repoDir, ['apply', '--whitespace=nowarn', '-'], { input: patch })
       },
       commit: async (message) => {
-        execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['commit', '-m', message], { cwd: repoDir, stdio: 'ignore' })
+        gitSync(repoDir, ['add', '-A'])
+        gitSync(repoDir, ['commit', '-m', message])
       },
-      push: async () =>
-        execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim(),
+      push: async () => gitSync(repoDir, ['rev-parse', 'HEAD']).trim(),
       openPr: async () => {
         prOpened = true
         return { number: 1, url: 'https://github.com/adamant/eval-local/pull/1' }
@@ -362,7 +383,7 @@ async function runSingleGitE2ECase(item: GitE2EBenchmarkCase): Promise<GitE2ECas
       readFile: async (fromLog) => {
         const clean = fromLog.replace(/^[/\\]+/, '')
         const full = resolve(repoDir, clean)
-        if (!full.startsWith(repoDir)) return null
+        if (!isInsideRoot(repoDir, full)) return null
         try {
           const text = await readFile(full, 'utf8')
           return { path: clean.replace(/\\/g, '/'), text }
@@ -371,13 +392,10 @@ async function runSingleGitE2ECase(item: GitE2EBenchmarkCase): Promise<GitE2ECas
         }
       },
       resetToBase: async () => {
-        execFileSync('git', ['checkout', '-f', baseSha], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['clean', '-fd'], { cwd: repoDir, stdio: 'ignore' })
+        gitSync(repoDir, ['checkout', '-f', baseSha])
+        gitSync(repoDir, ['clean', '-fd'])
       },
-      listFiles: async () =>
-        execFileSync('git', ['ls-files'], { cwd: repoDir, encoding: 'utf8' })
-          .split(/\r?\n/)
-          .filter(Boolean),
+      listFiles: async () => gitSync(repoDir, ['ls-files']).split(/\r?\n/).filter(Boolean),
       search: async () => '',
     }
 
@@ -387,7 +405,7 @@ async function runSingleGitE2ECase(item: GitE2EBenchmarkCase): Promise<GitE2ECas
         const focus = await runNodeTestsInRepo(repoDir, item.focusTestArgs)
         if (!focus.ok) {
           return {
-            verdict: 'fail',
+            verdict: focus.timedOut ? 'timeout' : 'fail',
             exitCode: focus.exitCode,
             commands: [`node ${item.focusTestArgs.join(' ')}`],
             output: focus.output,
@@ -395,7 +413,7 @@ async function runSingleGitE2ECase(item: GitE2EBenchmarkCase): Promise<GitE2ECas
         }
         const full = await runNodeTestsInRepo(repoDir, item.fullTestArgs)
         return {
-          verdict: full.ok ? 'pass' : 'fail',
+          verdict: full.ok ? 'pass' : full.timedOut ? 'timeout' : 'fail',
           exitCode: full.exitCode,
           commands: [`node ${item.focusTestArgs.join(' ')}`, `node ${item.fullTestArgs.join(' ')}`],
           output: full.output,
@@ -465,7 +483,27 @@ export async function runGitE2EBenchmark(): Promise<BenchmarkRunReport['e2eGitLo
   const results: GitE2ECaseResult[] = []
   const durations: number[] = []
   for (const item of GIT_E2E_BENCHMARK_CASES) {
-    const result = await runSingleGitE2ECase(item)
+    const start = performance.now()
+    let result: GitE2ECaseResult
+    try {
+      result = await runSingleGitE2ECase(item)
+    } catch (error) {
+      // One broken case is a FAIL row in the report, not a crash that writes no report at all.
+      result = {
+        id: item.id,
+        category: item.category,
+        passed: false,
+        durationMs: Math.round((performance.now() - start) * 100) / 100,
+        baselineConfirmedFailing: false,
+        finalStatus: 'error',
+        expectedStatus: item.expectedStatus,
+        prOpened: false,
+        sandboxRuns: 0,
+        attempts: 0,
+        auditEventsCount: 0,
+        failureDetail: `case threw: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
     results.push(result)
     durations.push(result.durationMs)
   }
@@ -502,14 +540,14 @@ export async function runAllBenchmarks(): Promise<BenchmarkRunReport> {
       liveLlmEvaluation: {
         status: 'not_measured',
         solveRate: null,
-        note: 'No live LLM provider API key configured; E2E Git + Sandbox benchmarks validate compileHealGraph, git apply, patch policy, regression gates, and retry exhaustion using scripted candidates and never claim an unmeasured LLM repair rate.',
+        note: 'This harness has no live-LLM mode; E2E Git + Sandbox benchmarks validate compileHealGraph, git apply, patch policy, regression gates, and retry exhaustion using scripted candidates and never claim an unmeasured LLM repair rate.',
       },
     },
     triage,
     policy,
     e2eGitLoop,
     limitations: [
-      'Live LLM solve rate (pass@k against held-out real PR commits) is NOT measured in offline deterministic mode because no paid provider credential is configured.',
+      'Live LLM solve rate (pass@k against held-out real PR commits) is NOT measured: this harness only runs deterministic scripted candidates.',
       'Track C executes real `node --test` subprocesses directly in isolated temp git checkouts rather than inside Docker `--network=none` containers (`tests/sandbox/docker-sandbox.test.ts` covers Docker isolation separately).',
       'Remote GitHub push/openPr/mergePr calls are local stubs so evaluation runs stay isolated from external GitHub APIs.',
     ],

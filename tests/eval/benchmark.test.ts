@@ -116,3 +116,23 @@ describe('US-11 honest evaluation harness', () => {
     }
   })
 })
+
+describe('US-11 review follow-ups', () => {
+  it('fails the strict gate when a track measured nothing', () => {
+    const empty = { total: 0, passed: 0 }
+    const full = { total: 3, passed: 3 }
+    assert.equal(
+      shouldFailStrictBenchmark({
+        triage: empty,
+        policy: full,
+        e2eGitLoop: full,
+      } as unknown as Parameters<typeof shouldFailStrictBenchmark>[0]),
+      true,
+    )
+  })
+
+  it('reports precision 0, not 1, when nothing was flagged but positives were missed', () => {
+    assert.equal(computeConfusionMatrix({ tp: 0, fp: 0, tn: 4, fn: 12 }).precision, 0)
+    assert.equal(computeConfusionMatrix({ tp: 0, fp: 0, tn: 4, fn: 0 }).precision, 1)
+  })
+})

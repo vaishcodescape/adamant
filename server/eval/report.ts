@@ -1,10 +1,13 @@
 import { type BenchmarkRunReport } from './runner.ts'
 
-/** Strict CI/benchmark gate: fails if any track has fewer passing cases than total. */
+/** Strict CI/benchmark gate: fails if any track is empty or has fewer passing cases than total. */
 export function shouldFailStrictBenchmark(
   report: Pick<BenchmarkRunReport, 'triage' | 'policy' | 'e2eGitLoop'>,
 ): boolean {
   return (
+    report.triage.total === 0 ||
+    report.policy.total === 0 ||
+    report.e2eGitLoop.total === 0 ||
     report.triage.passed < report.triage.total ||
     report.policy.passed < report.policy.total ||
     report.e2eGitLoop.passed < report.e2eGitLoop.total

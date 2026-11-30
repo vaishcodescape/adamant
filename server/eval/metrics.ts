@@ -32,7 +32,8 @@ export function computeConfusionMatrix(counts: {
 }): ConfusionMatrix {
   const { tp, fp, tn, fn } = counts
   const total = tp + fp + tn + fn
-  const precision = tp + fp === 0 ? 1 : tp / (tp + fp)
+  // Flagging nothing is only perfect precision when there was nothing to flag.
+  const precision = tp + fp === 0 ? (fn === 0 ? 1 : 0) : tp / (tp + fp)
   const recall = tp + fn === 0 ? 1 : tp / (tp + fn)
   const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall)
   const falsePositiveRate = fp + tn === 0 ? 0 : fp / (fp + tn)
