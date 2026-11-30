@@ -446,6 +446,84 @@ describe('Stage 1 — Patched Workspace Oracle & Evidence Formatter', () => {
       }
     })
 
+    describe('when the probe container cannot join the app container', () => {
+      const appStarted = {
+        success: true,
+        reason: 'COMPLETED' as const,
+        stdout: 'cid1',
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        durationMs: 10,
+      }
+      const probeRefused = {
+        success: false,
+        reason: 'INFRA_FAILURE' as const,
+        stdout: '',
+        stderr:
+          'docker: Error response from daemon: cannot join network namespace of a non running container: container adamant-app is exited.',
+        exitCode: 125,
+        timedOut: false,
+        durationMs: 10,
+      }
+      const runOracle = (
+        runId: string,
+        dir: string,
+        containerState?: () => Promise<{ running: boolean; exitCode: number | null } | null>,
+      ) =>
+        runPatchedWorkspaceOracle({
+          runId,
+          finding: { findingId: runId, affectedFile: 'server.ts', affectedLine: 9 },
+          workspacePath: dir,
+          docker: {
+            unavailable: async () => null,
+            run: async (opts) => (opts.detached ? appStarted : probeRefused),
+            removeRunContainers: async () => {},
+            ...(containerState ? { containerState } : {}),
+          },
+        })
+
+      it('reports a candidate that crashed on start as inconclusive, not an oracle error', async () => {
+        const { dir, cleanup } = await createTestWorkspace()
+        try {
+          const result = await runOracle('test-run-crashed', dir, async () => ({
+            running: false,
+            exitCode: 1,
+          }))
+          assert.equal(result.status, 'inconclusive')
+          assert.equal(result.reproduced, false)
+          assert.match(result.reason ?? '', /failed to start: it exited with code 1/)
+        } finally {
+          await cleanup()
+        }
+      })
+
+      it('reads Docker’s refusal when the container state cannot be inspected', async () => {
+        const { dir, cleanup } = await createTestWorkspace()
+        try {
+          const result = await runOracle('test-run-crashed-gone', dir, async () => null)
+          assert.equal(result.status, 'inconclusive')
+          assert.match(result.reason ?? '', /failed to start/)
+        } finally {
+          await cleanup()
+        }
+      })
+
+      it('stays an execution error while the app container is still running', async () => {
+        const { dir, cleanup } = await createTestWorkspace()
+        try {
+          const result = await runOracle('test-run-probe-broke', dir, async () => ({
+            running: true,
+            exitCode: 0,
+          }))
+          assert.equal(result.status, 'execution_error')
+          assert.match(result.reason ?? '', /did not emit structured result/)
+        } finally {
+          await cleanup()
+        }
+      })
+    })
+
     it('fails closed and reports execution_error if container cleanup fails after a passing evaluation (Safety Requirement A)', async () => {
       const { dir, cleanup } = await createTestWorkspace()
       try {
