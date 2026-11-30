@@ -137,6 +137,29 @@ export class DockerSandbox {
   }
 
   /**
+   * Whether the named container is running, and its exit code once it has
+   * stopped. Null when the daemon cannot say (container gone, daemon down).
+   * A detached app container that crashed on start has stopped before a
+   * probe container can join its network namespace. Never throws.
+   */
+  async containerState(
+    containerName: string,
+  ): Promise<{ running: boolean; exitCode: number | null } | null> {
+    if (!CONTAINER_NAME_REGEX.test(containerName)) return null
+    const inspected = await this.docker([
+      'inspect',
+      '--format',
+      '{{.State.Running}} {{.State.ExitCode}}',
+      containerName,
+    ])
+    if (!inspected.ok) return null
+    const [running, exitCode] = inspected.stdout.trim().split(/\s+/)
+    if (running !== 'true' && running !== 'false') return null
+    const code = Number(exitCode)
+    return { running: running === 'true', exitCode: Number.isInteger(code) ? code : null }
+  }
+
+  /**
    * Pulls `image` ahead of the first run, so that run does not wait on the
    * registry. Resolves to false, and never throws, when the daemon or the
    * registry is unreachable: the next `docker run` pulls on its own.

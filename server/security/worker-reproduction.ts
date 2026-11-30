@@ -2322,7 +2322,10 @@ export interface PatchedWorkspaceOracleOptions {
     readonly targetSha?: string | undefined
   }
   readonly workspacePath: string
-  readonly docker?: Pick<DockerSandbox, 'run' | 'unavailable' | 'removeRunContainers'> | undefined
+  readonly docker?:
+    | (Pick<DockerSandbox, 'run' | 'unavailable' | 'removeRunContainers'> &
+        Partial<Pick<DockerSandbox, 'containerState'>>)
+    | undefined
   readonly logger?:
     | {
         info?: ((message: string, meta?: Record<string, unknown>) => void) | undefined
@@ -2571,8 +2574,23 @@ export async function runPatchedWorkspaceOracle(
         status = 'inconclusive'
         reason = 'Probe supervisor timed out.'
       } else {
-        status = 'execution_error'
-        reason = `Probe supervisor did not emit structured result: ${supRun.stderr || supRun.stdout}`
+        // A candidate that crashes on start can exit before the probe container
+        // joins its network namespace; Docker then refuses the probe outright.
+        // That is the candidate failing to start, not the oracle breaking.
+        const appState = await docker.containerState?.(appContainerName).catch(() => null)
+        const appExited = appState
+          ? !appState.running
+          : /non[- ]running container/i.test(supRun.stderr)
+        if (appExited) {
+          status = 'inconclusive'
+          reason =
+            `Application container failed to start: it exited` +
+            (appState?.exitCode != null ? ` with code ${appState.exitCode}` : '') +
+            ' before the probe could run.'
+        } else {
+          status = 'execution_error'
+          reason = `Probe supervisor did not emit structured result: ${supRun.stderr || supRun.stdout}`
+        }
       }
     }
 

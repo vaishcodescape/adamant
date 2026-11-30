@@ -257,7 +257,11 @@ const GIT_TIMEOUT_MS = 30_000
  * Git in a benchmark repo, isolated like production `runGit`: no global/system config (so no
  * commit signing, templates, or hooks from the developer's machine), no hooks, and a timeout.
  */
-function gitSync(cwd: string, args: readonly string[], options: { input?: string } = {}): string {
+export function gitSync(
+  cwd: string,
+  args: readonly string[],
+  options: { input?: string } = {},
+): string {
   return execFileSync(
     'git',
     ['-c', 'core.hooksPath=', '-c', 'commit.gpgsign=false', '-c', 'core.fsmonitor=false', ...args],
@@ -278,16 +282,24 @@ function isInsideRoot(root: string, full: string): boolean {
   return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
-async function runNodeTestsInRepo(
+export async function cleanupTempRepo(repoDir: string): Promise<void> {
+  await rm(repoDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }).catch(
+    () => {},
+  )
+}
+
+export async function runNodeTestsInRepo(
   repoDir: string,
   args: readonly string[],
+  timeoutMs = 15_000,
 ): Promise<{ ok: boolean; timedOut: boolean; exitCode: number; output: string }> {
   const cleanEnv = { ...process.env }
   delete cleanEnv.NODE_TEST_CONTEXT
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [...args], {
       cwd: repoDir,
-      timeout: 15_000,
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
       maxBuffer: 16 * 1024 * 1024,
       env: cleanEnv,
     })
@@ -315,7 +327,7 @@ async function runNodeTestsInRepo(
   }
 }
 
-async function createTempGitRepo(files: Readonly<Record<string, string>>): Promise<{
+export async function createTempGitRepo(files: Readonly<Record<string, string>>): Promise<{
   repoDir: string
   baseSha: string
 }> {
@@ -336,7 +348,7 @@ async function createTempGitRepo(files: Readonly<Record<string, string>>): Promi
     const baseSha = gitSync(repoDir, ['rev-parse', 'HEAD']).trim()
     return { repoDir, baseSha }
   } catch (error) {
-    await rm(repoDir, { recursive: true, force: true })
+    await cleanupTempRepo(repoDir)
     throw error
   }
 }
@@ -475,7 +487,7 @@ async function runSingleGitE2ECase(item: GitE2EBenchmarkCase): Promise<GitE2ECas
         : `baselineFailing=${baselineConfirmedFailing} status=${finalState.status} prOpened=${prOpened} sandboxRuns=${sandboxRuns}`,
     }
   } finally {
-    await rm(repoDir, { recursive: true, force: true })
+    await cleanupTempRepo(repoDir)
   }
 }
 
