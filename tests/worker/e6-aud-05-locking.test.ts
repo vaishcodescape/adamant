@@ -51,7 +51,10 @@ describe('E6-AUD-05 — Explicit Drizzle FOR UPDATE / SKIP LOCKED Locking', () =
         }),
     } as unknown as Db
 
-    await assert.rejects(() => reclaimExpiredLeases(unlockedMockDb), TypeError)
+    await assert.rejects(() => reclaimExpiredLeases(unlockedMockDb), {
+      name: 'TypeError',
+      message: /\.for is not a function/,
+    })
   })
 
   it('deferRun and setRunKind invoke .for("update") explicitly via lockRunForMutation', async () => {
@@ -142,7 +145,7 @@ describe('E6-AUD-05 — Explicit Drizzle FOR UPDATE / SKIP LOCKED Locking', () =
           lease,
           { now },
         ),
-      TypeError,
+      { name: 'TypeError', message: /\.for is not a function/ },
     )
   })
 })
