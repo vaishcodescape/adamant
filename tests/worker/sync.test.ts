@@ -49,7 +49,10 @@ type Fake = {
   installations?: AppInstallation[]
   repos?: Record<number, InstallationRepository[] | Error>
   heads?: Record<string, { headSha: string; runs: WorkflowRunSummary[] } | null | Error>
-  prs?: Record<number, { state: string; merged: boolean } | Error>
+  prs?: Record<
+    number,
+    { state: string; merged: boolean; headSha?: string; headRef?: string } | Error
+  >
 }
 
 function fakeGithub(fake: Fake): SyncGitHub & { headCalls: string[] } {
@@ -76,8 +79,8 @@ function fakeGithub(fake: Fake): SyncGitHub & { headCalls: string[] } {
       return {
         state: pr?.state ?? 'open',
         merged: pr?.merged ?? false,
-        headRef: 'adamant/test',
-        headSha: RED,
+        headRef: pr?.headRef ?? 'adamant/test',
+        headSha: pr?.headSha ?? RED,
         headRepoFullName: 'vaishcodescape/test-repo-swe',
         mergeable: null,
       }
@@ -275,12 +278,13 @@ describe('GitHub sync', () => {
       name: 'test-repo-swe',
       installationId: '171643878',
       prNumber,
+      headSha: RED,
     })
     const { store } = memoryStore([review('merged', 1), review('closed', 2), review('open', 3)])
     const github = fakeGithub({
       heads: { 'vaishcodescape/test-repo-swe': null },
       prs: {
-        1: { state: 'closed', merged: true },
+        1: { state: 'closed', merged: true, headSha: RED, headRef: 'adamant/merged' },
         2: { state: 'closed', merged: false },
         3: { state: 'open', merged: false },
       },
@@ -302,13 +306,14 @@ describe('GitHub sync', () => {
       name: 'test-repo-swe',
       installationId: '171643878',
       prNumber,
+      headSha: RED,
     })
     const { store } = memoryStore([review('broken', 10), review('merged', 11)])
     const github = fakeGithub({
       heads: { 'vaishcodescape/test-repo-swe': null },
       prs: {
         10: new Error('GitHub GET failed: 502'),
-        11: { state: 'closed', merged: true },
+        11: { state: 'closed', merged: true, headSha: RED, headRef: 'adamant/merged' },
       },
     })
     const report = await syncGithub(github, store, ids)

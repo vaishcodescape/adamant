@@ -743,8 +743,20 @@ describe('Approval mode at the merge', () => {
     })
   })
 
-  it('still merges when the branch is where the sandbox left it, or cannot be read', async () => {
-    for (const head of [async () => 'abc', async () => null]) {
+  it('merges when the branch is where the sandbox left it', async () => {
+    const { deps: d, merged } = deps(async () => true)
+    d.git.baseBranchHead = async () => 'abc'
+    const finalState = await compileHealGraph(d).invoke({
+      runId: 'run-c',
+      repository,
+      baseSha: 'abc',
+    })
+    assert.strictEqual(finalState.status, 'completed')
+    assert.deepStrictEqual(merged, [7])
+  })
+
+  it('does not merge when the base branch cannot be read', async () => {
+    for (const head of [async () => null, async () => Promise.reject(new Error('GitHub 500'))]) {
       const { deps: d, merged } = deps(async () => true)
       d.git.baseBranchHead = head
       const finalState = await compileHealGraph(d).invoke({
@@ -752,9 +764,41 @@ describe('Approval mode at the merge', () => {
         repository,
         baseSha: 'abc',
       })
-      assert.strictEqual(finalState.status, 'completed')
-      assert.deepStrictEqual(merged, [7])
+      assert.strictEqual(finalState.status, 'awaiting_hitl')
+      assert.deepStrictEqual(merged, [])
+      const review = d.recorder.audits.find((audit) => audit.eventType === 'run.awaiting_review')
+      assert.strictEqual(review?.payload.reason, 'base_unreadable')
     }
+  })
+
+  it('settles a merge that landed at the tested head even when the merge call failed', async () => {
+    const { deps: d, merged } = deps(async () => true)
+    d.git.baseBranchHead = async () => 'abc'
+    d.git.mergePr = async () => {
+      throw new Error('GitHub PUT timed out')
+    }
+    d.git.pullRequestHead = async () => ({
+      merged: true,
+      state: 'closed',
+      headSha: HEAD_SHA,
+      headRef: 'adamant/run-landed',
+      headRepoFullName: 'test/repo',
+    })
+    d.recorder.prPublication({
+      prNumber: 7,
+      prUrl: 'https://github.com/test/repo/pull/7',
+      baseSha: 'abc',
+      candidateHash: 'hash',
+      headSha: HEAD_SHA,
+    })
+    const finalState = await compileHealGraph(d).invoke({
+      runId: 'run-landed',
+      repository,
+      baseSha: 'abc',
+    })
+    assert.strictEqual(finalState.status, 'completed')
+    assert.deepStrictEqual(merged, [])
+    assert.ok(d.recorder.audits.some((audit) => audit.eventType === 'run.merged'))
   })
 
   it('merges when no mode is wired in, as before', async () => {

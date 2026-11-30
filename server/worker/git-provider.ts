@@ -333,6 +333,14 @@ export function createGitHubGitProvider(
       })
     },
 
+    async pullRequestHead(prNumber) {
+      try {
+        return await github.pullRequestState({ ...repo, prNumber })
+      } catch {
+        return null
+      }
+    },
+
     async baseBranchHead() {
       // A conflict repair is based on the pull request's own branch, not the default branch.
       if (context.conflictRepair || !context.defaultBranch) return null

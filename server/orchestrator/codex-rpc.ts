@@ -22,6 +22,8 @@ export interface CodexProcessOptions {
   readonly args?: readonly string[]
   readonly env?: NodeJS.ProcessEnv
   readonly requestTimeoutMs?: number
+  /** Unsandboxed turn, matching `codex exec` full access. Push, PR, and merge stay refused by policy. */
+  readonly fullAccess?: boolean
 }
 
 export class UnsupportedCodexRequestError extends Error {}

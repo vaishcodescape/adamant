@@ -423,11 +423,21 @@ interface GroupDraft {
   readonly rows: HealTimelineRow[]
 }
 
+function latestDeploy(events: ReadonlyArray<AuditEvent>): 'recovered' | 'failed' | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event?.eventType === 'run.deploy_recovered') return 'recovered'
+    if (event?.eventType === 'run.deploy_failed') return 'failed'
+  }
+  return null
+}
+
 function stageStates(
   status: RunStatus,
   current: number | null,
   lastPhase: HealEventPhase | null,
   ran: ReadonlySet<number>,
+  deployFailed: boolean,
 ): { states: HealStageState[]; active: number | null } {
   const states: HealStageState[] = HEAL_STAGES.map(() => 'waiting')
   const passUpTo = (end: number): void => {
@@ -464,7 +474,7 @@ function stageStates(
       break
     case 'success':
       passUpTo(LAST_STAGE)
-      states[LAST_STAGE] = 'done'
+      states[LAST_STAGE] = deployFailed ? 'failed' : 'done'
       break
     case 'failure':
       if (current !== null) {
@@ -496,11 +506,15 @@ function closingLine(
   prNumber: number | null,
 ): HealClosingLine | null {
   switch (status) {
-    case 'succeeded':
+    case 'succeeded': {
+      const deploy = latestDeploy(events)
+      if (deploy === 'failed') return { text: 'Deploy still failing', tone: 'destructive' }
+      if (deploy === 'recovered') return { text: 'Deploy recovered', tone: 'success' }
       return {
         text: prNumber === null ? 'Merged' : `Merged pull request #${String(prNumber)}`,
         tone: 'success',
       }
+    }
     case 'awaiting_hitl':
       return { text: 'Waiting for your review', tone: 'attention' }
     case 'changes_requested':
@@ -597,7 +611,14 @@ export function buildHealTimeline(input: {
     current = stage
   }
 
-  const { states, active } = stageStates(input.status, current, lastPhase, new Set(visits.keys()))
+  const deployFailed = latestDeploy(events) === 'failed'
+  const { states, active } = stageStates(
+    input.status,
+    current,
+    lastPhase,
+    new Set(visits.keys()),
+    deployFailed,
+  )
   const moving = healTone(input.status) === 'working'
   const newestAt = events.at(-1)?.createdAt ?? null
 

@@ -183,10 +183,43 @@ describe('createMemoryWebhookStore', () => {
   // 12. markRunSucceeded — sets the run status to 'succeeded' in runStatuses
   it('markRunSucceeded records the run status as succeeded', async () => {
     const store = createMemoryWebhookStore()
+    store.publishedHeads.set('run-z', {
+      headSha: 'abc',
+      headRef: 'adamant/run-z',
+      headRepoFullName: 'acme/eval',
+      owner: 'acme',
+      name: 'eval',
+    })
 
-    await store.markRunSucceeded('run-z')
+    const settled = await store.markRunSucceeded('run-z', {
+      headSha: 'abc',
+      headRef: 'adamant/run-z',
+      headRepoFullName: 'acme/eval',
+    })
 
+    assert.equal(settled, true)
     assert.equal(store.runStatuses.get('run-z'), 'succeeded')
+  })
+
+  it('markRunSucceeded leaves the run alone when the merged head differs', async () => {
+    const store = createMemoryWebhookStore()
+    store.runStatuses.set('run-z', 'failed')
+    store.publishedHeads.set('run-z', {
+      headSha: 'abc',
+      headRef: 'adamant/run-z',
+      headRepoFullName: 'acme/eval',
+      owner: 'acme',
+      name: 'eval',
+    })
+
+    const settled = await store.markRunSucceeded('run-z', {
+      headSha: 'other',
+      headRef: 'adamant/run-z',
+      headRepoFullName: 'acme/eval',
+    })
+
+    assert.equal(settled, false)
+    assert.equal(store.runStatuses.get('run-z'), 'failed')
   })
 
   // 13. recordAudit — appends { runId, eventType } to the audits array

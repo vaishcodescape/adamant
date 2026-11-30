@@ -118,36 +118,43 @@ export const createNodes = (deps: AgentDependencies) => {
       let deployEnvironment = state.deployEnvironment ?? null
       let deployWorkflow = state.deployWorkflow ?? null
       if (deps.sandbox.failedChecks && kind !== 'security') {
+        // A failed read of the checks says nothing about the run. A lost lease or a refused
+        // kind update must stop the heal instead of letting a secrets-only deploy continue.
+        let checks: Awaited<ReturnType<NonNullable<typeof deps.sandbox.failedChecks>>> | null
         try {
-          const checks = await deps.sandbox.failedChecks()
-          if (checks?.isDeploy || checks?.environment) {
-            if (kind !== 'conflict') {
-              kind = 'cd'
-              deployEnvironment = checks.environment ?? null
-              deployWorkflow = checks.deployWorkflow ?? null
-              await deps.setRunKind?.('cd')
-            }
-          }
-          if (
-            checks &&
-            checks.commands.length === 0 &&
-            checks.blocked.length > 0 &&
-            !checks.installFailed &&
-            !checks.unreadable
-          ) {
-            const error = unfixableFailureReason(checks.blocked[0])
-            await deps.recorder.audit('run.unfixable_failure', {
-              stage: 'retrieve',
-              baseSha: state.baseSha,
-              blocked: checks.blocked,
-              reason: error,
-            })
-            void imageReady
-            void sourcesReady
-            return { status: 'failed', error, kind, deployEnvironment, deployWorkflow }
-          }
+          checks = (await deps.sandbox.failedChecks()) ?? null
         } catch {
-          // If failed checks inspection fails, carry on
+          checks = null
+        }
+        if (checks?.isDeploy || checks?.environment) {
+          if (kind !== 'conflict') {
+            kind = 'cd'
+            deployEnvironment = checks.environment ?? null
+            deployWorkflow = checks.deployWorkflow ?? null
+            if (deps.setRunKind) await deps.setRunKind('cd')
+          }
+        }
+        if (
+          checks &&
+          checks.commands.length === 0 &&
+          checks.blocked.length > 0 &&
+          !checks.installFailed &&
+          !checks.unreadable
+        ) {
+          const error = unfixableFailureReason(checks.blocked[0])
+          await deps.recorder.audit('run.unfixable_failure', {
+            stage: 'retrieve',
+            baseSha: state.baseSha,
+            blocked: checks.blocked,
+            reason: error,
+            ...(deployEnvironment ? { environment: deployEnvironment } : {}),
+            ...(deployWorkflow
+              ? { workflowPath: deployWorkflow.path, workflowName: deployWorkflow.name }
+              : {}),
+          })
+          void imageReady
+          void sourcesReady
+          return { status: 'failed', error, kind, deployEnvironment, deployWorkflow }
         }
       }
 
@@ -747,15 +754,24 @@ export const createNodes = (deps: AgentDependencies) => {
       }
 
       // The sandbox passed this patch on `baseSha`. If the branch has moved since, merging by
-      // itself would land a combination nothing tested, so a person decides instead.
-      const head = await deps.git.baseBranchHead?.().catch(() => null)
-      if (head && head !== state.baseSha) {
-        await deps.recorder.audit('run.awaiting_review', {
-          prNumber: state.prNumber,
-          prUrl: state.prUrl,
-          reason: 'base_moved',
-        })
-        return { status: 'awaiting_hitl' }
+      // itself would land a combination nothing tested, so a person decides instead. A read
+      // that fails is not "the branch is where we left it". Conflict repairs are based on the
+      // pull request's own branch, so they do not take this check.
+      if (state.kind !== 'conflict' && deps.git.baseBranchHead) {
+        let head: string | null
+        try {
+          head = await deps.git.baseBranchHead()
+        } catch {
+          head = null
+        }
+        if (head !== state.baseSha) {
+          await deps.recorder.audit('run.awaiting_review', {
+            prNumber: state.prNumber,
+            prUrl: state.prUrl,
+            reason: head === null ? 'base_unreadable' : 'base_moved',
+          })
+          return { status: 'awaiting_hitl' }
+        }
       }
 
       try {
@@ -769,6 +785,26 @@ export const createNodes = (deps: AgentDependencies) => {
         return { status: 'completed' }
       } catch (error) {
         if (error instanceof RunStoppedError) throw error
+        // A timeout can land after GitHub has already merged. Settle only when the
+        // merged head is the commit the sandbox passed.
+        const again = await deps.git.pullRequestHead?.(state.prNumber).catch(() => null)
+        const tested = await deps.recorder.publishedHeadSha()
+        const expectedRepo = `${state.repository.owner}/${state.repository.name}`.toLowerCase()
+        if (
+          again?.merged &&
+          tested &&
+          again.headSha.toLowerCase() === tested.toLowerCase() &&
+          again.headRef === `adamant/${state.runId}` &&
+          again.headRepoFullName === expectedRepo
+        ) {
+          await deps.recorder.audit('run.merged', {
+            prNumber: state.prNumber,
+            prUrl: state.prUrl,
+            headSha: tested,
+            reconciled: true,
+          })
+          return { status: 'completed' }
+        }
         console.error('[heal] merging the pull request failed:', error)
         const message = finalRunReason(error)
         await deps.recorder.audit('run.merge_failed', { prNumber: state.prNumber, error: message })

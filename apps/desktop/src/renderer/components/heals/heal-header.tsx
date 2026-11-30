@@ -3,6 +3,7 @@ import { GitPullRequest } from 'lucide-react'
 import { externalUrl, type RunKind, type RunStatus } from '@adamant/desktop-contract'
 import { DeployEnvironmentChip } from '@/components/heals/heal-deploy-panel'
 import { HealKindBadge, HealStatusBadge } from '@/components/heals/heal-status-badge'
+import { type DeployOutcome } from '@/lib/heals/deploy-journey'
 import { WINDOW_CORNER_RESERVE_CLASS } from '@/components/layout/header/window-corner-actions'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,6 +23,8 @@ interface HealHeaderProps {
   readonly repository: { readonly owner: string; readonly name: string } | null
   readonly startedAt: string | null
   readonly pullRequest: { readonly number: number; readonly url: string } | null
+  /** Set for a CD heal, so a follow-up deploy can replace the Merged badge. */
+  readonly deployOutcome?: DeployOutcome | null
 }
 
 /** Which heal this is and where it stands: one row above the rail and the canvas. */
@@ -38,7 +41,11 @@ export function HealHeader(props: HealHeaderProps): ReactNode {
       {props.kind ? <HealKindBadge kind={props.kind} className={undefined} /> : null}
       {props.environment ? <DeployEnvironmentChip environment={props.environment} /> : null}
       {props.status !== null ? (
-        <HealStatusBadge status={props.status} className={undefined} />
+        <HealStatusBadge
+          status={props.status}
+          deployOutcome={props.deployOutcome ?? null}
+          className={undefined}
+        />
       ) : props.loading ? (
         <Skeleton className="h-5 w-20 shrink-0" />
       ) : null}

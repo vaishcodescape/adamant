@@ -23,6 +23,8 @@ interface ComposerSendButtonProps {
    * the turn instead. Writing something turns it back into Send, which queues the prompt.
    */
   readonly onStop?: (() => void) | null
+  /** The draft in the box. A non-empty draft sends, even while a turn is running. */
+  readonly draft: string
 }
 
 const BUTTON_CLASS_NAME =
@@ -33,7 +35,7 @@ export function ComposerSendButton(props: ComposerSendButtonProps): ReactNode {
   const reasonId = useId()
   const [hovered, setHovered] = useState(false)
   const blocked = blockedReason !== null
-  if (props.onStop) {
+  if (props.onStop && props.draft.trim().length === 0) {
     return (
       <TooltipWrapper label="Stop" side="top" sideOffset={undefined} align={undefined}>
         <Button

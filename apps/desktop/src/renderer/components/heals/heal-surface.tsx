@@ -95,6 +95,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
       repository={repository}
       startedAt={detail?.run.createdAt ?? entry?.createdAt ?? null}
       pullRequest={detail?.prPublication ?? null}
+      deployOutcome={journey?.outcome ?? null}
     />
   )
   const retry = (): void => {
@@ -221,7 +222,11 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
                 scopeId={scopeId}
                 runId={runId}
                 panel={panel}
-                detail={detail}
+                detail={
+                  kind === 'cd' && detail.run.kind !== 'cd'
+                    ? { ...detail, run: { ...detail.run, kind } }
+                    : detail
+                }
                 timeline={timeline}
                 loading={false}
               />

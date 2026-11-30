@@ -1,20 +1,17 @@
 import { dirname } from 'node:path'
 import { HEAL_PROVIDERS, type HealProvider } from '@adamant/contract'
 import { findCli } from '../agent/providers/cli.ts'
-import { createMemoryLimitStore } from '../agent/providers/limits.ts'
-import { providerReach } from '../agent/providers/reach.ts'
+import { createMemoryLimitStore, ProviderUnavailableError } from '../agent/providers/limits.ts'
 import { attachmentStore } from './attachments.ts'
 import { CliAgentHarness, RoutedAgentHarness } from './cli-harness.ts'
 import { type AgentHarness } from './contract.ts'
-import { DeepAgentsHarness } from './deep-harness.ts'
 import { openRouterHarness } from './openrouter.ts'
 
 /**
- * The harnesses a task may name. `deepagents` (the default) runs the host's own agent loop on the
- * first provider with a model API key here, then the providers' CLIs. `codex`, `claude` and
- * `cursor` run that provider's CLI on its own login (or, without the CLI, its model API), and
- * move on to the others when it is limited or cannot run. A provider that cannot run here at all
- * is not registered, so a task naming it fails with that rather than quietly running elsewhere.
+ * The harnesses a task may name. On this desktop host a task uses the provider's installed CLI
+ * and the login that CLI already has. A model API key is not a substitute: a missing CLI is left
+ * unregistered so the task says how to install or sign in, instead of billing a key. OpenRouter
+ * is the exception, because it has no CLI.
  */
 export function defaultTaskHarnesses(
   workspaceRoot: string,
@@ -22,25 +19,21 @@ export function defaultTaskHarnesses(
   find: (provider: HealProvider, env: NodeJS.ProcessEnv) => string | null = findCli,
 ): Map<string, AgentHarness> {
   const limits = createMemoryLimitStore()
-  const viaApi = new Map<HealProvider, AgentHarness>()
   const own = new Map<HealProvider, AgentHarness>()
   for (const provider of HEAL_PROVIDERS) {
     if (provider === 'openrouter') continue
-    if (providerReach(provider, env, find).transport === 'api') {
-      viaApi.set(provider, new DeepAgentsHarness({ workspaceRoot, provider }))
-    }
     const binary = find(provider, env)
-    const runner =
-      binary === null
-        ? viaApi.get(provider)
-        : new CliAgentHarness(provider, {
-            workspaceRoot,
-            env,
-            binary,
-            // The task worktrees and the attachment store sit side by side in the host's directory.
-            attachmentStore: attachmentStore(dirname(workspaceRoot)),
-          })
-    if (runner !== undefined) own.set(provider, runner)
+    if (binary === null) continue
+    own.set(
+      provider,
+      new CliAgentHarness(provider, {
+        workspaceRoot,
+        env,
+        binary,
+        // The task worktrees and the attachment store sit side by side in the host's directory.
+        attachmentStore: attachmentStore(dirname(workspaceRoot)),
+      }),
+    )
   }
 
   const harnesses = new Map<string, AgentHarness>()
@@ -50,19 +43,22 @@ export function defaultTaskHarnesses(
       return harness === undefined ? [] : [{ provider, harness }]
     })
 
-  const deepSteps = [
-    ...steps(HEAL_PROVIDERS, viaApi),
-    ...steps(
-      HEAL_PROVIDERS.filter((provider) => !viaApi.has(provider)),
-      own,
-    ),
-  ]
-  // With nothing runnable the plain harness stays, so a task says which credential is missing.
+  const deepSteps = steps(HEAL_PROVIDERS, own)
+  // No installed CLI: say so. An API key in the environment is not a desktop subscription.
+  const missingCli: AgentHarness = {
+    execute() {
+      return Promise.reject(
+        new ProviderUnavailableError(
+          'codex',
+          'Install the Codex, Claude, or Cursor CLI and sign in with it. Agent tasks on this machine do not use an API key.',
+          { reasonCode: 'not_installed' },
+        ),
+      )
+    },
+  }
   harnesses.set(
     'deepagents',
-    deepSteps.length === 0
-      ? new DeepAgentsHarness({ workspaceRoot })
-      : new RoutedAgentHarness(deepSteps, limits),
+    deepSteps.length === 0 ? missingCli : new RoutedAgentHarness(deepSteps, limits),
   )
   for (const provider of own.keys()) {
     const order = [provider, ...HEAL_PROVIDERS.filter((other) => other !== provider)]

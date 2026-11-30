@@ -632,7 +632,10 @@ describe('Worker Lease Reclamation Sweep (reclaimExpiredLeases)', () => {
       }),
       update: () => ({
         set: (vals: Record<string, unknown>) => {
-          statusUpdated = vals.status as string
+          // A dead heal also reopens its findings. That write is not the run's status.
+          if (vals.status === 'failed' || vals.status === 'queued') {
+            statusUpdated = vals.status
+          }
           return {
             where: () => ({}),
           }
@@ -895,7 +898,14 @@ describe('FINDING-US08-06 — Fail-Closed markFinished Fencing Even When leaseOw
       update: () => ({
         set: (vals: Record<string, unknown>) => {
           updateExecuted = true
-          if (vals.status) currentStatus = vals.status as string
+          // A dead heal also reopens its findings. That write is not the run's status.
+          if (
+            vals.status === 'failed' ||
+            vals.status === 'succeeded' ||
+            vals.status === 'awaiting_hitl'
+          ) {
+            currentStatus = vals.status as string
+          }
           return {
             where: () => ({
               returning: async () => [{ id: RUN_ID }],

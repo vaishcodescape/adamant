@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   Box,
   ChevronDown,
@@ -31,12 +31,9 @@ import {
   type StepFamily,
   type StepGroup,
 } from '@/lib/composer/agent-steps'
-import {
-  STATUS_ANIMATION_SMOOTH_CADENCE_MS,
-  useStatusAnimation,
-} from '@/lib/animation/status-animation-clock'
 import { cn } from '@/lib/utils'
 import { sentOf, useAgentRunStore, type SentPrompt } from '@/stores/composer/agent-run-store'
+import { AgentProposal } from '@/components/workspace/agent-proposal'
 import { PromptText } from '@/components/chat/prompt-text'
 import { AttachmentList } from '@/components/home/composer/composer-attachments'
 
@@ -96,6 +93,14 @@ export function AgentTranscript(props: {
               request={entry.text}
               plan={entry.turn.summary}
               onOpenFile={props.onOpenFile}
+            />
+          ) : null}
+          {entry.turn.state === 'succeeded' && entry.turn.patch ? (
+            <AgentProposal
+              folderPath={entry.folder}
+              turnId={entry.turn.messageId ?? entry.id}
+              patch={entry.turn.patch}
+              onOpenFile={props.onOpenFile ?? (() => undefined)}
             />
           ) : null}
           {entry.turn.state === 'succeeded' &&
@@ -179,7 +184,7 @@ function Elapsed(props: { readonly since: number }) {
 }
 
 /**
- * The line under the steps while the agent works: the mark of the CLI it runs on, turning,
+ * The line under the steps while the agent works: the mark of the CLI it runs on,
  * then "Channeling" and how long the turn has been going.
  */
 function WorkingLine(props: { readonly provider: ProviderId; readonly startedAt: number }) {
@@ -189,29 +194,11 @@ function WorkingLine(props: { readonly provider: ProviderId; readonly startedAt:
       data-testid="agent-working-line"
       className="agent-arrive flex items-center gap-2 text-ui-sm text-muted-foreground"
     >
-      <SpinningMark providerId={props.provider} />
+      <ProviderIcon providerId={props.provider} className="size-4 text-foreground" />
       <WorkingShimmerText className={undefined}>Channeling</WorkingShimmerText>
       <AgentSpinningDots className={undefined} testId={undefined} variant="typing" tone="muted" />
       <Elapsed since={props.startedAt} />
     </p>
-  )
-}
-
-const SPIN_MS = 2400
-
-/** The provider's mark, turned by the status clock rather than a CSS animation. */
-function SpinningMark(props: { readonly providerId: ProviderId }) {
-  const write = useCallback((element: HTMLSpanElement, elapsedMs: number) => {
-    element.style.transform = `rotate(${((elapsedMs / SPIN_MS) % 1) * 360}deg)`
-  }, [])
-  const clear = useCallback((element: HTMLSpanElement) => {
-    element.style.transform = ''
-  }, [])
-  const ref = useStatusAnimation(write, clear, STATUS_ANIMATION_SMOOTH_CADENCE_MS)
-  return (
-    <span ref={ref} className="inline-flex">
-      <ProviderIcon providerId={props.providerId} className="size-4 text-foreground" />
-    </span>
   )
 }
 

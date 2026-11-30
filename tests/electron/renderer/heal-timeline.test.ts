@@ -282,6 +282,28 @@ describe('heal timeline: how a run ends', () => {
     assert.equal(build('succeeded', []).closing.text, 'Merged')
   })
 
+  it('closes a merged deploy whose next run failed as still failing', () => {
+    const events = [
+      ...upToReview().slice(0, -1),
+      ev('run.merged', PR, 300),
+      ev('run.deploy_failed', { error: 'Deploy workflow failed after PR merged' }, 400),
+    ]
+    const timeline = build('succeeded', events)
+    assert.equal(timeline.stages[5]?.state, 'failed')
+    assert.deepEqual(timeline.closing, { text: 'Deploy still failing', tone: 'destructive' })
+  })
+
+  it('closes a recovered deploy as recovered', () => {
+    const events = [
+      ...upToReview().slice(0, -1),
+      ev('run.merged', PR, 300),
+      ev('run.deploy_recovered', { workflowName: 'Deploy' }, 400),
+    ]
+    const timeline = build('succeeded', events)
+    assert.equal(timeline.stages[5]?.state, 'done')
+    assert.deepEqual(timeline.closing, { text: 'Deploy recovered', tone: 'success' })
+  })
+
   it('closes a run that gave up with how many attempts it made and why', () => {
     const events = [
       ...upToPatched().slice(0, 7),

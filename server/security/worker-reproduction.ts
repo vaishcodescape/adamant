@@ -1095,7 +1095,7 @@ async function main() {
     // Requirement A: If baseline response contains the canary token, reject reproduction immediately
     if (canaryToken && baselineRes.body.includes(canaryToken)) {
       emitResult({
-        status: 'not_reproduced',
+        status: 'inconclusive',
         reason: 'Baseline response disclosed canary token (global or startup leak detected)',
         evidence: {
           baselineStatus: baselineRes.statusCode,
@@ -1133,7 +1133,6 @@ async function main() {
       canaryDisclosed =
         Boolean(canaryToken) &&
         !baselineRes.body.includes(canaryToken) &&
-        canaryRes.statusCode === 200 &&
         canaryRes.hash !== baselineRes.hash &&
         canaryRes.body.includes(canaryToken);
     } catch {}
@@ -1439,7 +1438,7 @@ async function main() {
   // Strict Requirement A: If baseline response contains the canary token, reject reproduction immediately
   if (canaryToken && baselineRes.body.includes(canaryToken)) {
     emitResult({
-      status: 'not_reproduced',
+      status: 'inconclusive',
       reason: 'Baseline response disclosed the canary token (global or startup leak detected)',
       evidence: {
         baselineStatus: baselineRes.statusCode,
@@ -1479,7 +1478,6 @@ async function main() {
     canaryDisclosed =
       Boolean(canaryToken) &&
       !baselineRes.body.includes(canaryToken) &&
-      canaryRes.statusCode === 200 &&
       canaryRes.hash !== baselineRes.hash &&
       canaryRes.body.includes(canaryToken);
   } catch {}

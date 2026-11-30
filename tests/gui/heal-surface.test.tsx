@@ -2,6 +2,8 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { HealSurface } from '@/components/heals/heal-surface'
+import { useHealDirectoryStore } from '@/stores/heals/heal-directory-store'
+import { useHealViewStore } from '@/stores/heals/heal-view-store'
 import { renderWithProviders } from './test-utils'
 
 const signedInUser = {
@@ -98,5 +100,188 @@ describe('GUI: HealSurface lifecycle rendering and controls', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/not found|could not|failed/i).length).toBeGreaterThan(0)
     })
+  })
+
+  it('shows a merge in progress and links the workflow at the failing commit', async () => {
+    useHealDirectoryStore.setState({
+      repositories: {
+        'repo-1': {
+          id: 'repo-1',
+          owner: 'madhav',
+          name: 'demo-app',
+          defaultBranch: 'main',
+          color: '#888',
+        },
+      },
+    })
+    useHealViewStore.setState({ panel: 'timeline' })
+    const user = userEvent.setup()
+    const run = {
+      id: 'run-cd',
+      repositoryId: 'repo-1',
+      sourceSha: 'abc1234567890',
+      targetBranch: 'main',
+      status: 'awaiting_hitl' as const,
+      kind: 'cd' as const,
+      version: 3,
+      createdAt: '2026-11-29T10:00:00Z',
+      updatedAt: '2026-11-29T10:05:00Z',
+    }
+    const retrieved = {
+      id: 'ev-retrieved',
+      runId: 'run-cd',
+      eventType: 'run.retrieved',
+      payload: {
+        environment: 'production',
+        workflowPath: '.github/workflows/deploy prod.yml',
+        workflowName: 'Deploy',
+      },
+      actorUserId: null,
+      createdAt: '2026-11-29T10:00:05Z',
+    }
+    const opened = {
+      id: 'ev-pr',
+      runId: 'run-cd',
+      eventType: 'run.pr_opened',
+      payload: { prUrl: 'https://github.com/madhav/demo-app/pull/12', prNumber: 12 },
+      actorUserId: null,
+      createdAt: '2026-11-29T10:02:00Z',
+    }
+
+    renderWithProviders(<HealSurface runId="run-cd" />, {
+      bridge: {
+        getAuthStatus: vi.fn(async () => signedInUser),
+        getRun: vi.fn(async () => ({
+          run: { ...run, status: 'publishing' as const },
+          auditEvents: [retrieved, opened],
+          sandboxResults: [],
+          prPublication: null,
+          latestPatch: null,
+        })),
+      },
+    })
+
+    await user.click(await screen.findByTestId('heal-rail-deploy'))
+    expect(await screen.findByTestId('heal-deploy-panel')).toBeInTheDocument()
+    expect(screen.getAllByText('Merging').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Needs your review')).not.toBeInTheDocument()
+    const workflow = screen.getByRole('link', { name: 'Open the workflow file on GitHub' })
+    expect(workflow.getAttribute('href')).toContain(
+      'blob/abc1234567890/.github/workflows/deploy%20prod.yml',
+    )
+  })
+
+  it('does not call a failed merge a review, and a failed deploy stays failing', async () => {
+    useHealDirectoryStore.setState({
+      repositories: {
+        'repo-1': {
+          id: 'repo-1',
+          owner: 'madhav',
+          name: 'demo-app',
+          defaultBranch: 'main',
+          color: '#888',
+        },
+      },
+    })
+    useHealViewStore.setState({ panel: 'deploy' })
+    const base = {
+      id: 'ev',
+      runId: 'run-cd-2',
+      actorUserId: null,
+      createdAt: '2026-11-29T10:00:05Z',
+    }
+    renderWithProviders(<HealSurface runId="run-cd-2" />, {
+      bridge: {
+        getAuthStatus: vi.fn(async () => signedInUser),
+        getRun: vi.fn(async () => ({
+          run: {
+            id: 'run-cd-2',
+            repositoryId: 'repo-1',
+            sourceSha: 'abc1234567890',
+            targetBranch: 'main',
+            status: 'awaiting_hitl' as const,
+            kind: 'cd' as const,
+            version: 4,
+            createdAt: '2026-11-29T10:00:00Z',
+            updatedAt: '2026-11-29T10:06:00Z',
+          },
+          auditEvents: [
+            {
+              ...base,
+              id: 'retrieved',
+              eventType: 'run.retrieved',
+              payload: { environment: 'production', workflowPath: '.github/workflows/deploy.yml' },
+            },
+            {
+              ...base,
+              id: 'pr',
+              eventType: 'run.pr_opened',
+              payload: { prUrl: 'https://github.com/madhav/demo-app/pull/12', prNumber: 12 },
+              createdAt: '2026-11-29T10:02:00Z',
+            },
+            {
+              ...base,
+              id: 'merge',
+              eventType: 'run.merge_failed',
+              payload: { error: 'The base branch moved' },
+              createdAt: '2026-11-29T10:04:00Z',
+            },
+          ],
+          sandboxResults: [],
+          prPublication: null,
+          latestPatch: null,
+        })),
+      },
+    })
+
+    expect((await screen.findAllByText('Merge failed')).length).toBeGreaterThan(0)
+    expect(screen.getByText('The base branch moved')).toBeInTheDocument()
+    expect(screen.queryByText('Needs your review')).not.toBeInTheDocument()
+  })
+
+  it('keeps a deploy that failed again as still failing', async () => {
+    useHealViewStore.setState({ panel: 'deploy' })
+    renderWithProviders(<HealSurface runId="run-cd-3" />, {
+      bridge: {
+        getAuthStatus: vi.fn(async () => signedInUser),
+        getRun: vi.fn(async () => ({
+          run: {
+            id: 'run-cd-3',
+            repositoryId: 'repo-1',
+            sourceSha: 'abc1234567890',
+            targetBranch: 'main',
+            status: 'succeeded' as const,
+            kind: 'cd' as const,
+            version: 5,
+            createdAt: '2026-11-29T10:00:00Z',
+            updatedAt: '2026-11-29T10:08:00Z',
+          },
+          auditEvents: [
+            {
+              id: 'merged',
+              runId: 'run-cd-3',
+              eventType: 'run.succeeded',
+              payload: {},
+              actorUserId: null,
+              createdAt: '2026-11-29T10:05:00Z',
+            },
+            {
+              id: 'deploy',
+              runId: 'run-cd-3',
+              eventType: 'run.deploy_failed',
+              payload: { error: 'production is still red' },
+              actorUserId: null,
+              createdAt: '2026-11-29T10:07:00Z',
+            },
+          ],
+          sandboxResults: [],
+          prPublication: null,
+          latestPatch: null,
+        })),
+      },
+    })
+
+    expect((await screen.findAllByText('Deploy still failing')).length).toBeGreaterThan(0)
+    expect(screen.getByText('production is still red')).toBeInTheDocument()
   })
 })

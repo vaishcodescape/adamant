@@ -1616,7 +1616,8 @@ describe('US-08 Phase 1: Fenced Lease Semantics & State Machine', () => {
         update() {
           return {
             set(vals: Record<string, unknown>) {
-              updatedValues = vals
+              // A dead heal also reopens its findings. That write is not the run's status.
+              if (vals.status === 'failed') updatedValues = vals
               return {
                 where() {
                   return {

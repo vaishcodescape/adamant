@@ -164,6 +164,7 @@ export function WorkspaceAgentComposer(props: {
                     <ComposerSendButton
                       blockedReason={blockedReason}
                       pending={chat.pending}
+                      draft={draft}
                       onStop={chat.pending ? chat.stop : null}
                       reasonRevealed={reasonRevealed}
                       onReasonDismiss={() => setReasonRevealed(false)}

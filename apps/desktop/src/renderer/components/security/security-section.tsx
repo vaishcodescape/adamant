@@ -190,6 +190,15 @@ export function SecuritySection(props: {
   const activeCount = sorted.filter(
     (f) => f.status === 'open' || f.status === 'fixing' || f.status === 'reproduced',
   ).length
+  const scanFinished = report?.scan?.status === 'complete' && !report.scan.error
+  const scanErrored = sorted.some((finding) => finding.status === 'scanner_error')
+  const corner = scanning
+    ? 'Scanning…'
+    : !scanFinished || scanErrored
+      ? 'Scan incomplete'
+      : activeCount === 0
+        ? 'Clean'
+        : `${activeCount} active ${activeCount === 1 ? 'vulnerability' : 'vulnerabilities'}`
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -198,13 +207,7 @@ export function SecuritySection(props: {
           <ShieldAlert className="w-4 h-4 text-orange-400" />
           <h3 className="font-semibold text-sm text-foreground">Security Vulnerabilities</h3>
         </div>
-        <span className="text-xs text-muted-foreground">
-          {scanning
-            ? 'Scanning…'
-            : activeCount === 0
-              ? 'Clean'
-              : `${activeCount} active ${activeCount === 1 ? 'vulnerability' : 'vulnerabilities'}`}
-        </span>
+        <span className="text-xs text-muted-foreground">{corner}</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -214,14 +217,14 @@ export function SecuritySection(props: {
             <h4 className="font-medium text-foreground text-sm">
               {scanning
                 ? 'Scanning…'
-                : report?.scan?.status === 'complete'
+                : scanFinished
                   ? 'No vulnerabilities stored'
                   : 'No vulnerabilities yet'}
             </h4>
             <p className="text-xs text-muted-foreground mt-1 max-w-sm">
               {scanning
                 ? 'Looking through dependencies and source. This list updates when the scan finishes.'
-                : report?.scan?.status === 'complete'
+                : scanFinished
                   ? 'This repository was scanned and nothing was stored.'
                   : (report?.scan?.error ?? 'A scan has not finished for this repository.')}
             </p>

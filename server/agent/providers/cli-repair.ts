@@ -5,6 +5,7 @@ import { LlmTruncatedError, type RepairProvider, type SandboxProvider } from '..
 import { redactText, type RunRecorder } from '../recorder.ts'
 import { describeSources } from '../sources.ts'
 import { describeFailure } from '../triage.ts'
+import { disabledFilterArgs } from '../git-filters.ts'
 import { findCli, type CliRunner } from './cli.ts'
 import { type CliEvent } from './cli-events.ts'
 import { redacted, runProviderCli } from './cli-run.ts'
@@ -12,22 +13,34 @@ import { PROVIDER_LABEL, ProviderUnavailableError } from './limits.ts'
 
 const execute = promisify(execFile)
 
-/** Git with no hooks, no system or global config and no prompts, like the rest of the worker. */
-async function git(cwd: string, args: readonly string[]): Promise<string> {
+/** Git with no hooks, no system or global config, no prompts, and no filter drivers. */
+async function git(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<string> {
+  const env = {
+    PATH: process.env.PATH ?? '',
+    HOME: process.env.HOME ?? '',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  }
+  const filters = await disabledFilterArgs(cwd, env, signal)
   const { stdout } = await execute(
     'git',
-    ['-c', 'core.hooksPath=', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', ...args],
+    [
+      '-c',
+      'core.hooksPath=',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'diff.external=',
+      ...filters,
+      ...args,
+    ],
     {
       cwd,
-      env: {
-        PATH: process.env.PATH ?? '',
-        HOME: process.env.HOME ?? '',
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
-      },
+      env,
       timeout: 60_000,
       maxBuffer: 4 * 1024 * 1024,
+      ...(signal ? { signal } : {}),
     },
   )
   return stdout
@@ -150,6 +163,8 @@ export interface CliRepairOptions {
   /** Injected by tests; the real one spawns the CLI. */
   readonly runner?: CliRunner
   readonly binary?: string
+  /** Stops the CLI and its git commands when the heal is stopped. */
+  readonly signal?: AbortSignal
 }
 
 /**
@@ -166,10 +181,11 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
   const env = options.env ?? process.env
   const label = PROVIDER_LABEL[provider]
   const checkout = options.workspacePath
+  const signal = options.signal
   const reset = async () => {
     // Back to the commit, keeping ignored files: that is where the install put its output.
-    await git(checkout, ['reset', '--hard', '--quiet', 'HEAD'])
-    await git(checkout, ['clean', '-fdq'])
+    await git(checkout, ['reset', '--hard', '--quiet', 'HEAD'], signal)
+    await git(checkout, ['clean', '-fdq'], signal)
   }
   return {
     async repair(input) {
@@ -214,8 +230,9 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
             idleTimeoutMs: options.idleTimeoutMs ?? 8 * 60_000,
             runner: options.runner,
             resume,
+            ...(signal ? { signal } : {}),
             onEvent: feed.onEvent,
-            git: (args) => git(checkout, args),
+            git: (args) => git(checkout, args, signal),
             unrecognised: (message) =>
               new LlmTruncatedError(`${label} stopped with an error: ${redacted(message, 500)}`),
           })

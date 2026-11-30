@@ -20,6 +20,8 @@ const OUTCOME_TONE: Readonly<Record<DeployOutcome, HealTone>> = {
   recovered: 'success',
   'still-failing': 'failure',
   stopped: 'quiet',
+  merging: 'working',
+  'merge-failed': 'failure',
 }
 
 /** The deploy's outcome in its role colour, shaped like the heal status badge. */
@@ -60,14 +62,19 @@ export function HealDeployPanel(props: {
   readonly journey: DeployJourney
   /** `owner/name`, for the workflow file's link; null when the directory does not know it. */
   readonly repository: string | null
-  readonly branch: string
+  /** The commit that failed, so the link opens the workflow that actually ran. */
+  readonly sha: string
 }): ReactNode {
   const { journey } = props
+  const ref = props.sha
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/')
   const workflowHref =
     journey.workflow === null || props.repository === null
       ? null
       : externalUrl(
-          `https://github.com/${props.repository}/blob/${encodeURIComponent(props.branch)}/${journey.workflow.path
+          `https://github.com/${props.repository}/blob/${ref}/${journey.workflow.path
             .split('/')
             .map(encodeURIComponent)
             .join('/')}`,

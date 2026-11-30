@@ -16,6 +16,7 @@ import {
 import { enqueueGraphStep } from '../api/services/jobs.ts'
 import { resolveDurableGraphStepPayload } from '../api/services/run-job-payload.ts'
 import { type GitHubClient } from './github.ts'
+import { reopenFindingsForDeadRun } from '../security/scan.ts'
 import { createUnifiedDiff, updatePackageLockJson } from '../security/upgrade.ts'
 
 /** How often the sync puts one failed heal back for a commit that is still red. */
@@ -59,6 +60,8 @@ export interface ReviewRun {
   readonly name: string
   readonly installationId: string
   readonly prNumber: number
+  /** The commit the sandbox passed. Null when the publication never recorded one. */
+  readonly headSha: string | null
 }
 
 export interface SyncStore extends Pick<
@@ -77,8 +80,17 @@ export interface SyncStore extends Pick<
    * the retries are used up. Absent in tests that never retry.
    */
   retryFailed?(repositoryId: string, sourceSha: string): Promise<string | null>
-  /** False when the run already left review, as when the merge webhook got there first. */
-  finishReview(runId: string, status: 'succeeded' | 'aborted', prNumber: number): Promise<boolean>
+  /**
+   * False when the run already left review, as when the merge webhook got there first.
+   * `succeeded` also requires `merged` to be the tested head; a mismatch leaves the run
+   * in review and does not mark a security finding fixed.
+   */
+  finishReview(
+    runId: string,
+    status: 'succeeded' | 'aborted',
+    prNumber: number,
+    merged?: { headSha: string; headRef: string; headRepoFullName: string | null },
+  ): Promise<boolean>
   /** Critical and high security findings with a fixed version available to repair. */
   listFixableFindings?(repositoryId: string): Promise<VulnerabilityCandidate[]>
   /** How many security PRs / runs are currently open for this repo. */
@@ -283,8 +295,21 @@ export async function syncGithub(
   for (const run of await store.awaitingReview()) {
     try {
       const pr = await github.pullRequestState(run)
-      const outcome = pr.merged ? 'succeeded' : pr.state === 'closed' ? 'aborted' : null
-      if (outcome && (await store.finishReview(run.runId, outcome, run.prNumber))) {
+      const tested =
+        pr.merged &&
+        run.headSha !== null &&
+        pr.headSha.toLowerCase() === run.headSha.toLowerCase() &&
+        pr.headRef === `adamant/${run.runId}` &&
+        pr.headRepoFullName === `${run.owner}/${run.name}`.toLowerCase()
+      const outcome = tested ? 'succeeded' : !pr.merged && pr.state === 'closed' ? 'aborted' : null
+      if (
+        outcome &&
+        (await store.finishReview(run.runId, outcome, run.prNumber, {
+          headSha: pr.headSha,
+          headRef: pr.headRef,
+          headRepoFullName: pr.headRepoFullName,
+        }))
+      ) {
         report.reviewed.push(run.runId)
       }
     } catch (error) {
@@ -388,6 +413,7 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
           name: repositories.name,
           installationId: githubInstallations.githubInstallationId,
           prNumber: prPublications.githubPrNumber,
+          headSha: prPublications.headSha,
         })
         .from(runs)
         .innerJoin(prPublications, eq(prPublications.runId, runs.id))
@@ -455,8 +481,28 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
       })
     },
 
-    finishReview(runId, status, prNumber) {
+    finishReview(runId, status, prNumber, merged) {
       return db.transaction(async (tx) => {
+        if (status === 'succeeded') {
+          const [pub] = await tx
+            .select({
+              headSha: prPublications.headSha,
+              owner: repositories.owner,
+              name: repositories.name,
+            })
+            .from(runs)
+            .innerJoin(prPublications, eq(prPublications.runId, runs.id))
+            .innerJoin(repositories, eq(repositories.id, runs.repositoryId))
+            .where(eq(runs.id, runId))
+            .limit(1)
+          const matches =
+            pub?.headSha &&
+            merged &&
+            merged.headSha.toLowerCase() === pub.headSha.toLowerCase() &&
+            merged.headRef === `adamant/${runId}` &&
+            merged.headRepoFullName?.toLowerCase() === `${pub.owner}/${pub.name}`.toLowerCase()
+          if (!matches) return false
+        }
         const updated = await tx
           .update(runs)
           .set({ status, updatedAt: new Date(), version: sql`${runs.version} + 1` })
@@ -477,10 +523,7 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
             .set({ status: 'fixed', updatedAt: new Date() })
             .where(eq(securityFindings.runId, runId))
         } else if (status === 'aborted') {
-          await tx
-            .update(securityFindings)
-            .set({ status: 'open', runId: null, updatedAt: new Date() })
-            .where(eq(securityFindings.runId, runId))
+          await reopenFindingsForDeadRun(tx, runId)
         }
         return true
       })
