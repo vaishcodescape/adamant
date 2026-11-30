@@ -20,6 +20,7 @@ import { useRunQuery } from '@/hooks/api/use-runs'
 import { HealPipelineStrip } from '@/components/heals/heal-pipeline-strip'
 import { HealSupervisionPanel } from '@/components/heals/heal-supervision-panel'
 import { deployJourneyOf, visibleHealKind } from '@/lib/heals/deploy-journey'
+import { buildReviewPacket } from '@/lib/heals/review-packet'
 import { cn } from '@/lib/utils'
 import { healTitle, useHealEntry, useRepositoryEntry } from '@/stores/heals/heal-directory-store'
 import {
@@ -80,6 +81,11 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
             prNumber: detail.prPublication?.number ?? null,
           }),
     [detail],
+  )
+
+  const reviewPacket = useMemo(
+    () => (detail === null ? null : buildReviewPacket(detail, repository, kind)),
+    [detail, repository, kind],
   )
 
   const title =
@@ -171,6 +177,11 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
               patchAttempts={detail.patchAttempts}
               hitlDecisions={detail.hitlDecisions}
               evidenceSummary={detail.evidenceSummary}
+              validation={reviewPacket?.validationResults}
+              correlatedAttempts={reviewPacket?.candidateAttempts}
+              recoveryCount={reviewPacket?.reviewStatus.recoveryCount}
+              limitations={reviewPacket?.limitations}
+              failureClassification={detail.observability?.failureClassification}
             />
           )
         case 'pull-request':
@@ -180,6 +191,10 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
               status={detail.run.status}
               repository={repository}
               branch={detail.run.targetBranch}
+              packet={reviewPacket ?? undefined}
+              onOpenPane={(pane, target) =>
+                useHealViewStore.getState().openPane(runId, pane, target ?? null)
+              }
             />
           )
       }
@@ -204,6 +219,7 @@ function HealSurfaceBody(props: { readonly runId: string }): ReactNode {
           repository={repository}
           onRefresh={retry}
           isRefreshing={query.isFetching}
+          reviewPacket={reviewPacket ?? undefined}
         />
         <HealWorkspace
           rail={

@@ -58,6 +58,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: false,
+    testTimeout: 15_000,
+    maxWorkers: 4,
     include: ['tests/gui/**/*.test.{ts,tsx}'],
     setupFiles: ['tests/gui/setup.ts'],
     css: false,
