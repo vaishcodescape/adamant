@@ -57,6 +57,7 @@ export async function enqueueGraphStep(
   vulnerabilityRepair?: VulnerabilityRepair,
   upgradeDiff?: string,
   codeVulnerabilityRepair?: CodeVulnerabilityRepair,
+  correlationId?: string,
 ): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
     'graph_step', ${JSON.stringify({
@@ -66,6 +67,7 @@ export async function enqueueGraphStep(
       ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
       ...(upgradeDiff ? { upgradeDiff } : {}),
       ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
+      ...(correlationId ? { correlationId } : {}),
     })}::json,
     job_key := ${runId}, max_attempts := 3
   )`)

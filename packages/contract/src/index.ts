@@ -10,8 +10,10 @@ import {
   RunWorkerLeaseSchema,
   RunWorkerStateSchema,
 } from './run-supervision.ts'
+import { RunObservabilitySummarySchema } from './observability.ts'
 
 export * from './run-supervision.ts'
+export * from './observability.ts'
 
 const IdentifierSchema = z.string().min(1)
 const TimestampSchema = z.string().datetime({ offset: true })
@@ -251,6 +253,7 @@ export const RunDetailSchema = z
     hitlDecisions: z.array(HitlDecisionRecordSchema).optional(),
     usage: RunUsageSummarySchema.optional(),
     evidenceSummary: RunEvidenceSummarySchema.optional(),
+    observability: RunObservabilitySummarySchema.optional(),
   })
   .strict()
 

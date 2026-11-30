@@ -20,6 +20,7 @@ import {
   useRunResumeMutation,
   useRunStopMutation,
 } from '@/hooks/api/use-runs'
+import { buildObservabilityDigest } from '@/lib/heals/observability'
 import {
   buildSupervisionOverview,
   describeControlError,
@@ -46,13 +47,15 @@ export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNod
   const overview = buildSupervisionOverview(detail, repository)
   const controls = getAvailableControls(detail)
   const costDisplay = formatUsageCostDisplay(detail.usage)
+  const obsDigest = buildObservabilityDigest(detail.observability)
 
   const defaultExpanded =
     overview.escalationReason !== null ||
     overview.failureReason !== null ||
     overview.cancellationReason !== null ||
     overview.hasUntestedCandidate ||
-    overview.recoveryCount > 0
+    overview.recoveryCount > 0 ||
+    Boolean(obsDigest?.failureCategoryLabel)
 
   const [expanded, setExpanded] = useState(defaultExpanded)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null)
@@ -195,6 +198,16 @@ export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNod
         <Badge variant="muted" size="xs">
           Cost: {costDisplay.label}
         </Badge>
+        {obsDigest && obsDigest.completenessLabel !== 'Unknown' ? (
+          <Badge variant={obsDigest.completenessVariant} size="xs">
+            Validation: {obsDigest.completenessLabel}
+          </Badge>
+        ) : null}
+        {obsDigest?.failureCategoryLabel ? (
+          <Badge variant={obsDigest.failureUncertain ? 'warning' : 'destructive'} size="xs">
+            Failure: {obsDigest.failureCategoryLabel}
+          </Badge>
+        ) : null}
         {overview.hasUntestedCandidate ? (
           <Badge variant="warning" size="xs">
             Untested candidate
@@ -419,6 +432,96 @@ export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNod
               <p className="text-muted-foreground">{costDisplay.detail}</p>
             )}
           </div>
+
+          {obsDigest ? (
+            <div
+              data-testid="heal-observability-panel"
+              className="grid gap-3 md:col-span-3 md:grid-cols-3"
+            >
+              <div className="flex flex-col gap-1 rounded-md border border-border/50 bg-card/50 p-2.5">
+                <h3 className="font-medium text-foreground">Trace &amp; Failure</h3>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground">
+                  <dt>Correlation</dt>
+                  <dd className="truncate font-mono text-foreground">
+                    {obsDigest.correlationId ?? 'None'}
+                  </dd>
+                  <dt>Failure class</dt>
+                  <dd className="text-foreground">{obsDigest.failureCategoryLabel ?? 'None'}</dd>
+                  <dt>Model retries</dt>
+                  <dd className="tabular-nums text-foreground">
+                    {obsDigest.modelRetries}
+                    {obsDigest.modelFailureClass ? ` (${obsDigest.modelFailureClass})` : ''}
+                  </dd>
+                  <dt>Lease events</dt>
+                  <dd className="truncate text-foreground">
+                    {obsDigest.latestLeaseLabel ?? `${obsDigest.leaseCount} recorded`}
+                  </dd>
+                </dl>
+                {obsDigest.failureSummary ? (
+                  <p className="text-muted-foreground">{obsDigest.failureSummary}</p>
+                ) : null}
+              </div>
+
+              <div className="flex flex-col gap-1 rounded-md border border-border/50 bg-card/50 p-2.5">
+                <h3 className="font-medium text-foreground">Validation Coverage</h3>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground">
+                  <dt>Completeness</dt>
+                  <dd className="text-foreground">{obsDigest.completenessLabel}</dd>
+                  <dt>Tests</dt>
+                  <dd className="tabular-nums text-foreground">
+                    {obsDigest.validationCountsLabel}
+                  </dd>
+                  <dt>Stages</dt>
+                  <dd className="truncate text-foreground">{obsDigest.validationStagesLabel}</dd>
+                  {obsDigest.validationEnvironment ? (
+                    <>
+                      <dt>Environment</dt>
+                      <dd className="truncate font-mono text-foreground">
+                        {obsDigest.validationEnvironment}
+                        {obsDigest.validationDurationLabel
+                          ? ` (${obsDigest.validationDurationLabel})`
+                          : ''}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+                {obsDigest.validationFailureSummary ? (
+                  <p className="text-destructive">{obsDigest.validationFailureSummary}</p>
+                ) : null}
+              </div>
+
+              <div className="flex flex-col gap-1 rounded-md border border-border/50 bg-card/50 p-2.5">
+                <h3 className="font-medium text-foreground">
+                  Git, PR &amp; Timeline ({obsDigest.recordedCount} recorded /{' '}
+                  {obsDigest.inferredCount} inferred)
+                </h3>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-muted-foreground">
+                  <dt>Git</dt>
+                  <dd className="truncate text-foreground">{obsDigest.gitStepLabel}</dd>
+                  {obsDigest.gitPrLabel ? (
+                    <>
+                      <dt>Publication</dt>
+                      <dd className="text-foreground">{obsDigest.gitPrLabel}</dd>
+                    </>
+                  ) : null}
+                </dl>
+                {obsDigest.recentTimeline.length > 0 ? (
+                  <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                    {obsDigest.recentTimeline.map((entry) => (
+                      <li key={entry.id} className="truncate">
+                        <span className="font-mono text-foreground">
+                          [{entry.provenance === 'recorded_event' ? 'Recorded' : 'Inferred'}]
+                        </span>{' '}
+                        {entry.canonicalType}: {entry.summary}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-muted-foreground">No canonical timeline entries yet.</p>
+                )}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
