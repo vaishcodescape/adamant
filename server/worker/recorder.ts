@@ -8,6 +8,7 @@ import {
   type Db,
 } from '../db/client.ts'
 import { redact, type RunRecorder, type SandboxVerdict } from '../agent/recorder.ts'
+import { normalizeCorrelationId, withCorrelationPayload } from '../shared/correlation.ts'
 import { assertActiveLease, MissingWorkerLeaseError, type WorkerLeaseContext } from './runs.ts'
 
 export class PublicationConflictError extends Error {
@@ -31,9 +32,11 @@ export interface RecorderContext {
   readonly leaseToken?: string
   readonly leaseGeneration?: number
   readonly leasedUntil?: Date
+  readonly correlationId?: string
 }
 
 export function createPostgresRecorder(db: Db, context: RecorderContext): RunRecorder {
+  const correlationId = normalizeCorrelationId(context.correlationId)
   const leaseContext: WorkerLeaseContext | undefined =
     context.lease ??
     (context.workerId && context.leaseToken && context.leaseGeneration !== undefined
@@ -58,7 +61,7 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
       await db.insert(auditEvents).values({
         runId: context.runId,
         eventType,
-        payload: redact(payload ?? {}),
+        payload: redact(withCorrelationPayload(correlationId, payload ?? {})),
       })
     },
 

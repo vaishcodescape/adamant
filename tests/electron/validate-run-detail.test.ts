@@ -194,3 +194,91 @@ describe('US-10 extended supervision response parsing', () => {
     )
   })
 })
+
+describe('E8 US-09 observability summary validation', () => {
+  it('validates canonical observability fields and drops unsafe non-https gitPublication PR URLs', () => {
+    const parsed = runDetail({
+      ...full,
+      observability: {
+        correlationId: 'corr-gui-123',
+        timeline: [
+          {
+            id: 't1',
+            occurredAt: '2026-11-30T10:00:00.000Z',
+            sequence: 0,
+            stage: 'intake',
+            canonicalType: 'incident.received',
+            rawType: 'run.queued',
+            summary: 'Run queued',
+            provenance: 'recorded_event',
+            correlationId: 'corr-gui-123',
+            attemptNumber: null,
+            failureCategory: null,
+          },
+          {
+            id: 'inferred:terminal:failed',
+            occurredAt: '2026-11-30T10:05:00.000Z',
+            sequence: 1,
+            stage: 'failure',
+            canonicalType: 'run.failed',
+            rawType: 'inferred.failed',
+            summary: 'Inferred failed state',
+            provenance: 'inferred_state',
+            correlationId: 'corr-gui-123',
+            attemptNumber: null,
+            failureCategory: 'validation',
+          },
+        ],
+        leaseEvents: [
+          {
+            occurredAt: '2026-11-30T10:00:02.000Z',
+            transition: 'acquired',
+            workerId: 'worker-alpha',
+            leaseGeneration: 1,
+            recoveryCount: 0,
+            detail: 'Acquired lease',
+          },
+        ],
+        validation: {
+          stages: ['install', 'test'],
+          total: 10,
+          passed: 9,
+          failed: 1,
+          skipped: 0,
+          durationMs: 3100,
+          environment: 'node:22-slim',
+          completeness: 'partial',
+          failureSummary: '1 suite timed out',
+        },
+        gitPublication: {
+          branch: 'adamant/run-1',
+          patchApplied: true,
+          commitCreated: true,
+          pushedHeadSha: 'b'.repeat(40),
+          remoteReconciled: false,
+          prNumber: 97,
+          prUrl: 'http://insecure.example/pr/97',
+          operations: ['git.commit_created'],
+          failures: [],
+        },
+        failureClassification: {
+          category: 'validation',
+          confidence: 'medium',
+          uncertain: true,
+          summary: 'Partial suite failure',
+          evidenceSources: ['sandbox:verdict=timeout'],
+        },
+        modelRetries: 1,
+        modelFailureClass: 'rate_limited',
+      },
+    })
+
+    assert.equal(parsed.observability?.correlationId, 'corr-gui-123')
+    assert.equal(parsed.observability?.timeline.length, 2)
+    assert.equal(parsed.observability?.timeline[1]?.provenance, 'inferred_state')
+    assert.equal(parsed.observability?.validation.completeness, 'partial')
+    assert.equal(parsed.observability?.gitPublication.prUrl, null)
+    assert.equal(parsed.observability?.failureClassification?.uncertain, true)
+    assert.equal(parsed.observability?.modelRetries, 1)
+  })
+})

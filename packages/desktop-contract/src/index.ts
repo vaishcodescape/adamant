@@ -459,6 +459,142 @@ export interface LatestPatch {
   files: PatchFile[]
 }
 
+export type ObservabilityStage =
+  | 'intake'
+  | 'authorization'
+  | 'reproduction'
+  | 'generation'
+  | 'validation'
+  | 'recovery'
+  | 'lease'
+  | 'cancellation'
+  | 'evidence'
+  | 'git'
+  | 'publication'
+  | 'failure'
+
+export type CanonicalLifecycleEventType =
+  | 'incident.received'
+  | 'repository.authorized'
+  | 'repository.denied'
+  | 'baseline.reproduction_started'
+  | 'baseline.reproduced'
+  | 'baseline.not_reproduced'
+  | 'baseline.unfixable'
+  | 'candidate.generation_started'
+  | 'candidate.generated'
+  | 'candidate.rejected'
+  | 'validation.started'
+  | 'validation.passed'
+  | 'validation.failed'
+  | 'validation.interrupted'
+  | 'recovery.reclaimed'
+  | 'recovery.resumed'
+  | 'recovery.deferred'
+  | 'lease.acquired'
+  | 'lease.renewed'
+  | 'lease.expired'
+  | 'lease.released'
+  | 'lease.fenced'
+  | 'run.cancelled'
+  | 'run.escalated'
+  | 'evidence.generated'
+  | 'evidence.recorded'
+  | 'git.operation'
+  | 'git.commit_created'
+  | 'git.pushed'
+  | 'git.remote_diverged'
+  | 'pr.opened'
+  | 'pr.updated'
+  | 'pr.reconciled'
+  | 'pr.merged'
+  | 'pr.awaiting_review'
+  | 'pr.publication_failed'
+  | 'run.failed'
+
+export type FailureCategory =
+  | 'infrastructure'
+  | 'reproduction'
+  | 'generation'
+  | 'validation'
+  | 'security'
+  | 'authorization'
+  | 'git'
+  | 'github'
+  | 'recovery'
+  | 'cancellation'
+  | 'unclassified'
+
+export type TimelineProvenance = 'recorded_event' | 'inferred_state'
+
+export interface CanonicalTimelineEntry {
+  id: string
+  occurredAt: string
+  sequence: number
+  stage: ObservabilityStage
+  canonicalType: CanonicalLifecycleEventType
+  rawType: string
+  summary: string
+  provenance: TimelineProvenance
+  correlationId: string | null
+  attemptNumber: number | null
+  failureCategory: FailureCategory | null
+}
+
+export interface LeaseObservabilityEntry {
+  occurredAt: string
+  transition: 'acquired' | 'renewed' | 'expired' | 'reclaimed' | 'fenced' | 'released'
+  workerId: string | null
+  leaseGeneration: number | null
+  recoveryCount: number | null
+  detail: string | null
+}
+
+export type ValidationCompleteness = 'complete' | 'partial' | 'unknown'
+
+export interface ValidationTelemetrySummary {
+  stages: string[]
+  total: number | null
+  passed: number | null
+  failed: number | null
+  skipped: number | null
+  durationMs: number | null
+  environment: string | null
+  completeness: ValidationCompleteness
+  failureSummary: string | null
+}
+
+export interface GitPublicationTelemetry {
+  branch: string | null
+  patchApplied: boolean
+  commitCreated: boolean
+  pushedHeadSha: string | null
+  remoteReconciled: boolean
+  prNumber: number | null
+  prUrl: string | null
+  operations: string[]
+  failures: string[]
+}
+
+export interface FailureClassification {
+  category: FailureCategory
+  confidence: 'high' | 'medium' | 'low'
+  uncertain: boolean
+  summary: string | null
+  evidenceSources: string[]
+}
+
+export interface RunObservabilitySummary {
+  correlationId: string | null
+  timeline: CanonicalTimelineEntry[]
+  leaseEvents: LeaseObservabilityEntry[]
+  validation: ValidationTelemetrySummary
+  gitPublication: GitPublicationTelemetry
+  failureClassification: FailureClassification | null
+  modelRetries: number
+  modelFailureClass: string | null
+}
+
 /** Mirrors `RunDetailSchema` (GET /runs/:id). */
 export interface ApiRunDetail {
   run: RunSummary
@@ -473,6 +609,7 @@ export interface ApiRunDetail {
   hitlDecisions?: HitlDecisionRecord[]
   usage?: RunUsageSummary
   evidenceSummary?: RunEvidenceSummary
+  observability?: RunObservabilitySummary
 }
 
 /** Mirrors `GithubRepositorySchema`. */
