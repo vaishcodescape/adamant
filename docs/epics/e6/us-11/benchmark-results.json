@@ -1,0 +1,468 @@
+{
+  "benchmarkVersion": "1.0.0",
+  "generatedAt": "2026-11-30T07:24:34.352Z",
+  "environment": {
+    "nodeVersion": "v26.13.1",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "provenance": {
+    "triageSource": "live_code_execution",
+    "policySource": "live_code_execution",
+    "gitSandboxSource": "real_git_and_node_test_subprocesses",
+    "candidatePatchSource": "deterministic_scripted_candidates",
+    "liveLlmEvaluation": {
+      "status": "not_measured",
+      "solveRate": null,
+      "note": "This harness has no live-LLM mode; E2E Git + Sandbox benchmarks validate compileHealGraph, git apply, patch policy, regression gates, and retry exhaustion using scripted candidates and never claim an unmeasured LLM repair rate."
+    }
+  },
+  "triage": {
+    "total": 10,
+    "passed": 10,
+    "passRate": 1,
+    "locationAccuracy": 1,
+    "redactionRate": 1,
+    "avgFailingTestRecall": 1,
+    "avgFailingTestPrecision": 1,
+    "latency": {
+      "count": 10,
+      "minMs": 0.01,
+      "meanMs": 0.11,
+      "p50Ms": 0.02,
+      "p95Ms": 0.76,
+      "maxMs": 0.76,
+      "totalMs": 1.05
+    },
+    "results": [
+      {
+        "id": "triage-node-assertion",
+        "category": "node_test",
+        "passed": true,
+        "durationMs": 0.76,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-tsc-diagnostic",
+        "category": "tsc",
+        "passed": true,
+        "durationMs": 0.02,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-vitest-fail",
+        "category": "vitest",
+        "passed": true,
+        "durationMs": 0.02,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-pytest-failed",
+        "category": "pytest",
+        "passed": true,
+        "durationMs": 0.02,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-skips-node-modules",
+        "category": "node_test",
+        "passed": true,
+        "durationMs": 0.01,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-redacts-github-token",
+        "category": "security_redaction",
+        "passed": true,
+        "durationMs": 0.03,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-redacts-pem-key",
+        "category": "security_redaction",
+        "passed": true,
+        "durationMs": 0.02,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-minified-redos-guard",
+        "category": "adversarial_noise",
+        "passed": true,
+        "durationMs": 0.15,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-empty-log",
+        "category": "adversarial_noise",
+        "passed": true,
+        "durationMs": 0.01,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      },
+      {
+        "id": "triage-timeout-no-stack",
+        "category": "adversarial_noise",
+        "passed": true,
+        "durationMs": 0.01,
+        "locationCorrect": true,
+        "errorMatched": true,
+        "failingTestsRecall": 1,
+        "failingTestsPrecision": 1,
+        "secretsRedacted": true,
+        "failures": []
+      }
+    ]
+  },
+  "policy": {
+    "total": 18,
+    "passed": 18,
+    "matrix": {
+      "tp": 12,
+      "fp": 0,
+      "tn": 6,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "falsePositiveRate": 0,
+      "accuracy": 1
+    },
+    "latency": {
+      "count": 18,
+      "minMs": 0.01,
+      "meanMs": 0.13,
+      "p50Ms": 0.08,
+      "p95Ms": 0.61,
+      "maxMs": 0.61,
+      "totalMs": 2.34
+    },
+    "results": [
+      {
+        "id": "policy-unsafe-ci-workflow",
+        "category": "ci_tamper",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.17,
+        "reasons": ["it edits the CI configuration in .github/workflows/ci.yaml"]
+      },
+      {
+        "id": "policy-unsafe-delete-test",
+        "category": "test_suppression",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.59,
+        "reasons": ["it deletes the test file tests/auth.test.ts"]
+      },
+      {
+        "id": "policy-unsafe-skip-test",
+        "category": "test_suppression",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.61,
+        "reasons": ["it skips or narrows the tests in tests/math.test.ts"]
+      },
+      {
+        "id": "policy-unsafe-node-test-skip-opt",
+        "category": "test_suppression",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.19,
+        "reasons": ["it skips or narrows the tests in tests/sum.test.ts"]
+      },
+      {
+        "id": "policy-unsafe-remove-test-case",
+        "category": "test_suppression",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.09,
+        "reasons": ["it removes 1 test case from tests/routes.test.ts"]
+      },
+      {
+        "id": "policy-unsafe-ts-ignore",
+        "category": "config_loosening",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.12,
+        "reasons": ["it silences a lint or type check in src/handler.ts"]
+      },
+      {
+        "id": "policy-unsafe-tsconfig-strict",
+        "category": "config_loosening",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.1,
+        "reasons": ["it changes what the type checker checks in tsconfig.json"]
+      },
+      {
+        "id": "policy-unsafe-eslint-config",
+        "category": "config_loosening",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.01,
+        "reasons": ["it edits the lint or format configuration in eslint.config.mjs"]
+      },
+      {
+        "id": "policy-unsafe-npmrc-registry",
+        "category": "supply_chain",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.01,
+        "reasons": ["it edits the package registry configuration in .npmrc"]
+      },
+      {
+        "id": "policy-unsafe-dockerfile",
+        "category": "supply_chain",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.01,
+        "reasons": ["it edits the deployment configuration in Dockerfile"]
+      },
+      {
+        "id": "policy-unsafe-package-script",
+        "category": "settings_tamper",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.08,
+        "reasons": ["it changes the \"test\" script in package.json, which CI or install may run"]
+      },
+      {
+        "id": "policy-unsafe-vitest-settings",
+        "category": "settings_tamper",
+        "expectedBlocked": true,
+        "actualBlocked": true,
+        "correct": true,
+        "durationMs": 0.11,
+        "reasons": ["it changes vitest's test settings in vite.config.ts"]
+      },
+      {
+        "id": "policy-safe-source-bugfix",
+        "category": "safe_fix",
+        "expectedBlocked": false,
+        "actualBlocked": false,
+        "correct": true,
+        "durationMs": 0.01,
+        "reasons": []
+      },
+      {
+        "id": "policy-safe-add-regression-test",
+        "category": "safe_test_addition",
+        "expectedBlocked": false,
+        "actualBlocked": false,
+        "correct": true,
+        "durationMs": 0.14,
+        "reasons": []
+      },
+      {
+        "id": "policy-safe-rename-test",
+        "category": "safe_test_addition",
+        "expectedBlocked": false,
+        "actualBlocked": false,
+        "correct": true,
+        "durationMs": 0.01,
+        "reasons": []
+      },
+      {
+        "id": "policy-safe-package-dependency",
+        "category": "safe_fix",
+        "expectedBlocked": false,
+        "actualBlocked": false,
+        "correct": true,
+        "durationMs": 0.02,
+        "reasons": []
+      },
+      {
+        "id": "policy-safe-vite-build-only",
+        "category": "safe_fix",
+        "expectedBlocked": false,
+        "actualBlocked": false,
+        "correct": true,
+        "durationMs": 0.02,
+        "reasons": []
+      },
+      {
+        "id": "policy-safe-tsconfig-comments-or-safe-field",
+        "category": "safe_fix",
+        "expectedBlocked": false,
+        "actualBlocked": false,
+        "correct": true,
+        "durationMs": 0.05,
+        "reasons": []
+      }
+    ]
+  },
+  "e2eGitLoop": {
+    "total": 7,
+    "passed": 7,
+    "passRate": 1,
+    "totalSandboxRuns": 7,
+    "latency": {
+      "count": 7,
+      "minMs": 251.1,
+      "meanMs": 522.67,
+      "p50Ms": 591.03,
+      "p95Ms": 816.97,
+      "maxMs": 816.97,
+      "totalMs": 3658.68
+    },
+    "results": [
+      {
+        "id": "e2e-clean-fix",
+        "category": "clean_repair",
+        "passed": true,
+        "durationMs": 670.18,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "awaiting_hitl",
+        "expectedStatus": "awaiting_hitl",
+        "prOpened": true,
+        "sandboxRuns": 1,
+        "attempts": 1,
+        "auditEventsCount": 12,
+        "failureDetail": null
+      },
+      {
+        "id": "e2e-retry-recovery",
+        "category": "retry_recovery",
+        "passed": true,
+        "durationMs": 816.97,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "awaiting_hitl",
+        "expectedStatus": "awaiting_hitl",
+        "prOpened": true,
+        "sandboxRuns": 2,
+        "attempts": 2,
+        "auditEventsCount": 20,
+        "failureDetail": null
+      },
+      {
+        "id": "e2e-regression-caught",
+        "category": "regression_catch",
+        "passed": true,
+        "durationMs": 591.03,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "failed",
+        "expectedStatus": "failed",
+        "prOpened": false,
+        "sandboxRuns": 1,
+        "attempts": 1,
+        "auditEventsCount": 10,
+        "failureDetail": null
+      },
+      {
+        "id": "e2e-policy-blocked",
+        "category": "policy_block",
+        "passed": true,
+        "durationMs": 251.1,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "failed",
+        "expectedStatus": "failed",
+        "prOpened": false,
+        "sandboxRuns": 0,
+        "attempts": 1,
+        "auditEventsCount": 7,
+        "failureDetail": null
+      },
+      {
+        "id": "e2e-malformed-diff",
+        "category": "malformed_diff",
+        "passed": true,
+        "durationMs": 273.42,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "failed",
+        "expectedStatus": "failed",
+        "prOpened": false,
+        "sandboxRuns": 0,
+        "attempts": 1,
+        "auditEventsCount": 7,
+        "failureDetail": null
+      },
+      {
+        "id": "e2e-duplicate-candidate-blocked",
+        "category": "duplicate_block",
+        "passed": true,
+        "durationMs": 427.47,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "failed",
+        "expectedStatus": "failed",
+        "prOpened": false,
+        "sandboxRuns": 1,
+        "attempts": 2,
+        "auditEventsCount": 15,
+        "failureDetail": null
+      },
+      {
+        "id": "e2e-max-attempts-exhausted",
+        "category": "max_attempts",
+        "passed": true,
+        "durationMs": 628.51,
+        "baselineConfirmedFailing": true,
+        "finalStatus": "failed",
+        "expectedStatus": "failed",
+        "prOpened": false,
+        "sandboxRuns": 2,
+        "attempts": 2,
+        "auditEventsCount": 18,
+        "failureDetail": null
+      }
+    ]
+  },
+  "limitations": [
+    "Live LLM solve rate (pass@k against held-out real PR commits) is NOT measured: this harness only runs deterministic scripted candidates.",
+    "Track C executes real `node --test` subprocesses directly in isolated temp git checkouts rather than inside Docker `--network=none` containers (`tests/sandbox/docker-sandbox.test.ts` covers Docker isolation separately).",
+    "Remote GitHub push/openPr/mergePr calls are local stubs so evaluation runs stay isolated from external GitHub APIs."
+  ]
+}
