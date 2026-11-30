@@ -1,6 +1,12 @@
 import { type ReactNode } from 'react'
 import { type RunKind, type RunStatus } from '@adamant/desktop-contract'
-import { HEAL_STATUS_LABEL, HEAL_TONE_CLASS, healTone } from '@/components/heals/heal-status'
+import {
+  HEAL_STATUS_LABEL,
+  HEAL_TONE_CLASS,
+  healTone,
+  type HealTone,
+} from '@/components/heals/heal-status'
+import { DEPLOY_OUTCOME_LABEL, type DeployOutcome } from '@/lib/heals/deploy-journey'
 import { LivePulse } from '@/components/ui/live-pulse'
 import { cn } from '@/lib/utils'
 
@@ -32,11 +38,21 @@ export function HealKindBadge(props: {
 }
 
 /** One status badge for every surface: the role colour, and a live pulse while a heal works. */
+function deployBadge(outcome: DeployOutcome | null): { label: string; tone: HealTone } | null {
+  if (outcome === 'still-failing') return { label: DEPLOY_OUTCOME_LABEL[outcome], tone: 'failure' }
+  if (outcome === 'recovered') return { label: DEPLOY_OUTCOME_LABEL[outcome], tone: 'success' }
+  if (outcome === 'merge-failed') return { label: DEPLOY_OUTCOME_LABEL[outcome], tone: 'failure' }
+  if (outcome === 'merging') return { label: DEPLOY_OUTCOME_LABEL[outcome], tone: 'working' }
+  return null
+}
+
 export function HealStatusBadge(props: {
   readonly status: RunStatus
+  readonly deployOutcome?: DeployOutcome | null
   readonly className: string | undefined
 }): ReactNode {
-  const tone = healTone(props.status)
+  const override = deployBadge(props.deployOutcome ?? null)
+  const tone = override?.tone ?? healTone(props.status)
   return (
     <span
       data-slot="heal-status-badge"
@@ -52,7 +68,7 @@ export function HealStatusBadge(props: {
       ) : (
         <span aria-hidden className="size-1.5 rounded-full bg-current" />
       )}
-      {HEAL_STATUS_LABEL[props.status]}
+      {override?.label ?? HEAL_STATUS_LABEL[props.status]}
     </span>
   )
 }

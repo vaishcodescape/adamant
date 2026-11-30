@@ -148,7 +148,7 @@ function DeployPanel(props: { readonly detail: RunDetail }): ReactNode {
     <HealDeployPanel
       journey={journey}
       repository={repository === null ? null : `${repository.owner}/${repository.name}`}
-      branch={detail.run.targetBranch}
+      sha={detail.run.sourceSha}
     />
   )
 }

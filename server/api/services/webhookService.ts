@@ -62,7 +62,13 @@ type EventPayload = {
     created_at?: string
     run_started_at?: string
   }
-  pull_request?: { merged?: boolean; number?: number }
+  pull_request?: {
+    merged?: boolean
+    merged_at?: string
+    merge_commit_sha?: string | null
+    number?: number
+    head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }
+  }
 }
 
 export class DuplicateDeliveryError extends Error {
@@ -176,7 +182,14 @@ export function createWebhookService(deps: WebhookDependencies) {
     if (payload.action !== 'completed') return null
 
     const conclusion = payload.workflow_run?.conclusion
-    if (conclusion !== 'success' && conclusion !== 'failure') return null
+    if (
+      conclusion !== 'success' &&
+      conclusion !== 'failure' &&
+      conclusion !== 'cancelled' &&
+      conclusion !== 'timed_out'
+    ) {
+      return null
+    }
 
     const headSha = payload.workflow_run?.head_sha
     if (!repositoryRowId || !headSha) return null
@@ -194,34 +207,41 @@ export function createWebhookService(deps: WebhookDependencies) {
             repositoryId: repositoryRowId,
             workflowPath,
             startedAt,
+            headSha,
           })
         : null
 
-    if (conclusion === 'success') {
-      if (awaitingCdRunId) {
-        await store.recordAudit(awaitingCdRunId, 'run.deploy_recovered', {
+    if (!awaitingCdRunId && workflowPath && !Number.isNaN(startedAt.getTime())) {
+      await store.rememberWorkflowCompletion({
+        repositoryId: repositoryRowId,
+        workflowPath,
+        headSha,
+        startedAt,
+        conclusion,
+        workflowName: payload.workflow_run?.name ?? null,
+        htmlUrl: payload.workflow_run?.html_url ?? null,
+      })
+    }
+
+    if (awaitingCdRunId) {
+      await store.recordAudit(
+        awaitingCdRunId,
+        conclusion === 'success' ? 'run.deploy_recovered' : 'run.deploy_failed',
+        {
           deliveryId,
           headSha,
+          startedAt: startedAt.toISOString(),
+          conclusion,
+          ...(conclusion === 'success' ? {} : { error: 'Deploy workflow failed after PR merged' }),
           ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
           ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
           ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
-        })
-        return awaitingCdRunId
-      }
-      return null
+        },
+      )
+      if (conclusion !== 'failure') return awaitingCdRunId
     }
 
-    // conclusion === 'failure'
-    if (awaitingCdRunId) {
-      await store.recordAudit(awaitingCdRunId, 'run.deploy_failed', {
-        deliveryId,
-        headSha,
-        error: 'Deploy workflow failed after PR merged',
-        ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
-        ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
-        ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
-      })
-    }
+    if (conclusion !== 'failure') return null
 
     // One heal per commit. Each failing workflow sends its own delivery, and
     // the heal already reads every failed job at this SHA, so a second run
@@ -254,17 +274,60 @@ export function createWebhookService(deps: WebhookDependencies) {
     if (payload.action !== 'closed' || !payload.pull_request?.merged) return null
 
     const prNumber = payload.pull_request.number
+    const headSha = payload.pull_request.head?.sha
+    const headRef = payload.pull_request.head?.ref
+    const headRepo = payload.pull_request.head?.repo?.full_name
     if (!repositoryRowId || !prNumber) return null
 
-    // A merge confirms a run we opened. It never starts a heal, and it never
-    // merges anything a second time.
+    // A merge confirms a run we opened only when the merged head is the tested
+    // commit. It never starts a heal, and it never merges anything a second time.
+    const mergeCommitSha = payload.pull_request.merge_commit_sha ?? null
+    const mergedAt = payload.pull_request.merged_at ?? null
     const runId = await store.findRunByPullRequest(repositoryRowId, prNumber)
-    if (runId) await store.markRunSucceeded(runId)
+    if (runId && headSha && headRef && headRepo) {
+      await store.markRunSucceeded(runId, {
+        headSha,
+        headRef,
+        headRepoFullName: headRepo,
+      })
+    }
     await store.recordAudit(runId, 'pull_request.merged', {
       deliveryId,
       prNumber,
       ours: runId !== null,
+      ...(mergedAt ? { mergedAt } : {}),
+      ...(mergeCommitSha ? { mergeCommitSha } : {}),
     })
+    if (runId && mergeCommitSha) {
+      const workflowPath = await store.workflowPathFor(runId)
+      const completion = workflowPath
+        ? await store.workflowCompletion(repositoryRowId, workflowPath, mergeCommitSha)
+        : null
+      const mergedDate = mergedAt ? new Date(mergedAt) : null
+      if (
+        completion &&
+        (mergedDate === null ||
+          Number.isNaN(mergedDate.getTime()) ||
+          mergedDate < completion.startedAt)
+      ) {
+        await store.recordAudit(
+          runId,
+          completion.conclusion === 'success' ? 'run.deploy_recovered' : 'run.deploy_failed',
+          {
+            deliveryId,
+            headSha: completion.headSha,
+            startedAt: completion.startedAt.toISOString(),
+            conclusion: completion.conclusion,
+            ...(completion.conclusion === 'success'
+              ? {}
+              : { error: 'Deploy workflow failed after PR merged' }),
+            ...(completion.workflowName ? { workflowName: completion.workflowName } : {}),
+            workflowPath: completion.workflowPath,
+            ...(completion.htmlUrl ? { htmlUrl: completion.htmlUrl } : {}),
+          },
+        )
+      }
+    }
 
     return null
   }

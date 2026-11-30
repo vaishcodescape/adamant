@@ -31,7 +31,7 @@ import {
   type ProviderLimitStore,
 } from './providers/limits.ts'
 import { providerReach } from './providers/reach.ts'
-import { apiAdapter } from './providers/registry.ts'
+import { apiAdapter, providerAdapter } from './providers/registry.ts'
 import { createRoutedRepair } from './providers/routing.ts'
 import { redactText, type RunRecorder } from './recorder.ts'
 import {
@@ -99,6 +99,8 @@ export interface DeepRepairOptions {
   kind?: 'ci' | 'cd' | 'security' | 'conflict' | undefined
   /** A `security` run that bumps a dependency: it gets the ordinary repair loop, not the bounded one. */
   dependencyRepair?: boolean | undefined
+  /** Stops the model call when the heal is stopped. */
+  signal?: AbortSignal
 }
 
 /** The model id a run asks for, for the audit trail as much as for the client. */
@@ -338,7 +340,11 @@ export function createDeepRepair(
           () =>
             agent.invoke(
               { messages: [{ role: 'user', content: input }] },
-              { recursionLimit: 160, callbacks: [accounting] },
+              {
+                recursionLimit: 160,
+                callbacks: [accounting],
+                ...(options.signal ? { signal: options.signal } : {}),
+              },
             ),
           { name: 'adamant-repair', tracingEnabled: false },
         )
@@ -391,6 +397,10 @@ export interface HealRouteOptions {
   env?: NodeJS.ProcessEnv
   /** Finds a provider's CLI; tests pass their own so the host's installed CLIs do not count. */
   find?: (provider: HealProvider, env: NodeJS.ProcessEnv) => string | null
+  /** Desktop heals stay on the CLI. The worker keeps the model-API fallback. */
+  cliOnly?: boolean
+  /** Stops a desktop heal's CLI and git commands. */
+  signal?: AbortSignal
 }
 
 /**
@@ -404,7 +414,16 @@ export function createHealRepair(
   recorder: RunRecorder,
   options: DeepRepairOptions & HealRouteOptions = {},
 ): RepairProvider {
-  const { settings, limits, workspacePath, env = process.env, find, ...repairOptions } = options
+  const {
+    settings,
+    limits,
+    workspacePath,
+    env = process.env,
+    find,
+    cliOnly = false,
+    signal,
+    ...repairOptions
+  } = options
   const reachOf = (provider: HealProvider) => providerReach(provider, env, find)
   // An injected model (offline tests) is the whole route.
   if (repairOptions.chatModel) return createDeepRepair(bench, sandbox, recorder, repairOptions)
@@ -425,20 +444,21 @@ export function createHealRepair(
         const isSecurity =
           (repairOptions.kind ?? options.kind) === 'security' && !repairOptions.dependencyRepair
         const api =
-          reach.transport === 'api'
-            ? (): RepairProvider =>
+          cliOnly || reach.transport !== 'api'
+            ? null
+            : (): RepairProvider =>
                 createDeepRepair(bench, sandbox, recorder, {
                   ...repairOptions,
                   provider: choice.provider,
                   ...(choice.model === undefined ? {} : { model: choice.model }),
                   ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+                  ...(signal ? { signal } : {}),
                   ...(isSecurity
                     ? { kind: 'security' as const }
                     : (repairOptions.kind ?? options.kind) !== undefined
                       ? { kind: repairOptions.kind ?? options.kind }
                       : {}),
                 })
-            : null
         // The provider's own CLI is the agent harness: it reads and edits the run's checkout on
         // its own, and the sandbox checks each change between its turns. It goes first wherever
         // it is installed; the worker's API loop is the fallback when the CLI is not usable here.
@@ -459,7 +479,24 @@ export function createHealRepair(
                 env,
                 binary,
                 sandbox,
+                ...(signal ? { signal } : {}),
               })
+        if (cliOnly) {
+          if (cli !== null) return cli
+          throw new ProviderUnavailableError(
+            choice.provider,
+            noCli
+              ? 'CLI repair providers are disabled for security healing to prevent unvalidated workspace modifications.'
+              : providerAdapter(choice.provider).cli.signIn,
+            {
+              reasonCode: noCli
+                ? 'worker_unconfigured'
+                : binary === null
+                  ? 'not_installed'
+                  : 'signed_out',
+            },
+          )
+        }
         if (cli !== null) return api === null ? cli : cliFirst(cli, api)
         if (api !== null) return api()
         const reasonCode = reach.transport === null ? reach.reasonCode : 'worker_unconfigured'

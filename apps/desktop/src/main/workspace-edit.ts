@@ -14,6 +14,7 @@ import { localGit } from '../../../../server/orchestrator/repository.ts'
 import { workspaceEditDecision } from '../../../../server/orchestrator/workspace-edit-policy.ts'
 import { checkCodexAuth } from '../../../../server/agent/local-codex.ts'
 import { findCli } from '../../../../server/agent/providers/cli.ts'
+import { cliEnvironment } from '../../../../server/agent/providers/registry.ts'
 import { runProviderCli } from '../../../../server/agent/providers/cli-run.ts'
 import { providerAdapter } from '../../../../server/agent/providers/registry.ts'
 import { ProviderUnavailableError } from '../../../../server/agent/providers/limits.ts'
@@ -131,6 +132,7 @@ export async function runWorkspaceEdit(input: {
     }
     if (provider === 'codex') {
       const effort = sessionEffort(input.effort)
+      const full = access === 'full_access'
       const settings = sessionSettingsForMode(input.mode, {
         cwd: folder,
         sandbox: 'workspace-write',
@@ -138,14 +140,34 @@ export async function runWorkspaceEdit(input: {
         ...(input.model ? { model: input.model } : {}),
         ...(effort ? { effort } : {}),
       })
-      const harness = new CodexSessionHarness()
-      const session = await harness.openSession(settings, { signal })
+      const env = cliEnvironment('codex', process.env, full)
+      if (process.env.CODEX_HOME) env.CODEX_HOME = process.env.CODEX_HOME
+      const harness = new CodexSessionHarness({ env, fullAccess: full })
+      const limits = new AbortController()
+      const stop = () => limits.abort()
+      signal.addEventListener('abort', stop)
+      const turnTimer = setTimeout(stop, TURN_TIMEOUT_MS)
+      let idleTimer = setTimeout(stop, IDLE_TIMEOUT_MS)
+      const bumpIdle = () => {
+        clearTimeout(idleTimer)
+        idleTimer = setTimeout(stop, IDLE_TIMEOUT_MS)
+      }
+      const session = await harness
+        .openSession(settings, { signal: limits.signal })
+        .catch((error: unknown) => {
+          clearTimeout(turnTimer)
+          clearTimeout(idleTimer)
+          signal.removeEventListener('abort', stop)
+          throw error
+        })
       let text = ''
       try {
         const result = await session.runTurn({
           prompt,
-          signal,
+          signal: limits.signal,
+          timeoutMs: TURN_TIMEOUT_MS,
           onEvent: async (event) => {
+            bumpIdle()
             if (event.type === 'text.delta') text += event.text
             if (event.type === 'item.completed') {
               note(event.kind, event.kind, event.text || null, event.truncated ? 'error' : 'ok')
@@ -153,7 +175,7 @@ export async function runWorkspaceEdit(input: {
           },
           onApproval: (approval) => decide(access, folder, approval),
         })
-        if (signal.aborted || result.status === 'interrupted') {
+        if (signal.aborted || limits.signal.aborted || result.status === 'interrupted') {
           turn.state = 'cancelled'
           return
         }
@@ -166,6 +188,9 @@ export async function runWorkspaceEdit(input: {
         turn.summary = text.trim() || 'Updated files in this folder.'
         turn.patch = null
       } finally {
+        clearTimeout(turnTimer)
+        clearTimeout(idleTimer)
+        signal.removeEventListener('abort', stop)
         await session.close()
       }
       return
@@ -178,7 +203,7 @@ export async function runWorkspaceEdit(input: {
       base: 'HEAD',
       model: input.model,
       effort: input.effort,
-      env: process.env,
+      env: cliEnvironment(provider, process.env, access === 'full_access'),
       timeoutMs: TURN_TIMEOUT_MS,
       idleTimeoutMs: IDLE_TIMEOUT_MS,
       interactive: true,

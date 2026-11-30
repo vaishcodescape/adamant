@@ -7,6 +7,7 @@ import {
 } from '@adamant/contract'
 import { asc, and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import { NO_CANDIDATE_HASH, redactText } from '../agent/recorder.ts'
+import { reopenFindingsForDeadRun } from '../security/scan.ts'
 import { type UntestedCandidate } from '../agent/sandbox-unavailable.ts'
 import {
   resolveDurableGraphStepPayload,
@@ -232,6 +233,7 @@ export async function failAbandonedRuns(
           payload: { reason: ABANDONED_REASON },
         })),
       )
+      for (const run of ended) await reopenFindingsForDeadRun(tx, run.id, now)
     }
     return ended.length
   })
@@ -442,6 +444,7 @@ export async function releaseLease(
           ? { reason: redactText(options.reason).slice(0, MAX_REASON_LENGTH) }
           : {},
       })
+      if (terminalStatus === 'failed') await reopenFindingsForDeadRun(tx, context.runId, now)
     }
 
     return true
@@ -583,6 +586,7 @@ export async function reclaimExpiredLeases(
                   failureCode: error.reason,
                 },
               })
+              await reopenFindingsForDeadRun(tx, row.id, now)
 
               failed.push(row.id)
               continue
@@ -649,6 +653,7 @@ export async function reclaimExpiredLeases(
             reason: `Worker terminated repeatedly (recovery limit of ${maxRecoveries} exceeded)`,
           },
         })
+        await reopenFindingsForDeadRun(tx, row.id, now)
 
         failed.push(row.id)
       }
@@ -866,6 +871,7 @@ export function createRunStore(db: Db): RunStore {
           // Error text can quote a token; it is redacted like any audit payload.
           payload: reason ? { reason: redactText(reason).slice(0, MAX_REASON_LENGTH) } : {},
         })
+        if (status === 'failed') await reopenFindingsForDeadRun(tx, runId)
       })
     },
 

@@ -78,6 +78,7 @@ interface OsvAffected {
 
 export interface OsvVulnerability {
   id: string
+  modified?: string
   summary?: string
   details?: string
   aliases?: string[]
@@ -94,6 +95,7 @@ export interface OsvVulnerability {
 
 interface OsvBatchResult {
   vulns?: OsvVulnerability[]
+  next_page_token?: string
 }
 
 interface OsvBatchResponse {
@@ -110,8 +112,7 @@ export function parseSeverity(vuln: OsvVulnerability): VulnerabilitySeverity {
   if (vuln.severity && Array.isArray(vuln.severity)) {
     for (const s of vuln.severity) {
       if (s.score && typeof s.score === 'string') {
-        const cvssMatch = /CVSS:[^/]+\/(?:AV:[^/]+\/)*S:[^/]+\/([0-9.]+)/.exec(s.score)
-        const numScore = cvssMatch ? parseFloat(cvssMatch[1] ?? '') : parseFloat(s.score)
+        const numScore = cvssBaseScore(s.score)
         if (!isNaN(numScore)) {
           if (numScore >= 9.0) return 'critical'
           if (numScore >= 7.0) return 'high'
@@ -159,6 +160,78 @@ export function resolveLowestFixedVersion(
 }
 
 const OSV_API_URL = 'https://api.osv.dev/v1/querybatch'
+
+/** CVSS v3 metric weights. A vector with no numeric score still has a base score. */
+const CVSS_AV: Readonly<Record<string, number>> = { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }
+const CVSS_AC: Readonly<Record<string, number>> = { L: 0.77, H: 0.44 }
+const CVSS_UI: Readonly<Record<string, number>> = { N: 0.85, R: 0.62 }
+const CVSS_CIA: Readonly<Record<string, number>> = { H: 0.56, L: 0.22, N: 0 }
+
+function cvssMetric(vector: string, name: string): string | null {
+  const match = new RegExp(`(?:^|/)${name}:([^/]+)`).exec(vector)
+  return match?.[1] ?? null
+}
+
+function cvssRoundup(value: number): number {
+  return Math.ceil(value * 10 - 1e-9) / 10
+}
+
+/** A bare number, or the CVSS v3.1 base score of a vector. Null when neither can be read. */
+function cvssBaseScore(score: string): number {
+  const numeric = Number(score)
+  if (Number.isFinite(numeric) && numeric >= 0 && numeric <= 10 && !score.startsWith('CVSS:')) {
+    return numeric
+  }
+  if (!score.startsWith('CVSS:3.')) return Number.NaN
+  const av = CVSS_AV[cvssMetric(score, 'AV') ?? '']
+  const ac = CVSS_AC[cvssMetric(score, 'AC') ?? '']
+  const ui = CVSS_UI[cvssMetric(score, 'UI') ?? '']
+  const c = CVSS_CIA[cvssMetric(score, 'C') ?? '']
+  const i = CVSS_CIA[cvssMetric(score, 'I') ?? '']
+  const a = CVSS_CIA[cvssMetric(score, 'A') ?? '']
+  const scope = cvssMetric(score, 'S')
+  const prKey = cvssMetric(score, 'PR')
+  const pr =
+    prKey === 'N'
+      ? 0.85
+      : prKey === 'L'
+        ? scope === 'C'
+          ? 0.68
+          : 0.62
+        : prKey === 'H'
+          ? scope === 'C'
+            ? 0.5
+            : 0.27
+          : undefined
+  if (
+    av === undefined ||
+    ac === undefined ||
+    ui === undefined ||
+    pr === undefined ||
+    c === undefined ||
+    i === undefined ||
+    a === undefined ||
+    (scope !== 'U' && scope !== 'C')
+  ) {
+    return Number.NaN
+  }
+  const iss = 1 - (1 - c) * (1 - i) * (1 - a)
+  const impact = scope === 'U' ? 6.42 * iss : 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15
+  if (impact <= 0) return 0
+  const exploitability = 8.22 * av * ac * pr * ui
+  const raw = scope === 'U' ? impact + exploitability : 1.08 * (impact + exploitability)
+  return cvssRoundup(Math.min(raw, 10))
+}
+
+function advisoryIsStub(vuln: OsvVulnerability): boolean {
+  return (
+    vuln.summary === undefined &&
+    vuln.details === undefined &&
+    vuln.affected === undefined &&
+    vuln.severity === undefined &&
+    vuln.database_specific === undefined
+  )
+}
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000 // 24 hours
 const BATCH_SIZE = 1000
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024
@@ -176,6 +249,70 @@ export interface OsvLookupOptions {
 }
 
 const sharedCache = new Map<string, OsvCacheEntry>()
+
+async function collectAdvisory(
+  doFetch: typeof fetch,
+  apiUrl: string,
+  cache: Map<string, OsvCacheEntry>,
+  now: number,
+  pkg: { name: string; version: string },
+  first: OsvBatchResult | undefined,
+): Promise<OsvVulnerability[]> {
+  const collected = [...(first?.vulns ?? [])]
+  let token = first?.next_page_token
+  let bytes = 0
+  const queryUrl = apiUrl.replace(/\/querybatch\/?$/, '/query')
+  while (token && bytes < MAX_RESPONSE_BYTES) {
+    const response = await doFetch(queryUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        package: { name: pkg.name, ecosystem: 'npm' },
+        version: pkg.version,
+        page_token: token,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!response.ok) break
+    const text = await response.text()
+    bytes += text.length
+    if (bytes > MAX_RESPONSE_BYTES) break
+    const page = JSON.parse(text) as OsvBatchResult
+    collected.push(...(page.vulns ?? []))
+    token = page.next_page_token
+  }
+
+  const vulnUrl = apiUrl.replace(/\/querybatch\/?$/, '/vulns')
+  const full: OsvVulnerability[] = []
+  for (const vuln of collected) {
+    if (!advisoryIsStub(vuln) || !vuln.id) {
+      full.push(vuln)
+      continue
+    }
+    const cacheKey = `id:${vuln.id}@${vuln.modified ?? ''}`
+    const cached = cache.get(cacheKey)
+    const cachedVuln = cached?.vulns[0]
+    if (
+      cached &&
+      cachedVuln &&
+      now - cached.timestamp < CACHE_TTL_MS &&
+      !advisoryIsStub(cachedVuln)
+    ) {
+      full.push(cachedVuln)
+      continue
+    }
+    const response = await doFetch(`${vulnUrl}/${encodeURIComponent(vuln.id)}`, {
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!response.ok) continue
+    const text = await response.text()
+    if (text.length > MAX_RESPONSE_BYTES) continue
+    const advisory = JSON.parse(text) as OsvVulnerability
+    cache.set(cacheKey, { timestamp: now, vulns: [advisory] })
+    full.push(advisory)
+  }
+  return full
+}
 
 /**
  * Batch queries OSV.dev for vulnerabilities in the given packages.
@@ -250,7 +387,7 @@ export async function queryOsv(
           const queryPkg = slice[j]
           if (!queryPkg) continue
           const key = `${queryPkg.name}@${queryPkg.version}`
-          const vulns = results[j]?.vulns ?? []
+          const vulns = await collectAdvisory(doFetch, apiUrl, cache, now, queryPkg, results[j])
           cache.set(key, { timestamp: now, vulns })
           vulnsByPkg.set(key, vulns)
         }

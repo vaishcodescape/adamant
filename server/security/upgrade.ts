@@ -100,10 +100,8 @@ export async function isVulnerablePackageInWorkspace(
   if (pnpmContent !== null) {
     const parsed = parsePnpmLock(pnpmContent)
     const found = parsed.packages.find((p) => p.name === packageName)
-    if (found) {
-      return compareSemver(found.version, vulnerableVersion) <= 0
-    }
-    return false
+    if (!found) return true
+    return compareSemver(found.version, vulnerableVersion) <= 0
   }
 
   const npmPath = path.join(workspacePath, 'package-lock.json')
@@ -111,13 +109,12 @@ export async function isVulnerablePackageInWorkspace(
   if (npmContent !== null) {
     const parsed = parsePackageLock(npmContent)
     const found = parsed.packages.find((p) => p.name === packageName)
-    if (found) {
-      return compareSemver(found.version, vulnerableVersion) <= 0
-    }
-    return false
+    if (!found) return true
+    return compareSemver(found.version, vulnerableVersion) <= 0
   }
 
-  return false
+  // No lockfile, or the package is gone: the vulnerable install is not shown to be removed.
+  return true
 }
 
 /**

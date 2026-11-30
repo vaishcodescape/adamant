@@ -243,6 +243,23 @@ function filesOf(patch: string): FileChange[] {
   return files
 }
 
+/** A dependency bump may change the manifest and its lockfile, and nothing else. */
+const DEPENDENCY_REPAIR_FILE =
+  /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+
+export function dependencyRepairViolations(patch: string): string[] {
+  const reasons: string[] = []
+  for (const file of filesOf(patch)) {
+    const shown = file.to ?? file.from
+    if (shown === null || !DEPENDENCY_REPAIR_FILE.test(shown)) {
+      reasons.push(
+        `a dependency repair may only change the manifest and lockfile, not ${shown ?? 'an unnamed file'}`,
+      )
+    }
+  }
+  return reasons
+}
+
 /** Why this diff may not be applied, one reason per rule it breaks; empty when it may. */
 export function patchPolicyViolations(patch: string): string[] {
   const reasons: string[] = []

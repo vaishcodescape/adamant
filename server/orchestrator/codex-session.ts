@@ -132,8 +132,10 @@ class CodexSession implements HarnessSession {
   private completedTurns = new Set<string>()
 
   private settings: SessionSettings
+  private fullAccess: boolean
   constructor(settings: SessionSettings, options: CodexProcessOptions) {
     this.settings = settings
+    this.fullAccess = options.fullAccess === true
     this.rpc = new CodexRpcProcess(options, {
       notification: (method, params) => this.notification(method, params),
       request: (method, params) => this.approval(method, params),
@@ -144,6 +146,22 @@ class CodexSession implements HarnessSession {
         }
       },
     })
+  }
+
+  private approvalPolicy(): 'on-request' | 'never' {
+    return this.settings.approvals === 'ask' ? 'on-request' : 'never'
+  }
+
+  private sandboxPolicy(): Record<string, unknown> {
+    if (this.settings.sandbox === 'read-only') return { type: 'readOnly', networkAccess: false }
+    if (this.fullAccess) return { type: 'dangerFullAccess' }
+    return {
+      type: 'workspaceWrite',
+      writableRoots: [this.settings.cwd],
+      networkAccess: false,
+      excludeTmpdirEnvVar: true,
+      excludeSlashTmp: true,
+    }
   }
 
   get ref(): HarnessSessionRef {
@@ -161,7 +179,7 @@ class CodexSession implements HarnessSession {
       const common = {
         cwd: this.settings.cwd,
         sandbox: this.settings.sandbox,
-        approvalPolicy: this.settings.approvals === 'ask' ? 'on-request' : 'never',
+        approvalPolicy: this.approvalPolicy(),
         ...(this.settings.model ? { model: this.settings.model } : {}),
       }
       const result = ThreadResponse.parse(
@@ -237,17 +255,8 @@ class CodexSession implements HarnessSession {
         await this.rpc.request('turn/start', {
           threadId,
           input: [{ type: 'text', text: prompt }],
-          approvalPolicy: this.settings.approvals === 'ask' ? 'on-request' : 'never',
-          sandboxPolicy:
-            this.settings.sandbox === 'read-only'
-              ? { type: 'readOnly', networkAccess: false }
-              : {
-                  type: 'workspaceWrite',
-                  writableRoots: [this.settings.cwd],
-                  networkAccess: false,
-                  excludeTmpdirEnvVar: true,
-                  excludeSlashTmp: true,
-                },
+          approvalPolicy: this.approvalPolicy(),
+          sandboxPolicy: this.sandboxPolicy(),
           ...(this.settings.effort ? { effort: this.settings.effort } : {}),
         }),
       )

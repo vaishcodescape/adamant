@@ -1714,12 +1714,14 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         sha: string
         parents: Array<{ sha: string }>
         commit: { message: string }
+        tree?: { sha?: string }
       }
       try {
         commit = await json<{
           sha: string
           parents: Array<{ sha: string }>
           commit: { message: string }
+          tree?: { sha?: string }
         }>(token, 'GET', `/repos/${repo}/commits/${encodeURIComponent(pr.merge_commit_sha)}`)
       } catch {
         return { verified: false, strategy: 'squash', reason: 'merge_commit_evidence_unavailable' }
@@ -1755,6 +1757,28 @@ export function createGitHubClient(config: GitHubAppConfig, fetchImpl?: FetchLik
         } catch {
           return { verified: false, strategy: 'squash', reason: 'compare_evidence_unavailable' }
         }
+      }
+
+      // A squash commit's message names the PR even when the tip is not the tested
+      // candidate. The trees have to match; a missing candidate fails closed.
+      const candidateHeadSha = input.candidateHeadSha.trim()
+      if (candidateHeadSha.length === 0) {
+        return { verified: false, strategy: 'squash', reason: 'candidate_head_missing' }
+      }
+      const mergeTree = commit.tree?.sha ?? ''
+      let candidateTree: string
+      try {
+        const candidate = await json<{ tree?: { sha?: string } }>(
+          token,
+          'GET',
+          `/repos/${repo}/commits/${encodeURIComponent(candidateHeadSha)}`,
+        )
+        candidateTree = candidate.tree?.sha ?? ''
+      } catch {
+        return { verified: false, strategy: 'squash', reason: 'compare_evidence_unavailable' }
+      }
+      if (mergeTree.length === 0 || mergeTree.toLowerCase() !== candidateTree.toLowerCase()) {
+        return { verified: false, strategy: 'squash', reason: 'squash_tree_mismatch' }
       }
 
       return { verified: true, strategy: 'squash' }

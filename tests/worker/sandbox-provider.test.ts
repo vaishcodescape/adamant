@@ -97,8 +97,13 @@ describe('sandbox provider failed CI steps', () => {
     assert.equal(seen.length, 2, 'the failed step and the suite share one container')
     assert.equal(seen[0]?.command, 'npm ci')
     assert.equal(seen[0]?.network, 'bridge')
-    assert.match(seen[1]?.command ?? '', /npm run lint/)
-    assert.match(seen[1]?.command ?? '', /npm test/)
+    const script = seen[1]?.command ?? ''
+    assert.match(script, /npm run lint/)
+    assert.match(script, /npm test/)
+    // The directory change stays inside the failed step. The suite runs at the checkout root.
+    assert.match(script, /\(cd 'web' && bash -e -c 'npm run lint'\)/)
+    assert.match(script, /\(npm test\)/)
+    assert.equal(script.includes("cd 'web' && ("), false)
     assert.equal(seen[1]?.network, 'none')
     assert.deepEqual(outcome.commands, ['npm ci', 'npm run lint', 'npm test'])
   })

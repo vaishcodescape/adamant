@@ -9,6 +9,37 @@ const MAX_LOCKFILE_CHARS = 20 * 1024 * 1024
 /** Maximum number of source files fetched per code scan. */
 const MAX_CODE_SCAN_FILES = 100
 
+/**
+ * A heal that ended without a merge no longer holds its finding. One that had been reproduced
+ * goes back to that; the rest go back to open so Fix can be offered again.
+ */
+export async function reopenFindingsForDeadRun(
+  db: Pick<Db, 'update'>,
+  runId: string,
+  now = new Date(),
+): Promise<void> {
+  await db
+    .update(securityFindings)
+    .set({ status: 'reproduced', runId: null, updatedAt: now })
+    .where(
+      and(
+        eq(securityFindings.runId, runId),
+        eq(securityFindings.status, 'fixing'),
+        eq(securityFindings.reproduced, true),
+      ),
+    )
+  await db
+    .update(securityFindings)
+    .set({ status: 'open', runId: null, updatedAt: now })
+    .where(
+      and(
+        eq(securityFindings.runId, runId),
+        eq(securityFindings.status, 'fixing'),
+        eq(securityFindings.reproduced, false),
+      ),
+    )
+}
+
 export interface SecurityFinding {
   id: string
   repositoryId: string
@@ -169,10 +200,15 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
       }
 
       const isReopened = existing.status === 'fixed'
+      const aliasesChanged =
+        JSON.stringify(existing.cveAliases) !== JSON.stringify(input.cveAliases)
       const hasChanged =
         existing.scannedSha !== input.scannedSha ||
         existing.installedVersion !== input.installedVersion ||
         existing.fixedVersion !== input.fixedVersion ||
+        existing.severity !== input.severity ||
+        existing.summary !== input.summary ||
+        aliasesChanged ||
         isReopened
 
       if (hasChanged) {
@@ -183,6 +219,7 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
             fixedVersion: input.fixedVersion,
             severity: input.severity,
             summary: input.summary,
+            cveAliases: [...input.cveAliases],
             scannedSha: input.scannedSha,
             lastSeenAt: now,
             updatedAt: now,
@@ -202,7 +239,7 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
         .where(
           and(
             eq(securityFindings.repositoryId, repositoryId),
-            sql`${securityFindings.status} in ('open', 'fixing')`,
+            sql`${securityFindings.status} in ('open', 'fixing', 'reproduced')`,
           ),
         )
       return rows as SecurityFinding[]
@@ -237,6 +274,7 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
             packageName: input.affectedFile,
             installedVersion: 'n/a',
             advisoryId,
+            cweId: input.cweId,
             cveAliases: [],
             severity: input.severity,
             fixedVersion: null,
@@ -257,6 +295,7 @@ export function createPostgresSecurityStore(db: Db): SecurityStore {
         await db
           .update(securityFindings)
           .set({
+            cweId: input.cweId,
             scannedSha: input.scannedSha,
             lastSeenAt: now,
             updatedAt: now,
@@ -351,10 +390,15 @@ export function createMemorySecurityStore(): MemorySecurityStore {
       }
 
       const isReopened = existing.status === 'fixed'
+      const aliasesChanged =
+        JSON.stringify(existing.cveAliases) !== JSON.stringify(input.cveAliases)
       const hasChanged =
         existing.scannedSha !== input.scannedSha ||
         existing.installedVersion !== input.installedVersion ||
         existing.fixedVersion !== input.fixedVersion ||
+        existing.severity !== input.severity ||
+        existing.summary !== input.summary ||
+        aliasesChanged ||
         isReopened
 
       if (hasChanged) {
@@ -363,6 +407,7 @@ export function createMemorySecurityStore(): MemorySecurityStore {
           fixedVersion: input.fixedVersion,
           severity: input.severity,
           summary: input.summary,
+          cveAliases: [...input.cveAliases],
           scannedSha: input.scannedSha,
           lastSeenAt: now,
           updatedAt: now,
@@ -376,7 +421,9 @@ export function createMemorySecurityStore(): MemorySecurityStore {
 
     async listActiveFindings(repositoryId) {
       return [...findings.values()].filter(
-        (f) => f.repositoryId === repositoryId && (f.status === 'open' || f.status === 'fixing'),
+        (f) =>
+          f.repositoryId === repositoryId &&
+          (f.status === 'open' || f.status === 'fixing' || f.status === 'reproduced'),
       )
     },
 
@@ -437,6 +484,7 @@ export function createMemorySecurityStore(): MemorySecurityStore {
       const hasChanged = existing.scannedSha !== input.scannedSha || existing.status === 'fixed'
       if (hasChanged) {
         Object.assign(existing, {
+          cweId: input.cweId,
           scannedSha: input.scannedSha,
           lastSeenAt: now,
           updatedAt: now,
@@ -677,6 +725,7 @@ async function scanCodePass(
     }
     let newFindings = 0
     let updatedFindings = 0
+    const seen = new Set<string>()
     for (const finding of codeScanResult.findings) {
       if (finding.confidence !== 'high') {
         deps.logger?.debug?.('medium-confidence CWE-22 finding discovered (not stored)', {
@@ -698,6 +747,21 @@ async function scanCodePass(
       })
       if (res.created) newFindings += 1
       if (res.updated) updatedFindings += 1
+      seen.add(
+        finding.line !== undefined
+          ? `${finding.cweId}:${finding.file}:${String(finding.line)}`
+          : `${finding.cweId}:${finding.file}`,
+      )
+    }
+    if (!(hasCapSkips || codeScanResult.status === 'incomplete')) {
+      const active = await deps.store.listActiveFindings(input.repositoryId)
+      for (const old of active) {
+        if (old.status === 'fixing') continue
+        if (!old.cweId && !old.advisoryId.startsWith('CWE-')) continue
+        if (!seen.has(old.advisoryId)) {
+          await deps.store.markFindingFixed(old.id)
+        }
+      }
     }
     if (hasCapSkips || codeScanResult.status === 'incomplete') {
       return {
@@ -841,7 +905,7 @@ export async function scanRepository(
       const activeFindings = await deps.store.listActiveFindings(input.repositoryId)
 
       for (const old of activeFindings) {
-        if (old.cweId) continue
+        if (old.cweId || old.advisoryId.startsWith('CWE-')) continue
         const key = `${old.packageName}#${old.advisoryId}`
         if (!activeAdvisoryKeys.has(key)) {
           await deps.store.markFindingFixed(old.id)

@@ -20,6 +20,7 @@ import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { codeFindingLine } from '../services/run-job-payload.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
 import { enqueueSecurityScan } from '../../security/enqueue.ts'
+import { reopenFindingsForDeadRun } from '../../security/scan.ts'
 import { scanIsFresh } from '../../security/scan-status.ts'
 
 export interface SecurityRepository {
@@ -124,6 +125,24 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       )
       .limit(FINDINGS_LIMIT)
 
+    const fixingRunIds = [
+      ...new Set(rows.flatMap((row) => (row.status === 'fixing' && row.runId ? [row.runId] : []))),
+    ]
+    if (fixingRunIds.length > 0) {
+      const dead = await db
+        .select({ id: runs.id })
+        .from(runs)
+        .where(and(inArray(runs.id, fixingRunIds), inArray(runs.status, DEAD_RUN_STATUSES)))
+      const deadIds = new Set(dead.map((run) => run.id))
+      for (const runId of deadIds) await reopenFindingsForDeadRun(db, runId)
+      for (const row of rows) {
+        if (row.runId && deadIds.has(row.runId) && row.status === 'fixing') {
+          row.status = row.reproduced ? 'reproduced' : 'open'
+          row.runId = null
+        }
+      }
+    }
+
     const scanRows = await db
       .select()
       .from(repositorySecurityScans)
@@ -152,7 +171,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       severity: r.severity as 'critical' | 'high' | 'moderate' | 'low',
       fixedVersion: r.fixedVersion ?? null,
       summary: r.summary ?? '',
-      status: r.status as 'open' | 'fixing' | 'fixed' | 'ignored',
+      status: r.status as ContractSecurityFinding['status'],
       runId: r.runId ?? null,
       scannedSha: r.scannedSha,
       firstSeenAt: r.firstSeenAt.toISOString(),
