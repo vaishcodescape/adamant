@@ -12,12 +12,12 @@
 
 The following PRs are `CLEAN`, CI-passing, and independently reviewed. Merge in order:
 
-| Step | PR | Branch | CI Run | Action |
-|------|----|----|--------|--------|
-| 1 | #190 | `feat/e7-chaos-recovery-resilience` | `46489633595` ✅ | Maintainer review + merge |
-| 2 | #195 | `feat/e10-github-app-security-hardening` | `46471328494` ✅ | Maintainer review + merge |
-| 3 | #196 | `feat/e11-reviewer-experience` | `46484897511` ✅ | Maintainer review + merge |
-| 4 | #197 | `docs/roadmap-ledger-final-audit` | `46491462832` ✅ | Maintainer review + merge |
+| Step | PR   | Branch                                   | CI Run           | Action                    |
+| ---- | ---- | ---------------------------------------- | ---------------- | ------------------------- |
+| 1    | #190 | `feat/e7-chaos-recovery-resilience`      | `46489633595` ✅ | Maintainer review + merge |
+| 2    | #195 | `feat/e10-github-app-security-hardening` | `46471328494` ✅ | Maintainer review + merge |
+| 3    | #196 | `feat/e11-reviewer-experience`           | `46484897511` ✅ | Maintainer review + merge |
+| 4    | #197 | `docs/roadmap-ledger-final-audit`        | `46491462832` ✅ | Maintainer review + merge |
 
 > [!IMPORTANT]
 > Do not merge out of order. #190 (E7) → #195 (E10) → #196 (E11) → #197 (Ledger).
@@ -27,12 +27,12 @@ The following PRs are `CLEAN`, CI-passing, and independently reviewed. Merge in 
 
 These cannot be done by an AI agent. Assign team members:
 
-| Session | Responsible | Time Required | Deliverable |
-|---------|------------|---------------|-------------|
-| US-01 Maintainer interview | Team lead | 30–45 min | Completed interview record (from guide template) |
-| US-02 Contributor interview | Any team contributor | 20–30 min | Completed interview record |
-| US-06 Instructor clarification brief | Team lead | 10 min | Submit brief; record response date |
-| E11 US-08 Think-aloud sessions (×3) | UX lead | 45–60 min each | Completed think-aloud records per protocol |
+| Session                              | Responsible          | Time Required  | Deliverable                                      |
+| ------------------------------------ | -------------------- | -------------- | ------------------------------------------------ |
+| US-01 Maintainer interview           | Team lead            | 30–45 min      | Completed interview record (from guide template) |
+| US-02 Contributor interview          | Any team contributor | 20–30 min      | Completed interview record                       |
+| US-06 Instructor clarification brief | Team lead            | 10 min         | Submit brief; record response date               |
+| E11 US-08 Think-aloud sessions (×3)  | UX lead              | 45–60 min each | Completed think-aloud records per protocol       |
 
 ---
 
@@ -41,6 +41,7 @@ These cannot be done by an AI agent. Assign team members:
 ### P2-A: Populate Stakeholder Evidence Tracker (US-07)
 
 After executing P1-B sessions, populate `docs/stakeholders/us-07-stakeholder-evidence-tracker.md` with:
+
 - Session dates
 - Participant roles (anonymized if needed)
 - Key findings and quotes
@@ -48,15 +49,16 @@ After executing P1-B sessions, populate `docs/stakeholders/us-07-stakeholder-evi
 
 ### P2-B: Optionally Execute Remaining Stakeholder Sessions
 
-| Session | Priority |
-|---------|---------|
-| US-03 GitHub admin permission workshop | Medium |
-| US-04 Reviewer walkthrough | Medium |
-| US-05 Team contract workshop | Low |
+| Session                                | Priority |
+| -------------------------------------- | -------- |
+| US-03 GitHub admin permission workshop | Medium   |
+| US-04 Reviewer walkthrough             | Medium   |
+| US-05 Team contract workshop           | Low      |
 
 ### P2-C: Address Working Tree Unstaged Files
 
 The main workspace (`D:\self-healing-api`) has 40+ modified/untracked files not on any CI-visible branch. Decide:
+
 - **Option A:** Create a new branch, commit them, open a PR. (If they represent valid future work.)
 - **Option B:** Stash or discard if they are superseded by merged Epic work.
 - **Do not** leave them uncommitted at project submission time.
@@ -64,6 +66,7 @@ The main workspace (`D:\self-healing-api`) has 40+ modified/untracked files not 
 ### P2-D: Document M3-3 Phase B+D Status
 
 Add a clear note to `docs/m3-3-security-healing-integration-plan.md` recording the current implementation status:
+
 - Phases A, C, E, F: ✅ Implemented
 - Phase B (`scanSourceCode()` in `securityScanStep`): ❌ Not yet implemented
 - Phase D (`POST /code-vulnerabilities/:id/fix` route): ❌ Not yet implemented
@@ -119,16 +122,16 @@ Approach: Add `--test-reporter=tap --test-retry=2` to `auth-db.test.ts` or use a
 
 ## Priority 4 — Deferred (Post-Submission)
 
-| Item | Why Deferred |
-|------|-------------|
-| M3-3 Phase E (OSV `markFindingFixed` lifecycle) | Dependent on Phase B/D first |
-| Python, Go, Rust repair engines | Out of scope per MVP plan |
-| Live LLM pass@k benchmark | Requires paid API key + held-out dataset |
-| Per-repo `.adamant.yml` | Product "Later" roadmap item |
-| OpenAPI spec generation | Nice-to-have; routes documented inline |
-| Repository mirror per-repo | Performance "Later" item |
-| Parallel candidate patches | Product "Later" item |
-| Sprint/Scrum artifact production | Only if explicitly required by course |
+| Item                                            | Why Deferred                             |
+| ----------------------------------------------- | ---------------------------------------- |
+| M3-3 Phase E (OSV `markFindingFixed` lifecycle) | Dependent on Phase B/D first             |
+| Python, Go, Rust repair engines                 | Out of scope per MVP plan                |
+| Live LLM pass@k benchmark                       | Requires paid API key + held-out dataset |
+| Per-repo `.adamant.yml`                         | Product "Later" roadmap item             |
+| OpenAPI spec generation                         | Nice-to-have; routes documented inline   |
+| Repository mirror per-repo                      | Performance "Later" item                 |
+| Parallel candidate patches                      | Product "Later" item                     |
+| Sprint/Scrum artifact production                | Only if explicitly required by course    |
 
 ---
 
