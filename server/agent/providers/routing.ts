@@ -8,6 +8,7 @@ import {
   PROVIDER_LABEL,
   ProviderLimitError,
   ProvidersLimitedError,
+  ProvidersUnavailableError,
   type ProviderLimitStore,
 } from './limits.ts'
 
@@ -42,6 +43,7 @@ export async function runRoute<T>(
   const clock = input.now ?? (() => new Date())
   const active = await input.limits.active(clock())
   const misses: string[] = []
+  let unavailable = 0
   const primary = steps[0]?.provider
   let earliest: { provider: HealProvider; until: Date } | null = null
   const waitFor = (provider: HealProvider, until: Date): void => {
@@ -84,6 +86,7 @@ export async function runRoute<T>(
         continue
       }
       step.forget?.()
+      unavailable++
       await input.audit('run.provider_unavailable', { provider, reason: known.message })
     }
   }
@@ -93,6 +96,7 @@ export async function runRoute<T>(
   if (wait !== null && wait.until.getTime() - clock().getTime() <= MAX_LIMIT_WAIT_MS) {
     throw new ProvidersLimitedError(wait.provider, wait.until, reason)
   }
+  if (unavailable > 0 && unavailable === steps.length) throw new ProvidersUnavailableError(reason)
   throw new Error(reason)
 }
 
