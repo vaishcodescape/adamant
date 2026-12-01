@@ -84,6 +84,19 @@ export function healChoices(
   return choices
 }
 
+/**
+ * Claude Code, Codex, and Cursor are the providers a worker heal runs on. The choice that was
+ * saved stays first; either of the other two is added so a CLI that is not installed here is
+ * skipped and the next one runs. OpenRouter stays out unless the heal named it.
+ */
+export function withCliProviders(choices: readonly HealModelChoice[]): HealModelChoice[] {
+  const present = new Set(choices.map((choice) => choice.provider))
+  const added = HEAL_PROVIDERS.filter(
+    (provider) => provider !== 'openrouter' && !present.has(provider),
+  )
+  return [...choices, ...added.map((provider) => ({ provider }))]
+}
+
 export const HealModelOptionSchema = z.object({
   id: HealModelIdSchema,
   label: z.string().min(1).max(200),
