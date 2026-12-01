@@ -64,6 +64,17 @@ function section(text: string): string {
   return `${clean.slice(0, MAX_SECTION_CHARS)}\n\n_(truncated)_`
 }
 
+/**
+ * At most `max` characters, ending at a word boundary when one falls in the last third: a title
+ * cut mid-word ("an instance of "RangeE...") reads as a typo. A string with no such space is cut
+ * where it reaches `max`.
+ */
+function cutAtWord(text: string, max: number): string {
+  const cut = text.slice(0, max)
+  const space = cut.lastIndexOf(' ')
+  return (space >= (max * 2) / 3 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, '')
+}
+
 export function buildPrTitle(
   failure: FailureContext,
   kind?: 'ci' | 'cd' | 'security' | 'conflict',
@@ -83,7 +94,7 @@ export function buildPrTitle(
 
   const subject = failure.firstError ?? failure.failingTests[0] ?? 'failing CI check'
   const oneLine = redactText(subject).split('\n')[0]?.trim() ?? 'failing CI check'
-  const trimmed = oneLine.length > 60 ? `${oneLine.slice(0, 57)}...` : oneLine
+  const trimmed = oneLine.length > 60 ? `${cutAtWord(oneLine, 57)}...` : oneLine
 
   if (kind === 'cd') {
     return `Fix deploy: ${trimmed}`

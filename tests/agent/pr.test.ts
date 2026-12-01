@@ -63,6 +63,17 @@ describe('buildPrTitle', () => {
     assert.equal(title, `fix: ${'A'.repeat(57)}...`)
   })
 
+  it('cuts a long firstError at a word boundary instead of mid-word', () => {
+    // The title a real heal opened: `fix: error: The error is expected to be an instance of "RangeE...`
+    const title = buildPrTitle(
+      failure({
+        firstError:
+          'error: The error is expected to be an instance of "RangeError". Received "TypeError"',
+      }),
+    )
+    assert.equal(title, 'fix: error: The error is expected to be an instance of...')
+  })
+
   it('keeps a firstError of exactly 60 characters whole', () => {
     const title = buildPrTitle(failure({ firstError: 'A'.repeat(60) }))
     assert.equal(title, `fix: ${'A'.repeat(60)}`)
