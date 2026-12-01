@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type LatestPatch } from '@adamant/desktop-contract'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   DIFF_NOTE_CLASS,
   DiffFileHeader,
@@ -7,6 +9,7 @@ import {
   scrollToDiffFile,
 } from '@/components/workspace-shell/diff-view'
 import { parseUnifiedDiff } from '@/lib/diff/parse-unified-diff'
+import { summarizeReviewPatch } from '@/lib/heals/review-packet'
 import { useHealViewStore } from '@/stores/heals/heal-view-store'
 
 interface HealChangesPaneProps {
@@ -22,10 +25,12 @@ interface HealChangesPaneProps {
 export function HealChangesPane(props: HealChangesPaneProps): ReactNode {
   const { patch, runId } = props
   const scrollerRef = useRef<HTMLDivElement | null>(null)
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const reveal = useHealViewStore((state) => state.reveal)
   const clearReveal = useHealViewStore((state) => state.clearReveal)
   const diff = patch?.diff ?? ''
   const files = useMemo(() => parseUnifiedDiff(diff), [diff])
+  const patchSummary = useMemo(() => summarizeReviewPatch(patch), [patch])
 
   useEffect(() => {
     if (reveal === null || reveal.runId !== runId || reveal.pane !== 'changes') return
@@ -55,6 +60,57 @@ export function HealChangesPane(props: HealChangesPaneProps): ReactNode {
 
   return (
     <div ref={scrollerRef} data-testid="heal-changes" className="min-h-0 flex-1 overflow-y-auto">
+      {patchSummary.fileCount > 0 ? (
+        <section
+          aria-label="Patch summary and file navigation"
+          data-testid="heal-changes-summary"
+          className="flex flex-col gap-2 border-b border-border/60 bg-background/80 px-3 py-2.5 text-ui-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline" size="xs">
+              {patchSummary.fileCount} {patchSummary.fileCount === 1 ? 'file' : 'files'} · +
+              {patchSummary.addedLines} −{patchSummary.removedLines}
+            </Badge>
+            <Badge variant={patchSummary.withinBoundedLimits ? 'success' : 'warning'} size="xs">
+              {patchSummary.withinBoundedLimits
+                ? `Within bounded guidelines (<= ${patchSummary.boundedFilesLimit} files / <= ${patchSummary.boundedLinesLimit} lines)`
+                : 'Exceeds bounded size guidelines'}
+            </Badge>
+            <Badge
+              variant={patchSummary.protectedFilesTouched.length === 0 ? 'success' : 'destructive'}
+              size="xs"
+            >
+              {patchSummary.protectedFilesTouched.length === 0
+                ? 'Protected paths: None touched'
+                : `Protected paths touched: ${patchSummary.protectedFilesTouched.length}`}
+            </Badge>
+          </div>
+          <nav aria-label="Changed files navigation" className="flex flex-wrap gap-1.5">
+            {patchSummary.files.map((item) => (
+              <Button
+                key={item.path}
+                type="button"
+                size="xs"
+                variant={selectedFilePath === item.path ? 'secondary' : 'outline'}
+                onClick={() => {
+                  setSelectedFilePath(item.path)
+                  scrollToDiffFile(scrollerRef.current, item.path)
+                }}
+              >
+                <span className="font-mono">{item.path}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  +{item.additions} −{item.deletions}
+                </span>
+                {item.protectedCategory ? (
+                  <Badge variant="destructive" size="xs">
+                    {item.protectedCategory}
+                  </Badge>
+                ) : null}
+              </Button>
+            ))}
+          </nav>
+        </section>
+      ) : null}
       {patch.truncated ? (
         <p
           role="note"
