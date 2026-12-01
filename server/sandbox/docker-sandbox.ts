@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
+import { redactText } from '../shared/redact.ts'
 import type { SandboxExecutionOptions, SandboxResult, SpawnFunction } from './types.ts'
 
 const MAX_BUFFER_BYTES = 512 * 1024 // 512KB bounded tail
@@ -11,6 +12,16 @@ const RUN_LABEL = 'adamant.run'
 export const CACHE_MOUNT = '/adamant-cache'
 
 export const CONTAINER_NAME_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/
+
+const ALLOWED_SANDBOX_NETWORKS = new Set(['none', 'bridge'])
+const SAFE_CONTAINER_USER = /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?$/
+const SAFE_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+
+function isUnsafeRootUser(userSpec: string): boolean {
+  const [uidOrName] = userSpec.split(':')
+  const lower = (uidOrName ?? '').toLowerCase()
+  return lower === '0' || lower === 'root'
+}
 
 export const ALLOWED_CONTAINER_MOUNT_DESTINATIONS = new Set([
   '/workspace',
@@ -393,6 +404,30 @@ export class DockerSandbox {
     const network = options.network ?? 'none'
     const runId = options.runId ?? 'run'
     const user = options.user ?? 'node'
+
+    if (!ALLOWED_SANDBOX_NETWORKS.has(network)) {
+      return {
+        success: false,
+        exitCode: null,
+        stdout: '',
+        stderr: `Disallowed sandbox network "${network}": only "none" and "bridge" are allowed.`,
+        timedOut: false,
+        durationMs: Date.now() - startTime,
+        reason: 'INVALID_ARGUMENT',
+      }
+    }
+
+    if (!SAFE_CONTAINER_USER.test(user) || isUnsafeRootUser(user)) {
+      return {
+        success: false,
+        exitCode: null,
+        stdout: '',
+        stderr: `Disallowed sandbox user "${user}": container must run as a non-root user.`,
+        timedOut: false,
+        durationMs: Date.now() - startTime,
+        reason: 'INVALID_ARGUMENT',
+      }
+    }
     const containerName =
       options.containerName ??
       `adamant-sb-${runId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -616,8 +651,9 @@ export class DockerSandbox {
     if (options.env && Object.keys(options.env).length > 0) {
       const safeLines: string[] = []
       for (const [key, val] of Object.entries(options.env)) {
+        if (!SAFE_ENV_KEY.test(key)) continue
         const isSecret = FORBIDDEN_SECRET_KEYS.some((f) => key.toUpperCase().includes(f))
-        if (!isSecret) {
+        if (!isSecret && redactText(val) === val) {
           const sanitizedVal = val.replace(/[\r\n]+/g, ' ')
           safeLines.push(`${key}=${sanitizedVal}`)
         }

@@ -63,6 +63,86 @@ function missing(granted: Readonly<Record<string, string>>) {
 }
 
 /**
+ * Minimal repository/installation permissions required for Adamant's supported workflows
+ * (`US-01` GitHub App permission audit). `metadata: 'read'` is implicitly granted by GitHub.
+ */
+export const GITHUB_APP_LEAST_PRIVILEGE_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = {
+  contents: 'write',
+  pull_requests: 'write',
+  actions: 'read',
+  metadata: 'read',
+}
+
+export const GITHUB_APP_PERMISSION_JUSTIFICATIONS: Readonly<Record<string, string>> = {
+  contents: 'Read source trees, push bounded adamant/* repair branches, and merge approved PRs.',
+  pull_requests: 'Open, inspect, reconcile, and close repair PRs on bound repositories.',
+  actions: 'Read failed workflow run steps and job logs for failure reproduction.',
+  metadata: 'Implicit read access to repository default branch, archived status, and identity.',
+}
+
+const EXCESSIVE_WRITE_ONLY_OR_FORBIDDEN = new Set([
+  'administration',
+  'workflows',
+  'secrets',
+  'actions_variables',
+  'variables',
+  'environments',
+  'pages',
+  'deployments',
+  'organization_administration',
+  'organization_secrets',
+  'organization_self_hosted_runners',
+  'members',
+  'team_discussions',
+  'packages',
+  'webhooks',
+  'repository_hooks',
+])
+
+export interface PermissionAuditResult {
+  readonly compliant: boolean
+  readonly missing: readonly string[]
+  readonly excessive: readonly string[]
+}
+
+/**
+ * Audits granted GitHub App permissions against the least-privilege profile without changing
+ * `webhookProblems` / `installationProblems` diagnostics. Flags both missing and over-privileged grants.
+ */
+export function auditInstallationPermissions(
+  granted: Readonly<Record<string, string>>,
+): PermissionAuditResult {
+  const missingList = missing(granted).map(([label, level]) => `${key(label)}:${level}`)
+  const excessive: string[] = []
+
+  for (const [rawPerm, rawLevel] of Object.entries(granted)) {
+    const perm = rawPerm.trim().toLowerCase()
+    const level = rawLevel.trim().toLowerCase()
+    if (!level || level === 'none') continue
+
+    if (EXCESSIVE_WRITE_ONLY_OR_FORBIDDEN.has(perm)) {
+      excessive.push(`${perm}:${level}`)
+      continue
+    }
+
+    const expectedMax = GITHUB_APP_LEAST_PRIVILEGE_PERMISSIONS[perm]
+    if (!expectedMax) {
+      excessive.push(`${perm}:${level}`)
+      continue
+    }
+    if (expectedMax === 'read' && level !== 'read') {
+      excessive.push(`${perm}:${level} (expected <= read)`)
+    }
+  }
+
+  return {
+    compliant: missingList.length === 0 && excessive.length === 0,
+    missing: missingList,
+    excessive,
+  }
+}
+
+/**
  * Installations that have not accepted what a heal needs. Changing the App's
  * permissions only asks each account; until someone approves, its tokens keep the old
  * ones and the heal fails at the push with a 403.

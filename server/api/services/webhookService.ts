@@ -2,11 +2,28 @@ import { databaseUrl } from '../../db/url.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { createDb } from '../../db/client.ts'
 import { deriveWebhookCorrelationId } from '../../shared/correlation.ts'
+import { redactText } from '../../shared/redact.ts'
+import { sanitizeUntrustedExternalUrl } from '../../shared/url-safety.ts'
 import {
   createMemoryWebhookStore,
   createPostgresWebhookStore,
   type WebhookStore,
 } from './webhookStore.ts'
+
+const SAFE_WEBHOOK_SHA = /^[A-Za-z0-9._-]{4,64}$/
+
+function isSafeWebhookSha(sha: string | undefined): sha is string {
+  return (
+    typeof sha === 'string' &&
+    SAFE_WEBHOOK_SHA.test(sha) &&
+    !sha.startsWith('-') &&
+    !sha.includes('..')
+  )
+}
+
+function safeHttpsHtmlUrl(value: unknown): string | undefined {
+  return sanitizeUntrustedExternalUrl(value)
+}
 
 /**
  * Red CI starts a heal. Nothing else does.
@@ -194,12 +211,16 @@ export function createWebhookService(deps: WebhookDependencies) {
     }
 
     const headSha = payload.workflow_run?.head_sha
-    if (!repositoryRowId || !headSha) return null
+    if (!repositoryRowId || !isSafeWebhookSha(headSha)) return null
     if (!failedOnDefaultBranch(payload)) return null
 
     // A merged deploy fix is settled by the next run of the workflow that failed, matched by
     // its file rather than its name, so a deploy found only by its `environment:` settles too.
     const workflowPath = payload.workflow_run?.path
+    const workflowName = payload.workflow_run?.name
+      ? redactText(payload.workflow_run.name).slice(0, 200)
+      : undefined
+    const safeHtmlUrl = safeHttpsHtmlUrl(payload.workflow_run?.html_url)
     const startedAt = new Date(
       payload.workflow_run?.run_started_at ?? payload.workflow_run?.created_at ?? Number.NaN,
     )
@@ -220,8 +241,8 @@ export function createWebhookService(deps: WebhookDependencies) {
         headSha,
         startedAt,
         conclusion,
-        workflowName: payload.workflow_run?.name ?? null,
-        htmlUrl: payload.workflow_run?.html_url ?? null,
+        workflowName: workflowName ?? null,
+        htmlUrl: safeHtmlUrl ?? null,
       })
     }
 
@@ -235,9 +256,9 @@ export function createWebhookService(deps: WebhookDependencies) {
           startedAt: startedAt.toISOString(),
           conclusion,
           ...(conclusion === 'success' ? {} : { error: 'Deploy workflow failed after PR merged' }),
-          ...(payload.workflow_run?.name ? { workflowName: payload.workflow_run.name } : {}),
-          ...(payload.workflow_run?.path ? { workflowPath: payload.workflow_run.path } : {}),
-          ...(payload.workflow_run?.html_url ? { htmlUrl: payload.workflow_run.html_url } : {}),
+          ...(workflowName ? { workflowName } : {}),
+          ...(workflowPath ? { workflowPath } : {}),
+          ...(safeHtmlUrl ? { htmlUrl: safeHtmlUrl } : {}),
         },
       )
       if (conclusion !== 'failure') return awaitingCdRunId

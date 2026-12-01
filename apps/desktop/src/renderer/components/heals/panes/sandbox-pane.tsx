@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react'
 import {
+  type FailureClassification,
   type HitlDecisionRecord,
   type PatchAttemptSummary,
   type RunEvidenceSummary,
@@ -7,7 +8,16 @@ import {
   type SandboxResult,
 } from '@adamant/desktop-contract'
 import { HealDuration, HealEventTime, SandboxVerdictPill } from '@/components/heals/heal-glyphs'
+import {
+  HealLimitationsBanner,
+  HealValidationCountsStrip,
+} from '@/components/heals/heal-review-packet'
 import { Badge } from '@/components/ui/badge'
+import {
+  type ReviewCorrelatedAttempt,
+  type ReviewLimitationItem,
+  type ReviewPacket,
+} from '@/lib/heals/review-packet'
 
 interface HealSandboxPaneProps {
   /** Oldest first, as the API returns them. */
@@ -16,20 +26,39 @@ interface HealSandboxPaneProps {
   readonly patchAttempts?: ReadonlyArray<PatchAttemptSummary> | undefined
   readonly hitlDecisions?: ReadonlyArray<HitlDecisionRecord> | undefined
   readonly evidenceSummary?: RunEvidenceSummary | undefined
+  readonly validation?: ReviewPacket['validationResults'] | undefined
+  readonly correlatedAttempts?: readonly ReviewCorrelatedAttempt[] | undefined
+  readonly recoveryCount?: number | undefined
+  readonly limitations?: readonly ReviewLimitationItem[] | undefined
+  readonly failureClassification?: FailureClassification | null | undefined
 }
 
 const HEADING_CLASS = 'text-ui-xs font-medium tracking-wide text-muted-foreground uppercase'
 
 /** What the sandbox, triage, patch history, and decision ledger recorded about each attempt. */
 export function HealSandboxPane(props: HealSandboxPaneProps): ReactNode {
-  const { results, triage, patchAttempts, hitlDecisions, evidenceSummary } = props
+  const {
+    results,
+    triage,
+    patchAttempts,
+    hitlDecisions,
+    evidenceSummary,
+    validation,
+    correlatedAttempts,
+    recoveryCount = 0,
+    limitations,
+    failureClassification,
+  } = props
   const headingId = useId()
   const hasAnyEvidence =
     results.length > 0 ||
     (triage !== null && triage !== undefined) ||
     (patchAttempts?.length ?? 0) > 0 ||
     (hitlDecisions?.length ?? 0) > 0 ||
-    evidenceSummary !== undefined
+    evidenceSummary !== undefined ||
+    validation !== undefined ||
+    (correlatedAttempts?.length ?? 0) > 0 ||
+    (limitations?.length ?? 0) > 0
 
   if (!hasAnyEvidence) {
     return (
@@ -47,6 +76,52 @@ export function HealSandboxPane(props: HealSandboxPaneProps): ReactNode {
   return (
     <div data-testid="heal-sandbox" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4">
+        {limitations || failureClassification ? (
+          <HealLimitationsBanner
+            limitations={limitations ?? []}
+            failureClassification={failureClassification}
+          />
+        ) : null}
+        {validation ? (
+          <section
+            aria-labelledby={`${headingId}-validation`}
+            data-testid="heal-validation-detail"
+            className="flex flex-col gap-2"
+          >
+            <h2 id={`${headingId}-validation`} className={HEADING_CLASS}>
+              Validation detail &amp; environment
+            </h2>
+            <div className="flex flex-col gap-2 rounded-md border border-border/50 bg-card/40 p-3 text-ui-xs">
+              <HealValidationCountsStrip validation={validation} />
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-muted-foreground">
+                <dt>Validation stages</dt>
+                <dd className="font-mono text-foreground">
+                  {validation.stages.length > 0
+                    ? validation.stages.join(' -> ')
+                    : 'No stages recorded'}
+                </dd>
+                <dt>Environment</dt>
+                <dd className="font-mono text-foreground">
+                  {validation.environment ?? 'Unrecorded'}
+                </dd>
+                <dt>Executed checks</dt>
+                <dd className="font-mono text-foreground">
+                  {validation.testedChecks.length > 0
+                    ? validation.testedChecks.join(', ')
+                    : 'None recorded'}
+                </dd>
+              </dl>
+              {validation.failureSummary ? (
+                <pre
+                  data-testid="heal-validation-failure-log"
+                  className="overflow-x-auto rounded bg-destructive/10 p-2 font-mono text-ui-xs text-destructive"
+                >
+                  {validation.failureSummary}
+                </pre>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
         {evidenceSummary ? (
           <section aria-labelledby={`${headingId}-coverage`} className="flex flex-col gap-2">
             <h2 id={`${headingId}-coverage`} className={HEADING_CLASS}>
@@ -120,6 +195,84 @@ export function HealSandboxPane(props: HealSandboxPaneProps): ReactNode {
                 </p>
               ) : null}
             </div>
+          </section>
+        ) : null}
+
+        {correlatedAttempts && correlatedAttempts.length > 0 ? (
+          <section
+            aria-labelledby={`${headingId}-correlated`}
+            data-testid="heal-attempt-history"
+            className="flex flex-col gap-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id={`${headingId}-correlated`} className={HEADING_CLASS}>
+                Attempt progression ({correlatedAttempts.length})
+              </h2>
+              {recoveryCount > 0 ? (
+                <Badge variant="warning" size="xs">
+                  Worker lease recoveries: {recoveryCount}
+                </Badge>
+              ) : null}
+            </div>
+            <ol className="flex flex-col">
+              {correlatedAttempts.map((entry) => (
+                <li
+                  key={entry.key}
+                  data-attempt={entry.attemptNumber}
+                  data-outcome={entry.outcome}
+                  className="flex flex-col gap-1 border-b border-border/40 px-1 py-2 text-ui-xs last:border-b-0"
+                >
+                  <div className="flex min-h-7 flex-wrap items-center gap-2">
+                    <span className="font-medium text-foreground">{entry.label}</span>
+                    {entry.verdict ? (
+                      <SandboxVerdictPill verdict={entry.verdict} />
+                    ) : (
+                      <Badge
+                        variant={
+                          entry.outcome === 'passed'
+                            ? 'success'
+                            : entry.outcome === 'failed' || entry.outcome === 'error'
+                              ? 'destructive'
+                              : 'muted'
+                        }
+                        size="xs"
+                      >
+                        {entry.verdictLabel}
+                      </Badge>
+                    )}
+                    {entry.exitCode !== null ? (
+                      <Badge variant="muted" size="xs">
+                        exit {entry.exitCode}
+                      </Badge>
+                    ) : null}
+                    {entry.candidateHash ? (
+                      <span className="font-mono text-muted-foreground">
+                        {entry.candidateHash.slice(0, 12)}
+                      </span>
+                    ) : null}
+                    <span className="ml-auto flex items-center gap-2">
+                      {entry.durationMs !== null ? (
+                        <HealDuration durationMs={entry.durationMs} />
+                      ) : null}
+                      <HealEventTime at={entry.createdAt} />
+                    </span>
+                  </div>
+                  {entry.commands.length > 0 || entry.artifactRef ? (
+                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-muted-foreground">
+                      {entry.commands.length > 0 ? (
+                        <span className="font-mono">cmd: {entry.commands.join(' && ')}</span>
+                      ) : null}
+                      {entry.artifactRef ? (
+                        <span className="font-mono">artifact: {entry.artifactRef}</span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {entry.failureReason ? (
+                    <p className="text-destructive">{entry.failureReason}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
           </section>
         ) : null}
 
