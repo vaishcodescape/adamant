@@ -16,6 +16,11 @@ export interface CliUsage {
   readonly cacheWriteTokens: number
 }
 
+/** A token count from a CLI's usage event: a positive finite number, else 0. */
+export function tokenCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
 export interface UsageEntry extends CliUsage {
   /** Epoch milliseconds. */
   readonly at: number

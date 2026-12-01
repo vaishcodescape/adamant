@@ -10,6 +10,7 @@ import {
   type CliNetwork,
 } from '../cli.ts'
 import { argumentOf, contentTodo, planOf, record, toolName, type CliEvent } from '../cli-events.ts'
+import { tokenCount } from '../usage-ledger.ts'
 
 const ALL_EFFORTS: HealModelOption['efforts'] = ['low', 'medium', 'high', 'xhigh']
 
@@ -136,6 +137,17 @@ export const claude: ProviderAdapter = {
       }
     },
     readReply: (outcome) => readJsonReply('Claude', outcome),
+    // stream-json closes with a `result` event that carries the session's tokens.
+    readUsage: (event) => {
+      const usage = event.type === 'result' ? record(event.usage) : null
+      if (usage === null) return null
+      return {
+        inputTokens: tokenCount(usage.input_tokens),
+        outputTokens: tokenCount(usage.output_tokens),
+        cacheReadTokens: tokenCount(usage.cache_read_input_tokens),
+        cacheWriteTokens: tokenCount(usage.cache_creation_input_tokens),
+      }
+    },
     // A tool call is reported with its result, which arrives in the next user message.
     readEvent: (event, context) => {
       const events = context.session(event.session_id)

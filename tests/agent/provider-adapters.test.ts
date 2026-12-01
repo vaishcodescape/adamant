@@ -53,4 +53,37 @@ describe('provider adapters', () => {
       assert.ok(Array.isArray(models))
     })
   }
+
+  it("codex: reads a turn's tokens from turn.completed, as `codex exec --json` prints it", () => {
+    // Captured from codex-cli 0.167.
+    const event = JSON.parse(
+      '{"type":"turn.completed","usage":{"input_tokens":19222,"cached_input_tokens":3000,"cache_write_input_tokens":7,"output_tokens":5,"reasoning_output_tokens":2}}',
+    ) as Record<string, unknown>
+    assert.deepEqual(PROVIDER_ADAPTERS.codex.cli.readUsage?.(event), {
+      inputTokens: 19222,
+      outputTokens: 7,
+      cacheReadTokens: 3000,
+      cacheWriteTokens: 7,
+    })
+    assert.equal(PROVIDER_ADAPTERS.codex.cli.readUsage?.({ type: 'turn.started' }), null)
+  })
+
+  it("claude: reads the session's tokens from the closing result event", () => {
+    const event = {
+      type: 'result',
+      usage: {
+        input_tokens: 12,
+        cache_read_input_tokens: 900,
+        cache_creation_input_tokens: 300,
+        output_tokens: 45,
+      },
+    }
+    assert.deepEqual(PROVIDER_ADAPTERS.claude.cli.readUsage?.(event), {
+      inputTokens: 12,
+      outputTokens: 45,
+      cacheReadTokens: 900,
+      cacheWriteTokens: 300,
+    })
+    assert.equal(PROVIDER_ADAPTERS.claude.cli.readUsage?.({ type: 'assistant' }), null)
+  })
 })
