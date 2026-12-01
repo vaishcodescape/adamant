@@ -93,6 +93,8 @@ Finish with repair_result containing diagnosis, plan, and patch.`
 
 export interface DeepRepairOptions {
   apiKey?: string
+  /** The provider environment for this run, including its owner's connected credentials. */
+  env?: NodeJS.ProcessEnv
   /** Absent means Codex here; a heal's route always names one (see `healChoices`). */
   provider?: HealProvider
   model?: string
@@ -110,7 +112,7 @@ export interface DeepRepairOptions {
 
 /** The model id a run asks for, for the audit trail as much as for the client. */
 export function deepModelId(options: DeepRepairOptions): string {
-  return apiAdapter(options.provider ?? 'codex').modelId(options.model, process.env)
+  return apiAdapter(options.provider ?? 'codex').modelId(options.model, options.env ?? process.env)
 }
 
 /**
@@ -128,7 +130,7 @@ export async function deepModel(
       effort: options.effort,
       instructions: options.instructions ?? INSTRUCTIONS,
     },
-    process.env,
+    options.env ?? process.env,
   )
 }
 
@@ -399,7 +401,6 @@ export interface HealRouteOptions {
   limits?: ProviderLimitStore
   /** The run's checkout, which a CLI provider repairs a worktree of. Absent: no CLI providers. */
   workspacePath?: string
-  env?: NodeJS.ProcessEnv
   /** Finds a provider's CLI; tests pass their own so the host's installed CLIs do not count. */
   find?: (provider: HealProvider, env: NodeJS.ProcessEnv) => string | null
   /** Desktop heals stay on the CLI. The worker keeps the model-API fallback. */
@@ -424,12 +425,12 @@ export function createHealRepair(
     settings,
     limits,
     workspacePath,
-    env = process.env,
     find,
     cliOnly = false,
     signal,
     ...repairOptions
   } = options
+  const env = repairOptions.env ?? process.env
   const reachOf = (provider: HealProvider) => providerReach(provider, env, find)
   // An injected model (offline tests) is the whole route.
   if (repairOptions.chatModel) return createDeepRepair(bench, sandbox, recorder, repairOptions)
