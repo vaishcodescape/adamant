@@ -106,8 +106,8 @@ function toolEnvironment(extra: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEn
   return env
 }
 
-function killGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
-  killTree(child, signal)
+function killGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): Promise<void> {
+  return killTree(child, signal)
 }
 
 /** Whether process group `pid` has no members left, polled for up to `withinMs`. */
@@ -165,15 +165,23 @@ class StdioTool implements RunningTool {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    killGroup(this.child, 'SIGTERM')
-    const escalate = setTimeout(() => killGroup(this.child, 'SIGKILL'), 1_000)
+    // On Windows this is `taskkill /T /F`, which ends the helpers with the tool, and only while
+    // the tool is alive to find them through.
+    const stopping = killGroup(this.child, 'SIGTERM')
+    const escalate = setTimeout(() => void killGroup(this.child, 'SIGKILL'), 1_000)
     await Promise.race([this.done, new Promise((resolve) => setTimeout(resolve, 3_000))])
     clearTimeout(escalate)
-    if (!this.exited) killGroup(this.child, 'SIGKILL')
+    if (!this.exited) await killGroup(this.child, 'SIGKILL')
     // The tool exiting does not mean its helpers have: they get the signal too, but may still be
     // going down. Closed means the whole group is gone, so wait for that, then force it.
     const pid = this.child.pid
-    if (process.platform === 'win32' || pid === undefined) return
+    if (process.platform === 'win32') {
+      // Returned once the tool exited, while taskkill was still ending its helpers, so a caller
+      // removing the tool's folder met them still in it (EBUSY).
+      await stopping
+      return
+    }
+    if (pid === undefined) return
     if (await groupGone(pid, 2_000)) return
     killGroup(this.child, 'SIGKILL')
     await groupGone(pid, 1_000)

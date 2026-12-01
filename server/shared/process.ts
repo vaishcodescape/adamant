@@ -95,26 +95,45 @@ export function runInBackground(child: Pick<ChildProcess, 'pid'>): void {
   }
 }
 
+/** How long a caller waits for `taskkill` before carrying on without it. */
+const TASKKILL_WAIT_MS = 5_000
+
 /**
  * Ends a child and everything it started. On macOS and Linux the child leads its own process
  * group (spawn it `detached`), so the group gets the signal. Windows has no groups and no signals:
  * `taskkill /T /F` ends the tree, and an agent CLI's shells, test runners and dev servers with it.
+ *
+ * Settles once the kill has been delivered: at once where a signal is, and on Windows when
+ * `taskkill` has exited, so a caller that awaits it knows the helpers are gone too. `/T` finds the
+ * tree through the child, so it must run while the child is still alive.
  */
-export function killTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
+export function killTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): Promise<void> {
   const pid = child.pid
-  if (pid === undefined) return
+  if (pid === undefined) return Promise.resolve()
   if (process.platform === 'win32') {
-    try {
-      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-      })
-      killer.on('error', () => child.kill())
-      killer.unref()
-    } catch {
-      child.kill()
-    }
-    return
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(done, TASKKILL_WAIT_MS)
+      timer.unref()
+      try {
+        const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+        killer.on('error', () => {
+          child.kill()
+          done()
+        })
+        killer.on('exit', done)
+        killer.unref()
+      } catch {
+        child.kill()
+        done()
+      }
+    })
   }
   try {
     process.kill(-pid, signal)
@@ -126,6 +145,7 @@ export function killTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'
   } catch {
     // Already gone.
   }
+  return Promise.resolve()
 }
 
 /** Whether a POSIX child should lead its own group, so `killTree` can reach its descendants. */
