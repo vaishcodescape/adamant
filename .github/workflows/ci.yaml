@@ -90,6 +90,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Electron E2E (Playwright)
+        run: |
+          node node_modules/electron/install.js
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          xvfb-run -a pnpm test:e2e
+
       # A schema change without `pnpm --filter @adamant/server db:generate`
       # typechecks and tests fine, then the deployed database lacks the column.
       # generate only diffs the schema against the last snapshot; it never
