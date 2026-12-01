@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { type GitProvider, type SandboxProvider } from './deps.ts'
 import { normalizePatch } from './patch.ts'
 import { redactText, type RunRecorder } from './recorder.ts'
+import { isSensitiveRepositoryFile } from './sensitive-paths.ts'
 import { ToolDeniedError } from './tools.ts'
 
 export type Workbench = Pick<
@@ -58,7 +59,9 @@ export function readTools(bench: Workbench): StructuredTool[] {
   const listFiles = tool(
     async ({ under }) => {
       const prefix = under ? under.replace(/^\.\//, '').replace(/\/?$/, '/') : ''
-      const files = (await bench.listFiles()).filter((file) => file.startsWith(prefix))
+      const files = (await bench.listFiles()).filter(
+        (file) => file.startsWith(prefix) && !isSensitiveRepositoryFile(file),
+      )
       if (files.length === 0) return `No tracked files under ${under ?? 'the root'}.`
       const shown = redactText(files.slice(0, MAX_LISTED).map(clip).join('\n'))
       return files.length > MAX_LISTED
@@ -80,8 +83,13 @@ export function readTools(bench: Workbench): StructuredTool[] {
 
   const readFile = tool(
     async ({ path, startLine, lineCount }) => {
+      if (isSensitiveRepositoryFile(path)) {
+        return `Access denied: sensitive credential or key files (${path}) are excluded from model context.`
+      }
       const file = await bench.readFile(path)
-      if (!file) return `No such file in the repository: ${path}`
+      if (!file || isSensitiveRepositoryFile(file.path)) {
+        return `No such file in the repository: ${path}`
+      }
       const lines = file.text.split('\n')
       const from = Math.min(startLine ?? 1, Math.max(lines.length, 1))
       const to = Math.min(lines.length, from - 1 + (lineCount ?? MAX_READ_LINES))
@@ -110,7 +118,11 @@ export function readTools(bench: Workbench): StructuredTool[] {
 
   const search = tool(
     async ({ text }) => {
-      const lines = (await bench.search(text)).split('\n').filter(Boolean)
+      const lines = (await bench.search(text)).split('\n').filter((line) => {
+        if (!line) return false
+        const filePart = line.split(':', 1)[0] ?? ''
+        return !isSensitiveRepositoryFile(filePart)
+      })
       if (lines.length === 0) return 'No matches.'
       const shown = lines.slice(0, MAX_SEARCH_LINES).map(clip).join('\n')
       return redactText(

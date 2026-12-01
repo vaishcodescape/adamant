@@ -1,8 +1,10 @@
 import { type ConflictRepair } from '@adamant/contract'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { redactText } from '../shared/redact.ts'
 import { SANDBOX_OWNED_PATHS } from './sandbox-profile.ts'
 
 /**
@@ -88,9 +90,32 @@ function withMirrorLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run
 }
 
-function mirrorDirectory(root: string, owner: string, name: string): string {
+const SAFE_REPO_SEGMENT = /^[A-Za-z0-9._-]+$/
+const UNAMBIGUOUS_MIRROR_SEGMENT = /^[A-Za-z0-9._]+$/
+const SAFE_HOSTNAME = /^[A-Za-z0-9.-]+(?::\d{1,5})?$/
+
+function assertSafeRepoSegment(label: string, value: string): void {
+  if (!SAFE_REPO_SEGMENT.test(value) || value === '.' || value === '..') {
+    throw new GitDeniedError(`Invalid repository ${label}: must be a single path-safe segment.`)
+  }
+}
+
+export function mirrorDirectory(root: string, owner: string, name: string): string {
+  assertSafeRepoSegment('owner', owner)
+  assertSafeRepoSegment('name', name)
+  const resolvedRoot = path.resolve(root)
   const safe = (value: string) => value.replace(/[^A-Za-z0-9._-]/g, '_')
-  return path.join(root, `${safe(owner)}-${safe(name)}.git`)
+  const ambiguous =
+    !UNAMBIGUOUS_MIRROR_SEGMENT.test(owner) || !UNAMBIGUOUS_MIRROR_SEGMENT.test(name)
+  const dirName = ambiguous
+    ? `${safe(owner)}-${safe(name)}-${createHash('sha256').update(`${owner}\0${name}`).digest('hex').slice(0, 12)}.git`
+    : `${safe(owner)}-${safe(name)}.git`
+  const candidate = path.resolve(resolvedRoot, dirName)
+  const rel = path.relative(resolvedRoot, candidate)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new GitDeniedError('Computed mirror directory escapes mirrorRoot.')
+  }
+  return candidate
 }
 
 function assertCommitSha(sha: string): void {
@@ -255,6 +280,11 @@ export class GitWorkspace {
   private conflictRepair: ConflictRepair | undefined
 
   constructor(options: GitWorkspaceOptions) {
+    assertSafeRepoSegment('owner', options.owner)
+    assertSafeRepoSegment('name', options.name)
+    if (options.hostname !== undefined && !SAFE_HOSTNAME.test(options.hostname)) {
+      throw new GitDeniedError('Invalid git remote hostname.')
+    }
     this.options = options
     this.exec = options.exec ?? execGit
   }
@@ -587,11 +617,9 @@ export class GitWorkspace {
     })
 
     if (result.code !== 0 && !options?.allowedExitCodes?.includes(result.code)) {
-      // The token is only ever in env, never in argv, so neither can leak here.
-      throw new GitCommandError(
-        `git ${args[0]} failed (${result.code}): ${result.stderr.trim() || result.stdout.trim()}`,
-        result.code,
-      )
+      const secrets = env.ADAMANT_GIT_TOKEN ? [env.ADAMANT_GIT_TOKEN] : []
+      const detail = redactText(result.stderr.trim() || result.stdout.trim(), secrets)
+      throw new GitCommandError(`git ${args[0]} failed (${result.code}): ${detail}`, result.code)
     }
 
     return result
