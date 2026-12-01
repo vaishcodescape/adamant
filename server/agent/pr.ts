@@ -25,6 +25,33 @@ export interface PrContent {
   readonly environment?: string | null
   readonly workflowName?: string | null
   readonly unverifiedCandidate?: boolean
+  readonly validationCounts?: {
+    readonly passed: number
+    readonly failed: number
+    readonly skipped: number
+    readonly total?: number
+  }
+  readonly additionalLimitations?: readonly string[]
+}
+
+export interface PrReviewPacketSummary {
+  readonly runId: string
+  readonly kind: 'ci' | 'cd' | 'security' | 'conflict'
+  readonly unverifiedCandidate: boolean
+  readonly attemptNumber: number
+  readonly fileCount: number
+  readonly linesAdded: number
+  readonly linesRemoved: number
+  readonly withinBoundedScope: boolean
+  readonly testedCommands: readonly string[]
+  readonly validationCounts: {
+    readonly passed: number
+    readonly failed: number
+    readonly skipped: number
+    readonly total: number | null
+  } | null
+  readonly limitations: readonly string[]
+  readonly reviewStatus: 'awaiting_human_review'
 }
 
 export const MADE_WITH = 'Made with Adamant'
@@ -130,6 +157,51 @@ function footer(content: PrContent): string {
   return [lines.join(' · '), '', `🛠️ ${MADE_WITH}`].join('\n')
 }
 
+export function buildPrReviewPacketSummary(content: PrContent): PrReviewPacketSummary {
+  const files = content.patch ? summarizePatch(content.patch) : []
+  const linesAdded = files.reduce((sum, file) => sum + file.added, 0)
+  const linesRemoved = files.reduce((sum, file) => sum + file.removed, 0)
+  const limitations: string[] = [
+    'Scope excludes checks outside recorded sandbox commands.',
+    'Requires human reviewer approval prior to merge.',
+  ]
+  if (content.unverifiedCandidate) {
+    limitations.unshift(
+      'Automated security oracle was inconclusive; manual exploit verification is required.',
+    )
+  }
+  if ((content.validationCounts?.skipped ?? 0) > 0) {
+    limitations.push(`${content.validationCounts?.skipped} test(s) were skipped during validation.`)
+  }
+  for (const note of content.additionalLimitations ?? []) {
+    const clean = redactText(note).trim()
+    if (clean.length > 0 && !limitations.includes(clean)) {
+      limitations.push(clean)
+    }
+  }
+  return {
+    runId: content.runId,
+    kind: content.kind ?? 'ci',
+    unverifiedCandidate: content.unverifiedCandidate === true,
+    attemptNumber: content.attemptNumber,
+    fileCount: files.length,
+    linesAdded,
+    linesRemoved,
+    withinBoundedScope: files.length <= 3 && linesAdded + linesRemoved <= 150,
+    testedCommands: [...content.commands],
+    validationCounts: content.validationCounts
+      ? {
+          passed: content.validationCounts.passed,
+          failed: content.validationCounts.failed,
+          skipped: content.validationCounts.skipped,
+          total: content.validationCounts.total ?? null,
+        }
+      : null,
+    limitations,
+    reviewStatus: 'awaiting_human_review',
+  }
+}
+
 export function buildPrBody(content: PrContent): string {
   const tests =
     content.failure.failingTests.length > 0
@@ -144,6 +216,17 @@ export function buildPrBody(content: PrContent): string {
         '',
       ]
     : []
+
+  const optionalCountsLine = content.validationCounts
+    ? [
+        `- Counts: \`${content.validationCounts.passed} passed\`, \`${content.validationCounts.failed} failed\`, \`${content.validationCounts.skipped} skipped\`${content.validationCounts.total !== undefined ? ` (${content.validationCounts.total} total)` : ''}`,
+      ]
+    : []
+
+  const extraNotChecked = (content.additionalLimitations ?? [])
+    .map((item) => redactText(item).trim())
+    .filter((item) => item.length > 0)
+    .map((item) => `- ${item}`)
 
   return [
     ...unverifiedBanner,
@@ -168,10 +251,12 @@ export function buildPrBody(content: PrContent): string {
     '## Verified',
     `Candidate ${content.attemptNumber} passed in a sealed container with the network off:`,
     ...content.commands.map((command) => `- \`${command}\``),
+    ...optionalCountsLine,
     '',
     '## Not checked',
     '- Anything outside those commands: other workflows, runtime behaviour, and performance.',
     '- No human reviewed this change before it was opened.',
+    ...extraNotChecked,
     '',
     '---',
     footer(content),
