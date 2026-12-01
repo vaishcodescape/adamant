@@ -14,6 +14,7 @@ import { type HitlMergeInput } from '../../server/worker/runs.ts'
 const HEAD_SHA = 'a'.repeat(40)
 const BASE_SHA = 'b'.repeat(40)
 const RUN_ID = '00000000-0000-4000-8000-000000000808'
+const STUB_API_BASE = 'https://api.github.e7.test'
 
 describe('E7 US-08 — GitHub API Outage and Recovery', () => {
   let server: http.Server
@@ -125,15 +126,17 @@ describe('E7 US-08 — GitHub API Outage and Recovery', () => {
       },
     ])
 
+    // The client only accepts a public https base URL, so requests are addressed to one and
+    // routed to the local stub server here.
     const client = createGitHubClient(
       {
         appId: '101',
         privateKey: privatePem,
-        apiBaseUrl: baseUrl,
+        apiBaseUrl: STUB_API_BASE,
         botUserId: '555',
       },
       async (url, init) => {
-        const res = await fetch(url, init)
+        const res = await fetch(String(url).replace(STUB_API_BASE, baseUrl), init)
         if (init?.method === 'POST' && String(url).endsWith('/repos/octo/repo/pulls')) {
           // Simulates timeout AFTER GitHub already persisted the PR
           await injector.check('github.api.request', { operation: 'createPullRequest_post_ack' })
