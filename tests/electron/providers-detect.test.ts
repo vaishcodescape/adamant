@@ -8,6 +8,7 @@ import {
 } from '../../apps/desktop/src/main/providers-detect.mts'
 import { findCli } from '../../server/agent/providers/cli.ts'
 import { cliHome, cliSearchDirs } from '../../server/agent/providers/cli-search.ts'
+import { toolPath } from '../../apps/desktop/src/main/tool-path.mts'
 
 describe('provider detection', () => {
   it('searches PATH first, then the install directories a GUI launch leaves out', () => {
@@ -16,6 +17,14 @@ describe('provider detection', () => {
     assert.ok(dirs.includes('/Users/a/.local/bin'))
     assert.ok(dirs.includes('/usr/local/bin'))
     assert.equal(new Set(dirs).size, dirs.length, 'no directory is searched twice')
+  })
+
+  it("gives a Finder-launched app Homebrew's folders, after its own PATH", () => {
+    const launchd = '/usr/bin:/bin:/usr/sbin:/sbin'
+    const dirs = toolPath({ PATH: launchd }, '/Users/a').split(':')
+    assert.deepEqual(dirs.slice(0, 4), launchd.split(':'))
+    assert.ok(dirs.includes('/opt/homebrew/bin'), 'gh and docker from Homebrew on Apple silicon')
+    assert.ok(dirs.includes('/usr/local/bin'), 'Homebrew on Intel, and Docker Desktop')
   })
 
   it('survives an empty or missing PATH', () => {

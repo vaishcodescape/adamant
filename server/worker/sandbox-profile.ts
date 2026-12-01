@@ -208,10 +208,13 @@ async function nodeCommands(root: string, manifest: PackageManifest): Promise<No
     }
   }
 
-  // `npm ci` refuses to run without a lockfile.
+  // `npm ci` refuses to run without a lockfile. `npm install` would write one into the
+  // worktree, and the repair's `git add -A` then put it in the fix as a new file.
   const locked = (await has('package-lock.json')) || (await has('npm-shrinkwrap.json'))
   return {
-    installCommand: locked ? DEFAULT_NODE_INSTALL : 'npm install --no-audit --no-fund',
+    installCommand: locked
+      ? DEFAULT_NODE_INSTALL
+      : 'npm install --no-audit --no-fund --no-package-lock',
     testCommand: DEFAULT_NODE_TEST,
     env: {},
   }
