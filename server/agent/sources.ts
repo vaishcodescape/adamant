@@ -1,5 +1,6 @@
 import { type SourceExcerpt } from './deps.ts'
 import { redactText } from './recorder.ts'
+import { isSensitiveRepositoryFile } from './sensitive-paths.ts'
 import { boundedWindow, findLocations, type FailureContext } from './triage.ts'
 
 /**
@@ -42,8 +43,10 @@ export async function readSources(
 
   const read = await Promise.all(
     locations.map(async ({ file, line }) => {
+      if (isSensitiveRepositoryFile(file)) return null
       const found = await readFile(file).catch(() => null)
-      return found ? excerpt(found.path, found.text, line) : null
+      if (!found || isSensitiveRepositoryFile(found.path)) return null
+      return excerpt(found.path, found.text, line)
     }),
   )
 

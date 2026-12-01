@@ -1,10 +1,13 @@
 import { useId, type ReactNode } from 'react'
 import { ExternalLink, GitMerge, GitPullRequest } from 'lucide-react'
 import { externalUrl, type PrPublication, type RunStatus } from '@adamant/desktop-contract'
+import { HealReviewPacketView } from '@/components/heals/heal-review-packet'
 import { HEAL_TONE_CLASS, type HealTone } from '@/components/heals/heal-status'
 import { pullRequestStateLabel, shortSha } from '@/components/heals/heal-timeline'
 import { Button } from '@/components/ui/button'
 import { TooltipWrapper } from '@/components/ui/tooltip-wrapper'
+import { type ReviewPacket } from '@/lib/heals/review-packet'
+import { type HealPaneId } from '@/stores/heals/heal-view-store'
 import { cn } from '@/lib/utils'
 
 interface HealPullRequestPaneProps {
@@ -14,6 +17,8 @@ interface HealPullRequestPaneProps {
   readonly repository: { readonly owner: string; readonly name: string } | null
   /** The branch the agent pushed, `adamant/{run_id}`. */
   readonly branch: string
+  readonly packet?: ReviewPacket | undefined
+  readonly onOpenPane?: ((pane: HealPaneId, target?: string | null) => void) | undefined
 }
 
 const HEADING_CLASS = 'text-ui-xs font-medium tracking-wide text-muted-foreground uppercase'
@@ -42,18 +47,25 @@ function pullRequestTone(status: RunStatus): HealTone {
  * as the agent wrote it. The description is plain text here; rendering its markdown comes later.
  */
 export function HealPullRequestPane(props: HealPullRequestPaneProps): ReactNode {
-  const { publication, repository, status } = props
+  const { publication, repository, status, packet, onOpenPane } = props
   const bodyHeadingId = useId()
   if (publication === null) {
     return (
       <div
         data-testid="heal-pull-request-empty"
-        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-6"
       >
-        <p className="text-ui-sm font-medium">No pull request yet</p>
-        <p className="text-ui-xs text-muted-foreground">
-          Adamant opens one once a patch has passed the sandbox.
-        </p>
+        <div className="text-center">
+          <p className="text-ui-sm font-medium">No pull request yet</p>
+          <p className="text-ui-xs text-muted-foreground">
+            Adamant opens one once a patch has passed the sandbox.
+          </p>
+        </div>
+        {packet ? (
+          <div className="w-full max-w-4xl">
+            <HealReviewPacketView packet={packet} onOpenPane={onOpenPane} />
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -113,6 +125,7 @@ export function HealPullRequestPane(props: HealPullRequestPaneProps): ReactNode 
             <code className="font-mono text-code-sm select-text">{props.branch}</code>
           </dd>
         </dl>
+        {packet ? <HealReviewPacketView packet={packet} onOpenPane={onOpenPane} /> : null}
         <section aria-labelledby={bodyHeadingId} className="flex min-w-0 flex-col gap-2">
           <h3 id={bodyHeadingId} className={HEADING_CLASS}>
             Description

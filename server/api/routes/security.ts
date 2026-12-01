@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm'
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 import {
   type CodeVulnerabilityRepair,
@@ -15,6 +15,7 @@ import {
   type Db,
 } from '../../db/client.ts'
 import { type AuthVariables } from '../middleware/auth.ts'
+import { createRateLimit } from '../middleware/rateLimit.ts'
 import { explainQueueRefusal } from '../services/queueRefusal.ts'
 import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { codeFindingLine } from '../services/run-job-payload.ts'
@@ -41,6 +42,7 @@ export interface SecurityRouteDependencies {
   ) => Promise<SecurityRepository | null>
   /** Asks the worker to scan one repository now. Defaults to a graphile job; tests inject one. */
   readonly requestScan?: (repositoryId: string) => Promise<void>
+  readonly limitScans?: MiddlewareHandler
 }
 
 /** A scan is requested for a repository at most this often by reads alone. */
@@ -49,6 +51,9 @@ const SCAN_REQUEST_COOLDOWN_MS = 10 * 60 * 1000
 const SCAN_STALE_MS = 24 * 60 * 60 * 1000
 /** The list is a screenful of rows, not an export: bound the read. */
 const FINDINGS_LIMIT = 500
+const SCAN_REQUEST_MAP_MAX = 10_000
+const SCAN_TRIGGER_BURST = 6
+const SCAN_TRIGGERS_PER_MINUTE = 2
 
 /**
  * A heal for a finding that ended without merging (failed, or aborted) no longer holds the
@@ -85,11 +90,24 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
 
   const requestScan =
     deps.requestScan ?? (db ? (id: string) => enqueueSecurityScan(db, id) : async () => {})
+  const limitScans =
+    deps.limitScans ??
+    createRateLimit({
+      burst: SCAN_TRIGGER_BURST,
+      perMinute: SCAN_TRIGGERS_PER_MINUTE,
+      clientKey: (c) => `scan:${String(c.get('userId'))}:${c.req.param('id')}`,
+      message: 'Too many vulnerability scans requested. Try again shortly.',
+    })
   const lastScanRequest = new Map<string, number>()
   const requestScanThrottled = (repositoryId: string) => {
     const now = Date.now()
     if (now - (lastScanRequest.get(repositoryId) ?? 0) < SCAN_REQUEST_COOLDOWN_MS) return
+    lastScanRequest.delete(repositoryId)
     lastScanRequest.set(repositoryId, now)
+    for (const oldest of lastScanRequest.keys()) {
+      if (lastScanRequest.size <= SCAN_REQUEST_MAP_MAX) break
+      lastScanRequest.delete(oldest)
+    }
     void requestScan(repositoryId).catch(() => {
       // A failed request must not fail the read; the next one after the cooldown retries.
       lastScanRequest.delete(repositoryId)
@@ -190,7 +208,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
     return c.json({ findings, scan })
   })
 
-  route.post('/repositories/:id/vulnerabilities/scan', async (c) => {
+  route.post('/repositories/:id/vulnerabilities/scan', limitScans, async (c) => {
     if (!db || !findRepository) {
       return c.json({ error: 'Database required for vulnerability scans' }, 503)
     }

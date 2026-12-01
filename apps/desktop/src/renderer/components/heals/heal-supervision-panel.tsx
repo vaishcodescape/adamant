@@ -20,7 +20,9 @@ import {
   useRunResumeMutation,
   useRunStopMutation,
 } from '@/hooks/api/use-runs'
+import { HealLimitationsBanner } from '@/components/heals/heal-review-packet'
 import { buildObservabilityDigest } from '@/lib/heals/observability'
+import { type ReviewPacket } from '@/lib/heals/review-packet'
 import {
   buildSupervisionOverview,
   describeControlError,
@@ -34,6 +36,7 @@ interface HealSupervisionPanelProps {
   readonly repository: Pick<Repository, 'owner' | 'name'> | null | undefined
   readonly onRefresh: () => void
   readonly isRefreshing: boolean
+  readonly reviewPacket?: ReviewPacket | undefined
 }
 
 type ConfirmAction =
@@ -42,12 +45,16 @@ type ConfirmAction =
 type ReasonDialogKind = 'escalate' | 'request_changes' | null
 
 export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNode {
-  const { detail, repository, onRefresh, isRefreshing } = props
+  const { detail, repository, onRefresh, isRefreshing, reviewPacket } = props
   const online = useOnlineStatus()
   const overview = buildSupervisionOverview(detail, repository)
   const controls = getAvailableControls(detail)
   const costDisplay = formatUsageCostDisplay(detail.usage)
   const obsDigest = buildObservabilityDigest(detail.observability)
+  const salientLimitations =
+    reviewPacket?.limitations.filter((item) => item.severity !== 'info') ?? []
+  const latestDecision =
+    reviewPacket?.reviewStatus.latestDecision ?? detail.hitlDecisions?.at(-1) ?? null
 
   const defaultExpanded =
     overview.escalationReason !== null ||
@@ -55,7 +62,8 @@ export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNod
     overview.cancellationReason !== null ||
     overview.hasUntestedCandidate ||
     overview.recoveryCount > 0 ||
-    Boolean(obsDigest?.failureCategoryLabel)
+    Boolean(obsDigest?.failureCategoryLabel) ||
+    obsDigest?.completenessLabel === 'Partial'
 
   const [expanded, setExpanded] = useState(defaultExpanded)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null)
@@ -338,6 +346,38 @@ export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNod
         </div>
       ) : null}
 
+      {reviewPacket ? (
+        <div className="mt-2">
+          <HealLimitationsBanner
+            compact
+            limitations={reviewPacket.limitations}
+            failureClassification={detail.observability?.failureClassification}
+          />
+        </div>
+      ) : null}
+
+      {latestDecision || controls.canDecideHitl ? (
+        <div
+          data-testid="heal-review-audit-summary"
+          className="mt-1.5 flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground"
+        >
+          {latestDecision ? (
+            <span>
+              Latest HITL decision:{' '}
+              <strong className="font-medium text-foreground">{latestDecision.action}</strong> by{' '}
+              <code>{latestDecision.decidedByUserId.slice(0, 8)}</code> at v
+              {latestDecision.runVersion}
+              {latestDecision.reason ? ` — "${latestDecision.reason}"` : ''}
+            </span>
+          ) : (
+            <span>
+              Awaiting authorized human review (v{detail.run.version}): choose Approve &amp; Merge,
+              Request changes, or Abort.
+            </span>
+          )}
+        </div>
+      ) : null}
+
       {expanded ? (
         <div
           data-testid="heal-supervision-details"
@@ -561,7 +601,51 @@ export function HealSupervisionPanel(props: HealSupervisionPanelProps): ReactNod
         isPending={anyPending}
         blockedReason={null}
         onConfirm={() => void runConfirmedAction()}
-      />
+      >
+        {confirmAction?.kind === 'approve' ? (
+          <div
+            data-testid="hitl-approve-audit-context"
+            className="flex flex-col gap-2 border-t border-border/50 px-5 py-3 text-ui-xs"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {detail.prPublication ? (
+                <Badge variant="outline" size="xs">
+                  PR #{detail.prPublication.number}
+                </Badge>
+              ) : null}
+              <Badge variant="muted" size="xs">
+                Version v{detail.run.version}
+              </Badge>
+              {detail.prPublication?.headSha ? (
+                <Badge variant="muted" size="xs">
+                  Head {detail.prPublication.headSha.slice(0, 7)}
+                </Badge>
+              ) : null}
+            </div>
+            {salientLimitations.length > 0 ? (
+              <div
+                role="alert"
+                data-testid="hitl-approve-warnings"
+                className="flex flex-col gap-1 rounded-md border border-warning/40 bg-warning/10 p-2 text-warning-foreground"
+              >
+                <span className="font-medium">Active verification warnings before approving:</span>
+                <ul className="list-disc space-y-0.5 pl-4">
+                  {salientLimitations.map((item) => (
+                    <li key={item.id}>
+                      {item.label}: {item.detail}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="text-muted-foreground">
+                Sandbox checks passed without detected critical warnings. Explicit confirmation is
+                still required.
+              </p>
+            )}
+          </div>
+        ) : null}
+      </ConfirmDestructiveDialog>
 
       <Dialog
         open={reasonDialog !== null}
