@@ -693,6 +693,24 @@ export async function graphStep(
             }
           : { ...run, ...(activeLease ? { lease: activeLease } : {}) }
     tools = deps.createTools(executionRun)
+    // A run that already opened its pull request is past repairing: its publication cannot
+    // change. Started over (its worker died after the PR, or the sync resumed it while the
+    // check was still red), it wrote a new candidate the recorder had to reject, failed, was
+    // resumed, and repaired again, paying for a model call each round. It waits on the pull
+    // request it opened instead.
+    const publishedPr = await tools.recorder.publishedPrNumber()
+    if (publishedPr !== null) {
+      await tools.recorder.audit('run.awaiting_review', {
+        prNumber: publishedPr,
+        reason: 'recovered_after_publication',
+      })
+      await deps.markFinished(runId, 'awaiting_hitl', undefined, activeLease)
+      helpers.logger.info('graph_step: run already opened its pull request; awaiting review', {
+        runId,
+        prNumber: publishedPr,
+      })
+      return
+    }
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
     const isStopped = deps.isStopped

@@ -701,6 +701,20 @@ export const createNodes = (deps: AgentDependencies) => {
         if (existingPr) {
           const preflightOutcome = await dispatchPullRequestOutcome(existingPr, 'preflight')
           if (preflightOutcome) return preflightOutcome
+          // The run's own branch already has an open pull request: an earlier attempt opened
+          // it and died before recording it. This attempt's candidate is a different commit,
+          // and the bot may replace its own branch, so pushing would change what the open pull
+          // request shows after it was opened, under its reviewer, to a commit no publication
+          // records (a merge then refuses it). The pull request already holds a candidate the
+          // sandbox passed. A conflict repair is different: it is meant to push onto the open
+          // pull request it repairs, and one the bot closed is reopened below.
+          if (state.kind !== 'conflict' && existingPr.state === 'open') {
+            return failClosedReview(
+              existingPr,
+              'recovered_existing_pr',
+              'An earlier attempt of this heal already opened this pull request; review it there.',
+            )
+          }
         }
 
         // One push, after the pass. See docs/performance.md.
