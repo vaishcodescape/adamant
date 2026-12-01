@@ -24,18 +24,21 @@ const SHIM = /\.(?:cmd|bat)$/i
  * The script an npm or pnpm Windows shim (`codex.cmd`, `claude.cmd`) runs, or null when the file
  * is not one. The shims end in a line like `"%_prog%" "%dp0%\node_modules\…\cli.js" %*`; the last
  * quoted path under the shim's own folder on the line that passes `%*` along is the target.
+ * pnpm quotes that script as an absolute path when the store is on another drive, with no `%dp0%`.
  */
 export function shimTarget(shimPath: string, text: string): string | null {
   const folder = win32.dirname(shimPath)
   for (const line of text.split(/\r?\n/).reverse()) {
     if (!line.includes('%*')) continue
     const quoted = [...line.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? '')
-    const target = quoted
-      .filter((token) => /%~?dp0%?/i.test(token) && !/node\.exe$/i.test(token))
-      .at(-1)
-    if (target === undefined) continue
-    const relative = target.replace(/%~?dp0%?[\\/]?/i, '').replace(/[\\/]/g, '\\')
-    return win32.normalize(win32.join(folder, relative))
+    const candidates = quoted.filter((token) => !/node\.exe$/i.test(token))
+    const relative = candidates.filter((token) => /%~?dp0%?/i.test(token)).at(-1)
+    if (relative !== undefined) {
+      const rest = relative.replace(/%~?dp0%?[\\/]?/i, '').replace(/[\\/]/g, '\\')
+      return win32.normalize(win32.join(folder, rest))
+    }
+    const absolute = candidates.filter((token) => win32.isAbsolute(token)).at(-1)
+    if (absolute !== undefined) return win32.normalize(absolute)
   }
   return null
 }

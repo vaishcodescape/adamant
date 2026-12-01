@@ -3,7 +3,7 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from 'nod
 import { readlink } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { type DetectedShell } from '@adamant/desktop-contract'
-import { detectShells } from './shells.mjs'
+import { detectShells, fileCanRun } from './shells.mjs'
 import { parseLsofCwd } from './tracking.mjs'
 
 /** The reads from this machine that the terminal rules are handed. Nothing here runs a shell. */
@@ -11,13 +11,7 @@ import { parseLsofCwd } from './tracking.mjs'
 const CWD_PROBE_TIMEOUT_MS = 2_000
 
 function isExecutableFile(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) return false
-    accessSync(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
+  return fileCanRun(path, process.platform, statSync, (file) => accessSync(file, constants.X_OK))
 }
 
 function realPath(path: string): string {

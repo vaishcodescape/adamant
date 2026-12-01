@@ -21,6 +21,7 @@ import {
   forStep,
   packageInstalls,
   sandboxCommands,
+  workspaceInstructions,
 } from '../../server/orchestrator/cli-harness.ts'
 import { composeAgentTaskPrompt, type TaskContext } from '../../server/orchestrator/contract.ts'
 
@@ -147,6 +148,43 @@ describe('CLI invocation for the harness loop', () => {
     })
     assert.ok(codex.args.includes('sandbox_workspace_write.network_access=true'))
     assert.ok(PACKAGE_REGISTRIES.every((host) => !host.includes('/')))
+  })
+
+  it('tunes each access level as a coding agent', () => {
+    const full = workspaceInstructions(
+      composeAgentTaskPrompt({ text: 'Fix sum', mode: 'agent', access: 'full_access' }),
+      'full',
+    )
+    assert.match(full, /coding agent/)
+    assert.match(full, /smallest complete change/)
+    assert.match(full, /Do not claim a check passed unless you ran it and it passed/)
+    assert.match(full, /Do not push, open a pull request, or merge/)
+    assert.match(full, /This turn has full access/)
+
+    const edit = workspaceInstructions(
+      composeAgentTaskPrompt({ text: 'Fix sum', mode: 'agent', access: 'auto_accept_edits' }),
+      null,
+    )
+    assert.match(edit, /You cannot run commands on this turn/)
+    assert.match(edit, /do not claim you ran it/)
+    assert.doesNotMatch(edit, /This turn has full access/)
+
+    const plan = workspaceInstructions(
+      composeAgentTaskPrompt({ text: 'How does sum work?', mode: 'plan', access: 'full_access' }),
+      'read',
+    )
+    assert.match(plan, /When it forbids edits, investigate and answer/)
+    assert.match(plan, /readable on this turn/)
+    assert.doesNotMatch(plan, /You cannot run commands/)
+    assert.doesNotMatch(plan, /This turn has full access/)
+
+    const debug = composeAgentTaskPrompt({
+      text: 'sum is wrong',
+      mode: 'debug',
+      access: 'full_access',
+    })
+    assert.match(debug, /Reproduce the bug before editing the fix/)
+    assert.match(debug, /remove every temporary line/)
   })
 
   it('reads the access a workspace prompt was composed with', () => {
@@ -440,7 +478,7 @@ describe('the CLI heal loop', () => {
       kind: 'cd',
     })
     assert.match(prompt, /deployment \(CD\) failure/)
-    assert.match(prompt, /Dockerfile, vercel\.json, netlify\.toml, fly\.toml/)
+    assert.match(prompt, /Dockerfile, docker-compose, vercel\.json, netlify\.toml, fly\.toml/)
     assert.match(prompt, /secrets are off-limits/)
   })
 })

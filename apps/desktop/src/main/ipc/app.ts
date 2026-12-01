@@ -1,4 +1,4 @@
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { cpus, freemem, homedir, totalmem } from 'node:os'
 import { app, shell } from 'electron'
 import { handle } from './handle'
@@ -14,7 +14,7 @@ import * as api from '../api-client'
 import { savedAppIcon, setAppIcon } from '../app-icon'
 import { requireAppIconId } from '../app-icon-id.mjs'
 import { logFilePath, readLogTail } from '../log-file'
-import { detectProviders, providerSearchDirs } from '../providers-detect.mjs'
+import { detectProviders, isProviderBinary, providerSearchDirs } from '../providers-detect.mjs'
 import { summarizeResourceUsage } from '../resource-usage.mjs'
 import { getLocalSettingsSnapshot, setLocalSettingValue } from '../local-settings-file'
 import { localSettingEntry } from '../local-settings.mjs'
@@ -23,12 +23,12 @@ import { setSleepBlocked } from '../system-power'
 import { requestMicrophoneAccess, transcribeRecording } from '../voice-input'
 
 function isExecutable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
+  return isProviderBinary(
+    path,
+    process.platform,
+    (file) => statSync(file),
+    (file) => accessSync(file, constants.X_OK),
+  )
 }
 
 export function registerAppIpc(): void {

@@ -25,18 +25,55 @@ export interface Semver {
   minor: number
   patch: number
   prerelease?: string | undefined
+  build?: string | undefined
 }
+
+const PACKAGE_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 
 export function parseSemver(v: string): Semver | null {
   const clean = v.trim().replace(/^[v^~>=<]+/, '')
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(clean)
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/.exec(clean)
   if (!match) return null
   return {
     major: parseInt(match[1] ?? '0', 10),
     minor: parseInt(match[2] ?? '0', 10),
     patch: parseInt(match[3] ?? '0', 10),
     prerelease: match[4],
+    ...(match[5] !== undefined ? { build: match[5] } : {}),
   }
+}
+
+/** `v1.2.3` and `1.2.3` become the spelling a vulnerability heal is allowed to install. */
+export function canonicalPackageVersion(value: string): string | null {
+  const parsed = parseSemver(value)
+  if (!parsed) return null
+  const version = `${String(parsed.major)}.${String(parsed.minor)}.${String(parsed.patch)}${
+    parsed.prerelease ? `-${parsed.prerelease}` : ''
+  }${parsed.build ? `+${parsed.build}` : ''}`
+  return PACKAGE_VERSION.test(version) ? version : null
+}
+
+/** Numeric prerelease identifiers compare as numbers: `beta.10` is newer than `beta.2`. */
+function comparePrerelease(a: string, b: string): number {
+  const left = a.split('.')
+  const right = b.split('.')
+  const length = Math.max(left.length, right.length)
+  for (let index = 0; index < length; index += 1) {
+    const partA = left[index]
+    const partB = right[index]
+    if (partA === undefined) return -1
+    if (partB === undefined) return 1
+    const numericA = /^[0-9]+$/.test(partA)
+    const numericB = /^[0-9]+$/.test(partB)
+    if (numericA && numericB) {
+      const diff = Number(partA) - Number(partB)
+      if (diff !== 0) return diff
+      continue
+    }
+    if (numericA !== numericB) return numericA ? -1 : 1
+    if (partA !== partB) return partA < partB ? -1 : 1
+  }
+  return 0
 }
 
 export function compareSemver(aStr: string, bStr: string): number {
@@ -50,7 +87,7 @@ export function compareSemver(aStr: string, bStr: string): number {
 
   if (!a.prerelease && b.prerelease) return 1
   if (a.prerelease && !b.prerelease) return -1
-  if (a.prerelease && b.prerelease) return a.prerelease.localeCompare(b.prerelease)
+  if (a.prerelease && b.prerelease) return comparePrerelease(a.prerelease, b.prerelease)
 
   return 0
 }
@@ -150,9 +187,11 @@ export function resolveLowestFixedVersion(
     }
   }
 
-  const validFixes = fixedVersions.filter(
-    (fix) => parseSemver(fix) !== null && compareSemver(fix, installedVersion) > 0,
-  )
+  const validFixes = fixedVersions.flatMap((fix) => {
+    const canonical = canonicalPackageVersion(fix)
+    if (canonical === null || compareSemver(canonical, installedVersion) <= 0) return []
+    return [canonical]
+  })
   if (validFixes.length === 0) return null
 
   validFixes.sort(compareSemver)

@@ -2136,6 +2136,11 @@ export interface RepositoryActivity {
   checks: {
     id: string
     name: string
+    /**
+     * Workflow file, when GitHub sent one. A run's name is often the commit message, so CI and
+     * CD on the same push would otherwise be one row.
+     */
+    workflow: string | null
     sha: string
     branch: string | null
     status: string

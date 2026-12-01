@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { VulnerabilityRepairSchema } from '@adamant/contract'
 import {
   compareSemver,
   parseSemver,
@@ -60,6 +61,45 @@ describe('Semver comparison and fix resolution', () => {
     assert.equal(resolveLowestFixedVersion(vuln, 'pkg', '2.2.0'), '3.0.2')
     // For 3.1.0: no candidate fix > 3.1.0 -> null
     assert.equal(resolveLowestFixedVersion(vuln, 'pkg', '3.1.0'), null)
+  })
+
+  it('orders numeric prerelease identifiers and keeps a prefixed fix the heal schema accepts', () => {
+    assert.equal(compareSemver('1.0.0-beta.10', '1.0.0-beta.2') > 0, true)
+    assert.equal(compareSemver('1.0.0', '1.0.0-beta.10') > 0, true)
+
+    const vuln: OsvVulnerability = {
+      id: 'TEST-2',
+      affected: [
+        {
+          package: { name: 'pkg', ecosystem: 'npm' },
+          ranges: [
+            {
+              type: 'SEMVER',
+              events: [{ introduced: '1.0.0-beta.1' }, { fixed: 'v1.2.3' }],
+            },
+            {
+              type: 'SEMVER',
+              events: [{ introduced: '1.0.0-beta.1' }, { fixed: '1.0.0-beta.10' }],
+            },
+          ],
+        },
+      ],
+    }
+    assert.equal(resolveLowestFixedVersion(vuln, 'pkg', '1.0.0-beta.2'), '1.0.0-beta.10')
+    const fixed = resolveLowestFixedVersion(vuln, 'pkg', '1.0.0')
+    assert.equal(fixed, '1.2.3')
+    const parsed = VulnerabilityRepairSchema.safeParse({
+      findingId: 'finding-1',
+      packageName: 'pkg',
+      installedVersion: '1.0.0',
+      fixedVersion: fixed,
+      advisoryId: 'GHSA-test',
+      cveAliases: [],
+      severity: 'high',
+      targetBranch: 'main',
+      targetSha: 'a'.repeat(40),
+    })
+    assert.equal(parsed.success, true)
   })
 })
 

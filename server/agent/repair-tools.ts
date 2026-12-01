@@ -20,12 +20,19 @@ const MAX_TRY_OUTPUT_CHARS = 8_000
 const clip = (line: string) =>
   line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line
 
+/** A repository-relative path. Backslashes are separators. Drive and absolute paths are refused. */
+export function isRepositoryRelativePath(value: string): boolean {
+  const normalized = value.replace(/\\/g, '/')
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return false
+  return normalized.length > 0 && !normalized.split('/').includes('..')
+}
+
 const repoPath = z
   .string()
   .min(1)
   .max(500)
   .refine(
-    (path) => !path.startsWith('/') && !path.includes('\\') && !path.split('/').includes('..'),
+    isRepositoryRelativePath,
     'Use a path relative to the repository, without parent traversal',
   )
 
@@ -58,7 +65,9 @@ export class WorkbenchLock {
 export function readTools(bench: Workbench): StructuredTool[] {
   const listFiles = tool(
     async ({ under }) => {
-      const prefix = under ? under.replace(/^\.\//, '').replace(/\/?$/, '/') : ''
+      const prefix = under
+        ? under.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/?$/, '/')
+        : ''
       const files = (await bench.listFiles()).filter(
         (file) => file.startsWith(prefix) && !isSensitiveRepositoryFile(file),
       )

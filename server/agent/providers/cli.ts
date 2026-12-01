@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { PROVIDER_BINARIES, type HealEffort, type HealProvider } from '@adamant/contract'
+import { type HealEffort, type HealProvider } from '@adamant/contract'
 import { CONTROL_TOKEN_ENV } from './control-env.ts'
+import { cliHome, cliSearchDirs, isProviderBinary, resolveProviderBinary } from './cli-search.ts'
 import {
   DETACH_FOR_TREE_KILL,
   killTree,
@@ -12,28 +13,15 @@ import {
   type LaunchPlan,
 } from '../../shared/process.ts'
 
-/**
- * PATH, then the places these CLIs install to that a service's PATH often leaves out. Mirrors
- * `providerSearchDirs` in apps/desktop/src/main/providers-detect.mts.
- */
-export function cliSearchDirs(env: NodeJS.ProcessEnv, home: string, platform: string): string[] {
-  const separator = platform === 'win32' ? ';' : ':'
-  const fromPath = (env.PATH ?? '').split(separator).filter((dir) => dir.length > 0)
-  const extra =
-    platform === 'win32'
-      ? [`${home}\\AppData\\Roaming\\npm`, `${home}\\.local\\bin`]
-      : [`${home}/.local/bin`, `${home}/.claude/local`, '/opt/homebrew/bin', '/usr/local/bin']
-  return [...new Set([...fromPath, ...extra])]
-}
+export { cliSearchDirs } from './cli-search.ts'
 
 function executable(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) return false
-    accessSync(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
+  return isProviderBinary(
+    path,
+    process.platform,
+    (file) => statSync(file),
+    (file) => accessSync(file, constants.X_OK),
+  )
 }
 
 /** The provider's CLI on this machine, or null. `ADAMANT_<PROVIDER>_CLI` names one explicitly. */
@@ -41,21 +29,18 @@ export function findCli(
   provider: HealProvider,
   env: NodeJS.ProcessEnv = process.env,
   exists: (path: string) => boolean = executable,
+  platform: string = process.platform,
 ): string | null {
   if (provider === 'openrouter') return null
   const configured = env[`ADAMANT_${provider.toUpperCase()}_CLI`]?.trim()
   if (configured) return exists(configured) ? configured : null
-  const platform = process.platform
-  const base = PROVIDER_BINARIES[provider]
-  // A native binary first: it starts directly, where an npm shim has to be resolved to its script.
-  const names = platform === 'win32' ? [`${base}.exe`, `${base}.cmd`, base] : [base]
-  for (const dir of cliSearchDirs(env, env.HOME ?? homedir(), platform)) {
-    for (const name of names) {
-      const candidate = join(dir, name)
-      if (exists(candidate)) return candidate
-    }
-  }
-  return null
+  return resolveProviderBinary(
+    provider,
+    cliSearchDirs(env, cliHome(env, homedir()), platform),
+    platform,
+    exists,
+    join,
+  )
 }
 
 const SHARED_ENV = [

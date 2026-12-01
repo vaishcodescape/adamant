@@ -30,6 +30,26 @@ const LOGIN_FLAG_SHELLS = ['zsh', 'bash', 'fish', 'sh', 'ksh', 'dash', 'tcsh', '
 
 const MAX_SHELLS = 32
 
+/**
+ * Whether this path is a file the user can start. Windows has no Unix execute bit, and `X_OK`
+ * there rejects shells that are installed and runnable.
+ */
+export function fileCanRun(
+  file: string,
+  platform: string,
+  stat: (file: string) => { isFile(): boolean },
+  access: (file: string) => void,
+): boolean {
+  try {
+    if (!stat(file).isFile()) return false
+    if (platform === 'win32') return true
+    access(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** The program's name without its folder, and on Windows without `.exe` or its case. */
 export function shellName(path: string, platform: string): string {
   const base = path.split(platform === 'win32' ? /[\\/]/ : '/').pop() ?? ''

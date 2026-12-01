@@ -40,6 +40,14 @@ export function failingBranches(
     })
 }
 
+/**
+ * CI and CD on one push often share a commit-message title and a branch. The workflow file is
+ * the row; without one, the run title is all GitHub gave us.
+ */
+function checkIdentity(check: Check): string {
+  return check.workflow ?? check.name
+}
+
 /** Newest result per workflow/branch; an older failure cannot override a successful rerun. */
 export function repositoryHealth(activity: RepositoryActivity | undefined) {
   const checks = [...(activity?.checks ?? [])].sort((a, b) =>
@@ -47,7 +55,7 @@ export function repositoryHealth(activity: RepositoryActivity | undefined) {
   )
   const latest = new Map<string, RepositoryActivity['checks'][number]>()
   for (const check of checks) {
-    const key = `${check.name}:${check.branch ?? ''}`
+    const key = `${checkIdentity(check)}:${check.branch ?? ''}`
     if (!latest.has(key)) latest.set(key, check)
   }
   const current = [...latest.values()]
@@ -63,7 +71,7 @@ export function repositoryHealth(activity: RepositoryActivity | undefined) {
         checks.some(
           (previous) =>
             previous.id !== check.id &&
-            previous.name === check.name &&
+            checkIdentity(previous) === checkIdentity(check) &&
             previous.branch === check.branch &&
             FAILED.has(previous.conclusion ?? ''),
         ),

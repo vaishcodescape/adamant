@@ -89,6 +89,7 @@ describe('agent fix queue', () => {
     const check = {
       id: 'c1',
       name: 'test (node 22)',
+      workflow: null,
       sha: '0123456789abcdef',
       branch: 'main',
       status: 'completed',

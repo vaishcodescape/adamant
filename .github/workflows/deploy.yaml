@@ -1,4 +1,7 @@
-name: Deploy
+name: CD
+# The default run title is the commit message, which CI uses too. A fixed title keeps
+# this workflow's runs from looking like another CI run.
+run-name: CD
 
 # Ships the backend to the VPS once CI passes on main. The runner only decides
 # whether to deploy and then runs deploy/deploy.sh over SSH; the server fetches
@@ -13,6 +16,8 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  # A pull request shows this workflow in the checks list. It does not deploy.
+  pull_request:
   workflow_dispatch:
     inputs:
       ref:
@@ -22,14 +27,25 @@ on:
 
 # One deploy at a time. A newer pending run replaces an older pending one, so
 # the latest commit wins; a deploy already under way is never cancelled.
+# Pull-request visibility checks use their own group so they do not wait on production.
 concurrency:
-  group: deploy-production
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('cd-pr-{0}', github.ref) || 'deploy-production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Present on pull requests so CD is a visible check. Deploy stays on main, after CI.
+  visible:
+    name: CD (deploy runs on main)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Deploy runs from main
+        run: echo "CD deploys this repository's main branch after CI succeeds. Pull requests do not deploy."
+
   plan:
     name: Plan
     # Only pushes to this repository's main, not a pull request whose branch is called main.

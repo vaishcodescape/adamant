@@ -66,6 +66,83 @@ describe('repository activity', () => {
     assert.equal(health.performance[0]?.conclusion, 'success')
     assert.equal(health.conflicts.length, 1)
   })
+  it('keeps CI and CD as separate rows when a push gives them the same title', async () => {
+    const activity = await loadRepositoryActivity(
+      'acme',
+      'repo',
+      async (endpoint) =>
+        endpoint.includes('/commits')
+          ? []
+          : {
+              workflow_runs: [
+                {
+                  ...check,
+                  id: 1,
+                  name: 'Ship the fix',
+                  path: '.github/workflows/ci.yaml',
+                  conclusion: 'failure',
+                },
+                {
+                  ...check,
+                  id: 2,
+                  name: 'Ship the fix',
+                  path: '.github/workflows/deploy.yaml@refs/heads/main',
+                  conclusion: 'success',
+                  html_url: 'https://github.com/acme/repo/actions/runs/2',
+                  updated_at: '2026-11-11T11:00:00Z',
+                },
+              ],
+            },
+      async () => [],
+    )
+    assert.deepEqual(
+      activity.checks.map((item) => item.workflow),
+      ['.github/workflows/ci.yaml', '.github/workflows/deploy.yaml'],
+    )
+    const health = repositoryHealth(activity)
+    assert.equal(health.current.length, 2)
+    assert.deepEqual(
+      health.openFailures.map((item) => item.workflow),
+      ['.github/workflows/ci.yaml'],
+    )
+  })
+
+  it('lets a newer run of the same workflow replace an older failure', () => {
+    const health = repositoryHealth({
+      checks: [
+        {
+          id: '1',
+          name: 'Old subject',
+          workflow: '.github/workflows/ci.yaml',
+          sha: 'a'.repeat(40),
+          branch: 'main',
+          status: 'completed',
+          conclusion: 'failure',
+          url: 'https://github.com/acme/repo/actions/runs/1',
+          updatedAt: '2026-11-11T10:00:00Z',
+        },
+        {
+          id: '2',
+          name: 'New subject',
+          workflow: '.github/workflows/ci.yaml',
+          sha: 'b'.repeat(40),
+          branch: 'main',
+          status: 'completed',
+          conclusion: 'success',
+          url: 'https://github.com/acme/repo/actions/runs/2',
+          updatedAt: '2026-11-11T11:00:00Z',
+        },
+      ],
+      commits: [],
+      pullRequests: [],
+      errors: [],
+      checkedAt: '2026-11-11T12:00:00Z',
+    })
+    assert.equal(health.current.length, 1)
+    assert.equal(health.current[0]?.id, '2')
+    assert.equal(health.openFailures.length, 0)
+  })
+
   it('rejects activity linking outside the connected repository', async () => {
     await assert.rejects(
       loadRepositoryActivity(

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { VulnerabilityRepairSchema } from '@adamant/contract'
 import { createSecurityRoute, type SecurityRepository } from '../../server/api/routes/security.ts'
 import { type Db } from '../../server/db/client.ts'
 import { type WebhookStore } from '../../server/api/services/webhookStore.ts'
@@ -222,6 +223,23 @@ describe('Security API routes: Step 3.5', () => {
     assert.ok(body.error.includes('No fixed version available'))
   })
 
+  it('POST queues a heal when the stored fix is a prefixed semver', async () => {
+    const { db } = fakeDb([
+      [findingRow({ installedVersion: 'v4.17.20', fixedVersion: 'v4.17.21' })],
+      [{ total: 0 }],
+    ])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 201)
+    const repair = queued[0]?.vulnerabilityRepair
+    assert.equal(VulnerabilityRepairSchema.safeParse(repair).success, true)
+    assert.equal(repair?.installedVersion, '4.17.20')
+    assert.equal(repair?.fixedVersion, '4.17.21')
+  })
+
   it('POST /repositories/:id/vulnerabilities/:findingId/fix queues a run and marks finding fixing', async () => {
     const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }]])
     const { store, queued } = fakeWebhookStore((runId) => runId)
@@ -237,6 +255,7 @@ describe('Security API routes: Step 3.5', () => {
     assert.equal(queued[0]?.idempotencyKey, `security:${FINDING_ID}:${SHA}`)
     assert.equal(queued[0]?.vulnerabilityRepair?.packageName, 'lodash')
     assert.equal(queued[0]?.vulnerabilityRepair?.fixedVersion, '4.17.21')
+    assert.equal(VulnerabilityRepairSchema.safeParse(queued[0]?.vulnerabilityRepair).success, true)
     assert.equal(queued[0]?.vulnerabilityRepair?.targetBranch, 'main')
     assert.equal(updates.length, 1)
     assert.equal(updates[0]?.status, 'fixing')
@@ -307,6 +326,50 @@ describe('Security API routes: Step 3.5', () => {
     assert.equal(body.findings[0]?.cweId, 'CWE-22')
     assert.equal(body.findings[0]?.reproduced, true)
     assert.equal(body.findings[0]?.oracleStatus, 'passed')
+  })
+
+  it('GET says a stale scan is queued so the panel keeps polling', async () => {
+    const asked: string[] = []
+    const stale = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    const { db } = fakeDb([
+      [findingRow()],
+      [{ status: 'complete', scannedSha: SHA, error: null, finishedAt: stale }],
+    ])
+    const route = createSecurityRoute({
+      db,
+      findRepository,
+      requestScan: async (id) => void asked.push(id),
+    })
+
+    const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
+
+    assert.equal(res.status, 200)
+    const body = (await res.json()) as {
+      findings: unknown[]
+      scan: { status: string; error: string | null }
+    }
+    assert.equal(body.findings.length, 1)
+    assert.equal(body.scan.status, 'queued')
+    assert.equal(body.scan.error, null)
+    assert.deepEqual(asked, [REPO_ID])
+  })
+
+  it('GET leaves a fresh scan complete and does not ask again', async () => {
+    const asked: string[] = []
+    const { db } = fakeDb([
+      [],
+      [{ status: 'complete', scannedSha: SHA, error: null, finishedAt: new Date() }],
+    ])
+    const route = createSecurityRoute({
+      db,
+      findRepository,
+      requestScan: async (id) => void asked.push(id),
+    })
+
+    const res = await route.request(`/repositories/${REPO_ID}/vulnerabilities`)
+    const body = (await res.json()) as { scan: { status: string } }
+    assert.equal(body.scan.status, 'complete')
+    assert.deepEqual(asked, [])
   })
 
   it('GET asks for a scan when the repository has no findings yet, once per cooldown', async () => {

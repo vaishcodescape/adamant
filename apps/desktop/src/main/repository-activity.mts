@@ -12,7 +12,16 @@ const Check = z.object({
   conclusion: z.string().nullable(),
   html_url: z.url(),
   updated_at: z.string(),
+  // GitHub appends `@refs/heads/...` when the run used a workflow from another ref.
+  path: z.string().optional(),
 })
+
+/** The workflow file, without a ref suffix. Run titles repeat the commit message. */
+function workflowFile(path: string | undefined): string | null {
+  const file = path?.split('@')[0]?.trim() ?? ''
+  return file.length > 0 ? file.slice(0, 300) : null
+}
+
 const Commit = z.object({
   sha: z.string(),
   html_url: z.url(),
@@ -203,6 +212,7 @@ export async function loadRepositoryActivity(
         ? checks.value.workflow_runs.map((row) => ({
             id: String(row.id),
             name: redactText(row.name ?? 'Workflow').slice(0, 300),
+            workflow: workflowFile(row.path),
             sha: row.head_sha,
             branch: row.head_branch,
             status: row.status,

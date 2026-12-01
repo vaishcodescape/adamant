@@ -5,8 +5,10 @@ import * as path from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { normalizePatch } from '../../server/agent/patch.ts'
 import {
+  askpassScript,
   assertAllowed,
   execGit,
+  gitProcessEnv,
   GitWorkspace,
   type ExecGit,
   type ExecResult,
@@ -48,6 +50,31 @@ async function workspace(exec: ExecGit, runId = 'run-1') {
     exec,
   })
 }
+
+describe('git subprocess environment', () => {
+  it('uses the Windows null device and does not fall back to a POSIX PATH', () => {
+    const env = gitProcessEnv('C:\\work', { platform: 'win32', path: null })
+    assert.equal(env.GIT_CONFIG_GLOBAL, 'NUL')
+    assert.equal(env.GIT_CONFIG_VALUE_0, 'NUL')
+    assert.equal(env.PATH, '')
+    const kept = gitProcessEnv('C:\\work', { platform: 'win32', path: 'C:\\Windows\\System32' })
+    assert.equal(kept.PATH, 'C:\\Windows\\System32')
+    assert.equal(kept.GIT_CONFIG_GLOBAL, 'NUL')
+    const unix = gitProcessEnv('/work', { platform: 'linux', path: null })
+    assert.equal(unix.GIT_CONFIG_GLOBAL, '/dev/null')
+    assert.equal(unix.GIT_CONFIG_VALUE_0, '/dev/null')
+    assert.equal(unix.PATH, '/usr/bin:/bin')
+  })
+
+  it('uses a cmd helper on Windows because a shell script cannot run', () => {
+    const win = askpassScript('win32')
+    assert.equal(win.filename, 'askpass.cmd')
+    assert.equal(win.body.includes('#!/bin/sh'), false)
+    assert.equal(win.body.includes('ghs_'), false)
+    assert.match(win.body, /ADAMANT_GIT_TOKEN/)
+    assert.equal(askpassScript('linux').filename, 'askpass.sh')
+  })
+})
 
 describe('git allowlist', () => {
   afterEach(async () => {
@@ -184,7 +211,7 @@ describe('GitWorkspace', () => {
     assert.equal(unauthenticated?.env.ADAMANT_GIT_TOKEN, undefined)
     assert.equal(unauthenticated?.env.GIT_ASKPASS, undefined)
     assert.equal(authenticated?.env.ADAMANT_GIT_TOKEN, 'ghs_installationtokenvalue')
-    assert.match(String(authenticated?.env.GIT_ASKPASS), /askpass\.sh$/)
+    assert.match(String(authenticated?.env.GIT_ASKPASS), /askpass\.(sh|cmd)$/)
     assert.equal(authenticated?.env.GIT_TERMINAL_PROMPT, '0')
 
     const helper = await fs.readFile(String(authenticated?.env.GIT_ASKPASS), 'utf8')

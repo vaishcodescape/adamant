@@ -247,10 +247,11 @@ export function withoutSkipped(
 }
 
 const AGENT_MODE_LEAD = {
-  agent: 'Make the change the user asked for. Keep it the smallest complete edit.',
-  plan: 'Investigate the checkout and return a concrete plan with file:line evidence and the exact changes you would make. Wait for approval before editing.',
+  agent:
+    'Make the change the user asked for. Keep it the smallest complete edit that matches the surrounding code. Do not refactor unrelated code.',
+  plan: 'Investigate the checkout and return a concrete plan: the files to change, the change in each, and the command that would verify it, with file:line evidence. Wait for approval before editing.',
   debug:
-    'Reproduce the described bug from the code, find the cause with file:line evidence, and make the smallest fix. Do not weaken tests.',
+    'Reproduce the bug before editing the fix. State the hypothesis, find the cause with file:line evidence, make the smallest fix, and confirm it. Add temporary logging only when the existing evidence is not enough, and remove every temporary line before you finish. Do not weaken tests.',
   'multi-task': `Split the request into independent tasks that can run in parallel, each with its own scope. Explain the split briefly, then finish with exactly one fenced block tagged \`tasks\` holding a JSON array of up to ${String(MAX_PLAN_TASKS)} objects: {"name": "lowercase-kebab-name", "prompt": "everything that task needs, self-contained", "dependsOn": ["names of tasks that must finish first"]}. Leave dependsOn out for tasks that can start at once. Nothing runs until the user confirms.`,
 } as const
 

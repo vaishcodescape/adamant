@@ -105,13 +105,18 @@ containers pick it up.
 
 ## Continuous deployment
 
-`.github/workflows/deploy.yaml` deploys automatically. When CI passes on a push to `main`,
+The CD workflow (`.github/workflows/deploy.yaml`, named **CD** in the Actions tab) deploys
+automatically. It is its own workflow, not a job of CI. When CI passes on a push to `main`,
 it reads the commit the server is running (`.adamant/deployed-image`) and, if anything the
 backend is built from changed since then (`server/`, `packages/contract/`, the `Dockerfile`,
 `docker-compose.yml`, `deploy/`, the lockfile and workspace manifests), runs
 `deploy/deploy.sh <sha>` on the VPS over SSH. Pushes that touch only the desktop app, docs or
 tests do not restart anything. A failed deploy rolls back on the server as above and fails the
 workflow run.
+
+Pull requests do not deploy. They run one successful check, "CD (deploy runs on main)", so
+the pipeline is on the pull request instead of disappearing. The deploy itself still waits
+for CI to succeed on a push to this repository's `main`.
 
 A deploy that changes `server/db/drizzle` (a new migration) waits for approval on the
 `production-migrations` environment before it runs: a rollback restores the previous image
@@ -125,7 +130,7 @@ to finish the heals it is running before it is stopped; queued jobs wait in Post
 new worker. Big features should ship dark (merged but switched off) so `main` stays
 deployable.
 
-To ship a fix from somewhere other than `main`, run the workflow by hand (Actions → Deploy →
+To ship a fix from somewhere other than `main`, run the workflow by hand (Actions → CD →
 Run workflow, or `gh workflow run deploy.yaml -f ref=<branch|tag|sha>`). A manual run always
 deploys and does not wait for CI. The next green push to `main` deploys `main` again.
 

@@ -9,6 +9,7 @@ import {
   cancelScan,
   createScanCache,
   readScan,
+  sameScanPath,
   startScan,
   type ScanFolder,
 } from './performance-scan-reader.mjs'
@@ -23,7 +24,7 @@ async function registeredFolder(value: unknown): Promise<ScanFolder> {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096) {
     throw new Error('Choose a folder to scan')
   }
-  if (!registeredWorkspacePaths().includes(value)) {
+  if (!registeredWorkspacePaths().some((entry) => sameScanPath(entry, value))) {
     throw new Error('That folder is not in your list.')
   }
   const [headSha, root] = await Promise.all([headOf(value), realpath(value).catch(() => value)])

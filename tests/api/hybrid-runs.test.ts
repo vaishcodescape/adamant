@@ -660,3 +660,73 @@ describe('POST /runs/:id/events via route', () => {
     assert.equal(body.ingested, 2)
   })
 })
+
+describe('local run kind updates for a deploy classification', () => {
+  it('promotes a local ci heal to cd and leaves a worker heal as ci', async () => {
+    const store = createMemoryRunApiStore()
+    const route = routeFor(store)
+    const created = await route.request('/', {
+      method: 'POST',
+      headers: { ...headers, 'idempotency-key': 'cd-local' },
+      body: JSON.stringify({
+        repositoryId: 'repo-1',
+        sourceSha: 'a'.repeat(40),
+        execution: 'local',
+      }),
+    })
+    assert.equal(created.status, 202)
+    const { run } = (await created.json()) as { run: RunSummary }
+    assert.equal(run.kind, 'ci')
+
+    const updated = await route.request(`/${run.id}/kind`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'cd' }),
+    })
+    assert.equal(updated.status, 200)
+    const classified = (await updated.json()) as RunSummary
+    assert.equal(classified.kind, 'cd')
+
+    const again = await route.request(`/${run.id}/kind`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'cd' }),
+    })
+    assert.equal(again.status, 200)
+    assert.equal(((await again.json()) as RunSummary).kind, 'cd')
+
+    const worker = await route.request('/', {
+      method: 'POST',
+      headers: { ...headers, 'idempotency-key': 'cd-worker' },
+      body: JSON.stringify({
+        repositoryId: 'repo-1',
+        sourceSha: 'b'.repeat(40),
+        execution: 'worker',
+      }),
+    })
+    assert.equal(worker.status, 202)
+    const workerRun = ((await worker.json()) as { run: RunSummary }).run
+    const refused = await route.request(`/${workerRun.id}/kind`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind: 'cd' }),
+    })
+    assert.equal(refused.status, 404)
+    const detail = await store.detail(userId, workerRun.id)
+    assert.equal(detail?.run.kind, 'ci')
+  })
+
+  it('does not reclassify a local conflict repair as a deploy', async () => {
+    const store = createMemoryRunApiStore()
+    const created = await store.create({
+      repositoryId: 'repo-1',
+      sourceSha: 'c'.repeat(40),
+      idempotencyKey: 'conflict:1',
+      userId,
+      execution: 'local',
+    })
+    assert.equal(created.run.kind, 'conflict')
+    assert.equal(await store.setLocalRunKind?.(userId, created.run.id), null)
+    assert.equal((await store.detail(userId, created.run.id))?.run.kind, 'conflict')
+  })
+})

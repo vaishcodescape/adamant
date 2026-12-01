@@ -284,4 +284,137 @@ describe('GUI: HealSurface lifecycle rendering and controls', () => {
     expect((await screen.findAllByText('Deploy still failing')).length).toBeGreaterThan(0)
     expect(screen.getByText('production is still red')).toBeInTheDocument()
   })
+
+  it('shows the deploy journey when the directory says cd and the open detail is still ci', async () => {
+    useHealDirectoryStore.setState({
+      heals: {
+        'run-stale-cd': {
+          runId: 'run-stale-cd',
+          repositoryId: 'repo-1',
+          sourceSha: 'abc1234567890',
+          status: 'running',
+          kind: 'cd',
+          createdAt: '2026-11-29T10:00:00Z',
+          updatedAt: '2026-11-29T10:01:00Z',
+          title: 'demo-app · abc1234',
+        },
+      },
+      repositories: {
+        'repo-1': {
+          id: 'repo-1',
+          owner: 'madhav',
+          name: 'demo-app',
+          defaultBranch: 'main',
+          color: '#888',
+        },
+      },
+    })
+    useHealViewStore.setState({ panel: 'timeline' })
+    const user = userEvent.setup()
+
+    renderWithProviders(<HealSurface runId="run-stale-cd" />, {
+      bridge: {
+        getAuthStatus: vi.fn(async () => signedInUser),
+        getRun: vi.fn(async () => ({
+          run: {
+            id: 'run-stale-cd',
+            repositoryId: 'repo-1',
+            sourceSha: 'abc1234567890',
+            targetBranch: 'main',
+            status: 'running' as const,
+            kind: 'ci' as const,
+            version: 1,
+            createdAt: '2026-11-29T10:00:00Z',
+            updatedAt: '2026-11-29T10:01:00Z',
+          },
+          auditEvents: [
+            {
+              id: 'ev-retrieved',
+              runId: 'run-stale-cd',
+              eventType: 'run.retrieved',
+              payload: {
+                environment: 'production',
+                workflowPath: '.github/workflows/deploy.yml',
+                workflowName: 'Deploy',
+              },
+              actorUserId: null,
+              createdAt: '2026-11-29T10:00:05Z',
+            },
+          ],
+          sandboxResults: [],
+          prPublication: null,
+          latestPatch: null,
+        })),
+      },
+    })
+
+    const pipeline = await screen.findByTestId('heal-pipeline')
+    expect(screen.getByTestId('heal-rail-deploy')).toBeInTheDocument()
+    expect(pipeline).toHaveTextContent('Deploy failed')
+    expect(pipeline).toHaveTextContent('Next deploy')
+    expect(pipeline).not.toHaveTextContent('Retrieve')
+
+    await user.click(screen.getByTestId('heal-rail-deploy'))
+    const panel = await screen.findByTestId('heal-deploy-panel')
+    expect(panel).toHaveTextContent('production')
+    expect(panel).toHaveTextContent('Deploy failed')
+    expect(panel).toHaveTextContent('Next deploy')
+  })
+
+  it('does not show the deploy panel or deploy steps for a ci heal', async () => {
+    useHealDirectoryStore.setState({
+      heals: {
+        'run-ci': {
+          runId: 'run-ci',
+          repositoryId: 'repo-1',
+          sourceSha: 'abc1234567890',
+          status: 'running',
+          kind: 'ci',
+          createdAt: '2026-11-29T10:00:00Z',
+          updatedAt: '2026-11-29T10:01:00Z',
+          title: 'demo-app · abc1234',
+        },
+      },
+      repositories: {},
+    })
+    useHealViewStore.setState({ panel: 'deploy' })
+
+    renderWithProviders(<HealSurface runId="run-ci" />, {
+      bridge: {
+        getAuthStatus: vi.fn(async () => signedInUser),
+        getRun: vi.fn(async () => ({
+          run: {
+            id: 'run-ci',
+            repositoryId: 'repo-1',
+            sourceSha: 'abc1234567890',
+            targetBranch: 'main',
+            status: 'running' as const,
+            kind: 'ci' as const,
+            version: 1,
+            createdAt: '2026-11-29T10:00:00Z',
+            updatedAt: '2026-11-29T10:01:00Z',
+          },
+          auditEvents: [
+            {
+              id: 'ev-1',
+              runId: 'run-ci',
+              eventType: 'run.retrieved',
+              payload: {},
+              actorUserId: null,
+              createdAt: '2026-11-29T10:00:10Z',
+            },
+          ],
+          sandboxResults: [],
+          prPublication: null,
+          latestPatch: null,
+        })),
+      },
+    })
+
+    const pipeline = await screen.findByTestId('heal-pipeline')
+    expect(screen.queryByTestId('heal-rail-deploy')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('heal-deploy-panel')).not.toBeInTheDocument()
+    expect(pipeline).toHaveTextContent('Retrieve')
+    expect(pipeline).not.toHaveTextContent('Next deploy')
+  })
 })

@@ -4,6 +4,7 @@ import {
   cancelScan,
   createScanCache,
   readScan,
+  sameScanPath,
   startScan,
   type ScanFolder,
   type ScanHost,
@@ -16,6 +17,20 @@ const TASK = (n: number) => `00000000-0000-4000-8000-0000000000b${String(n)}`
 const HEAD = 'c'.repeat(40)
 
 const folder: ScanFolder = { folder: 'C:/code/widgets', root: 'C:/code/widgets', headSha: HEAD }
+
+describe('scan folder identity', () => {
+  it('treats Windows spellings of one folder as the same folder', () => {
+    assert.equal(sameScanPath('C:/Code/App', 'c:\\code\\app\\', 'win32'), true)
+    assert.equal(sameScanPath('C:/Code/App', 'c:\\code\\app\\'), true)
+    assert.equal(sameScanPath('\\\\?\\C:\\repo', 'C:\\repo', 'win32'), true)
+    assert.equal(sameScanPath('\\\\?\\C:\\repo', 'C:\\repo'), true)
+    assert.equal(sameScanPath('\\\\?\\UNC\\Server\\share\\repo', '\\\\server\\share\\repo'), true)
+    assert.equal(sameScanPath('C:/code/foo/../widgets', 'C:\\code\\widgets'), true)
+    assert.equal(sameScanPath('C:/repo', 'C:/repo-other', 'win32'), false)
+    assert.equal(sameScanPath('C:/repo', 'C:/repo-other'), false)
+    assert.equal(sameScanPath('/Users/a', '/users/a', 'darwin'), false)
+  })
+})
 
 const report = JSON.stringify({
   findings: [
@@ -157,6 +172,45 @@ describe('performance scan reader', () => {
     const unknown = fakeHost({ repositories: [] })
     assert.equal((await readScan(unknown.host, createScanCache(), folder)).state, 'none')
     assert.deepEqual(unknown.methods, ['repositories'])
+  })
+
+  it('finds a registered folder when only the Windows spelling differs', async () => {
+    const saved = fakeHost({
+      latest: SCAN,
+      repositories: [{ id: REPO, path: 'C:\\code\\Widgets\\' }],
+    })
+    const spelled: ScanFolder = {
+      folder: 'c:/code/widgets',
+      root: '\\\\?\\C:\\code\\widgets',
+      headSha: HEAD,
+    }
+    assert.equal((await readScan(saved.host, createScanCache(), spelled)).state, 'succeeded')
+
+    const other = fakeHost({
+      latest: SCAN,
+      repositories: [{ id: REPO, path: 'C:\\code\\widgets-other' }],
+    })
+    assert.equal((await readScan(other.host, createScanCache(), spelled)).state, 'none')
+  })
+
+  it('starts a scan when git cannot read HEAD', async () => {
+    const { host } = fakeHost({ repositories: [], status: 'running' })
+    const requests: unknown[] = []
+    const recording: ScanHost = {
+      request: async (request) => {
+        requests.push(request)
+        return host.request(request)
+      },
+    }
+    const scan = await startScan(recording, createScanCache(), { ...folder, headSha: null })
+    assert.equal(scan.headSha, null)
+    assert.notEqual(scan.state, 'none')
+    const start = requests.find(
+      (request) => (request as { method: string }).method === 'start',
+    ) as {
+      input: { idempotencyKey: string }
+    }
+    assert.match(start.input.idempotencyKey, /^perf:head:\d+$/)
   })
 
   it('leaves finishedAt empty while the scan runs', async () => {

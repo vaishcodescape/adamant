@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
+import { relativeInsideRoot } from '../shared/worktree-path.ts'
 import { type GitProvider, type PullRequestRef } from './deps.ts'
 import { runGit, secureGitEnv } from './local-workspace.ts'
 import {
@@ -11,6 +12,18 @@ import {
 import { GitDeniedError } from '../worker/git.ts'
 
 const MAX_READ_BYTES = 100 * 1024
+
+/**
+ * A resolved file is inside the worktree. `startsWith(root + sep)` misses Windows paths that
+ * differ by drive-letter case or slash direction after `realpath`.
+ */
+export function isResolvedInside(
+  root: string,
+  resolved: string,
+  paths: typeof path = path,
+): boolean {
+  return relativeInsideRoot(root, resolved, paths.sep === '\\' ? 'win32' : 'posix') !== null
+}
 
 export interface LocalGitProviderOptions {
   readonly worktreePath: string
@@ -195,7 +208,7 @@ export class LocalGitProvider implements GitProvider {
       if (relPath === '.git' || relPath.startsWith('.git/')) continue
 
       const resolved = await fs.realpath(path.join(root, relPath)).catch(() => null)
-      if (!resolved || !resolved.startsWith(`${root}${path.sep}`)) continue
+      if (!resolved || !isResolvedInside(root, resolved)) continue
 
       const stats = await fs.stat(resolved).catch(() => null)
       if (!stats || !stats.isFile()) continue

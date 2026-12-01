@@ -5,6 +5,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { redactText } from '../shared/redact.ts'
+import { relativeInsideRoot } from '../shared/worktree-path.ts'
 import { SANDBOX_OWNED_PATHS } from './sandbox-profile.ts'
 
 /**
@@ -249,6 +250,58 @@ export const execGit: ExecGit = (args, options) =>
       child.stdin.end()
     }
   })
+
+/**
+ * Git credential helper. Windows cannot run a `#!/bin/sh` file, so the helper
+ * is a cmd shim that prints the token from the environment and never writes it.
+ */
+export function askpassScript(platform: NodeJS.Platform = process.platform): {
+  readonly filename: string
+  readonly body: string
+} {
+  if (platform === 'win32') {
+    const node = process.execPath.replace(/"/g, '')
+    return {
+      filename: 'askpass.cmd',
+      body: `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${node}" -e "process.stdout.write(process.env.ADAMANT_GIT_TOKEN||'')"\r\n`,
+    }
+  }
+  return {
+    filename: 'askpass.sh',
+    body: '#!/bin/sh\nprintf %s "$ADAMANT_GIT_TOKEN"\n',
+  }
+}
+
+export interface GitProcessEnvOptions {
+  readonly platform?: NodeJS.Platform
+  /** `null` means the parent has no PATH. Omitted uses `process.env.PATH`. */
+  readonly path?: string | null
+}
+
+/** Environment for a heal's git child. Global config and hooks stay off. */
+export function gitProcessEnv(home: string, options?: GitProcessEnvOptions): NodeJS.ProcessEnv {
+  const platform = options?.platform ?? process.platform
+  const pathEnv = options?.path === undefined ? (process.env.PATH ?? null) : options.path
+  // `/dev/null` is not a file Windows can open. An empty PATH is left empty there:
+  // inventing `/usr/bin` would hide that git was not on PATH.
+  const nullFile = platform === 'win32' ? 'NUL' : '/dev/null'
+  return {
+    PATH: pathEnv ?? (platform === 'win32' ? '' : '/usr/bin:/bin'),
+    HOME: home,
+    // Windows Git reads USERPROFILE when HOME is unset and would load the user's hooks.
+    USERPROFILE: home,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: nullFile,
+    GIT_ADVICE: '0',
+    // Hooks run on this host, outside the sandbox, with the askpass token
+    // in reach. The worktree is shared with the container, so nothing that
+    // ends up under `.git/hooks` or in `core.hooksPath` may execute here.
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.hooksPath',
+    GIT_CONFIG_VALUE_0: nullFile,
+  }
+}
 
 export interface GitWorkspaceOptions {
   readonly runId: string
@@ -518,8 +571,9 @@ export class GitWorkspace {
       if (relative === '.git' || relative.startsWith('.git/')) continue
 
       const resolved = await fs.realpath(path.join(root, relative)).catch(() => null)
-      if (!resolved || !resolved.startsWith(`${root}${path.sep}`)) continue
-      if (path.relative(root, resolved).split(path.sep)[0] === '.git') continue
+      if (resolved === null) continue
+      const inside = relativeInsideRoot(root, resolved)
+      if (inside === null || inside.split(path.sep)[0] === '.git') continue
 
       const stats = await fs.stat(resolved)
       if (!stats.isFile()) continue
@@ -590,20 +644,7 @@ export class GitWorkspace {
   ): Promise<ExecResult> {
     assertAllowed(args)
 
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: options?.cwd ?? this.options.dir,
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_ADVICE: '0',
-      // Hooks run on this host, outside the sandbox, with the askpass token
-      // in reach. The worktree is shared with the container, so nothing that
-      // ends up under `.git/hooks` or in `core.hooksPath` may execute here.
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: 'core.hooksPath',
-      GIT_CONFIG_VALUE_0: '/dev/null',
-    }
+    const env = gitProcessEnv(options?.cwd ?? this.options.dir)
 
     if (options?.authenticated) {
       env.GIT_ASKPASS = await this.ensureAskpass()
@@ -660,8 +701,9 @@ export class GitWorkspace {
     if (this.askpassPath) return this.askpassPath
 
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'adamant-askpass-'))
-    const file = path.join(dir, 'askpass.sh')
-    await fs.writeFile(file, '#!/bin/sh\nprintf %s "$ADAMANT_GIT_TOKEN"\n', { mode: 0o700 })
+    const script = askpassScript()
+    const file = path.join(dir, script.filename)
+    await fs.writeFile(file, script.body, { mode: 0o700 })
     this.askpassPath = file
 
     return file

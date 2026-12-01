@@ -263,16 +263,23 @@ describe('Agent System LangGraph Core', () => {
   })
 
   it('ends early with unfixable failure and 0 model calls when all failed steps are blocked (e.g. secrets)', async () => {
-    const deps = createMockDeps()
     let modelCalled = false
+    let unavailableCalled = false
+    let recordedKind: string | null = null
+    const deps = {
+      ...createMockDeps(),
+      setRunKind: async (kind: 'ci' | 'cd' | 'security' | 'conflict') => {
+        recordedKind = kind
+      },
+    }
     deps.llm.diagnose = async () => {
       modelCalled = true
       return 'diag'
     }
-    let unavailableCalled = false
     deps.sandbox.unavailable = async () => {
       unavailableCalled = true
-      return null
+      // A dead engine must not turn this into a parked "Docker is down" retry.
+      return 'Docker is not running'
     }
     let reproduceCalled = false
     deps.sandbox.reproduce = async () => {
@@ -294,11 +301,15 @@ describe('Agent System LangGraph Core', () => {
     })
 
     assert.strictEqual(finalState.status, 'failed')
+    assert.strictEqual(finalState.kind, 'cd')
+    assert.strictEqual(recordedKind, 'cd')
     assert.match(
       String(finalState.error),
       /The failed check cannot be re-run in the sandbox to verify a fix.*needs CI secrets/,
     )
+    assert.doesNotMatch(String(finalState.error), /Docker/)
     assert.strictEqual(modelCalled, false)
+    assert.strictEqual(deps.recorder.publications.length, 0)
     // The image pull starts with the check lookup. An unfixable result does not wait on it.
     assert.strictEqual(unavailableCalled, true)
     assert.strictEqual(reproduceCalled, false)
@@ -308,6 +319,98 @@ describe('Agent System LangGraph Core', () => {
           a.eventType === 'run.unfixable_failure' &&
           a.payload.stage === 'retrieve' &&
           Array.isArray(a.payload.blocked),
+      ),
+    )
+  })
+
+  it('leaves a normal test failure classified as ci', async () => {
+    let recordedKind: string | null = null
+    const deps = {
+      ...createMockDeps(),
+      setRunKind: async (kind: 'ci' | 'cd' | 'security' | 'conflict') => {
+        recordedKind = kind
+      },
+    }
+    deps.sandbox.failedChecks = async () => ({
+      commands: [{ script: 'npm test', command: 'npm test', workdir: '.' }],
+      blocked: [],
+      installFailed: false,
+    })
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-ci-test',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.kind, 'ci')
+    assert.strictEqual(recordedKind, null)
+    assert.ok(
+      deps.recorder.audits.some((a) => a.eventType === 'run.retrieved' && a.payload.kind === 'ci'),
+    )
+    assert.ok(!deps.recorder.audits.some((a) => a.eventType === 'run.unfixable_failure'))
+  })
+
+  it('sends a deploy build failure to the repair agent and does not auto-merge', async () => {
+    let repairedKind: string | undefined
+    let merged = false
+    let openedTitle = ''
+    let openedBody = ''
+    const recorder = createMemoryRecorder()
+    const deps: AgentDependencies & { recorder: MemoryRecorder } = {
+      git: mockGit({
+        openPr: async (_branch, _base, title, body) => {
+          openedTitle = title
+          openedBody = body
+          return { number: 9, url: 'https://github.com/test/repo/pull/9' }
+        },
+        mergePr: async () => {
+          merged = true
+        },
+      }),
+      sandbox: {
+        runValidation: async () => ({ verdict: 'pass', commands: ['npm run build'], output: 'ok' }),
+        failedChecks: async () => ({
+          commands: [{ script: 'npm run build', command: 'npm run build', workdir: '.' }],
+          blocked: [],
+          installFailed: false,
+          isDeploy: true,
+          environment: 'production',
+          deployWorkflow: { path: '.github/workflows/deploy.yml', name: 'Deploy' },
+        }),
+      } as SandboxProvider,
+      repair: {
+        repair: async (input) => {
+          repairedKind = input.kind
+          return {
+            diagnosis: 'The build calls a missing export.',
+            plan: 'Export it.',
+            patch:
+              'diff --git a/src/math.ts b/src/math.ts\n--- a/src/math.ts\n+++ b/src/math.ts\n@@ -1 +1 @@\n-export const add = (a, b) => a - b\n+export const add = (a, b) => a + b\n',
+          }
+        },
+      },
+      recorder,
+      autoMerge: async () => true,
+    }
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-cd-build',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(repairedKind, 'cd')
+    assert.strictEqual(finalState.kind, 'cd')
+    assert.strictEqual(finalState.status, 'awaiting_hitl')
+    assert.strictEqual(merged, false)
+    assert.match(openedTitle, /^Fix deploy:/)
+    assert.match(openedBody, /in workflow `Deploy`/)
+    assert.match(openedBody, /for environment `production`/)
+    assert.ok(!recorder.audits.some((a) => a.eventType === 'run.unfixable_failure'))
+    assert.ok(
+      recorder.audits.some(
+        (a) => a.eventType === 'run.awaiting_review' && a.payload.reason === 'cd_deploy_review',
       ),
     )
   })

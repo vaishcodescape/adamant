@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   defaultShellArgs,
   detectShells,
+  fileCanRun,
   parseEtcShells,
   resolveShell,
   type ShellProbe,
@@ -25,6 +26,39 @@ function machine(
     ...overrides,
   }
 }
+
+describe('whether a shell file can be started', () => {
+  const file = (path: string) => ({
+    isFile: () => path.endsWith('.exe') || path.startsWith('/bin/'),
+  })
+
+  it('accepts a Windows file when the Unix execute check fails', () => {
+    assert.equal(
+      fileCanRun('C:\\Windows\\System32\\cmd.exe', 'win32', file, () => {
+        throw new Error('EPERM')
+      }),
+      true,
+    )
+  })
+
+  it('refuses a Mac file the execute check rejects, and a path that is not a file', () => {
+    assert.equal(
+      fileCanRun('/bin/zsh', 'darwin', file, () => {
+        throw new Error('EACCES')
+      }),
+      false,
+    )
+    assert.equal(
+      fileCanRun(
+        'C:\\Windows',
+        'win32',
+        () => ({ isFile: () => false }),
+        () => {},
+      ),
+      false,
+    )
+  })
+})
 
 describe('shell detection on macOS and Linux', () => {
   it('puts the login shell from the environment first and marks it the default', () => {

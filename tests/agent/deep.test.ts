@@ -343,6 +343,44 @@ describe('Deep Agents publication gates', () => {
     assert.ok(checkpointer.storage['run-deep'])
   })
 
+  it('tells a cd repair this is a deploy failure and that deploy config is off-limits', async () => {
+    const textOf = (model: ScriptedDeepModel) =>
+      model.seen
+        .flat()
+        .map((message) =>
+          typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
+        )
+        .join('\n')
+
+    const cd = fixture()
+    const cdModel = new ScriptedDeepModel([finalRepair(GOOD)])
+    await createDeepRepair(cd.bench, cd.sandbox, cd.recorder, { chatModel: cdModel }).repair({
+      ...input,
+      kind: 'cd',
+    })
+    const cdText = textOf(cdModel)
+    assert.match(cdText, /deployment \(CD\) failure/)
+    assert.match(cdText, /Dockerfile, docker-compose, vercel\.json, netlify\.toml, fly\.toml/)
+    assert.match(cdText, /secrets are off-limits/)
+
+    const fromOptions = fixture()
+    const optionsModel = new ScriptedDeepModel([finalRepair(GOOD)])
+    await createDeepRepair(fromOptions.bench, fromOptions.sandbox, fromOptions.recorder, {
+      chatModel: optionsModel,
+      kind: 'cd',
+    }).repair(input)
+    assert.match(textOf(optionsModel), /deployment \(CD\) failure/)
+
+    const ci = fixture()
+    const ciModel = new ScriptedDeepModel([finalRepair(GOOD)])
+    await createDeepRepair(ci.bench, ci.sandbox, ci.recorder, { chatModel: ciModel }).repair(input)
+    const ciText = textOf(ciModel)
+    assert.match(ciText, /A CD failure is a failed deploy, release, or publish/)
+    assert.match(ciText, /Dockerfile, docker-compose, vercel\.json, netlify\.toml, fly\.toml/)
+    assert.match(ciText, /A CD fix is never merged on its own/)
+    assert.doesNotMatch(ciText, /This is a deployment \(CD\) failure/)
+  })
+
   it('never publishes based on an exploratory pass when final validation fails', async () => {
     const f = fixture(['pass', 'fail'])
     const model = new ScriptedDeepModel([call('try_patch', { patch: GOOD }), finalRepair(GOOD)])

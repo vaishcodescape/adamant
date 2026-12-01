@@ -41,6 +41,41 @@ export function createScanCache(): ScanCache {
   return { repositoryIds: new Map(), latestRun: new Map() }
 }
 
+function windowsPath(value: string): boolean {
+  const path = value.trim()
+  return path.includes('\\') || path.startsWith('\\\\?\\') || /^[A-Za-z]:[\\/]/.test(path)
+}
+
+/**
+ * One folder written two ways. Windows reports the same directory with different slashes,
+ * drive-letter case, a trailing separator, or a `\\?\` prefix. A drive-letter path is compared
+ * that way even when this process is not Windows, so the rule can be tested anywhere.
+ */
+export function sameScanPath(a: string, b: string, platform = process.platform): boolean {
+  const windows = platform === 'win32' || windowsPath(a) || windowsPath(b)
+  const normalize = (value: string): string => {
+    let path = value.trim()
+    if (!windows) return path.replace(/\/+$/, '') || path
+    path = path.replace(/\//g, '\\')
+    if (path.toLowerCase().startsWith('\\\\?\\unc\\')) path = `\\\\${path.slice(8)}`
+    else if (path.toLowerCase().startsWith('\\\\?\\')) path = path.slice(4)
+    path = path.replace(/\\+$/, '')
+    const drive = /^[A-Za-z]:/.exec(path)?.[0] ?? ''
+    const rest = drive.length > 0 ? path.slice(drive.length) : path
+    const parts: string[] = []
+    for (const part of rest.split('\\')) {
+      if (part.length === 0 || part === '.') continue
+      if (part === '..') {
+        parts.pop()
+        continue
+      }
+      parts.push(part)
+    }
+    return `${drive}\\${parts.join('\\')}`.toLowerCase()
+  }
+  return normalize(a) === normalize(b)
+}
+
 function call(host: ScanHost, request: unknown): Promise<unknown> {
   return host.request(HostRequest.parse(request))
 }
@@ -54,8 +89,9 @@ async function repositoryIdOf(
   const cached = cache.repositoryIds.get(target.folder)
   if (cached) return cached
   const repositories = z.array(Repository).parse(await call(host, { method: 'repositories' }))
-  let known = repositories.find((repository) =>
-    [target.folder, target.root].includes(repository.path),
+  let known = repositories.find(
+    (repository) =>
+      sameScanPath(repository.path, target.folder) || sameScanPath(repository.path, target.root),
   )
   if (!known && register) {
     known = Repository.parse(await call(host, { method: 'register', directory: target.folder }))

@@ -6,7 +6,7 @@
 // Credentials never leave main: the renderer sees labels, identities and sign-in progress.
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, isAbsolute } from 'node:path'
@@ -38,7 +38,7 @@ import {
   signInCode as requireSignInCode,
   signInUrl,
 } from './provider-accounts.mjs'
-import { detectProviders, providerSearchDirs } from './providers-detect.mjs'
+import { detectProviders, isProviderBinary, providerSearchDirs } from './providers-detect.mjs'
 import { removeCursorKey, saveCursorKey } from './api-client'
 import { checkOpenRouterKey, openRouterModels } from '../../../../server/shared/openrouter.ts'
 import { checkCursorKey } from '../../../../server/shared/cursor-key.ts'
@@ -207,12 +207,12 @@ async function storedApiKey(profileId: string): Promise<string | null> {
 }
 
 function isExecutable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
+  return isProviderBinary(
+    path,
+    process.platform,
+    (file) => statSync(file),
+    (file) => accessSync(file, constants.X_OK),
+  )
 }
 
 function searchDirs(): string[] {

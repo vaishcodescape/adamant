@@ -1,10 +1,15 @@
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { lstat, open, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PROVIDER_IDS, type ProviderId, type ProviderUsage } from '@adamant/desktop-contract'
-import { PROVIDER_BINARIES, detectProviders, providerSearchDirs } from './providers-detect.mjs'
+import {
+  PROVIDER_BINARIES,
+  detectProviders,
+  isProviderBinary,
+  providerSearchDirs,
+} from './providers-detect.mjs'
 import {
   claudeUsageFromStats,
   codexUsageFromRollout,
@@ -67,12 +72,12 @@ const PROVIDER_NAMES: Readonly<Record<ProviderId, string>> = {
 let cached: { at: number; reading: Promise<ProviderUsage[]> } | null = null
 
 function isExecutable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
+  return isProviderBinary(
+    path,
+    process.platform,
+    (file) => statSync(file),
+    (file) => accessSync(file, constants.X_OK),
+  )
 }
 
 function withoutReading(

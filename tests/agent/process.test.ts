@@ -34,9 +34,70 @@ const PNPM_SHIM = `@SETLOCAL
   node  "%~dp0\\..\\global\\5\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*
 )`
 
+// npm cmd-shim 9 (current `npm install -g`): PATHEXT is set on the launch line, target still %dp0%.
+const NPM_SHIM_V9 = `@ECHO off\r
+GOTO start\r
+:find_dp0\r
+SET dp0=%~dp0\r
+EXIT /b\r
+:start\r
+SETLOCAL\r
+CALL :find_dp0\r
+\r
+IF EXIST "%dp0%\\node.exe" (\r
+  SET "_prog=%dp0%\\node.exe"\r
+) ELSE (\r
+  SET "_prog=node"\r
+)\r
+\r
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%" "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r
+`
+
+// pnpm cmd-shim when the store is on another drive: the script is quoted absolute, not %~dp0-relative.
+const PNPM_ABSOLUTE_SHIM = `@SETLOCAL\r
+@IF EXIST "%~dp0\\node.exe" (\r
+  "%~dp0\\node.exe"  "D:\\pnpm-store\\codex\\bin\\codex.js" %*\r
+) ELSE (\r
+  @SET PATHEXT=%PATHEXT:;.JS;=;%\r
+  node  "D:\\pnpm-store\\codex\\bin\\codex.js" %*\r
+)\r
+`
+
+const PNPM_PINNED_ABSOLUTE_SHIM = `@SETLOCAL\r
+@"C:\\Program Files\\nodejs\\node.exe" "D:/pnpm-store/claude/cli.js" %*\r
+`
+
 const NPM_DIR = 'C:\\Users\\dev\\AppData\\Roaming\\npm'
 
 describe('starting CLIs on every platform', () => {
+  it('resolves the current npm cmd-shim script', () => {
+    assert.equal(
+      shimTarget(`${NPM_DIR}\\codex.cmd`, NPM_SHIM_V9),
+      `${NPM_DIR}\\node_modules\\@openai\\codex\\bin\\codex.js`,
+    )
+  })
+
+  it('resolves a pnpm shim whose script path is absolute', () => {
+    assert.equal(
+      shimTarget(`${NPM_DIR}\\codex.cmd`, PNPM_ABSOLUTE_SHIM),
+      'D:\\pnpm-store\\codex\\bin\\codex.js',
+    )
+    assert.equal(
+      shimTarget('C:\\pnpm\\claude.cmd', PNPM_PINNED_ABSOLUTE_SHIM),
+      'D:\\pnpm-store\\claude\\cli.js',
+    )
+    const prompt = 'fix it & del /q *'
+    const plan = launchPlan(
+      `${NPM_DIR}\\codex.cmd`,
+      ['exec', prompt],
+      'win32',
+      () => PNPM_ABSOLUTE_SHIM,
+      () => false,
+    )
+    assert.notEqual(plan.command.toLowerCase(), 'cmd.exe')
+    assert.deepEqual(plan.args, ['D:\\pnpm-store\\codex\\bin\\codex.js', 'exec', prompt])
+  })
+
   it('finds the script behind an npm or pnpm shim', () => {
     assert.equal(
       shimTarget(`${NPM_DIR}\\codex.cmd`, NPM_SHIM),

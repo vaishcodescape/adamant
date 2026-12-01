@@ -3,6 +3,7 @@ import { and, asc, count, eq, inArray, sql } from 'drizzle-orm'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 import {
+  VulnerabilityRepairSchema,
   type CodeVulnerabilityRepair,
   type VulnerabilityRepair,
   type SecurityFinding as ContractSecurityFinding,
@@ -21,6 +22,7 @@ import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { codeFindingLine } from '../services/run-job-payload.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
 import { enqueueSecurityScan } from '../../security/enqueue.ts'
+import { canonicalPackageVersion } from '../../security/osv.ts'
 import { reopenFindingsForDeadRun } from '../../security/scan.ts'
 import { scanIsFresh } from '../../security/scan-status.ts'
 
@@ -168,16 +170,28 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       .limit(1)
     const scanRow = scanRows[0]
     // A read never waits on the job. A missing or stale row asks for one and says it is queued.
+    // The panel polls only while the status is queued or running, so a stale "complete" would
+    // hide the rescan and its findings.
     const fresh = scanIsFresh(scanRow, Date.now(), SCAN_STALE_MS)
     if (!fresh) requestScanThrottled(repositoryId)
-    const scan = scanRow
-      ? {
-          status: scanRow.status,
-          scannedSha: scanRow.scannedSha,
-          finishedAt: scanRow.finishedAt?.toISOString() ?? null,
-          error: scanRow.error,
-        }
-      : { status: 'queued' as const, scannedSha: null, finishedAt: null, error: null }
+    const rescanning =
+      scanRow !== undefined &&
+      (scanRow.status === 'complete' || scanRow.status === 'incomplete') &&
+      !fresh
+    const scan =
+      scanRow === undefined || rescanning
+        ? {
+            status: 'queued' as const,
+            scannedSha: scanRow?.scannedSha ?? null,
+            finishedAt: null,
+            error: null,
+          }
+        : {
+            status: scanRow.status,
+            scannedSha: scanRow.scannedSha,
+            finishedAt: scanRow.finishedAt?.toISOString() ?? null,
+            error: scanRow.error,
+          }
 
     const findings: ContractSecurityFinding[] = rows.map((r) => ({
       id: r.id,
@@ -313,17 +327,26 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
         targetSha: finding.scannedSha,
       }
     } else {
-      vulnerabilityRepair = {
-        findingId: finding.id,
-        packageName: finding.packageName,
-        installedVersion: finding.installedVersion,
-        fixedVersion: finding.fixedVersion ?? '',
-        advisoryId: finding.advisoryId,
-        cveAliases: finding.cveAliases ?? [],
-        severity: finding.severity as 'critical' | 'high' | 'moderate' | 'low',
-        targetBranch: repo.defaultBranch,
-        targetSha: finding.scannedSha,
+      const installedVersion = canonicalPackageVersion(finding.installedVersion)
+      const fixedVersion = canonicalPackageVersion(finding.fixedVersion ?? '')
+      const parsed =
+        installedVersion !== null && fixedVersion !== null
+          ? VulnerabilityRepairSchema.safeParse({
+              findingId: finding.id,
+              packageName: finding.packageName,
+              installedVersion,
+              fixedVersion,
+              advisoryId: finding.advisoryId,
+              cveAliases: finding.cveAliases ?? [],
+              severity: finding.severity,
+              targetBranch: repo.defaultBranch,
+              targetSha: finding.scannedSha,
+            })
+          : null
+      if (!parsed?.success) {
+        return c.json({ error: 'No fixed version available for this vulnerability' }, 400)
       }
+      vulnerabilityRepair = parsed.data
     }
 
     const queued = await deps.webhookStore.createQueuedRun({

@@ -124,6 +124,34 @@ describe('pull request detail', () => {
     assert.equal(pr.commits[0]?.author, 'octo')
   })
 
+  it('keeps CI and CD when two workflows report the same job name', async () => {
+    const { run } = fakeGh({
+      pull: {
+        statusCheckRollup: [
+          {
+            __typename: 'CheckRun',
+            name: 'build',
+            workflowName: 'CI',
+            status: 'COMPLETED',
+            conclusion: 'SUCCESS',
+          },
+          {
+            __typename: 'CheckRun',
+            name: 'build',
+            workflowName: 'CD',
+            status: 'COMPLETED',
+            conclusion: 'SUCCESS',
+          },
+        ],
+      },
+    })
+    const pr = await loadPullRequestDetail('acme', 'repo', 7, run)
+    assert.deepEqual(
+      pr.checks.map((item) => item.name),
+      ['CI / build', 'CD / build'],
+    )
+  })
+
   it('does not offer to merge Adamant’s own fix branches', async () => {
     const { run } = fakeGh({ pull: { headRefName: 'adamant/123' } })
     const pr = await loadPullRequestDetail('acme', 'repo', 7, run)

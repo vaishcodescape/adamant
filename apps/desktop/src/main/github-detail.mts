@@ -130,9 +130,19 @@ const Check = z.union([
     name: z.string(),
     status: z.string(),
     conclusion: z.string().nullable(),
+    // Present on current gh. Older releases omit it, and GraphQL may send null.
+    workflowName: z.string().nullable().optional(),
   }),
   z.object({ __typename: z.literal('StatusContext'), context: z.string(), state: z.string() }),
 ])
+
+/** Job names repeat across workflows. The workflow keeps CI and CD as separate checks. */
+function checkLabel(check: z.infer<typeof Check>): string {
+  if (check.__typename === 'StatusContext') return check.context
+  const workflow = check.workflowName?.trim()
+  if (!workflow || workflow === check.name) return check.name
+  return `${workflow} / ${check.name}`
+}
 
 const PullRequestJson = z.object({
   number: z.number().int().positive(),
@@ -286,8 +296,9 @@ export async function loadPullRequestDetail(
     checks: pr.statusCheckRollup.flatMap((item) => {
       const check = Check.safeParse(item)
       if (!check.success) return []
-      const label = check.data.__typename === 'CheckRun' ? check.data.name : check.data.context
-      return [{ name: redactText(label).slice(0, 200), state: checkState(check.data) }]
+      return [
+        { name: redactText(checkLabel(check.data)).slice(0, 200), state: checkState(check.data) },
+      ]
     }),
     mergeMethods: methods,
     canMerge: blocked === null,
