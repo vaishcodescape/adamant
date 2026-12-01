@@ -183,6 +183,13 @@
       "when": 1795957401069,
       "tag": "0025_durable_job_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796146588827,
+      "tag": "0026_provider_credential_subscriptions",
+      "breakpoints": true
     }
   ]
 }

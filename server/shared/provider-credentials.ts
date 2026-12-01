@@ -8,7 +8,43 @@ import { providerCredentials, type Db } from '../db/client.ts'
  */
 export const CREDENTIALS_KEY_ENV = 'ADAMANT_CREDENTIALS_KEY'
 
-export type CredentialProvider = 'cursor'
+export const CREDENTIAL_PROVIDERS = ['cursor', 'codex', 'claude'] as const
+export type CredentialProvider = (typeof CREDENTIAL_PROVIDERS)[number]
+
+/**
+ * Where a heal's environment carries each person's subscription. Claude Code reads its token
+ * from `CLAUDE_CODE_OAUTH_TOKEN` itself; the Codex pair is read by the worker's Codex client.
+ */
+export const SUBSCRIPTION_ENV = {
+  cursor: 'CURSOR_API_KEY',
+  claude: 'CLAUDE_CODE_OAUTH_TOKEN',
+  codexToken: 'ADAMANT_CODEX_ACCESS_TOKEN',
+  codexAccount: 'ADAMANT_CODEX_ACCOUNT_ID',
+} as const
+
+/**
+ * The part of a Codex CLI login the server keeps: the access token and the account it is for.
+ * Never the refresh token, so the server cannot renew the login and, by renewing it, sign out
+ * the Codex CLI on the person's computer. The desktop app sends a new one when the CLI renews.
+ */
+export interface CodexLogin {
+  readonly accessToken: string
+  readonly accountId: string
+}
+
+/** A sealed Codex value read back, or null when it is not one. */
+export function parseCodexLogin(value: string): CodexLogin | null {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const { accessToken, accountId } = parsed as Record<string, unknown>
+    if (typeof accessToken !== 'string' || typeof accountId !== 'string') return null
+    if (accessToken.length === 0 || accountId.length === 0) return null
+    return { accessToken, accountId }
+  } catch {
+    return null
+  }
+}
 
 /** What the app may be told about a saved key. */
 export interface CredentialSummary {
@@ -87,11 +123,13 @@ export interface CredentialStore {
   summary(userId: string, provider: CredentialProvider): Promise<CredentialSummary | null>
   /** The key in the clear, for a heal. Null when none is saved or it cannot be opened here. */
   open(userId: string, provider: CredentialProvider): Promise<string | null>
+  /** `hint` defaults to the value's last four characters. */
   save(
     userId: string,
     provider: CredentialProvider,
     value: string,
     email: string | null,
+    hint?: string,
   ): Promise<CredentialSummary>
   remove(userId: string, provider: CredentialProvider): Promise<void>
 }
@@ -132,15 +170,15 @@ export function createPostgresCredentialStore(
         .limit(1)
       return rows[0] ? openCredential(rows[0].sealed, userId, provider, env) : null
     },
-    async save(userId, provider, value, email) {
+    async save(userId, provider, value, email, hint = value.slice(-4)) {
       const sealed = sealCredential(value, userId, provider, env)
       const now = new Date()
       const [row] = await db
         .insert(providerCredentials)
-        .values({ userId, provider, sealed, hint: value.slice(-4), email, updatedAt: now })
+        .values({ userId, provider, sealed, hint, email, updatedAt: now })
         .onConflictDoUpdate({
           target: [providerCredentials.userId, providerCredentials.provider],
-          set: { sealed, hint: value.slice(-4), email, updatedAt: now },
+          set: { sealed, hint, email, updatedAt: now },
         })
         .returning({
           hint: providerCredentials.hint,
@@ -173,8 +211,8 @@ export function createMemoryCredentialStore(
       const row = rows.get(id(userId, provider))
       return row ? openCredential(row.sealed, userId, provider, env) : null
     },
-    async save(userId, provider, value, email) {
-      const summary = { hint: value.slice(-4), email, updatedAt: new Date().toISOString() }
+    async save(userId, provider, value, email, hint = value.slice(-4)) {
+      const summary = { hint, email, updatedAt: new Date().toISOString() }
       rows.set(id(userId, provider), {
         sealed: sealCredential(value, userId, provider, env),
         summary,
@@ -188,9 +226,11 @@ export function createMemoryCredentialStore(
 }
 
 /**
- * The environment a heal or a model list runs with for this user: the server's, with Cursor's
- * key the one they saved, or none. A key on the server itself is never used in its place, so
- * Cursor runs exactly when the Providers settings say it can.
+ * The environment a heal or a model list runs with for this user: the server's, with the
+ * subscriptions this person connected in the desktop app (Cursor's key, their Claude Code token,
+ * their Codex login), or none. A credential set on the server itself is never used in place of
+ * the person's own, so a heal runs on exactly what the Providers settings say it can. Operator
+ * API keys such as OPENAI_API_KEY are not subscriptions and stay as they are.
  */
 export function credentialEnv(
   store: CredentialStore,
@@ -198,8 +238,21 @@ export function credentialEnv(
 ): (userId: string | null) => Promise<NodeJS.ProcessEnv> {
   return async (userId) => {
     const env = { ...base }
-    delete env.CURSOR_API_KEY
-    const key = userId === null ? null : await store.open(userId, 'cursor').catch(() => null)
-    return key === null ? env : { ...env, CURSOR_API_KEY: key }
+    for (const name of Object.values(SUBSCRIPTION_ENV)) delete env[name]
+    if (userId === null) return env
+    const open = (provider: CredentialProvider) => store.open(userId, provider).catch(() => null)
+    const [cursor, claude, codex] = await Promise.all([
+      open('cursor'),
+      open('claude'),
+      open('codex'),
+    ])
+    if (cursor !== null) env[SUBSCRIPTION_ENV.cursor] = cursor
+    if (claude !== null) env[SUBSCRIPTION_ENV.claude] = claude
+    const login = codex === null ? null : parseCodexLogin(codex)
+    if (login !== null) {
+      env[SUBSCRIPTION_ENV.codexToken] = login.accessToken
+      env[SUBSCRIPTION_ENV.codexAccount] = login.accountId
+    }
+    return env
   }
 }

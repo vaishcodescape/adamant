@@ -77,9 +77,17 @@ const clients = new Map<string, BaseChatModel>()
 
 function endpoint(explicit: string | undefined, env: NodeJS.ProcessEnv): ModelEndpoint {
   if (explicit) return { apiKey: explicit }
+  // The desktop sends the token from `claude setup-token`. It authenticates as a bearer, and it
+  // wins over a server API key so a heal bills the person's subscription.
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim()
+  if (token) return { apiKey: token, bearer: true }
   const name = PROVIDER_DEFINITIONS.claude.apiKeyEnv
   const key = name === null ? undefined : env[name]?.trim()
-  if (!key) throw new Error(`Claude heals need ${name ?? 'an API key'} in the host environment`)
+  if (!key) {
+    throw new Error(
+      'Claude heals need CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, or ANTHROPIC_API_KEY, in the host environment',
+    )
+  }
   return { apiKey: key }
 }
 
@@ -89,7 +97,7 @@ export const claude: ProviderAdapter = {
   // A workspace turn may start commands inside Claude's sandbox; a prompt nobody can answer is
   // still refused.
   cli: {
-    loginEnv: ['CLAUDE_CONFIG_DIR'],
+    loginEnv: ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN'],
     signIn: 'Run `claude` in a terminal and sign in with /login, then try again.',
     invocation: (input) => {
       const model = trimmedModel(input)
@@ -155,25 +163,36 @@ export const claude: ProviderAdapter = {
       return events
     },
   },
-  // The Claude Code login is not an API credential, so its model API needs a key.
+  // A setup token or an API key both reach the Messages API. The CLI login directory does not.
   api: {
     via: (env) => {
+      if (env.CLAUDE_CODE_OAUTH_TOKEN?.trim()) return 'CLAUDE_CODE_OAUTH_TOKEN'
       const name = PROVIDER_DEFINITIONS.claude.apiKeyEnv
       return name !== null && env[name]?.trim() ? name : null
     },
     endpoint,
     modelId: (model) => model ?? DEFAULT_CLAUDE_HEAL_MODEL,
     async chatModel(options, env) {
-      const { apiKey } = endpoint(options.apiKey, env)
+      const auth = endpoint(options.apiKey, env)
       const model = options.model ?? DEFAULT_CLAUDE_HEAL_MODEL
       if (!model.startsWith('claude-')) throw new Error(`${model} is not a Claude model`)
       const effort = options.effort ?? 'high'
-      const identity = `${apiKey}:${model}:${effort}`
+      const identity = `${auth.bearer === true ? 'bearer' : 'key'}:${auth.apiKey}:${model}:${effort}`
       const cached = clients.get(identity)
       if (cached) return cached
       const { ChatAnthropic } = await import('@langchain/anthropic')
+      const { default: Anthropic } = await import('@anthropic-ai/sdk')
+      // ChatAnthropic sends `x-api-key` whenever an apiKey is set. A setup token must be the only
+      // credential, as `Authorization: Bearer`.
+      const bearer =
+        auth.bearer === true
+          ? {
+              createClient: (clientOptions: ConstructorParameters<typeof Anthropic>[0] = {}) =>
+                new Anthropic({ ...clientOptions, apiKey: null, authToken: auth.apiKey }),
+            }
+          : { apiKey: auth.apiKey }
       const client = new ChatAnthropic({
-        apiKey,
+        ...bearer,
         model,
         // Thinking is always on for these models; effort is the one depth control.
         thinking: { type: 'adaptive' },

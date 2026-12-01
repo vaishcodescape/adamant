@@ -1,0 +1,2 @@
+ALTER TABLE "provider_credentials" DROP CONSTRAINT "provider_credentials_provider_check";--> statement-breakpoint
+ALTER TABLE "provider_credentials" ADD CONSTRAINT "provider_credentials_provider_check" CHECK ("provider_credentials"."provider" in ('cursor', 'codex', 'claude'));

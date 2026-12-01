@@ -252,6 +252,9 @@ importers:
       '@adamant/contract':
         specifier: workspace:*
         version: link:../packages/contract
+      '@anthropic-ai/sdk':
+        specifier: ^0.129.0
+        version: 0.129.0(zod@4.6.7)
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.14)

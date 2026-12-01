@@ -4,7 +4,9 @@ import {
   apiKey,
   asksForCode,
   claudeIdentity,
+  claudeSetupToken,
   codexIdentity,
+  codexSubscription,
   cursorIdentity,
   deviceCode,
   failureLine,
@@ -160,6 +162,42 @@ describe('provider sign-in', () => {
     assert.throws(() => apiKey('short'), /API key/)
     assert.throws(() => apiKey('key with spaces in it, quite long'), /API key/)
     assert.equal(apiKey('  key_0123456789abcdef  '), 'key_0123456789abcdef')
+  })
+
+  it('reads a Codex subscription without its refresh token', () => {
+    const accessToken = jwt({ exp: Math.floor(Date.now() / 1000) + 3600 })
+    const login = codexSubscription({
+      auth_mode: 'chatgpt',
+      tokens: {
+        access_token: accessToken,
+        account_id: 'acct_1',
+        refresh_token: 'refresh-secret',
+        id_token: 'id-secret',
+      },
+    })
+    assert.deepEqual(login, { accessToken, accountId: 'acct_1' })
+    assert.equal(JSON.stringify(login)?.includes('refresh-secret'), false)
+    assert.equal(
+      codexSubscription({
+        auth_mode: 'chatgpt',
+        tokens: { access_token: jwt({ exp: 1 }), account_id: 'acct_1' },
+      }),
+      null,
+    )
+    assert.equal(codexSubscription({ OPENAI_API_KEY: 'sk-test-key-value' }), null)
+  })
+
+  it('reads a Claude setup token and leaves a short-lived oauth token', () => {
+    const token = `sk-ant-oat01-${'a'.repeat(24)}`
+    assert.equal(
+      claudeSetupToken({ claudeAiOauth: { accessToken: token, refreshToken: 'r' } }),
+      token,
+    )
+    assert.equal(claudeSetupToken({ claudeAiOauth: { accessToken: 'sk-ant-short' } }), null)
+    assert.equal(
+      claudeSetupToken({ claudeAiOauth: { accessToken: token, expiresAt: 1 } }, 10_000),
+      null,
+    )
   })
 
   it('never shares a credential file into a managed account folder', () => {

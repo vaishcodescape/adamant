@@ -673,6 +673,27 @@ export async function removeCursorKey(): Promise<void> {
   await request('/providers/cursor', { method: 'DELETE' })
 }
 
+/** The Codex ChatGPT login the worker uses for this user. The refresh token is never sent. */
+export async function saveCodexLogin(login: {
+  accessToken: string
+  accountId: string
+}): Promise<void> {
+  await request('/providers/codex', { method: 'PUT', body: login })
+}
+
+export async function removeCodexLogin(): Promise<void> {
+  await request('/providers/codex', { method: 'DELETE' })
+}
+
+/** The Claude setup token the worker uses for this user. The token is not read back. */
+export async function saveClaudeToken(token: string): Promise<void> {
+  await request('/providers/claude', { method: 'PUT', body: { token } })
+}
+
+export async function removeClaudeToken(): Promise<void> {
+  await request('/providers/claude', { method: 'DELETE' })
+}
+
 /** Each live relay's way to drop its connection and dial again at once. */
 const activityReconnects = new Set<() => void>()
 

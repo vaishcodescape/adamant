@@ -1,3 +1,5 @@
+import { mapLimit } from '../shared/concurrency.ts'
+
 /**
  * CWE-22 (Path Traversal) source-code scanner.
  *
@@ -578,63 +580,55 @@ export async function scanSourceCode(input: CodeScanInput): Promise<CodeScanResu
   const allFindings: CodeScanFinding[] = []
   let hadSkips = preFilteredSkips > 0 || beyondCapSkips > 0
 
-  // Bounded concurrency: fetch FETCH_CONCURRENCY files at a time
-  for (let i = 0; i < toFetch.length; i += FETCH_CONCURRENCY) {
-    const batch = toFetch.slice(i, i + FETCH_CONCURRENCY)
-
-    let results: Array<{ path: string; content: string | null; fetchError?: unknown }>
-
-    try {
-      results = await Promise.all(
-        batch.map(async (path) => {
-          try {
-            const content = await input.getFileContents(path)
-            return { path, content }
-          } catch (fetchError) {
-            return { path, content: null, fetchError }
-          }
-        }),
-      )
-    } catch (fatalError) {
-      // Promise.all itself failed — guard defensively
-      return {
-        status: 'scanner_error',
-        findings: [],
-        reason: `Batch fetch failed: ${fatalError instanceof Error ? fatalError.message : String(fatalError)}`,
-        meta: {
-          filesDiscovered: totalDiscovered,
-          filesScanned,
-          filesSkipped: preFilteredSkips + beyondCapSkips + fetchSkipped,
-          findingsGenerated: 0,
-          durationMs: Date.now() - startMs,
-        },
+  // A slow file holds only its lane. Fixed batches waited on the slowest file in each group.
+  let results: Array<{ path: string; content: string | null; fetchError?: unknown }>
+  try {
+    results = await mapLimit(toFetch, FETCH_CONCURRENCY, async (path) => {
+      try {
+        const content = await input.getFileContents(path)
+        return { path, content }
+      } catch (fetchError) {
+        return { path, content: null, fetchError }
       }
+    })
+  } catch (fatalError) {
+    return {
+      status: 'scanner_error',
+      findings: [],
+      reason: `Batch fetch failed: ${fatalError instanceof Error ? fatalError.message : String(fatalError)}`,
+      meta: {
+        filesDiscovered: totalDiscovered,
+        filesScanned,
+        filesSkipped: preFilteredSkips + beyondCapSkips + fetchSkipped,
+        findingsGenerated: 0,
+        durationMs: Date.now() - startMs,
+      },
+    }
+  }
+
+  for (const result of results) {
+    if (result.fetchError !== undefined || result.content === null) {
+      if (result.fetchError !== undefined) fetchErrors += 1
+      fetchSkipped += 1
+      hadSkips = true
+      continue
     }
 
-    for (const result of results) {
-      if (result.fetchError !== undefined || result.content === null) {
-        if (result.fetchError !== undefined) fetchErrors += 1
-        fetchSkipped += 1
-        hadSkips = true
-        continue
-      }
+    // Enforce size limit before scanning
+    if (result.content.length > MAX_FILE_BYTES) {
+      fetchSkipped += 1
+      hadSkips = true
+      continue
+    }
 
-      // Enforce size limit before scanning
-      if (result.content.length > MAX_FILE_BYTES) {
-        fetchSkipped += 1
-        hadSkips = true
-        continue
-      }
-
-      try {
-        const findings = scanFileLines(result.path, result.content)
-        allFindings.push(...findings)
-        filesScanned += 1
-      } catch {
-        // A parse error on one file should not abort the whole scan
-        fetchSkipped += 1
-        hadSkips = true
-      }
+    try {
+      const findings = scanFileLines(result.path, result.content)
+      allFindings.push(...findings)
+      filesScanned += 1
+    } catch {
+      // A parse error on one file should not abort the whole scan
+      fetchSkipped += 1
+      hadSkips = true
     }
   }
 

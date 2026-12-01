@@ -273,13 +273,11 @@ export function parsePnpmLock(content: string): LockfileManifest {
 export async function readRepoLockfile(
   getFile: (path: string) => Promise<string | null>,
 ): Promise<LockfileManifest | null> {
-  const pnpmText = await getFile('pnpm-lock.yaml')
-  if (pnpmText !== null) {
-    return parsePnpmLock(pnpmText)
-  }
-  const npmText = await getFile('package-lock.json')
-  if (npmText !== null) {
-    return parsePackageLock(npmText)
-  }
+  const [pnpmText, npmText] = await Promise.all([
+    getFile('pnpm-lock.yaml'),
+    getFile('package-lock.json'),
+  ])
+  if (pnpmText !== null) return parsePnpmLock(pnpmText)
+  if (npmText !== null) return parsePackageLock(npmText)
   return null
 }

@@ -15,6 +15,7 @@ import {
 } from '../db/client.ts'
 import { enqueueGraphStep } from '../api/services/jobs.ts'
 import { resolveDurableGraphStepPayload } from '../api/services/run-job-payload.ts'
+import { mapLimit } from '../shared/concurrency.ts'
 import { type GitHubClient } from './github.ts'
 import { reopenFindingsForDeadRun } from '../security/scan.ts'
 import { createUnifiedDiff, updatePackageLockJson } from '../security/upgrade.ts'
@@ -292,7 +293,8 @@ export async function syncGithub(
     }
   }
 
-  for (const run of await store.awaitingReview()) {
+  const awaiting = await store.awaitingReview()
+  await mapLimit(awaiting, 6, async (run) => {
     try {
       const pr = await github.pullRequestState(run)
       const tested =
@@ -315,7 +317,7 @@ export async function syncGithub(
     } catch (error) {
       report.errors.push(`run ${run.runId}: ${message(error)}`)
     }
-  }
+  })
 
   return report
 }

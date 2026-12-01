@@ -162,17 +162,50 @@ export type OpenAiSource = { readonly via: string; readonly endpoint: ModelEndpo
  * An expired or API-key Codex login is not a verdict on the other sources: a gateway or key that
  * is set still works, and the login's own error is what remains when none is.
  */
+/**
+ * The Codex login the person connected from their computer, as the worker receives it for one of
+ * their heals (see `credentialEnv`): an access token and its account, never a refresh token. It is
+ * used until it expires and never renewed here, because renewing would sign the Codex CLI on the
+ * person's computer out; the desktop app sends the renewed one when the CLI renews it.
+ */
+export function readSyncedCodexLogin(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): ModelEndpoint | undefined {
+  const apiKey = env.ADAMANT_CODEX_ACCESS_TOKEN?.trim()
+  const accountId = env.ADAMANT_CODEX_ACCOUNT_ID?.trim()
+  if (!apiKey || !accountId) return undefined
+  if (!tokenStillValid(apiKey, nowMs)) {
+    throw new SubscriptionExpiredError(
+      'The Codex login Adamant has for you expired. Open Adamant on your computer while signed in to the Codex CLI so it sends the current one, then retry the heal.',
+    )
+  }
+  return {
+    apiKey,
+    baseURL: CODEX_RESPONSES_BASE,
+    defaultHeaders: { 'ChatGPT-Account-Id': accountId },
+    stream: true,
+  }
+}
+
 export function openAiSource(env: NodeJS.ProcessEnv = process.env): {
   source: OpenAiSource | null
   unusable: unknown
   reasonCode?: ProviderUnavailableReason
 } {
   let unusable: unknown
+  // The person's own subscription first: a heal for them runs on it, wherever the worker is.
+  try {
+    const synced = readSyncedCodexLogin(env)
+    if (synced) return { source: { via: 'Codex subscription', endpoint: synced }, unusable }
+  } catch (error) {
+    unusable = error
+  }
   try {
     const subscription = readCodexSubscription(env)
     if (subscription) return { source: { via: 'Codex login', endpoint: subscription }, unusable }
   } catch (error) {
-    unusable = error
+    unusable ??= error
   }
   const gateway = neonGatewayOptions(env)
   if (gateway) {

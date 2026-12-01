@@ -17,7 +17,7 @@ const SECRET_VALUE_SHAPES: readonly RegExp[] = [
   // URL-embedded credentials (`https://user:secret@host`, `postgres://user:secret@host`).
   /(\b(?:https?|postgres(?:ql)?):\/\/[^\s/:@]+:)[^\s/@]+(@)/gi,
   // Explicit high-sensitivity env / config assignments.
-  /(\b(?:GITHUB_WEBHOOK_SECRET|GITHUB_APP_PRIVATE_KEY|ADAMANT_GIT_TOKEN|ADAMANT_SESSION|OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|CURSOR_API_KEY|AWS_SECRET_ACCESS_KEY)\s*=\s*)([^\s"';]+|"[^"\n]*"|'[^'\n]*')/gi,
+  /(\b(?:GITHUB_WEBHOOK_SECRET|GITHUB_APP_PRIVATE_KEY|ADAMANT_GIT_TOKEN|ADAMANT_SESSION|OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|CURSOR_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ADAMANT_CODEX_ACCESS_TOKEN|AWS_SECRET_ACCESS_KEY)\s*=\s*)([^\s"';]+|"[^"\n]*"|'[^'\n]*')/gi,
 ]
 
 export const REDACTED = '[redacted]'
