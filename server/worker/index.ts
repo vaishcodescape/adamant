@@ -84,6 +84,7 @@ import {
   type WorkerReproductionResult,
 } from '../security/worker-reproduction.ts'
 import { type DockerSandbox } from '../sandbox/docker-sandbox.ts'
+import { resolveFaultInjector, type FaultInjector } from '../shared/fault-injection.ts'
 
 /**
  * `graph_step` loads the run and invokes `compileDeepHealGraph`. That helper
@@ -194,6 +195,8 @@ export type GraphStepDependencies = {
   workspaceRoot?: string
   /** Host package cache root for reproduction check. */
   cacheRoot?: string | null
+  /** Test-only deterministic fault injection hook (no-op in production). */
+  faultInjector?: FaultInjector
 }
 
 const OAUTH_STATE_BATCH_SIZE = 1_000
@@ -400,6 +403,8 @@ export async function graphStep(
     }
   }
 
+  const faults = resolveFaultInjector(deps.faultInjector)
+
   const payloadCorrelationId =
     typeof payload === 'object' && payload !== null && 'correlationId' in payload
       ? normalizeCorrelationId(payload.correlationId)
@@ -438,6 +443,7 @@ export async function graphStep(
   }
 
   try {
+    await faults.check('worker.lease.acquired', { runId })
     const payloadCarriesRepair =
       typeof payload === 'object' &&
       payload !== null &&
@@ -698,15 +704,19 @@ export async function graphStep(
         : undefined
     const runTools = {
       git:
-        isStopped || assertCanPublish
+        isStopped || assertCanPublish || faults.enabled
           ? guardPublishing(
               tools.git,
-              isStopped ? () => isStopped(runId) : async () => false,
+              async () => {
+                await faults.check('cancel.checkpoint', { runId })
+                return isStopped ? isStopped(runId) : false
+              },
               assertCanPublish,
             )
           : tools.git,
       sandbox: tools.sandbox,
       recorder: tools.recorder,
+      ...(faults.enabled ? { faultInjector: faults } : {}),
       ...(autoMerge ? { autoMerge: () => autoMerge(runId) } : {}),
       ...(setRunKind
         ? {
@@ -1012,6 +1022,8 @@ export type HitlMergeDependencies = {
     headSha: string
     headRepoFullName: string | null
   }>
+  /** Test-only deterministic fault injection hook (no-op in production). */
+  faultInjector?: FaultInjector
 }
 
 /**
@@ -1083,7 +1095,9 @@ export async function hitlMergeStep(
   }
 
   // Phase 3: merge. The headSha pins the merge to the commit that passed the sandbox.
+  const faults = resolveFaultInjector(deps.faultInjector)
   try {
+    await faults.check('github.pr.merge', { runId })
     await deps.mergePr({
       installationId: input.installationId,
       owner: input.owner,
@@ -1116,6 +1130,7 @@ export async function hitlMergeStep(
   }
 
   // Phase 4: settle.
+  await faults.check('db.transaction', { runId, operation: 'settleHitlMerge' })
   await deps.settleHitlMerge(runId)
   helpers.logger.info('hitl_merge: merged and settled', { runId })
 }
