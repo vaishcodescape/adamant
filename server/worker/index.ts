@@ -185,7 +185,7 @@ export type GraphStepDependencies = {
   ) => Promise<void>
   /** Built per run: the worktree, refspec and recorder are all run-scoped. */
   createTools: (run: HealRun) => RunTools
-  repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find' | 'env'>
+  repairOptions?: DeepRepairOptions & Pick<HealRouteOptions, 'find'>
   checkpointer?: BaseCheckpointSaver
   /** Reproduction runner hook. Defaults to runWorkerReproductionCheck. */
   runReproductionCheck?: (options: WorkerReproductionOptions) => Promise<WorkerReproductionResult>

@@ -3,7 +3,12 @@ import { describe, it } from 'node:test'
 import { AIMessage, ToolMessage } from '@langchain/core/messages'
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
 import { getCurrentRunTree } from 'langsmith/traceable'
-import { createDeepRepair, compileDeepHealGraph, deepModel } from '../../server/agent/deep.ts'
+import {
+  createDeepRepair,
+  createHealRepair,
+  compileDeepHealGraph,
+  deepModel,
+} from '../../server/agent/deep.ts'
 import {
   LlmTruncatedError,
   type GitProvider,
@@ -102,6 +107,34 @@ const outputs = (model: ScriptedDeepModel) =>
     .map((m) => String(m.content))
 
 describe('Deep Agents repair', () => {
+  it('uses the run owner’s synced Codex login for the hosted patch request', async (t) => {
+    const f = fixture()
+    const claims = Buffer.from(JSON.stringify({ exp: 4_000_000_000 })).toString('base64url')
+    const token = `header.${claims}.signature`
+    const account = 'synced-test-account'
+    const requests: Headers[] = []
+    t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
+      requests.push(new Headers(init?.headers))
+      return new Response(
+        JSON.stringify({ error: { message: 'scripted stop', type: 'invalid_request_error' } }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+
+    const repair = createHealRepair(f.bench, f.sandbox, f.recorder, {
+      settings: { provider: 'codex' },
+      find: () => null,
+      env: { ADAMANT_CODEX_ACCESS_TOKEN: token, ADAMANT_CODEX_ACCOUNT_ID: account },
+    })
+    await assert.rejects(repair.repair(input), /scripted stop/)
+    assert.equal(requests.length, 1)
+    assert.ok(
+      requests[0]?.get('authorization') === `Bearer ${token}`,
+      'uses the synced access token',
+    )
+    assert.ok(requests[0]?.get('chatgpt-account-id') === account, 'uses the synced account')
+  })
+
   it('keeps investigation, planning and failed-test feedback in one repair conversation', async () => {
     const f = fixture(['fail', 'pass'])
     const model = new ScriptedDeepModel([
