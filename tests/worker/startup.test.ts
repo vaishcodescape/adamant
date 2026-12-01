@@ -375,40 +375,39 @@ describe('worker', () => {
     assert.deepEqual(disposed, ['merged', 'threw'])
   })
 
-  it('disposes the run workspace when model configuration fails', async () => {
+  it('fails a heal with no usable providers without retrying and disposes its workspace', async () => {
     const disposed: string[] = []
-    const previousKey = process.env.OPENAI_API_KEY
-    const previousHome = process.env.CODEX_HOME
-    delete process.env.OPENAI_API_KEY
-    process.env.CODEX_HOME = '/tmp/adamant-no-codex-login'
-
-    try {
-      await assert.rejects(
-        () =>
-          graphStep(
-            { runId: 'run-1' },
-            { logger: { info: () => {} } },
-            deps({
-              // No provider CLI counts, whatever this machine has installed.
-              repairOptions: { find: () => null },
-              createTools: () => ({
-                git,
-                sandbox,
-                recorder: createMemoryRecorder(),
-                dispose: async () => void disposed.push('configuration failed'),
-              }),
-            }),
-          ),
-        /Sign in with the Codex CLI|server provider/,
-      )
-    } finally {
-      if (previousKey === undefined) delete process.env.OPENAI_API_KEY
-      else process.env.OPENAI_API_KEY = previousKey
-      if (previousHome === undefined) delete process.env.CODEX_HOME
-      else process.env.CODEX_HOME = previousHome
-    }
+    const finished: [FinishedStatus, string | undefined][] = []
+    const attempts: number[] = []
+    const recorder = createMemoryRecorder()
+    await graphStep(
+      { runId: 'run-1', modelSettings: { provider: 'codex' } },
+      { logger: { info: () => {} }, job: { attempts: 1, max_attempts: 3 } },
+      deps({
+        providerEnv: async () => ({ CODEX_HOME: path.join(repoRoot, 'tests', 'fixtures') }),
+        repairOptions: { find: () => null },
+        createTools: () => ({
+          git,
+          sandbox,
+          recorder,
+          dispose: async () => void disposed.push('configuration failed'),
+        }),
+        markFinished: async (_runId, status, reason) => void finished.push([status, reason]),
+        recordAttemptFailure: async (_runId, attempt) => void attempts.push(attempt),
+      }),
+    )
 
     assert.deepEqual(disposed, ['configuration failed'])
+    assert.deepEqual(attempts, [])
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0]?.[0], 'failed')
+    assert.match(finished[0]?.[1] ?? '', /Configure a provider on the worker/)
+    assert.deepEqual(
+      recorder.audits
+        .filter((audit) => audit.eventType === 'run.provider_unavailable')
+        .map((audit) => audit.payload.provider),
+      ['codex', 'claude', 'cursor'],
+    )
   })
 
   it('queues a limited heal again for the reset, spending none of its attempts', async () => {

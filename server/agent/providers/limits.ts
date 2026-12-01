@@ -45,6 +45,14 @@ export class ProviderUnavailableError extends Error {
   }
 }
 
+/** Every configured choice needs a provider setup change before it can run. */
+export class ProvidersUnavailableError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProvidersUnavailableError'
+  }
+}
+
 /**
  * Every provider the work may run on is limited (or it keeps to one that is), so it waits for
  * `resumeAt` instead of failing: a heal is queued again for then without spending an attempt, and

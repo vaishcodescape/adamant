@@ -21,7 +21,11 @@ import {
   type DeepRepairOptions,
   type HealRouteOptions,
 } from '../agent/deep.ts'
-import { ProvidersLimitedError, type ProviderLimitStore } from '../agent/providers/limits.ts'
+import {
+  ProvidersLimitedError,
+  ProvidersUnavailableError,
+  type ProviderLimitStore,
+} from '../agent/providers/limits.ts'
 import {
   SandboxUnavailableError,
   sandboxResumeDelay,
@@ -802,6 +806,15 @@ export async function graphStep(
               ? error.message
               : (abortController.signal.reason as FencedWorkerError).message,
         },
+      )
+      return
+    }
+    if (error instanceof ProvidersUnavailableError) {
+      await deps.markFinished(
+        runId,
+        'failed',
+        'No configured model provider could run on the healing worker. Configure a provider on the worker, then retry the heal.',
+        activeLease,
       )
       return
     }
