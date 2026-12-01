@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { healChoices } from '@adamant/contract'
+import { createHealRepair } from '../../server/agent/deep.ts'
+import { type Workbench } from '../../server/agent/repair-tools.ts'
 import { LlmTruncatedError, type RepairProvider } from '../../server/agent/deps.ts'
 import { readHealCatalog } from '../../server/agent/heal-models.ts'
 import { parseCursorModels } from '../../server/agent/providers/adapters/cursor.ts'
@@ -314,6 +316,34 @@ describe('provider routing', () => {
       healChoices({ provider: 'cursor', model: 'm', fallbacks: [{ provider: 'codex' }] }),
       [{ provider: 'cursor', model: 'm' }, { provider: 'codex' }],
     )
+  })
+
+  it('tries Codex and Cursor when the saved Claude Code CLI cannot run', async () => {
+    const bench: Workbench = {
+      listFiles: async () => [],
+      search: async () => '',
+      readFile: async () => null,
+      applyPatch: async () => {},
+      resetToBase: async () => {},
+    }
+    const repair = createHealRepair(
+      bench,
+      { runValidation: async () => ({ verdict: 'pass', commands: [], output: '' }) },
+      createMemoryRecorder(),
+      {
+        settings: { provider: 'claude' },
+        // A real Codex login on this machine must not count as the worker being configured.
+        env: { CODEX_HOME: '/nonexistent/adamant-codex', HOME: '/nonexistent/adamant-home' },
+        find: () => null,
+        workspacePath: '/tmp/adamant-no-cli',
+      },
+    )
+    await assert.rejects(repair.repair(request), (error: Error) => {
+      assert.match(error.message, /Install Claude Code/)
+      assert.match(error.message, /Codex CLI/)
+      assert.match(error.message, /Cursor CLI/)
+      return true
+    })
   })
 })
 

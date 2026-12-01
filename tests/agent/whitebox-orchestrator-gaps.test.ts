@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   describeUnavailableReason,
   healChoices,
+  withCliProviders,
 } from '../../packages/contract/src/heal-settings.ts'
 import { readHealCatalog } from '../../server/agent/heal-models.ts'
 import {
@@ -47,6 +48,24 @@ describe('heal-settings contract helpers', () => {
       fallbacks: [{ provider: 'cursor', model: 'gpt-5' }],
     })
     assert.deepEqual(explicit, [{ provider: 'cursor', model: 'gpt-5', effort: 'high' }])
+  })
+
+  it('keeps the saved provider first and adds Claude Code, Codex, and Cursor', () => {
+    assert.deepEqual(withCliProviders([{ provider: 'claude', model: 'claude-opus-5-5' }]), [
+      { provider: 'claude', model: 'claude-opus-5-5' },
+      { provider: 'codex' },
+      { provider: 'cursor' },
+    ])
+    assert.deepEqual(
+      withCliProviders([{ provider: 'cursor' }, { provider: 'codex', model: 'gpt-5.4' }]),
+      [{ provider: 'cursor' }, { provider: 'codex', model: 'gpt-5.4' }, { provider: 'claude' }],
+    )
+    assert.deepEqual(withCliProviders([{ provider: 'openrouter', model: 'anthropic/claude' }]), [
+      { provider: 'openrouter', model: 'anthropic/claude' },
+      { provider: 'codex' },
+      { provider: 'claude' },
+      { provider: 'cursor' },
+    ])
   })
 
   it('describes all unavailability reasonCode branches', () => {

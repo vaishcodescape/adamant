@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   healChoices,
+  withCliProviders,
   type HealEffort,
   type HealModelSettings,
   type HealProvider,
@@ -408,9 +409,10 @@ export interface HealRouteOptions {
 }
 
 /**
- * The repair a heal runs: its choices in order, each on the transport this machine has for it
- * (a model API key in the worker's own agent loop, else the provider's CLI on its own login),
- * routed past providers that are limited or cannot run here.
+ * The repair a heal runs. Claude Code, Codex, and Cursor are all on the route: the saved choice
+ * first, then whichever of the other two this machine can run. Each one uses a model API key in
+ * the worker's own agent loop when it has one, otherwise that provider's CLI and its login.
+ * A provider that is limited or cannot run here is skipped.
  */
 export function createHealRepair(
   bench: Workbench,
@@ -436,7 +438,9 @@ export function createHealRepair(
     ...(repairOptions.model === undefined ? {} : { model: repairOptions.model }),
     ...(repairOptions.effort === undefined ? {} : { effort: repairOptions.effort }),
   }
-  const choices = healChoices(chosen, (provider) => reachOf(provider).transport !== null)
+  const choices = withCliProviders(
+    healChoices(chosen, (provider) => reachOf(provider).transport !== null),
+  )
   return createRoutedRepair({
     onLimit: chosen.onLimit ?? 'fallback',
     limits: limits ?? createMemoryLimitStore(),
