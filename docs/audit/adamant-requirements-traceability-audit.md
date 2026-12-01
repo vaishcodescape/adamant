@@ -89,10 +89,10 @@
 
 ### E7 — Chaos & Recovery Resilience
 
-| Requirement                                             | Implementation                                                 | Test                                                | Status           |
-| ------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------- | ---------------- |
-| Deterministic fault injection suite (12 US stories)     | `tests/worker/`, `tests/api/`, `tests/agent/` (chaos variants) | `tests/worker/e6-aud-05-locking.test.ts` + E7 suite | ✅ PR #190 CLEAN |
-| `resolvedCorrelationId` derivation preserved post-merge | `server/worker/index.ts` (commit `0d595d1`)                    | `tests/api/run-supervision.test.ts`                 | ✅               |
+| Requirement                                             | Implementation                                                 | Test                                                | Status         |
+| ------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------- | -------------- |
+| Deterministic fault injection suite (12 US stories)     | `tests/worker/`, `tests/api/`, `tests/agent/` (chaos variants) | `tests/worker/e6-aud-05-locking.test.ts` + E7 suite | ✅ Merged #190 |
+| `resolvedCorrelationId` derivation preserved post-merge | `server/worker/index.ts` (commit `0d595d1`)                    | `tests/api/run-supervision.test.ts`                 | ✅             |
 
 ### E8 — Observability & Intelligence
 
@@ -113,15 +113,15 @@
 
 ### E10 — GitHub App Security Hardening
 
-| Requirement                   | Implementation                                        | Test              | Status           |
-| ----------------------------- | ----------------------------------------------------- | ----------------- | ---------------- |
-| GitHub App security hardening | `server/security/oracle.ts`, bounded patch, E10 suite | `tests/security/` | ✅ PR #195 CLEAN |
+| Requirement                   | Implementation                                        | Test              | Status         |
+| ----------------------------- | ----------------------------------------------------- | ----------------- | -------------- |
+| GitHub App security hardening | `server/security/oracle.ts`, bounded patch, E10 suite | `tests/security/` | ✅ Merged #195 |
 
 ### E11 — Reviewer Experience
 
 | Requirement                                                     | Implementation                                                      | Test                                          | Status                     |
 | --------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------- | -------------------------- |
-| Unified `buildReviewPacket()` for all 9 canonical review facets | `server/agent/pr.ts`, `packages/contract/src/run-supervision.ts`    | `tests/electron/renderer/supervision.test.ts` | ✅ PR #196 CLEAN           |
+| Unified `buildReviewPacket()` for all 9 canonical review facets | `server/agent/pr.ts`, `packages/contract/src/run-supervision.ts`    | `tests/electron/renderer/supervision.test.ts` | ✅ Merged #196             |
 | `HealReviewPacketView` with provenance labels                   | `apps/desktop/src/renderer/components/heals/heal-review-packet.tsx` | GUI tests                                     | ✅                         |
 | `HealChangesPane` patch summary bar                             | `apps/desktop/src/renderer/components/heals/panes/changes-pane.tsx` | GUI tests                                     | ✅                         |
 | `HealLimitationsBanner`                                         | `heal-supervision-panel.tsx`                                        | GUI tests                                     | ✅                         |

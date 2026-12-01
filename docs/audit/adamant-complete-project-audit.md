@@ -4,8 +4,10 @@
 - **Auditor:** Independent agent audit (read-only, evidence-based)
 - **Repository:** `vaishcodescape/adamant`
 - **`origin/main` HEAD Verified:** `55719cfdfa87543195f69dd37ae74374e9369825`
-- **Open PRs Reviewed:** `#190`, `#195`, `#196`, `#197` (all `CLEAN`, unmerged per audit-safe rules)
+- **Open PRs Reviewed:** `#190`, `#195`, `#196`, `#197` (all `CLEAN` and unmerged at audit time)
 - **Non-Fabrication Attestation:** No test results, stakeholder interviews, LLM API benchmark numbers, or Docker/Postgres live results have been fabricated. Every figure is sourced from observed CI runs, local test executions, or committed source files.
+
+> **Integration update (`2026-12-01`, after this audit):** `#195` (`d382646`), `#196` (`a796662`), `#190` (`171e4ba`), and `#197` (`82eec12`) have since merged into `main`. `#190` merged after commit `9e6b274`, which moved its E7 `US-08` GitHub outage test from an `http://127.0.0.1` API base to an `https` one, because E10 (`#195`) rejects non-`https` API URLs. Merge states below are updated; all other evidence is as audited.
 
 ---
 
@@ -40,7 +42,7 @@
 | Stash                       | `stash@{0}`: pre-main-merge backup (safe, do not pop)                                         |
 | Worktrees                   | 13 active (E7, E8, E9, E10, E11, roadmap-ledger, roadmap-p0, main, fix, + older PR trees)     |
 | Active untracked files      | 40+ working-tree files from E6/mid-eval milestones in `main` workspace (not on `origin/main`) |
-| Open PRs                    | `#190` (E7), `#195` (E10), `#196` (E11), `#197` (Ledger) — all `CLEAN`                        |
+| Open PRs (at audit time)    | `#190` (E7), `#195` (E10), `#196` (E11), `#197` (Ledger) — all since merged                   |
 | Merged PRs on `origin/main` | `#182`–`#194` (excluding `#175` closed)                                                       |
 
 **Preservation confirmed:** Stash `stash@{0}`, all worktrees, and all 40+ working-tree files preserved. No destructive operations performed during this audit.
@@ -201,7 +203,7 @@ Two-job CI (`ci.yaml`):
 | Post-E6 baseline audit                                                                                      | ✅ Merged                                   |
 | US-01–US-07 Stakeholder kits (maintainer, contributor, admin, reviewer, team, instructor, evidence tracker) | ✅ Docs merged — human sessions **Pending** |
 
-### E7 — Chaos & Recovery Resilience (Open: PR #190, CLEAN)
+### E7 — Chaos & Recovery Resilience (Merged: PR #190)
 
 | Story                                           | Status               | Key Evidence                                             |
 | ----------------------------------------------- | -------------------- | -------------------------------------------------------- |
@@ -221,13 +223,13 @@ Two-job CI (`ci.yaml`):
 | Quality benchmark, adversarial eval, offline deterministic runner | ✅ Merged       | `server/eval/runner.ts`, `GIT_E2E_BENCHMARK_CASES`, `TRIAGE_BENCHMARK_CASES`, `POLICY_BENCHMARK_CASES` |
 | Live LLM pass@k                                                   | ⚠️ Not measured | Correctly declared as `status: 'not_measured'` in `BenchmarkRunReport`                                 |
 
-### E10 — GitHub App Security Hardening (Open: PR #195, CLEAN)
+### E10 — GitHub App Security Hardening (Merged: PR #195)
 
 | Story                                      | Status              | Key Evidence              |
 | ------------------------------------------ | ------------------- | ------------------------- |
 | GitHub App and platform security hardening | ✅ Locally verified | CI Run `46471328494` PASS |
 
-### E11 — Reviewer Experience (Open: PR #196, CLEAN)
+### E11 — Reviewer Experience (Merged: PR #196)
 
 | Story                                                            | Status                                       | Key Evidence                           |
 | ---------------------------------------------------------------- | -------------------------------------------- | -------------------------------------- |
@@ -294,14 +296,14 @@ Two-job CI (`ci.yaml`):
 
 ## 10. Locally Verified vs CI-Verified vs GitHub-Unverified
 
-| Category                   | Locally Verified                                                            | CI Verified          | GitHub-Verified   |
-| -------------------------- | --------------------------------------------------------------------------- | -------------------- | ----------------- |
-| `origin/main` test results | ✅ (via CI runs `46435810828`, `46484897511`, `46489633595`, `46491462832`) | ✅                   | ✅                |
-| PR #190 (E7)               | ✅ Local `30/30`                                                            | ✅ Run `46489633595` | OPEN — not merged |
-| PR #195 (E10)              | ✅ Local                                                                    | ✅ Run `46471328494` | OPEN — not merged |
-| PR #196 (E11)              | ✅ `37/37` GUI + `2,854` Node                                               | ✅ Run `46484897511` | OPEN — not merged |
-| PR #197 (Ledger)           | ✅                                                                          | ✅ Run `46491462832` | OPEN — not merged |
-| Human stakeholder sessions | ✗ NOT executed                                                              | ✗                    | ✗                 |
-| Live LLM API evaluation    | ✗ NOT measured                                                              | ✗                    | ✗                 |
-| Docker local sandbox       | ✗ Windows host — Docker unavailable locally                                 | ✅ ubuntu-latest CI  | ✅                |
-| Live Postgres on Windows   | ✗ Not configured                                                            | ✅ ubuntu-latest CI  | ✅                |
+| Category                   | Locally Verified                                                            | CI Verified          | GitHub-Verified |
+| -------------------------- | --------------------------------------------------------------------------- | -------------------- | --------------- |
+| `origin/main` test results | ✅ (via CI runs `46435810828`, `46484897511`, `46489633595`, `46491462832`) | ✅                   | ✅              |
+| PR #190 (E7)               | ✅ Local `30/30`                                                            | ✅ Run `46489633595` | ✅ Merged       |
+| PR #195 (E10)              | ✅ Local                                                                    | ✅ Run `46471328494` | ✅ Merged       |
+| PR #196 (E11)              | ✅ `37/37` GUI + `2,854` Node                                               | ✅ Run `46484897511` | ✅ Merged       |
+| PR #197 (Ledger)           | ✅                                                                          | ✅ Run `46491462832` | ✅ Merged       |
+| Human stakeholder sessions | ✗ NOT executed                                                              | ✗                    | ✗               |
+| Live LLM API evaluation    | ✗ NOT measured                                                              | ✗                    | ✗               |
+| Docker local sandbox       | ✗ Windows host — Docker unavailable locally                                 | ✅ ubuntu-latest CI  | ✅              |
+| Live Postgres on Windows   | ✗ Not configured                                                            | ✅ ubuntu-latest CI  | ✅              |

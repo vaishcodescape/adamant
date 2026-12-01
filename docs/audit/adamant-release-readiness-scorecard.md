@@ -1,8 +1,10 @@
 # Adamant — Release Readiness Scorecard
 
 - **Audit Date:** `2026-12-01`
-- **Repository HEAD:** `origin/main` @ `55719cfd` + open PRs `#190`, `#195`, `#196`, `#197`
+- **Repository HEAD:** `origin/main` @ `55719cfd` + open PRs `#190`, `#195`, `#196`, `#197` (scored at audit time)
 - **Scoring:** ✅ Ready (5) | 🟡 Partially Ready (3) | ⚠️ Not Ready (1) | ❌ Blocked (0)
+
+> **Integration update (`2026-12-01`, after this audit):** `#195` (`d382646`), `#196` (`a796662`), `#190` (`171e4ba`), and `#197` (`82eec12`) have since merged into `main`. `#190` merged after commit `9e6b274`, which moved its E7 `US-08` GitHub outage test from an `http://127.0.0.1` API base to an `https` one, because E10 (`#195`) rejects non-`https` API URLs. Merge states below are updated; all other evidence is as audited.
 
 ---
 
@@ -63,7 +65,7 @@
 
 - Two-job CI: `Check` (ubuntu-latest, live Postgres 16, Docker) + `Windows desktop and Git`
 - Checks: install, test, typecheck, lint, format, build, `db:generate` drift check, Docker smoke test
-- All 4 open PRs: CI `CLEAN` and `SUCCESS` on latest runs
+- All 4 PRs open at audit time: CI `CLEAN` and `SUCCESS` on latest runs (all since merged)
 - Concurrency groups with `cancel-in-progress: true` (no stale runs)
 - No secrets in CI environment for PR builds (permissions: `contents: read` only)
 
@@ -199,8 +201,9 @@
 - ✅ All 4 open PRs: `mergeStateStatus: CLEAN`, CI passing, no conflicts
 - ✅ Merge order identified: `#190` → `#195` → `#196` → `#197`
 - ✅ Each PR independently reviewable
+- ✅ Update: all 4 PRs merged on `2026-12-01` (`#195` → `#196` → `#190` → `#197`; `#190` needed a test fix to pass alongside `#195`)
 
-**Gap:** PRs `#190`, `#195`, `#196`, `#197` await maintainer review and merge. Working tree in main workspace has 40+ untracked/unstaged files from earlier work not on any active branch.
+**Gap (at audit time):** PRs `#190`, `#195`, `#196`, `#197` await maintainer review and merge (since resolved). Working tree in main workspace has 40+ untracked/unstaged files from earlier work not on any active branch.
 
 ---
 
@@ -250,7 +253,7 @@
 
 **Ready for submission** as a course project with the following caveats:
 
-1. Merge PRs `#190`, `#195`, `#196`, `#197` before final submission.
+1. ~~Merge PRs `#190`, `#195`, `#196`, `#197` before final submission.~~ Done `2026-12-01`.
 2. Execute minimum viable stakeholder sessions (at least 1 maintainer interview, 1 contributor interview, 3 usability think-alouds, instructor brief submission).
 3. The M3-3 CWE-22 live healing trigger (Phases B+D) is an important planned feature that is not yet implemented — this should be clearly documented in the submission.
 4. If Scrum artifacts are required by the course, produce a sprint history document.

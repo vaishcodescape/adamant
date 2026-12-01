@@ -1,7 +1,7 @@
 # Adamant — Security Audit
 
 - **Audit Date:** `2026-12-01`
-- **Scope:** `server/`, `packages/`, `apps/desktop/` on `origin/main` @ `55719cfd` + open PRs `#190`, `#195`, `#196`
+- **Scope:** `server/`, `packages/`, `apps/desktop/` on `origin/main` @ `55719cfd` + open PRs `#190`, `#195`, `#196` (all merged into `main` on `2026-12-01`, after this audit)
 - **Methodology:** Source code inspection, test coverage review, CI evidence. No live penetration test performed.
 - **Classification:** 🔴 Critical | 🟠 High | 🟡 Medium | 🟢 Low | ℹ️ Informational
 

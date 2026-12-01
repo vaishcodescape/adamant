@@ -4,6 +4,8 @@
 - **Scope:** Academic and team process deliverables for the Adamant course project
 - **Non-Fabrication Attestation:** No human sessions, interviews, workshops, or instructor interactions have been fabricated. All pending items are genuinely unexecuted.
 
+> **Integration update (`2026-12-01`, after this audit):** `#195` (`d382646`), `#196` (`a796662`), `#190` (`171e4ba`), and `#197` (`82eec12`) have since merged into `main`. `#190` merged after commit `9e6b274`, which moved its E7 `US-08` GitHub outage test from an `http://127.0.0.1` API base to an `https` one, because E10 (`#195`) rejects non-`https` API URLs. Merge states below are updated; all other evidence is as audited.
+
 ---
 
 ## 1. Project Foundation Alignment
@@ -36,16 +38,16 @@ Adamant's delivered implementation aligns with the stated course project objecti
 
 ## 3. Epic Delivery Summary
 
-| Epic              | Description                                                          | PR        | Merged         | Stories                                   |
-| ----------------- | -------------------------------------------------------------------- | --------- | -------------- | ----------------------------------------- |
-| E6                | Durable recovery, evaluation, security demo, row-locking, test suite | #182–#188 | ✅ All merged  | US-08, US-10, US-11, US-12, E6-AUD-05     |
-| Phase 0 / Phase 1 | Baseline audit + stakeholder doc kits                                | #189      | ✅ Merged      | US-01–US-07 (kits done; sessions pending) |
-| E7                | Chaos & recovery resilience (deterministic fault injection)          | #190      | 🟡 Open, CLEAN | US-01–US-12                               |
-| E8                | Observability pipeline, correlation tracing, dashboard               | #191      | ✅ Merged      | US-01–US-09                               |
-| E9                | Repair quality benchmark, adversarial eval                           | #192      | ✅ Merged      | All                                       |
-| E10               | GitHub App security hardening                                        | #195      | 🟡 Open, CLEAN | All                                       |
-| E11               | Reviewer experience, HITL UX, WCAG A/AA                              | #196      | 🟡 Open, CLEAN | US-01–US-08                               |
-| Roadmap Ledger    | Phase 7 final cross-epic audit + ledger                              | #197      | 🟡 Open, CLEAN | —                                         |
+| Epic              | Description                                                          | PR        | Merged        | Stories                                   |
+| ----------------- | -------------------------------------------------------------------- | --------- | ------------- | ----------------------------------------- |
+| E6                | Durable recovery, evaluation, security demo, row-locking, test suite | #182–#188 | ✅ All merged | US-08, US-10, US-11, US-12, E6-AUD-05     |
+| Phase 0 / Phase 1 | Baseline audit + stakeholder doc kits                                | #189      | ✅ Merged     | US-01–US-07 (kits done; sessions pending) |
+| E7                | Chaos & recovery resilience (deterministic fault injection)          | #190      | ✅ Merged     | US-01–US-12                               |
+| E8                | Observability pipeline, correlation tracing, dashboard               | #191      | ✅ Merged     | US-01–US-09                               |
+| E9                | Repair quality benchmark, adversarial eval                           | #192      | ✅ Merged     | All                                       |
+| E10               | GitHub App security hardening                                        | #195      | ✅ Merged     | All                                       |
+| E11               | Reviewer experience, HITL UX, WCAG A/AA                              | #196      | ✅ Merged     | US-01–US-08                               |
+| Roadmap Ledger    | Phase 7 final cross-epic audit + ledger                              | #197      | ✅ Merged     | —                                         |
 
 ---
 

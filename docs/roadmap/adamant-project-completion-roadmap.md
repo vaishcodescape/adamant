@@ -4,23 +4,26 @@
 - **Status:** This document describes what must be done to reach project completion from the current state.
 - **Current state:** `origin/main` @ `55719cfd`; 4 PRs open and merge-ready (`#190`, `#195`, `#196`, `#197`); audit suite complete.
 
+> **Integration update (`2026-12-01`, after this audit):** `#195` (`d382646`), `#196` (`a796662`), `#190` (`171e4ba`), and `#197` (`82eec12`) have since merged into `main`. `#190` merged after commit `9e6b274`, which moved its E7 `US-08` GitHub outage test from an `http://127.0.0.1` API base to an `https` one, because E10 (`#195`) rejects non-`https` API URLs. Merge states below are updated; all other evidence is as audited.
+
 ---
 
 ## Priority 1 — Immediate (This Week)
 
-### P1-A: Merge All 4 Ready PRs
+### P1-A: Merge All 4 Ready PRs — ✅ Done (`2026-12-01`)
 
 The following PRs are `CLEAN`, CI-passing, and independently reviewed. Merge in order:
 
-| Step | PR   | Branch                                   | CI Run           | Action                    |
-| ---- | ---- | ---------------------------------------- | ---------------- | ------------------------- |
-| 1    | #190 | `feat/e7-chaos-recovery-resilience`      | `46489633595` ✅ | Maintainer review + merge |
-| 2    | #195 | `feat/e10-github-app-security-hardening` | `46471328494` ✅ | Maintainer review + merge |
-| 3    | #196 | `feat/e11-reviewer-experience`           | `46484897511` ✅ | Maintainer review + merge |
-| 4    | #197 | `docs/roadmap-ledger-final-audit`        | `46491462832` ✅ | Maintainer review + merge |
+| Step | PR   | Branch                                   | CI Run           | Action    |
+| ---- | ---- | ---------------------------------------- | ---------------- | --------- |
+| 1    | #190 | `feat/e7-chaos-recovery-resilience`      | `46489633595` ✅ | ✅ Merged |
+| 2    | #195 | `feat/e10-github-app-security-hardening` | `46471328494` ✅ | ✅ Merged |
+| 3    | #196 | `feat/e11-reviewer-experience`           | `46484897511` ✅ | ✅ Merged |
+| 4    | #197 | `docs/roadmap-ledger-final-audit`        | `46491462832` ✅ | ✅ Merged |
 
 > [!IMPORTANT]
 > Do not merge out of order. #190 (E7) → #195 (E10) → #196 (E11) → #197 (Ledger).
+> Actual order: #195 → #196 → #190 → #197. #190 merged last of the three because its E7 `US-08` test needed an `https` API base to pass with #195's URL validation (`9e6b274`).
 > Do not auto-merge. Each requires one human approving review per `adamant-protocols.json`.
 
 ### P1-B: Execute Minimum Viable Stakeholder Sessions
@@ -139,10 +142,10 @@ Approach: Add `--test-reporter=tap --test-retry=2` to `auth-db.test.ts` or use a
 
 ### Mandatory for Project Completion
 
-- [ ] PR #190 merged
-- [ ] PR #195 merged
-- [ ] PR #196 merged
-- [ ] PR #197 merged
+- [x] PR #190 merged
+- [x] PR #195 merged
+- [x] PR #196 merged
+- [x] PR #197 merged
 - [ ] ≥1 maintainer interview executed (US-01)
 - [ ] ≥1 contributor interview executed (US-02)
 - [ ] Instructor clarification brief submitted (US-06)
@@ -173,15 +176,15 @@ Approach: Add `--test-reporter=tap --test-retry=2` to `auth-db.test.ts` or use a
 
 ```
 origin/main
-  ├── E6: US-08 durable recovery, US-10 supervision, US-11 eval, US-12 security demo  [MERGED]
-  ├── Phase 0+1: Baseline audit + stakeholder kits                                     [MERGED]
+  ├── E6: US-08 durable recovery, US-10 supervision, US-11 eval, US-12 security demo    [MERGED]
+  ├── Phase 0+1: Baseline audit + stakeholder kits                                      [MERGED]
   ├── E8: Observability pipeline + dashboard                                            [MERGED]
   ├── E9: Repair quality + adversarial eval framework                                   [MERGED]
   ├── Fixes: oracle crash, heal settlement, desktop agent gates                         [MERGED]
-  ├── E7: Chaos & recovery resilience tests                               [PENDING #190]
-  ├── E10: GitHub App security hardening                                   [PENDING #195]
-  ├── E11: Reviewer experience + HITL UX + WCAG A/AA                     [PENDING #196]
-  └── Roadmap: Phase 7 final cross-epic audit                             [PENDING #197]
+  ├── E7: Chaos & recovery resilience tests                                             [MERGED]
+  ├── E10: GitHub App security hardening                                                [MERGED]
+  ├── E11: Reviewer experience + HITL UX + WCAG A/AA                                    [MERGED]
+  └── Roadmap: Phase 7 final cross-epic audit                                           [MERGED]
 ```
 
-**Test counts after all merges:** ~2,900+ tests, 37+ GUI, 16 system, 9 NFR — all expected to pass CI.
+**Test counts after all merges:** ~2,900+ tests, 37+ GUI, 16 system, 9 NFR — all expected to pass CI. Measured on `2026-12-01` on the combined `main` + `#190` + `#195` + `#196` branch (macOS): `pnpm test` `2,910/2,913` (`0` fail, `3` skips), `test:gui` `37/37`, and `test:system`, `test:nfr`, `test:desktop`, `test:mocha` all passing.

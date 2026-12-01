@@ -4,18 +4,20 @@
 - **Repository HEAD:** `origin/main` @ `55719cfdfa87543195f69dd37ae74374e9369825`
 - **Classification Key:** 🔴 Critical Blocker | 🟠 High | 🟡 Medium | 🟢 Low / Informational
 
+> **Integration update (`2026-12-01`, after this audit):** `#195` (`d382646`), `#196` (`a796662`), `#190` (`171e4ba`), and `#197` (`82eec12`) have since merged into `main`. `#190` merged after commit `9e6b274`, which moved its E7 `US-08` GitHub outage test from an `http://127.0.0.1` API base to an `https` one, because E10 (`#195`) rejects non-`https` API URLs. Merge states below are updated; all other evidence is as audited.
+
 ---
 
 ## Section A — Critical Blockers (Must resolve before project declaration)
 
-| ID   | Category    | Description                                                           | Evidence                                | Severity | Required Action             | Complexity |
-| ---- | ----------- | --------------------------------------------------------------------- | --------------------------------------- | -------- | --------------------------- | ---------- |
-| A-01 | Integration | PR #190 (E7 chaos/resilience tests) not yet merged into `origin/main` | PR open, `CLEAN`, CI `46489633595` PASS | 🟠       | Maintainer review and merge | Low        |
-| A-02 | Integration | PR #195 (E10 GitHub App security hardening) not yet merged            | PR open, `CLEAN`, CI `46471328494` PASS | 🟠       | Maintainer review and merge | Low        |
-| A-03 | Integration | PR #196 (E11 reviewer experience) not yet merged                      | PR open, `CLEAN`, CI `46484897511` PASS | 🟠       | Maintainer review and merge | Low        |
-| A-04 | Integration | PR #197 (Roadmap ledger final audit) not yet merged                   | PR open, `CLEAN`, CI `46491462832` PASS | 🟡       | Maintainer review and merge | Low        |
+| ID   | Category    | Description                                                           | Evidence                                | Severity | Required Action                  | Complexity |
+| ---- | ----------- | --------------------------------------------------------------------- | --------------------------------------- | -------- | -------------------------------- | ---------- |
+| A-01 | Integration | PR #190 (E7 chaos/resilience tests) not yet merged into `origin/main` | PR open, `CLEAN`, CI `46489633595` PASS | 🟠       | ✅ Resolved: merged `2026-12-01` | Low        |
+| A-02 | Integration | PR #195 (E10 GitHub App security hardening) not yet merged            | PR open, `CLEAN`, CI `46471328494` PASS | 🟠       | ✅ Resolved: merged `2026-12-01` | Low        |
+| A-03 | Integration | PR #196 (E11 reviewer experience) not yet merged                      | PR open, `CLEAN`, CI `46484897511` PASS | 🟠       | ✅ Resolved: merged `2026-12-01` | Low        |
+| A-04 | Integration | PR #197 (Roadmap ledger final audit) not yet merged                   | PR open, `CLEAN`, CI `46491462832` PASS | 🟡       | ✅ Resolved: merged `2026-12-01` | Low        |
 
-**Merge order recommendation:** `#190` → `#195` → `#196` → `#197`
+**Merge order recommendation:** `#190` → `#195` → `#196` → `#197` (actual order: `#195` → `#196` → `#190` → `#197`; all merged `2026-12-01`)
 
 ---
 
