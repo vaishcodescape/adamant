@@ -62,11 +62,19 @@ describe('API adapters', () => {
     assert.throws(() => codex.endpoint(undefined, bare), /Codex CLI/)
   })
 
-  it('reaches Claude only by a key, never by the Claude Code login', () => {
+  it('reaches Claude by a setup token, and otherwise by an API key', () => {
     const claude = apiAdapter('claude')
+    const token = `sk-ant-oat01-${'a'.repeat(24)}`
     assert.equal(claude.via({}), null)
     assert.equal(claude.via({ ANTHROPIC_API_KEY: 'sk-ant' }), 'ANTHROPIC_API_KEY')
-    assert.throws(() => claude.endpoint(undefined, {}), /ANTHROPIC_API_KEY/)
+    assert.equal(claude.via({ CLAUDE_CODE_OAUTH_TOKEN: token }), 'CLAUDE_CODE_OAUTH_TOKEN')
+    assert.equal(
+      claude.via({ ANTHROPIC_API_KEY: 'sk-ant', CLAUDE_CODE_OAUTH_TOKEN: token }),
+      'CLAUDE_CODE_OAUTH_TOKEN',
+    )
+    assert.equal(claude.endpoint(undefined, { CLAUDE_CODE_OAUTH_TOKEN: token }).bearer, true)
+    assert.equal(claude.endpoint(undefined, { ANTHROPIC_API_KEY: 'sk-ant' }).bearer, undefined)
+    assert.throws(() => claude.endpoint(undefined, {}), /CLAUDE_CODE_OAUTH_TOKEN/)
   })
 
   it('has no model API for Cursor, which runs through its CLI', () => {

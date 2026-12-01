@@ -64,6 +64,8 @@ export type ModelEndpoint = {
   responses?: boolean
   /** The ChatGPT subscription backend rejects a response that is not streamed. */
   stream?: boolean
+  /** A Claude setup token is a bearer credential, not an `x-api-key`. */
+  bearer?: boolean
 }
 
 export interface ChatModelOptions {

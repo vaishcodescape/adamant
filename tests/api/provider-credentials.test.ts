@@ -113,3 +113,99 @@ describe('provider credentials route', () => {
     )
   })
 })
+
+/** A JWT shaped like a Codex access token; only its claims matter to the server. */
+const jwt = (claims: Record<string, unknown>) =>
+  ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'c2ln'].join('.')
+const inAnHour = () => Math.floor(Date.now() / 1000) + 3600
+const CLAUDE = `sk-ant-oat01-${'a'.repeat(40)}`
+
+describe('subscription credentials', () => {
+  it('keeps only the access token and account of a Codex login, never a refresh token', async () => {
+    const store = createMemoryCredentialStore(env)
+    const app = createProviderCredentialsRoute(store, auth, { env })
+    const accessToken = jwt({
+      exp: inAnHour(),
+      'https://api.openai.com/profile': { email: 'dev@example.com' },
+    })
+    const res = await app.request(
+      '/codex',
+      put({ accessToken, accountId: 'acct-1234', refreshToken: 'rt_secret', idToken: 'x' }),
+    )
+    assert.equal(res.status, 200)
+    const body = (await res.json()) as { key: { hint: string; email: string } }
+    assert.equal(body.key.hint, '1234')
+    assert.equal(body.key.email, 'dev@example.com')
+    assert.ok(!JSON.stringify(body).includes(accessToken))
+    const stored = await store.open(userId, 'codex')
+    assert.deepEqual(JSON.parse(stored ?? ''), { accessToken, accountId: 'acct-1234' })
+    assert.ok(!(stored ?? '').includes('rt_secret'))
+    const read = (await (await app.request('/codex', { headers: authed })).json()) as {
+      key: { hint: string }
+    }
+    assert.equal(read.key.hint, '1234')
+    assert.ok(!JSON.stringify(read).includes(accessToken))
+  })
+
+  it('refuses an expired, malformed or incomplete Codex login', async () => {
+    const app = createProviderCredentialsRoute(createMemoryCredentialStore(env), auth, { env })
+    const expired = jwt({ exp: Math.floor(Date.now() / 1000) - 10 })
+    for (const body of [
+      { accessToken: expired, accountId: 'acct' },
+      { accessToken: 'not-a-jwt', accountId: 'acct' },
+      { accessToken: jwt({ exp: inAnHour() }), accountId: 'bad account' },
+      { accessToken: jwt({ exp: inAnHour() }) },
+      { accessToken: jwt({ sub: 'no-exp' }), accountId: 'acct' },
+    ]) {
+      assert.equal((await app.request('/codex', put(body))).status, 400, JSON.stringify(body))
+    }
+  })
+
+  it('saves a Claude Code token from `claude setup-token` and refuses anything else', async () => {
+    const store = createMemoryCredentialStore(env)
+    const app = createProviderCredentialsRoute(store, auth, { env })
+    assert.equal((await app.request('/claude', put({ token: 'sk-ant-api03-nope' }))).status, 400)
+    assert.equal((await app.request('/claude', put({}))).status, 400)
+    const res = await app.request('/claude', put({ token: CLAUDE }))
+    assert.equal(res.status, 200)
+    assert.ok(!(await res.text()).includes(CLAUDE))
+    assert.equal(await store.open(userId, 'claude'), CLAUDE)
+    const removed = await app.request('/claude', { method: 'DELETE', headers: authed })
+    assert.deepEqual(await removed.json(), { storable: true, key: null })
+    assert.equal(await store.open(userId, 'claude'), null)
+  })
+
+  it('answers 503 for a subscription when the server cannot seal credentials', async () => {
+    const app = createProviderCredentialsRoute(createMemoryCredentialStore(env), auth, { env: {} })
+    assert.equal((await app.request('/claude', put({ token: CLAUDE }))).status, 503)
+    const codex = { accessToken: jwt({ exp: inAnHour() }), accountId: 'acct' }
+    assert.equal((await app.request('/codex', put(codex))).status, 503)
+  })
+
+  it('runs a heal on the owner’s subscriptions, never ones set on the server', async () => {
+    const store = createMemoryCredentialStore(env)
+    const base = {
+      PATH: '/bin',
+      OPENAI_API_KEY: 'sk-operator',
+      CLAUDE_CODE_OAUTH_TOKEN: 'server-token',
+      ADAMANT_CODEX_ACCESS_TOKEN: 'server',
+      ADAMANT_CODEX_ACCOUNT_ID: 'server',
+    }
+    const envFor = credentialEnv(store, base)
+    const none = await envFor(userId)
+    assert.equal(none.CLAUDE_CODE_OAUTH_TOKEN, undefined)
+    assert.equal(none.ADAMANT_CODEX_ACCESS_TOKEN, undefined)
+    assert.equal(none.ADAMANT_CODEX_ACCOUNT_ID, undefined)
+    assert.equal(none.OPENAI_API_KEY, 'sk-operator')
+    const accessToken = jwt({ exp: inAnHour() })
+    await store.save(userId, 'codex', JSON.stringify({ accessToken, accountId: 'acct' }), null)
+    await store.save(userId, 'claude', CLAUDE, null)
+    const mine = await envFor(userId)
+    assert.equal(mine.ADAMANT_CODEX_ACCESS_TOKEN, accessToken)
+    assert.equal(mine.ADAMANT_CODEX_ACCOUNT_ID, 'acct')
+    assert.equal(mine.CLAUDE_CODE_OAUTH_TOKEN, CLAUDE)
+    assert.equal((await envFor(other)).CLAUDE_CODE_OAUTH_TOKEN, undefined)
+    await store.save(userId, 'codex', 'not json', null)
+    assert.equal((await envFor(userId)).ADAMANT_CODEX_ACCESS_TOKEN, undefined)
+  })
+})

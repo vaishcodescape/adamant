@@ -191,6 +191,42 @@ export function codexIdentity(json: unknown): ProviderAccountIdentity | null {
   return null
 }
 
+const CODEX_ACCOUNT = /^[A-Za-z0-9_-]{1,128}$/
+const CLAUDE_SETUP_TOKEN = /^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/
+
+/**
+ * The ChatGPT login Codex can run on, without the refresh token. Renewing that token from the
+ * server would sign the CLI on this machine out. An API-key login and an expired token are skipped.
+ */
+export function codexSubscription(
+  json: unknown,
+  now = Date.now(),
+): { readonly accessToken: string; readonly accountId: string } | null {
+  const auth = record(json)
+  if (auth === null || text(auth.auth_mode) !== 'chatgpt') return null
+  const tokens = record(auth.tokens)
+  const accessToken = text(tokens?.access_token, 16_384)
+  const accountId = text(tokens?.account_id, 128)
+  if (accessToken === null || accountId === null || !CODEX_ACCOUNT.test(accountId)) return null
+  const exp = decodeJwtPayload(accessToken)?.exp
+  if (typeof exp !== 'number' || exp * 1000 <= now) return null
+  return { accessToken, accountId }
+}
+
+/**
+ * A Claude Code setup token (`claude setup-token`), which the worker can send as a bearer.
+ * A short-lived OAuth access token is left on this machine.
+ */
+export function claudeSetupToken(json: unknown, now = Date.now()): string | null {
+  const root = record(json)
+  const oauth = record(root?.claudeAiOauth) ?? record(root?.oauth)
+  const token = text(oauth?.accessToken, 512)
+  if (token === null || !CLAUDE_SETUP_TOKEN.test(token)) return null
+  const expiresAt = oauth?.expiresAt
+  if (typeof expiresAt === 'number' && expiresAt <= now) return null
+  return token
+}
+
 /** `claude auth status --json`. */
 export function claudeIdentity(json: unknown): {
   readonly signedIn: boolean

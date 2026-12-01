@@ -4,12 +4,14 @@ import { check, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/p
 import { users } from './users.ts'
 
 /**
- * A provider credential a user set in the desktop app, so the heals the worker runs for them use
- * their own account. Only Cursor today: it runs on an API key, never on a login left on a machine.
+ * A provider credential a user connected in the desktop app, so the heals the worker runs for
+ * them use their own subscription, not anything set up on the server. Cursor is its API key;
+ * Codex is the access token and account id of the person's Codex CLI login (never its refresh
+ * token, so the server can never rotate the login on their computer); Claude is a token the
+ * person made with `claude setup-token`.
  *
- * `sealed` is the key encrypted with AES-256-GCM under ADAMANT_CREDENTIALS_KEY; the database
- * never holds it in the clear. `hint` is its last four characters and `email` the account Cursor
- * said it belongs to, both safe to show.
+ * `sealed` is the credential encrypted with AES-256-GCM under ADAMANT_CREDENTIALS_KEY; the
+ * database never holds it in the clear. `hint` and `email` are safe to show.
  */
 export const providerCredentials = pgTable(
   'provider_credentials',
@@ -32,6 +34,9 @@ export const providerCredentials = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.provider] }),
-    check('provider_credentials_provider_check', sql`${table.provider} in ('cursor')`),
+    check(
+      'provider_credentials_provider_check',
+      sql`${table.provider} in ('cursor', 'codex', 'claude')`,
+    ),
   ],
 )

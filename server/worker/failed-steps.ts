@@ -1,6 +1,7 @@
 import { parse } from 'yaml'
 import * as path from 'node:path'
 import { type DeployWorkflow, type FailedChecks, type FailedCommand } from '../agent/deps.ts'
+import { mapLimit } from '../shared/concurrency.ts'
 import { shellQuote } from './focus.ts'
 import { type FailedStep } from './github.ts'
 
@@ -184,9 +185,14 @@ export async function commandsForFailedSteps(
   let installFailed = false
   let environment: string | null = null
   let deployWorkflow: DeployWorkflow | null = null
+  const sources = new Map<string, string | null>()
+  const paths = [...new Set(steps.map((failed) => failed.workflowPath))]
+  await mapLimit(paths, 4, async (workflowPath) => {
+    sources.set(workflowPath, await readWorkflow(workflowPath))
+  })
 
   for (const failed of steps) {
-    const source = await readWorkflow(failed.workflowPath)
+    const source = sources.get(failed.workflowPath) ?? null
     const workflow = source === null ? null : parseWorkflow(source)
     const workflowName = text(workflow?.name) ?? failed.workflowName ?? null
     let deploy =

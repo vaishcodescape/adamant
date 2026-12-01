@@ -1,5 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { repositories, securityFindings, type Db } from '../db/client.ts'
+import { mapLimit } from '../shared/concurrency.ts'
 import { rankSourcePaths, scanSourceCode, shouldSkipPath } from './code-scan.ts'
 import { markRepositoryScan } from './scan-status.ts'
 import { readRepoLockfile } from './lockfiles.ts'
@@ -725,18 +726,18 @@ async function scanCodePass(
     }
     let newFindings = 0
     let updatedFindings = 0
-    const seen = new Set<string>()
-    for (const finding of codeScanResult.findings) {
-      if (finding.confidence !== 'high') {
-        deps.logger?.debug?.('medium-confidence CWE-22 finding discovered (not stored)', {
-          repositoryId: input.repositoryId,
-          file: finding.file,
-          line: finding.line,
-          confidence: finding.confidence,
-          description: finding.description,
-        })
-        continue
-      }
+    const high = codeScanResult.findings.filter((finding) => {
+      if (finding.confidence === 'high') return true
+      deps.logger?.debug?.('medium-confidence CWE-22 finding discovered (not stored)', {
+        repositoryId: input.repositoryId,
+        file: finding.file,
+        line: finding.line,
+        confidence: finding.confidence,
+        description: finding.description,
+      })
+      return false
+    })
+    const stored = await mapLimit(high, 8, async (finding) => {
       const res = await deps.store.upsertCodeFinding({
         repositoryId: input.repositoryId,
         cweId: finding.cweId,
@@ -745,23 +746,27 @@ async function scanCodePass(
         severity: 'high',
         scannedSha: headSha,
       })
-      if (res.created) newFindings += 1
-      if (res.updated) updatedFindings += 1
-      seen.add(
+      const key =
         finding.line !== undefined
           ? `${finding.cweId}:${finding.file}:${String(finding.line)}`
-          : `${finding.cweId}:${finding.file}`,
-      )
+          : `${finding.cweId}:${finding.file}`
+      return { res, key }
+    })
+    const seen = new Set<string>()
+    for (const row of stored) {
+      if (row.res.created) newFindings += 1
+      if (row.res.updated) updatedFindings += 1
+      seen.add(row.key)
     }
     if (!(hasCapSkips || codeScanResult.status === 'incomplete')) {
       const active = await deps.store.listActiveFindings(input.repositoryId)
-      for (const old of active) {
-        if (old.status === 'fixing') continue
-        if (!old.cweId && !old.advisoryId.startsWith('CWE-')) continue
-        if (!seen.has(old.advisoryId)) {
-          await deps.store.markFindingFixed(old.id)
-        }
-      }
+      const stale = active.filter(
+        (old) =>
+          old.status !== 'fixing' &&
+          (Boolean(old.cweId) || old.advisoryId.startsWith('CWE-')) &&
+          !seen.has(old.advisoryId),
+      )
+      await mapLimit(stale, 8, (old) => deps.store.markFindingFixed(old.id))
     }
     if (hasCapSkips || codeScanResult.status === 'incomplete') {
       return {
@@ -881,12 +886,11 @@ export async function scanRepository(
     if (osvResult.status === 'incomplete') {
       dependencyError = osvResult.error
     } else {
-      const activeAdvisoryKeys = new Set<string>()
-      for (const finding of osvResult.findings) {
-        const key = `${finding.packageName}#${finding.advisoryId}`
-        activeAdvisoryKeys.add(key)
-
-        const res = await deps.store.upsertFinding({
+      const activeAdvisoryKeys = new Set(
+        osvResult.findings.map((finding) => `${finding.packageName}#${finding.advisoryId}`),
+      )
+      const saved = await mapLimit(osvResult.findings, 8, (finding) =>
+        deps.store.upsertFinding({
           repositoryId: input.repositoryId,
           packageName: finding.packageName,
           installedVersion: finding.installedVersion,
@@ -896,22 +900,20 @@ export async function scanRepository(
           fixedVersion: finding.fixedVersion,
           summary: finding.summary,
           scannedSha: headSha,
-        })
-
+        }),
+      )
+      for (const res of saved) {
         if (res.created) newFindings += 1
         if (res.updated) updatedFindings += 1
       }
 
       const activeFindings = await deps.store.listActiveFindings(input.repositoryId)
-
-      for (const old of activeFindings) {
-        if (old.cweId || old.advisoryId.startsWith('CWE-')) continue
-        const key = `${old.packageName}#${old.advisoryId}`
-        if (!activeAdvisoryKeys.has(key)) {
-          await deps.store.markFindingFixed(old.id)
-          fixedFindings += 1
-        }
-      }
+      const stale = activeFindings.filter((old) => {
+        if (old.cweId || old.advisoryId.startsWith('CWE-')) return false
+        return !activeAdvisoryKeys.has(`${old.packageName}#${old.advisoryId}`)
+      })
+      await mapLimit(stale, 8, (old) => deps.store.markFindingFixed(old.id))
+      fixedFindings += stale.length
     }
   }
 

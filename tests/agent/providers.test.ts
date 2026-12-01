@@ -521,6 +521,7 @@ describe('provider CLIs', () => {
       PATH: '/bin',
       HOME: '/home/a',
       CLAUDE_CONFIG_DIR: '/home/a/.claude-work',
+      CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-setup',
       CURSOR_API_KEY: 'cursor-secret',
       DATABASE_URL: 'postgres://secret',
       NEON_DATABASE_URL: 'postgres://secret',
@@ -529,6 +530,7 @@ describe('provider CLIs', () => {
       ANTHROPIC_API_KEY: 'sk-ant-secret',
     })
     assert.equal(env.CLAUDE_CONFIG_DIR, '/home/a/.claude-work')
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat01-setup')
     assert.equal(env.PATH, '/bin')
     for (const name of [
       'CURSOR_API_KEY',

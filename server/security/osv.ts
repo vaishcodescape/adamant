@@ -1,4 +1,8 @@
+import { mapLimit } from '../shared/concurrency.ts'
 import { type LockedPackage } from './lockfiles.ts'
+
+/** Advisory detail fetches in flight at once. A slow one holds only its own lane. */
+const ADVISORY_CONCURRENCY = 8
 
 export { type LockedPackage }
 
@@ -322,12 +326,8 @@ async function collectAdvisory(
   }
 
   const vulnUrl = apiUrl.replace(/\/querybatch\/?$/, '/vulns')
-  const full: OsvVulnerability[] = []
-  for (const vuln of collected) {
-    if (!advisoryIsStub(vuln) || !vuln.id) {
-      full.push(vuln)
-      continue
-    }
+  const hydrated = await mapLimit(collected, ADVISORY_CONCURRENCY, async (vuln) => {
+    if (!advisoryIsStub(vuln) || !vuln.id) return vuln
     const cacheKey = `id:${vuln.id}@${vuln.modified ?? ''}`
     const cached = cache.get(cacheKey)
     const cachedVuln = cached?.vulns[0]
@@ -337,20 +337,19 @@ async function collectAdvisory(
       now - cached.timestamp < CACHE_TTL_MS &&
       !advisoryIsStub(cachedVuln)
     ) {
-      full.push(cachedVuln)
-      continue
+      return cachedVuln
     }
     const response = await doFetch(`${vulnUrl}/${encodeURIComponent(vuln.id)}`, {
       signal: AbortSignal.timeout(30_000),
     })
-    if (!response.ok) continue
+    if (!response.ok) return null
     const text = await response.text()
-    if (text.length > MAX_RESPONSE_BYTES) continue
+    if (text.length > MAX_RESPONSE_BYTES) return null
     const advisory = JSON.parse(text) as OsvVulnerability
     cache.set(cacheKey, { timestamp: now, vulns: [advisory] })
-    full.push(advisory)
-  }
-  return full
+    return advisory
+  })
+  return hydrated.filter((vuln): vuln is OsvVulnerability => vuln !== null)
 }
 
 /**
@@ -421,14 +420,13 @@ export async function queryOsv(
         }
         const data = JSON.parse(text) as OsvBatchResponse
         const results = data.results ?? []
-
-        for (let j = 0; j < slice.length; j++) {
-          const queryPkg = slice[j]
-          if (!queryPkg) continue
-          const key = `${queryPkg.name}@${queryPkg.version}`
-          const vulns = await collectAdvisory(doFetch, apiUrl, cache, now, queryPkg, results[j])
-          cache.set(key, { timestamp: now, vulns })
-          vulnsByPkg.set(key, vulns)
+        const hydrated = await mapLimit(slice, ADVISORY_CONCURRENCY, async (queryPkg, j) => ({
+          key: `${queryPkg.name}@${queryPkg.version}`,
+          vulns: await collectAdvisory(doFetch, apiUrl, cache, now, queryPkg, results[j]),
+        }))
+        for (const row of hydrated) {
+          cache.set(row.key, { timestamp: now, vulns: row.vulns })
+          vulnsByPkg.set(row.key, row.vulns)
         }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)

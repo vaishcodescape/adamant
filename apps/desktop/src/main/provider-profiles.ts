@@ -27,7 +27,9 @@ import {
   apiKey as requireApiKey,
   asksForCode,
   claudeIdentity,
+  claudeSetupToken,
   codexIdentity,
+  codexSubscription,
   deviceCode,
   failureLine,
   fallbackModels,
@@ -39,7 +41,14 @@ import {
   signInUrl,
 } from './provider-accounts.mjs'
 import { detectProviders, isProviderBinary, providerSearchDirs } from './providers-detect.mjs'
-import { removeCursorKey, saveCursorKey } from './api-client'
+import {
+  removeClaudeToken,
+  removeCodexLogin,
+  removeCursorKey,
+  saveClaudeToken,
+  saveCodexLogin,
+  saveCursorKey,
+} from './api-client'
 import { checkOpenRouterKey, openRouterModels } from '../../../../server/shared/openrouter.ts'
 import { checkCursorKey } from '../../../../server/shared/cursor-key.ts'
 import { launchPlan, type LaunchPlan } from '../../../../server/shared/process.ts'
@@ -473,9 +482,93 @@ export function onCursorKeyChange(listener: (key: string | null) => void): void 
   void syncCursorKey(true)
 }
 
+/** What was last sent for each subscription. Undefined until the first sync, or after one that failed. */
+let syncedCodex: string | null | undefined
+let syncedClaude: string | null | undefined
+
+/**
+ * The folder whose login the worker should use: the selected account when one is chosen and
+ * enabled, otherwise the Terminal login. A chosen account that is off is not replaced by the
+ * Terminal login.
+ */
+async function subscriptionDir(provider: 'claude' | 'codex'): Promise<string | null> {
+  const doc = await load()
+  const selected = doc.selected[provider]
+  if (selected !== null) {
+    const record = doc.profiles.find(
+      (entry) => entry.id === selected && entry.providerId === provider && entry.enabled,
+    )
+    return record ? profileDir(record) : null
+  }
+  return ambientHome(provider)
+}
+
+/** A login to send, null when this machine is signed out, or `unknown` when the file cannot be trusted. */
+async function subscriptionFingerprint(
+  provider: 'claude' | 'codex',
+): Promise<string | null | 'unknown'> {
+  const dir = await subscriptionDir(provider)
+  if (dir === null) return null
+  const file = join(dir, provider === 'codex' ? 'auth.json' : '.credentials.json')
+  let json: unknown
+  try {
+    json = JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unknown'
+  }
+  if (provider === 'codex') {
+    const login = codexSubscription(json)
+    return login === null ? 'unknown' : JSON.stringify(login)
+  }
+  return claudeSetupToken(json) ?? 'unknown'
+}
+
+/**
+ * Sends the Codex and Claude subscriptions on this machine to the API, sealed there, so a heal
+ * on the worker can use them. A refresh token is never read out. The first empty answer at
+ * startup does not delete a login another computer saved.
+ */
+async function syncSubscriptions(startup = false): Promise<void> {
+  await Promise.all([syncOneSubscription('codex', startup), syncOneSubscription('claude', startup)])
+}
+
+async function syncOneSubscription(provider: 'claude' | 'codex', startup: boolean): Promise<void> {
+  const fingerprint = await subscriptionFingerprint(provider)
+  if (fingerprint === 'unknown') return
+  const previous = provider === 'codex' ? syncedCodex : syncedClaude
+  if (fingerprint === previous) return
+  const first = previous === undefined
+  if (provider === 'codex') syncedCodex = fingerprint
+  else syncedClaude = fingerprint
+  if (fingerprint === null && (startup || first)) return
+  try {
+    if (provider === 'codex') {
+      if (fingerprint === null) await removeCodexLogin()
+      else {
+        const login = JSON.parse(fingerprint) as { accessToken: string; accountId: string }
+        await saveCodexLogin(login)
+      }
+    } else if (fingerprint === null) await removeClaudeToken()
+    else await saveClaudeToken(fingerprint)
+  } catch (error) {
+    if (provider === 'codex') syncedCodex = undefined
+    else syncedClaude = undefined
+    console.error(
+      `The ${provider} login did not reach the Adamant API`,
+      error instanceof Error ? error.message : error,
+    )
+  }
+}
+
+/** Reads the Codex and Claude logins once at launch and sends a change from then on. */
+export function startSubscriptionSync(): void {
+  void syncSubscriptions(true)
+}
+
 async function broadcast(): Promise<ProviderProfilesSnapshot> {
   openRouterKeyListener?.(await openRouterKey())
   void syncCursorKey()
+  void syncSubscriptions()
   const next = await snapshot()
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(IpcChannel.ProviderProfilesChanged, next)
@@ -581,6 +674,7 @@ async function startSignIn(record: ManagedRecord): Promise<void> {
 export async function listProviderProfiles(): Promise<ProviderProfilesSnapshot> {
   refreshAmbient()
   void syncCursorKey()
+  void syncSubscriptions()
   return snapshot()
 }
 
