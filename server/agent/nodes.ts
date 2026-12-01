@@ -20,6 +20,7 @@ import {
 } from './public-errors.ts'
 import { NO_CANDIDATE_HASH, redactText } from './recorder.ts'
 import { resolveFaultInjector } from '../shared/fault-injection.ts'
+import { exactTestCounts } from '../shared/test-counts.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
@@ -528,11 +529,15 @@ export const createNodes = (deps: AgentDependencies) => {
         ...(outcome.verdict === 'pass' ? {} : { failureReason: `sandbox ${outcome.verdict}` }),
       })
       // `adamant watch` shows each attempt's verdict; the rows above are not on the feed.
+      // The output is not stored anywhere, so the test counts the run's validation summary
+      // reports are read from it here; without them every validation read as partial.
+      const counts = exactTestCounts(outcome.output)
       await deps.recorder.audit('run.sandboxed', {
         stage: 'sandbox',
         attempt: state.attemptNumber,
         verdict: outcome.verdict,
         ...(outcome.durationMs === undefined ? {} : { durationMs: outcome.durationMs }),
+        ...(counts ?? {}),
       })
 
       return {
