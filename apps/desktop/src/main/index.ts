@@ -1,3 +1,5 @@
+// First: the PATH it sets is what every module below spawns its tools with.
+import './tool-path.mjs'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, session, shell } from 'electron'
 import { applySavedAppIcon } from './app-icon'

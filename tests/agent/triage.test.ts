@@ -23,6 +23,31 @@ describe('CI failure triage', () => {
     assert.match(String(failure.firstError), /AssertionError/)
   })
 
+  it('reads the message under a TAP `error: |-` block, not the block marker', () => {
+    // node --test on a CI runner (not a TTY) reports in TAP, with YAML diagnostics.
+    const tap = [
+      '    not ok 1 - applies valid percentage discounts accurately',
+      '      ---',
+      "      failureType: 'testCodeFailure'",
+      '      error: |-',
+      '        Expected values to be strictly equal:',
+      '        ',
+      '        250 !== 750',
+      '        ',
+      "      code: 'ERR_ASSERTION'",
+      "      name: 'AssertionError'",
+    ].map((line) => `2026-11-30T17:18:01.6096926Z ${line}`)
+
+    assert.equal(
+      parseFailure(tap.join('\n')).firstError,
+      'error: Expected values to be strictly equal: 250 !== 750',
+    )
+  })
+
+  it('keeps a YAML block marker with no body as the line itself', () => {
+    assert.equal(parseFailure('error: |-\ncode: 1').firstError, 'error: |-')
+  })
+
   it('names pytest failures by their node id', () => {
     const failure = parseFailure(
       'FAILED tests/test_sum.py::test_add - AssertionError: assert 3 == 5\nFAILED to start the server',

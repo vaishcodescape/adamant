@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { findCli } from './providers/cli.ts'
 import { codexHome } from './providers/adapters/codex-endpoint.ts'
+import { launchPlan } from '../shared/process.ts'
 
 export type CodexAuthStatus = 'authenticated' | 'missing_cli' | 'signed_out' | 'expired'
 
@@ -15,6 +17,29 @@ export interface CodexAuthCheck {
 }
 
 const EXPIRY_SKEW_MS = 60_000
+const LOGIN_STATUS_TIMEOUT_MS = 15_000
+
+/**
+ * Asks the CLI itself whether it is signed in. `codex login status` exits 0 ("Logged in using
+ * ChatGPT") when it is and 1 ("Not logged in") when not, wherever the login is stored.
+ */
+export function codexLoginStatus(binary: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  return new Promise((resolve) => {
+    let plan: ReturnType<typeof launchPlan>
+    try {
+      plan = launchPlan(binary, ['login', 'status'])
+    } catch {
+      resolve(false)
+      return
+    }
+    execFile(
+      plan.command,
+      [...plan.args],
+      { env: { ...env, ...plan.env }, timeout: LOGIN_STATUS_TIMEOUT_MS, windowsHide: true },
+      (error) => resolve(error === null),
+    )
+  })
+}
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
   const parts = token.split('.')
@@ -33,6 +58,7 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
 export async function checkCodexAuth(
   env: NodeJS.ProcessEnv = process.env,
   nowMs = Date.now(),
+  loginStatus: (binary: string, env: NodeJS.ProcessEnv) => Promise<boolean> = codexLoginStatus,
 ): Promise<CodexAuthCheck> {
   const binary = findCli('codex', env)
   if (!binary) {
@@ -46,23 +72,24 @@ export async function checkCodexAuth(
   const home = codexHome(env)
   const authPath = join(home, 'auth.json')
 
+  // No auth.json is not proof of no login: with `cli_auth_credentials_store` set to "keyring"
+  // or "auto", the CLI keeps it in the macOS Keychain or the OS credential store instead.
+  const withoutFile = async (): Promise<CodexAuthCheck> =>
+    (await loginStatus(binary, env))
+      ? { status: 'authenticated', binary, email: null, plan: null }
+      : {
+          status: 'signed_out',
+          binary,
+          reason: 'Codex CLI is not signed in. Run `codex login` to authenticate.',
+        }
+
   let raw: string
   try {
     const stat = statSync(authPath)
-    if (!stat.isFile()) {
-      return {
-        status: 'signed_out',
-        binary,
-        reason: 'Codex CLI is not signed in. Run `codex login` to authenticate.',
-      }
-    }
+    if (!stat.isFile()) return await withoutFile()
     raw = await readFile(authPath, 'utf8')
   } catch {
-    return {
-      status: 'signed_out',
-      binary,
-      reason: 'Codex CLI is not signed in. Run `codex login` to authenticate.',
-    }
+    return await withoutFile()
   }
 
   let parsed: unknown

@@ -149,6 +149,52 @@ describe('LocalGitProvider', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('commits in a repository that sets no identity of its own', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'adamant-provider-identity-'))
+    const repoPath = path.join(root, 'repo')
+    const workspaceRoot = path.join(root, 'worktrees')
+
+    try {
+      // Like most checkouts: the name and email live only in the global config, which
+      // the provider's git hides.
+      await mkdir(repoPath)
+      git(repoPath, 'init', '-q')
+      await writeFile(path.join(repoPath, 'greeting.txt'), 'hello world\n')
+      git(repoPath, 'add', '.')
+      git(
+        repoPath,
+        '-c',
+        'user.name=Tester',
+        '-c',
+        'user.email=t@example.com',
+        'commit',
+        '-qm',
+        'a',
+      )
+      const baseSha = git(repoPath, 'rev-parse', 'HEAD')
+
+      const manager = new LocalGitWorkspaceManager(workspaceRoot)
+      const worktreePath = await manager.createWorktree({
+        repoPath,
+        runId: 'identity-run',
+        sourceSha: baseSha,
+        workspaceRoot,
+      })
+      const provider = new LocalGitProvider({ worktreePath, repoPath, baseSha })
+
+      await writeFile(path.join(worktreePath, 'greeting.txt'), 'hello adamant\n')
+      await provider.commit('fix greeting')
+
+      assert.equal(
+        git(worktreePath, 'log', '-1', '--format=%an <%ae>'),
+        'adamant[bot] <adamant[bot]@users.noreply.github.com>',
+      )
+      await manager.removeWorktree(repoPath, worktreePath)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('checkCodexAuth', () => {
@@ -168,11 +214,34 @@ describe('checkCodexAuth', () => {
     await writeFile(mockBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     await chmod(mockBin, 0o755).catch(() => {})
     try {
-      const res = await checkCodexAuth({
-        ADAMANT_CODEX_CLI: mockBin,
-        CODEX_HOME: dir,
-      })
+      const res = await checkCodexAuth(
+        { ADAMANT_CODEX_CLI: mockBin, CODEX_HOME: dir },
+        Date.now(),
+        async () => false,
+      )
       assert.equal(res.status, 'signed_out')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('asks the CLI when the login is kept in the OS keychain, not auth.json', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'codex-auth-test-'))
+    const mockBin = path.join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex')
+    await writeFile(mockBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await chmod(mockBin, 0o755).catch(() => {})
+    const asked: string[] = []
+    try {
+      const res = await checkCodexAuth(
+        { ADAMANT_CODEX_CLI: mockBin, CODEX_HOME: dir },
+        Date.now(),
+        async (binary) => {
+          asked.push(binary)
+          return true
+        },
+      )
+      assert.equal(res.status, 'authenticated')
+      assert.deepEqual(asked, [mockBin])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

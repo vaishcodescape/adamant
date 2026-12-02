@@ -73,6 +73,26 @@ function clean(line: string): string {
     .trimEnd()
 }
 
+/** `error: |-` opens a YAML block: TAP (node --test) puts the message on the lines under it. */
+const YAML_BLOCK = /:\s*[|>][+-]?$/
+const MAX_BLOCK_LINES = 20
+
+/** The error line, with a YAML block's indented body joined onto its key. */
+function errorText(lines: readonly string[], index: number): string | null {
+  const head = lines[index]?.trim()
+  if (!head) return null
+  if (!YAML_BLOCK.test(head)) return head
+  const indent = (lines[index] ?? '').search(/\S/)
+  const body: string[] = []
+  for (let next = index + 1; next < lines.length && body.length < MAX_BLOCK_LINES; next += 1) {
+    const line = lines[next] ?? ''
+    if (line.trim().length === 0) continue
+    if (line.search(/\S/) <= indent) break
+    body.push(line.trim())
+  }
+  return body.length > 0 ? `${head.replace(YAML_BLOCK, ':')} ${body.join(' ')}` : head
+}
+
 function indexOfMatch(lines: readonly string[], patterns: readonly RegExp[]): number {
   return lines.findIndex((line) => patterns.some((pattern) => pattern.test(line)))
 }
@@ -200,7 +220,7 @@ export function parseFailure(logs: string, options?: { maxExcerptChars?: number 
 
   // Goes into the prompt and the PR title as is, so a one-line dump is cut.
   const firstError =
-    reportIndex === -1 ? null : lines[reportIndex]?.trim().slice(0, MAX_FIRST_ERROR_CHARS)
+    reportIndex === -1 ? null : errorText(lines, reportIndex)?.slice(0, MAX_FIRST_ERROR_CHARS)
 
   return {
     firstError: firstError || null,

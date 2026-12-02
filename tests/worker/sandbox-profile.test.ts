@@ -56,11 +56,11 @@ describe('sandbox profile', () => {
     })
   })
 
-  it('uses npm install when there is no lockfile, which npm ci refuses', async () => {
+  it('uses npm install when there is no lockfile, which npm ci refuses, without writing one', async () => {
     const dir = await checkout({ 'package.json': '{}' })
     assert.strictEqual(
       (await detectSandboxSettings(dir, node, {})).installCommand,
-      'npm install --no-audit --no-fund',
+      'npm install --no-audit --no-fund --no-package-lock',
     )
   })
 

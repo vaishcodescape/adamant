@@ -12,6 +12,8 @@ import {
 import { GitDeniedError } from '../worker/git.ts'
 
 const MAX_READ_BYTES = 100 * 1024
+/** The identity the worker commits heals under (server/worker/git.ts). */
+const COMMIT_AUTHOR = { name: 'adamant[bot]', email: 'adamant[bot]@users.noreply.github.com' }
 
 /**
  * A resolved file is inside the worktree. `startsWith(root + sep)` misses Windows paths that
@@ -151,7 +153,22 @@ export class LocalGitProvider implements GitProvider {
   async commit(message: string): Promise<void> {
     // Stage all changes made by the patch / CLI
     await runGit(this.worktreePath, ['add', '-A'], { signal: this.signal })
-    await runGit(this.worktreePath, ['commit', '-m', message], { signal: this.signal })
+    // runGit hides the global config, and the person's name and email with it, so without
+    // an identity here every local heal stopped at "Author identity unknown". Named as the
+    // worker names its commits; this commit stays local and is never pushed.
+    await runGit(
+      this.worktreePath,
+      [
+        '-c',
+        `user.name=${COMMIT_AUTHOR.name}`,
+        '-c',
+        `user.email=${COMMIT_AUTHOR.email}`,
+        'commit',
+        '-m',
+        message,
+      ],
+      { signal: this.signal },
+    )
   }
 
   async push(_branch: string): Promise<string> {
