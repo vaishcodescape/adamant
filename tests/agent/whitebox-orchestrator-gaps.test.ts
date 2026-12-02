@@ -15,7 +15,7 @@ import {
   publishesChange,
   workspaceEditDecision,
 } from '../../server/orchestrator/workspace-edit-policy.ts'
-import { enqueueSecurityScan } from '../../server/security/enqueue.ts'
+import { enqueueSecurityScan, requestRepositoryScan } from '../../server/security/enqueue.ts'
 import { markRepositoryScan, scanIsFresh } from '../../server/security/scan-status.ts'
 import { redactText } from '../../server/shared/redact.ts'
 import { type Db } from '../../server/db/client.ts'
@@ -329,6 +329,16 @@ describe('security scan-status and enqueue helpers', () => {
     assert.equal(scanIsFresh({ status: 'incomplete', finishedAt: new Date(9500) }, now, 1000), true)
   })
 
+  it('retries an incomplete scan within minutes, not after the whole stale window', () => {
+    const day = 24 * 60 * 60 * 1000
+    const finished = new Date(1_000_000)
+    const at = (minutes: number) => finished.getTime() + minutes * 60_000
+    assert.equal(scanIsFresh({ status: 'incomplete', finishedAt: finished }, at(5), day), true)
+    assert.equal(scanIsFresh({ status: 'incomplete', finishedAt: finished }, at(11), day), false)
+    // A complete scan still stands for the whole window.
+    assert.equal(scanIsFresh({ status: 'complete', finishedAt: finished }, at(11), day), true)
+  })
+
   it('executes markRepositoryScan and enqueueSecurityScan SQL statements', async () => {
     const queries: unknown[] = []
     const fakeDb = {
@@ -352,5 +362,32 @@ describe('security scan-status and enqueue helpers', () => {
       scannedSha: 'a'.repeat(40),
     })
     assert.equal(queries.length, 3)
+  })
+
+  it('shows a requested scan as queued, keeping its commit, before it queues the job', async () => {
+    const order: string[] = []
+    let marked: Record<string, unknown> | undefined
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: async () => [{ scannedSha: 'b'.repeat(40) }] }),
+        }),
+      }),
+      insert: () => ({
+        values: (vals: Record<string, unknown>) => ({
+          onConflictDoUpdate: async () => {
+            marked = vals
+            order.push('marked queued')
+          },
+        }),
+      }),
+      execute: async () => void order.push('job queued'),
+    } as unknown as Db
+
+    await requestRepositoryScan(fakeDb, 'repo-1')
+
+    assert.deepEqual(order, ['marked queued', 'job queued'])
+    assert.equal(marked?.status, 'queued')
+    assert.equal(marked?.scannedSha, 'b'.repeat(40))
   })
 })

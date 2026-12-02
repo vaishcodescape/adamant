@@ -580,6 +580,12 @@ export async function getRepositoryVulnerabilities(
   }
 }
 
+export async function scanRepositoryVulnerabilities(repositoryId: string): Promise<void> {
+  await request(`/repositories/${encodeURIComponent(repositoryId)}/vulnerabilities/scan`, {
+    method: 'POST',
+  })
+}
+
 export async function fixRepositoryVulnerability(
   repositoryId: string,
   findingId: string,

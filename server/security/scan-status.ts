@@ -40,14 +40,24 @@ export async function markRepositoryScan(db: Db, update: RepositoryScanUpdate): 
     })
 }
 
-/** True while a scan is in flight, or finished recently enough that a read should not ask again. */
+/** How long a scan that could not finish (a token GitHub refused, an OSV outage) stands. */
+export const INCOMPLETE_SCAN_RETRY_MS = 10 * 60 * 1000
+
+/**
+ * True while a scan is in flight, or finished recently enough that a read should not ask again.
+ * An incomplete scan is fresh only for `incompleteStaleMs`: it stood for the whole stale window
+ * like a complete one, so a single failed attempt kept its error on the panel until the nightly
+ * scan, with nothing to retry it.
+ */
 export function scanIsFresh(
   row: { status: string; finishedAt: Date | null } | undefined,
   now: number,
   staleMs: number,
+  incompleteStaleMs = Math.min(staleMs, INCOMPLETE_SCAN_RETRY_MS),
 ): boolean {
   if (!row) return false
   if (row.status === 'queued' || row.status === 'running') return true
   if (row.status !== 'complete' && row.status !== 'incomplete') return false
-  return row.finishedAt !== null && now - row.finishedAt.getTime() < staleMs
+  const window = row.status === 'incomplete' ? incompleteStaleMs : staleMs
+  return row.finishedAt !== null && now - row.finishedAt.getTime() < window
 }

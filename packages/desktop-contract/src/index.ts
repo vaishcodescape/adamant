@@ -99,6 +99,7 @@ export const IpcChannel = {
   RepositoryHealStopAll: 'repos:heal-stop-all',
   RepositoryVulnerabilitiesGet: 'repos:vulnerabilities-get',
   RepositoryVulnerabilityFix: 'repos:vulnerability-fix',
+  RepositoryVulnerabilityScan: 'repos:vulnerability-scan',
   RepositoryConflictsGet: 'repos:conflicts-get',
   RepositoryConflictResolve: 'repos:conflict-resolve',
   RepositoryConflictSettingsGet: 'repos:conflict-settings-get',
@@ -1550,6 +1551,8 @@ export interface AdamantApi {
   stopAllRepositoryHealing(): Promise<number>
   listRepositories(): Promise<Repository[]>
   getRepositoryVulnerabilities(repositoryId: string): Promise<RepositoryVulnerabilities>
+  /** Queues a fresh vulnerability scan of the repository default branch. */
+  scanRepositoryVulnerabilities(repositoryId: string): Promise<void>
   fixRepositoryVulnerability(
     repositoryId: string,
     findingId: string,
