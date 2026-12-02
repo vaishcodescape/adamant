@@ -72,6 +72,8 @@ export interface CliRunResult {
   readonly patch: string
   /** The session to resume for a follow-up, when the CLI reported one. */
   readonly sessionId: string | null
+  /** The tokens the run reported spending, when its CLI reports them. */
+  readonly usage: CliUsage | null
 }
 
 /**
@@ -184,7 +186,8 @@ export async function runProviderCli(run: CliRun): Promise<CliRunResult> {
             await run.git(['add', '-A'])
             return run.git(['diff', '--cached', '--no-color', '--no-ext-diff', run.base])
           })()
-    return { text: reply.text, patch, sessionId }
+    // Set from the line callback, which the compiler cannot see run.
+    return { text: reply.text, patch, sessionId, usage: usage as CliUsage | null }
   } finally {
     // A failed run still spent what it reported.
     // Set from the line callback, which the compiler cannot see run.

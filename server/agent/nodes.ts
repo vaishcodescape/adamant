@@ -8,7 +8,7 @@ import {
   type PullRequestRef,
 } from './deps.ts'
 import { SecureGitClient, ToolDeniedError } from './tools.ts'
-import { parseFailure } from './triage.ts'
+import { parseFailure, type FailureContext } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
 import {
   COULD_NOT_REPRODUCE_REASON,
@@ -18,8 +18,9 @@ import {
   RunStoppedError,
   unfixableFailureReason,
 } from './public-errors.ts'
-import { NO_CANDIDATE_HASH, redactText } from './recorder.ts'
+import { NO_CANDIDATE_HASH, redactText, type TriageRecord } from './recorder.ts'
 import { resolveFaultInjector } from '../shared/fault-injection.ts'
+import { exactTestCounts } from '../shared/test-counts.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
@@ -51,6 +52,26 @@ export const createNodes = (deps: AgentDependencies) => {
       kind: state.kind,
       dependencyRepair: state.dependencyRepair,
     })
+  // The run's triage_results row, which the run detail and review packet read and nothing wrote,
+  // so every run said no triage was recorded. A write that fails never changes what the heal
+  // does next: one exit is inside a catch that would otherwise carry on into a repair.
+  const recordTriage = async (
+    failure: FailureContext,
+    category: TriageRecord['category'],
+    reasonCode: string,
+  ): Promise<void> => {
+    const at = failure.location ? /^(.*):(\d+)$/.exec(failure.location) : null
+    await deps.recorder
+      .triage?.({
+        parsedError: failure.firstError,
+        filePath: at?.[1] ?? failure.location,
+        lineNumber: at?.[2] ? Number(at[2]) : null,
+        failingTests: failure.failingTests,
+        category,
+        reasonCode,
+      })
+      .catch(() => {})
+  }
 
   return {
     retrieveNode: async (state: AgentState): Promise<Partial<AgentState>> => {
@@ -155,6 +176,7 @@ export const createNodes = (deps: AgentDependencies) => {
               ? { workflowPath: deployWorkflow.path, workflowName: deployWorkflow.name }
               : {}),
           })
+          await recordTriage(failure, 'report_only', 'failed_step_not_rerunnable')
           void imageReady
           void sourcesReady
           return { status: 'failed', error, kind, deployEnvironment, deployWorkflow }
@@ -183,6 +205,7 @@ export const createNodes = (deps: AgentDependencies) => {
               stage: 'retrieve',
               baseSha: state.baseSha,
             })
+            await recordTriage(failure, 'report_only', 'not_reproduced')
             return { status: 'failed', error: COULD_NOT_REPRODUCE_REASON }
           }
           if (outcome?.verdict === 'fail') {
@@ -194,6 +217,7 @@ export const createNodes = (deps: AgentDependencies) => {
       }
 
       const durationMs = Math.max(0, Math.round(performance.now() - startTime))
+      await recordTriage(failure, 'repairable', reproduction ? 'reproduced' : 'log_only')
       await deps.recorder.audit('run.retrieved', {
         stage: 'retrieve',
         baseSha: state.baseSha,
@@ -528,11 +552,15 @@ export const createNodes = (deps: AgentDependencies) => {
         ...(outcome.verdict === 'pass' ? {} : { failureReason: `sandbox ${outcome.verdict}` }),
       })
       // `adamant watch` shows each attempt's verdict; the rows above are not on the feed.
+      // The output is not stored anywhere, so the test counts the run's validation summary
+      // reports are read from it here; without them every validation read as partial.
+      const counts = exactTestCounts(outcome.output)
       await deps.recorder.audit('run.sandboxed', {
         stage: 'sandbox',
         attempt: state.attemptNumber,
         verdict: outcome.verdict,
         ...(outcome.durationMs === undefined ? {} : { durationMs: outcome.durationMs }),
+        ...(counts ?? {}),
       })
 
       return {

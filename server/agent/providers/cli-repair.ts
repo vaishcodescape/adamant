@@ -210,6 +210,10 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
       const sandbox = options.sandbox
       let outcome: 'ok' | 'error' = 'error'
       let turns = 0
+      // In the shape the API transport records, so the run's telemetry reads both alike. Each
+      // CLI turn that reported its tokens counts as one request.
+      let requests = 0
+      const usage = { input: 0, cached: 0, output: 0, reasoning: 0 }
       // A previous attempt's candidate may still be applied; the CLI starts from the commit.
       await reset()
       // The install (often the slowest single step) runs while the CLI reads and edits.
@@ -235,6 +239,14 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
             git: (args) => git(checkout, args, signal),
             unrecognised: (message) =>
               new LlmTruncatedError(`${label} stopped with an error: ${redacted(message, 500)}`),
+          }).then((result) => {
+            if (result.usage !== null) {
+              requests += 1
+              usage.input += result.usage.inputTokens
+              usage.cached += result.usage.cacheReadTokens
+              usage.output += result.usage.outputTokens
+            }
+            return result
           })
         }
         let result = await turn(cliRepairPrompt(input))
@@ -277,6 +289,8 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
           outcome,
           turns,
           durationMs: Date.now() - startedAt,
+          requests,
+          usage,
         })
         await reset().catch(() => {})
       }

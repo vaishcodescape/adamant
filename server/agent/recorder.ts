@@ -52,8 +52,21 @@ export interface PrPublicationRecord {
   readonly body?: string
 }
 
+/** What retrieve made of the failure, one per run: the run's `triage_results` row. */
+export interface TriageRecord {
+  readonly parsedError: string | null
+  readonly filePath: string | null
+  readonly lineNumber: number | null
+  readonly failingTests: readonly string[]
+  /** Whether the heal could try a repair, or could only report the failure. */
+  readonly category: 'repairable' | 'report_only'
+  readonly reasonCode: string
+}
+
 export interface RunRecorder {
   audit(eventType: string, payload?: Record<string, unknown>): Promise<void>
+  /** Absent where nothing stores triage (a local run's recorder). */
+  triage?(record: TriageRecord): Promise<void>
   toolInvocation(record: ToolInvocationRecord): Promise<void>
   patchAttempt(record: PatchAttemptRecord): Promise<void>
   sandboxResult(record: SandboxResultRecord): Promise<void>
@@ -106,6 +119,7 @@ export interface MemoryRecorder extends RunRecorder {
   readonly patches: PatchAttemptRecord[]
   readonly sandboxes: SandboxResultRecord[]
   readonly publications: PrPublicationRecord[]
+  readonly triages: TriageRecord[]
 }
 
 /** In-memory recorder for tests and for a worker started without a database. */
@@ -115,6 +129,7 @@ export function createMemoryRecorder(): MemoryRecorder {
   const patches: PatchAttemptRecord[] = []
   const sandboxes: SandboxResultRecord[] = []
   const publications: PrPublicationRecord[] = []
+  const triages: TriageRecord[] = []
 
   return {
     audits,
@@ -122,6 +137,7 @@ export function createMemoryRecorder(): MemoryRecorder {
     patches,
     sandboxes,
     publications,
+    triages,
     async audit(eventType, payload) {
       audits.push({ eventType, payload: redact(payload ?? {}) })
     },
@@ -136,6 +152,10 @@ export function createMemoryRecorder(): MemoryRecorder {
     },
     async prPublication(record) {
       publications.push(record)
+    },
+    async triage(record) {
+      // One per run, replaced in place, as the table keeps it.
+      triages.splice(0, triages.length, record)
     },
     async latestSandboxVerdict() {
       return sandboxes.at(-1)?.verdict ?? null

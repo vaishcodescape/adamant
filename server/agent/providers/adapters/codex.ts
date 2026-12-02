@@ -7,6 +7,7 @@ import { HealEffortSchema, HealModelIdSchema, type HealModelOption } from '@adam
 import { type ModelContext, type ProviderAdapter } from '../adapter.ts'
 import { readLastMessageReply, resumeOf, trimmedModel, type CliMcpServer } from '../cli.ts'
 import { planOf, record, text, toolName, type CliEvent, type EventContext } from '../cli-events.ts'
+import { tokenCount } from '../usage-ledger.ts'
 import { codexHome, modelEndpoint, openAiSource } from './codex-endpoint.ts'
 
 const ALL_EFFORTS: HealModelOption['efforts'] = ['low', 'medium', 'high', 'xhigh']
@@ -181,6 +182,19 @@ export const codex: ProviderAdapter = {
     },
     readReply: (outcome, lastMessage) => readLastMessageReply('Codex', outcome, lastMessage),
     readEvent,
+    // `codex exec --json` reports a turn's tokens on its closing event:
+    // {"type":"turn.completed","usage":{"input_tokens":…,"cached_input_tokens":…,
+    // "cache_write_input_tokens":…,"output_tokens":…,"reasoning_output_tokens":…}}
+    readUsage: (event) => {
+      const usage = event.type === 'turn.completed' ? record(event.usage) : null
+      if (usage === null) return null
+      return {
+        inputTokens: tokenCount(usage.input_tokens),
+        outputTokens: tokenCount(usage.output_tokens) + tokenCount(usage.reasoning_output_tokens),
+        cacheReadTokens: tokenCount(usage.cached_input_tokens),
+        cacheWriteTokens: tokenCount(usage.cache_write_input_tokens),
+      }
+    },
   },
   // The Responses API, reached through the Codex login, the Neon gateway or OPENAI_API_KEY.
   api: {

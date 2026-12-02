@@ -5,6 +5,7 @@ import {
   parseValidationOutputCounts,
   parseValidationTelemetry,
 } from '../../server/api/services/run-observability.ts'
+import { exactTestCounts } from '../../server/shared/test-counts.ts'
 
 describe('E8 US-04 — Validation Telemetry', () => {
   it('extracts stages, counts, duration, environment, and marks completeness=complete on full suite run', () => {
@@ -53,6 +54,55 @@ describe('E8 US-04 — Validation Telemetry', () => {
 
     const mocha = parseValidationOutputCounts('  9 passing (240ms)\n  1 failing\n  2 pending')
     assert.deepEqual(mocha, { total: 12, passed: 9, failed: 1, skipped: 2, partialSignal: false })
+  })
+
+  it('parses the TAP summary node --test prints outside a terminal', () => {
+    // What `node --test` printed in a GitHub Actions run and in the heal sandbox.
+    const tap = [
+      'not ok 1 - applyDiscount',
+      '1..1',
+      '# tests 2',
+      '# suites 1',
+      '# pass 1',
+      '# fail 1',
+      '# cancelled 0',
+      '# skipped 0',
+      '# todo 0',
+      '# duration_ms 114.369548',
+    ].join('\n')
+    assert.deepEqual(parseValidationOutputCounts(tap), {
+      total: 2,
+      passed: 1,
+      failed: 1,
+      skipped: 0,
+      partialSignal: false,
+    })
+    assert.deepEqual(exactTestCounts(tap), { total: 2, passed: 1, failed: 1, skipped: 0 })
+    assert.equal(exactTestCounts('# pass 3'), null, 'a partial summary is not reported as exact')
+  })
+
+  it('reads a run as complete from the counts its run.sandboxed event carries', () => {
+    const summary = parseValidationTelemetry({
+      sandboxResults: [{ verdict: 'pass', commands: ['npm test'], attemptNumber: 1 }],
+      auditEvents: [
+        {
+          id: 'ev-sandboxed',
+          eventType: 'run.sandboxed',
+          createdAt: '2026-12-02T00:00:00.000Z',
+          payload: {
+            stage: 'sandbox',
+            attempt: 1,
+            verdict: 'pass',
+            total: 2,
+            passed: 2,
+            failed: 0,
+          },
+        },
+      ],
+    })
+    assert.equal(summary.completeness, 'complete')
+    assert.equal(summary.passed, 2)
+    assert.equal(summary.total, 2)
   })
 
   it('marks completeness=partial on timeout, fast-check-only runs, or uncounted output and redacts failure snippets', () => {

@@ -66,7 +66,18 @@ const stream = (result: string) =>
         ],
       },
     },
-    { type: 'result', is_error: false, result, session_id: SESSION },
+    {
+      type: 'result',
+      is_error: false,
+      result,
+      session_id: SESSION,
+      usage: {
+        input_tokens: 100,
+        cache_read_input_tokens: 40,
+        cache_creation_input_tokens: 5,
+        output_tokens: 20,
+      },
+    },
   ]
     .map((event) => JSON.stringify(event))
     .join('\n')
@@ -370,7 +381,11 @@ describe('the CLI heal loop', () => {
         1,
         'an unchanged plan is written once',
       )
-      assert.equal(recorder.audits.find((a) => a.eventType === 'agent.run')?.payload.turns, 2)
+      const run = recorder.audits.find((a) => a.eventType === 'agent.run')?.payload
+      assert.equal(run?.turns, 2)
+      // Both turns' tokens, in the shape the run's telemetry reads for the API transport too.
+      assert.equal(run?.requests, 2)
+      assert.deepEqual(run?.usage, { input: 200, cached: 80, output: 40, reasoning: 0 })
     } finally {
       await rm(repo, { recursive: true, force: true })
     }

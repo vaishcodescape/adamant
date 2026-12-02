@@ -5,6 +5,7 @@ import {
   prPublications,
   sandboxResults,
   toolInvocations,
+  triageResults,
   type Db,
 } from '../db/client.ts'
 import { redact, type RunRecorder, type SandboxVerdict } from '../agent/recorder.ts'
@@ -137,6 +138,28 @@ export function createPostgresRecorder(db: Db, context: RecorderContext): RunRec
             target: [sandboxResults.runId, sandboxResults.attemptNumber],
             set: row,
           })
+      })
+    },
+
+    async triage(record) {
+      // One row per run, replaced when a reclaimed or resumed run triages again.
+      const activeLease = ensureLeaseContext()
+      const row = {
+        parsedError: record.parsedError,
+        filePath: record.filePath,
+        lineNumber: record.lineNumber,
+        failingTests: [...record.failingTests],
+        category: record.category,
+        reasonCode: record.reasonCode,
+      }
+      await db.transaction(async (tx) => {
+        if (activeLease) {
+          await assertActiveLease(tx, activeLease)
+        }
+        await tx
+          .insert(triageResults)
+          .values({ runId: context.runId, ...row })
+          .onConflictDoUpdate({ target: triageResults.runId, set: row })
       })
     },
 
