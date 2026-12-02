@@ -14,6 +14,8 @@
  * GitHub and running heals.
  */
 import { spawn } from 'node:child_process'
+import { statSync, watch } from 'node:fs'
+import path from 'node:path'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -24,6 +26,9 @@ import { build, createServer } from 'vite'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const serverRoot = fileURLToPath(new URL('../server/', import.meta.url))
+/** Where the API and the worker's own code lives; a change here restarts them. */
+const SOURCE_ROOTS = [serverRoot, fileURLToPath(new URL('../packages/', import.meta.url))]
+const IGNORED_SOURCE = /(^|[\\/])(node_modules|dist|\.git)([\\/]|$)/
 const configFor = (dir) =>
   fileURLToPath(new URL(`../apps/desktop/vite.${dir}.config.mts`, import.meta.url))
 
@@ -37,6 +42,8 @@ const API_START_TIMEOUT_MS = 20_000
 
 /** The API and the worker, while they run. @type {import('node:child_process').ChildProcess[]} */
 const services = []
+/** The API's and the worker's source watchers. @type {import('node:fs').FSWatcher[]} */
+const sourceWatchers = []
 // A crash in this script must not leave the server holding its port.
 process.on('exit', () => {
   for (const child of services) if (child.exitCode === null) child.kill()
@@ -123,23 +130,71 @@ async function apiAnswers() {
 }
 
 /**
- * Runs a server entry point in Node's watch mode, which restarts it when a file
- * it imports changes and, after a crash, waits for the fix instead of exiting.
- * Each line it prints is prefixed with its name.
+ * Runs a server entry point and restarts it when its source changes, or after a crash once
+ * a fix lands. Each line it prints is prefixed with its name.
+ *
+ * Not `node --watch`: on Windows that restarts on any change notification for a file the
+ * process loaded, including the last-access time NTFS writes when something reads
+ * node_modules (an antivirus scan, the search indexer). The worker restarted every few
+ * minutes mid-heal, its lease expired, and the heal was reclaimed or failed. A restart here
+ * needs a file whose modification time is newer than the service's last start.
  *
  * @param {'api' | 'worker'} name
  * @param {string} entry relative to server/
  * @param {Record<string, string>} [env]
  */
 function startService(name, entry, env = {}) {
-  const child = spawn(process.execPath, ['--experimental-strip-types', '--watch', entry], {
-    cwd: serverRoot,
-    env: { ...process.env, ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  createInterface({ input: child.stdout }).on('line', (line) => log(name, line))
-  createInterface({ input: child.stderr }).on('line', (line) => log(name, line, process.stderr))
-  services.push(child)
+  const slot = services.length
+  let startedAt = 0
+  let restarting = false
+  let timer = null
+
+  const launch = () => {
+    startedAt = Date.now()
+    const child = spawn(process.execPath, ['--experimental-strip-types', entry], {
+      cwd: serverRoot,
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    createInterface({ input: child.stdout }).on('line', (line) => log(name, line))
+    createInterface({ input: child.stderr }).on('line', (line) => log(name, line, process.stderr))
+    child.on('exit', (code, signal) => {
+      if (shuttingDown || restarting || services[slot] !== child) return
+      log(name, `exited (${signal ?? code}); waiting for a change to restart`)
+    })
+    services[slot] = child
+  }
+
+  const restart = async () => {
+    if (shuttingDown || restarting) return
+    restarting = true
+    log(name, `Restarting '${entry}'`)
+    try {
+      await stopService(services[slot])
+    } finally {
+      restarting = false
+    }
+    if (!shuttingDown) launch()
+  }
+
+  const onChange = (root) => (_event, file) => {
+    if (!file || IGNORED_SOURCE.test(file)) return
+    let modified
+    try {
+      modified = statSync(path.join(root, file)).mtimeMs
+    } catch {
+      // Removed or renamed away: the import graph changed.
+      modified = Date.now()
+    }
+    if (modified <= startedAt) return
+    clearTimeout(timer)
+    timer = setTimeout(() => void restart(), 300)
+  }
+
+  for (const root of SOURCE_ROOTS) {
+    sourceWatchers.push(watch(root, { recursive: true }, onChange(root)))
+  }
+  launch()
 }
 
 /**
@@ -268,6 +323,7 @@ async function shutdown(code) {
 
   await Promise.allSettled([
     ...watchers.map((w) => w.close()),
+    ...sourceWatchers.map((w) => w.close()),
     server.close(),
     ...services.map(stopService),
   ])
