@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, it } from 'node:test'
 import { AIMessage, ToolMessage } from '@langchain/core/messages'
 import { MemorySaver } from '@langchain/langgraph-checkpoint'
@@ -126,7 +128,12 @@ describe('Deep Agents repair', () => {
     const repair = createHealRepair(f.bench, f.sandbox, f.recorder, {
       settings: { provider: 'codex' },
       find: () => null,
-      env: { ADAMANT_CODEX_ACCESS_TOKEN: token, ADAMANT_CODEX_ACCOUNT_ID: account },
+      env: {
+        ADAMANT_CODEX_ACCESS_TOKEN: token,
+        ADAMANT_CODEX_ACCOUNT_ID: account,
+        // Not this machine's ~/.codex: a model chosen in its config.toml replaced the default.
+        CODEX_HOME: path.join(os.tmpdir(), 'adamant-test-no-codex-home'),
+      },
     })
     await assert.rejects(repair.repair(input), /scripted stop/)
     assert.equal(requests.length, 1)
