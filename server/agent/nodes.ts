@@ -24,6 +24,11 @@ import { exactTestCounts } from '../shared/test-counts.ts'
 import { sandboxResumeDelay, SandboxUnavailableError } from './sandbox-unavailable.ts'
 import { readSources } from './sources.ts'
 import { normalizePatch } from './patch.ts'
+import {
+  isRepeatedDiffNotice,
+  sandboxFailureReason,
+  withoutRepeatNotices,
+} from './repeated-diff.ts'
 
 const candidateHash = (patch: string) => createHash('sha256').update(patch).digest('hex')
 
@@ -75,6 +80,8 @@ export const createNodes = (deps: AgentDependencies) => {
 
   return {
     retrieveNode: async (state: AgentState): Promise<Partial<AgentState>> => {
+      // Budget already spent, including a resume that only repeated a rejected diff.
+      if (state.attemptNumber > 0 && state.attemptNumber >= state.maxAttempts) return {}
       await faults.check('repair.retrieve.before', { runId: state.runId })
       const git = gateway(state)
       const startTime = performance.now()
@@ -309,6 +316,14 @@ export const createNodes = (deps: AgentDependencies) => {
       if (!state.failure || (!deps.repair && (!state.diagnostics || !state.plan))) {
         throw new Error('Plan missing before patching phase')
       }
+      // The previous attempt already resubmitted a rejected diff. Another repair copies it.
+      if (state.untestedCandidate == null && isRepeatedDiffNotice(state.lastAttemptFailure)) {
+        return {
+          attemptNumber: state.maxAttempts,
+          sandboxResult: null,
+          status: 'diagnosing',
+        }
+      }
 
       const attemptNumber = state.attemptNumber + 1
       const startTime = performance.now()
@@ -405,12 +420,19 @@ export const createNodes = (deps: AgentDependencies) => {
           failureReason,
         })
 
+        const kept = withoutRepeatNotices(state.lastAttemptFailure)
         return {
           untestedCandidate: null,
           attemptNumber,
           candidateHashes: [hash],
-          lastAttemptFailure:
-            `${state.lastAttemptFailure ?? ''}\n\nCandidate ${attemptNumber} repeated this diff byte for byte and was not run.`.trim(),
+          // Keep the sandbox result that rejected this diff, and say once that a repeat was
+          // not run. Stacking that sentence is what made the next attempt submit it again.
+          lastAttemptFailure: [
+            kept,
+            `Candidate ${attemptNumber} repeated this diff byte for byte and was not run. Submit a different repair.`,
+          ]
+            .filter((part) => part.length > 0)
+            .join('\n\n'),
           sandboxResult: null,
           status: 'diagnosing',
         }
@@ -549,7 +571,9 @@ export const createNodes = (deps: AgentDependencies) => {
         candidateHash: state.candidateHash,
         patchDiff: state.candidatePatch,
         outcome: outcome.verdict === 'pass' ? 'success' : 'failed_validation',
-        ...(outcome.verdict === 'pass' ? {} : { failureReason: `sandbox ${outcome.verdict}` }),
+        ...(outcome.verdict === 'pass'
+          ? {}
+          : { failureReason: sandboxFailureReason(outcome.verdict, outcome.output) }),
       })
       // `adamant watch` shows each attempt's verdict; the rows above are not on the feed.
       // The output is not stored anywhere, so the test counts the run's validation summary
