@@ -11,6 +11,8 @@ import {
   gitProcessEnv,
   GitDeniedError,
   GitWorkspace,
+  removeStaleGitLocks,
+  STALE_GIT_LOCK_MS,
   type ExecGit,
   type ExecResult,
 } from '../../server/worker/git.ts'
@@ -457,6 +459,51 @@ describe('GitWorkspace', () => {
     await chownTree(tree, { uid, gid })
 
     assert.equal((await fs.lstat(path.join(tree, 'objects', 'out'))).isSymbolicLink(), true)
+  })
+
+  it("removes a lock a killed git left in the mirror, and keeps a live one's", async () => {
+    const mirror = await tempDir()
+    const now = Date.now()
+    await fs.writeFile(path.join(mirror, 'shallow.lock'), '')
+    await fs.writeFile(path.join(mirror, 'index.lock'), '')
+    await fs.writeFile(path.join(mirror, 'HEAD'), 'ref: refs/heads/main\n')
+    const old = new Date(now - STALE_GIT_LOCK_MS - 1000)
+    await fs.utimes(path.join(mirror, 'shallow.lock'), old, old)
+
+    assert.deepEqual(await removeStaleGitLocks(mirror, now), ['shallow.lock'])
+    await assert.rejects(fs.access(path.join(mirror, 'shallow.lock')))
+    await fs.access(path.join(mirror, 'index.lock'))
+    await fs.access(path.join(mirror, 'HEAD'))
+  })
+
+  it('lets two heals of one repository fetch into the shared mirror one at a time', async () => {
+    const mirrorRoot = await tempDir()
+    let inMirrorFetch = 0
+    let mostAtOnce = 0
+    // What git itself does, worktree add included; only the mirror fetch is timed.
+    const { exec: git } = recordingExec()
+    const exec: ExecGit = async (args, options) => {
+      if (args[0] === 'fetch' && args.includes('origin')) {
+        inMirrorFetch += 1
+        mostAtOnce = Math.max(mostAtOnce, inMirrorFetch)
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        inMirrorFetch -= 1
+      }
+      return git(args, options)
+    }
+    const heal = async (runId: string) =>
+      new GitWorkspace({
+        runId,
+        dir: await tempDir(),
+        owner: 'acme',
+        name: 'eval',
+        token: async () => 'ghs_installationtokenvalue',
+        mirrorRoot,
+        exec,
+      })
+    const [first, second] = await Promise.all([heal('run-a'), heal('run-b')])
+    await Promise.all([first.fetchSha(SHA), second.fetchSha(SHA)])
+    assert.equal(mostAtOnce, 1)
   })
 })
 
