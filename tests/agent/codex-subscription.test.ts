@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import { codexModelId } from '../../server/agent/providers/adapters/codex.ts'
 import {
   modelEndpoint,
   readCodexSubscription,
+  readSyncedCodexLogin,
 } from '../../server/agent/providers/adapters/codex-endpoint.ts'
 
 function jwt(exp: number): string {
@@ -102,6 +104,73 @@ describe('Codex CLI login', () => {
     } finally {
       rmSync(expired, { recursive: true, force: true })
       rmSync(apiKeyLogin, { recursive: true, force: true })
+    }
+  })
+
+  it('asks ChatGPT for the account model, never the API name gpt-6', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'adamant-codex-'))
+    const token = jwt(4_000_000_000)
+    const now = 1_700_000_000_000
+    writeFileSync(
+      path.join(dir, 'models_cache.json'),
+      JSON.stringify({
+        models: [
+          { slug: 'gpt-6-sol', visibility: 'list', priority: 5, supported_in_api: true },
+          { slug: 'gpt-reserve', visibility: 'hide', priority: 0, supported_in_api: true },
+          { slug: 'gpt-6.2-sol', visibility: 'list', priority: 1, supported_in_api: true },
+          { slug: 'gpt-6', visibility: 'list', priority: 0, supported_in_api: true },
+        ],
+      }),
+    )
+    try {
+      const cached = readSyncedCodexLogin(
+        {
+          ADAMANT_CODEX_ACCESS_TOKEN: token,
+          ADAMANT_CODEX_ACCOUNT_ID: 'acct-1',
+          CODEX_HOME: dir,
+          OPENAI_MODEL: 'gpt-6',
+        },
+        now,
+      )
+      assert.ok(cached)
+      assert.equal(cached.model, 'gpt-6.2-sol')
+      assert.equal(codexModelId('gpt-6', cached), 'gpt-6.2-sol')
+      assert.equal(codexModelId(undefined, cached), 'gpt-6.2-sol')
+      assert.equal(codexModelId('gpt-6.1-sol', cached), 'gpt-6.1-sol')
+
+      const named = readSyncedCodexLogin(
+        {
+          ADAMANT_CODEX_ACCESS_TOKEN: token,
+          ADAMANT_CODEX_ACCOUNT_ID: 'acct-1',
+          ADAMANT_CODEX_MODEL: 'gpt-6.1-terra',
+          CODEX_HOME: dir,
+        },
+        now,
+      )
+      assert.ok(named)
+      assert.equal(named.model, 'gpt-6.1-terra')
+      assert.equal(codexModelId('gpt-6', named), 'gpt-6.1-terra')
+
+      const empty = mkdtempSync(path.join(tmpdir(), 'adamant-codex-'))
+      try {
+        const tokenOnly = readSyncedCodexLogin(
+          {
+            ADAMANT_CODEX_ACCESS_TOKEN: token,
+            ADAMANT_CODEX_ACCOUNT_ID: 'acct-1',
+            CODEX_HOME: empty,
+          },
+          now,
+        )
+        assert.ok(tokenOnly)
+        assert.equal(tokenOnly.model, undefined)
+        assert.equal(codexModelId('gpt-6', tokenOnly), 'gpt-6.2-sol')
+        assert.equal(codexModelId(undefined, {}), 'gpt-6')
+        assert.equal(codexModelId('gpt-6', {}), 'gpt-6')
+      } finally {
+        rmSync(empty, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

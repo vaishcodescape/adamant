@@ -8,10 +8,34 @@ import { type ModelContext, type ProviderAdapter } from '../adapter.ts'
 import { readLastMessageReply, resumeOf, trimmedModel, type CliMcpServer } from '../cli.ts'
 import { planOf, record, text, toolName, type CliEvent, type EventContext } from '../cli-events.ts'
 import { tokenCount } from '../usage-ledger.ts'
-import { codexHome, modelEndpoint, openAiSource } from './codex-endpoint.ts'
+import { CODEX_RESPONSES_BASE, codexHome, modelEndpoint, openAiSource } from './codex-endpoint.ts'
 
 const ALL_EFFORTS: HealModelOption['efforts'] = ['low', 'medium', 'high', 'xhigh']
 const DEFAULT_MODEL = 'gpt-6'
+/**
+ * What a ChatGPT Codex account is asked for when nobody has named a model it accepts.
+ * `gpt-6` is the API default and that account returns 400 for it; the CLI's current account
+ * default is this slug.
+ */
+const CHATGPT_ACCOUNT_MODEL = 'gpt-6.2-sol'
+
+function acceptedModel(model: string | undefined): string | undefined {
+  return model && model !== DEFAULT_MODEL ? model : undefined
+}
+
+/**
+ * The model a Codex request names. A ChatGPT account rejects `gpt-6`, so that name is dropped
+ * and the account's own model (or the CLI's account default) is sent instead. An API key still
+ * uses `gpt-6` when nothing else was chosen.
+ */
+export function codexModelId(
+  requested: string | undefined,
+  endpoint: { model?: string | undefined; baseURL?: string | undefined },
+): string {
+  const account = acceptedModel(endpoint.model)
+  if (endpoint.baseURL !== CODEX_RESPONSES_BASE) return requested ?? account ?? DEFAULT_MODEL
+  return acceptedModel(requested) ?? account ?? CHATGPT_ACCOUNT_MODEL
+}
 
 /** Codex's item types in the app's words. */
 const TOOL_NAMES: Readonly<Record<string, string>> = {
@@ -153,7 +177,10 @@ export const codex: ProviderAdapter = {
     loginEnv: ['CODEX_HOME'],
     signIn: 'Run `codex login` in a terminal, then try again.',
     invocation: (input) => {
-      const model = trimmedModel(input)
+      // Passing `--model gpt-6` makes the CLI ask ChatGPT for a name it rejects. Leaving the
+      // flag off lets the CLI use the model in its own config.
+      const named = trimmedModel(input)
+      const model = named === DEFAULT_MODEL ? undefined : named
       const resume = resumeOf(input)
       const full = input.fullAccess === true
       return {
@@ -200,10 +227,16 @@ export const codex: ProviderAdapter = {
   api: {
     via: (env) => openAiSource(env).source?.via ?? null,
     endpoint: modelEndpoint,
-    modelId: (model, env) => model ?? env.OPENAI_MODEL ?? DEFAULT_MODEL,
+    modelId: (model, env) => {
+      try {
+        return codexModelId(model ?? env.OPENAI_MODEL, modelEndpoint(undefined, env))
+      } catch {
+        return model ?? env.OPENAI_MODEL ?? DEFAULT_MODEL
+      }
+    },
     async chatModel(options, env) {
       const endpoint = modelEndpoint(options.apiKey, env)
-      const model = options.model ?? env.OPENAI_MODEL ?? endpoint.model ?? DEFAULT_MODEL
+      const model = codexModelId(options.model ?? env.OPENAI_MODEL, endpoint)
       const effort = options.effort ?? 'high'
       const cacheKey = promptCacheKey(options.instructions)
       const identity = [

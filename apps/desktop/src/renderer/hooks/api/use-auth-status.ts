@@ -141,3 +141,22 @@ export function useAuthSignOutMutation() {
     },
   })
 }
+
+/** Deletes the account after the GitHub username matches, then leaves the session signed out. */
+export function useDeleteAccountMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationKey: mutationKeys.deleteAccount(),
+    mutationFn: async (githubLogin: string): Promise<AuthStatus> => {
+      const bridge = desktopBridge()
+      if (!bridge) throw new Error('Account deletion needs the Adamant app.')
+      return bridge.deleteAccount(githubLogin)
+    },
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.authStatus(), status)
+      queryClient.removeQueries({ queryKey: queryKeys.providerProfiles() })
+      queryClient.removeQueries({ queryKey: queryKeys.providerUsage() })
+      for (const root of accountQueryRoots) queryClient.removeQueries({ queryKey: [root] })
+    },
+  })
+}

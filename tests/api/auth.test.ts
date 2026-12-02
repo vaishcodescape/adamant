@@ -911,6 +911,7 @@ describe('GET /auth/me', () => {
         name: 'octocat',
         email: null,
         providers: [],
+        githubLogin: 'octocat',
       },
     })
     assert.equal(body.includes(token), false)
@@ -929,5 +930,59 @@ describe('GET /auth/me', () => {
   it('needs a session', async () => {
     const app = createAuthRoute(createFakeAuthDb().db, { github })
     assert.equal((await app.request('/me')).status, 401)
+  })
+})
+
+describe('DELETE /auth/me', () => {
+  it('deletes the account when the GitHub username matches, in any case', async () => {
+    const fake = createFakeAuthDb()
+    const user = fake.add(users, {
+      id: '11111111-1111-4111-8111-111111111111',
+      username: 'github_octocat',
+    })
+    const { token } = await createSession(fake.db, String(user.id))
+    const app = createAuthRoute(fake.db, { github })
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+
+    const wrong = await app.request('/me', {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify({ githubLogin: 'someone-else' }),
+    })
+    assert.equal(wrong.status, 400)
+    assert.equal(fake.rows(users).length, 1)
+    assert.equal(fake.rows(sessions).length, 1)
+
+    const gone = await app.request('/me', {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify({ githubLogin: 'OctoCat' }),
+    })
+    assert.equal(gone.status, 200)
+    assert.deepEqual(await gone.json(), { deleted: true })
+    assert.equal(fake.rows(users).length, 0)
+    assert.equal(fake.rows(sessions).length, 0)
+
+    const after = await app.request('/me', { headers: { Authorization: `Bearer ${token}` } })
+    assert.equal(after.status, 401)
+  })
+
+  it('refuses an account that has no GitHub username', async () => {
+    const fake = createFakeAuthDb()
+    const user = fake.add(users, {
+      id: '22222222-2222-4222-8222-222222222222',
+      username: 'google_person',
+    })
+    const { token } = await createSession(fake.db, String(user.id))
+    const app = createAuthRoute(fake.db, { github })
+
+    const response = await app.request('/me', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ githubLogin: 'person' }),
+    })
+
+    assert.equal(response.status, 400)
+    assert.equal(fake.rows(users).length, 1)
   })
 })

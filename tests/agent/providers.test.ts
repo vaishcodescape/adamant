@@ -125,6 +125,12 @@ describe('provider limits: reading what a provider said', () => {
       ) instanceof ProviderUnavailableError,
     )
     assert.equal(classifyProviderError('codex', new Error('The diff did not apply'), NOW), null)
+    const rejected = classifyProviderError(
+      'codex',
+      new Error("400 The 'gpt-6' model is not supported when using Codex with a ChatGPT account."),
+      NOW,
+    )
+    assert.ok(rejected instanceof ProviderUnavailableError)
   })
 })
 
@@ -313,8 +319,8 @@ describe('provider routing', () => {
       [{ provider: 'claude' }],
     )
     assert.deepEqual(
-      healChoices({ provider: 'cursor', model: 'm', fallbacks: [{ provider: 'codex' }] }),
-      [{ provider: 'cursor', model: 'm' }, { provider: 'codex' }],
+      healChoices({ provider: 'cursor', model: 'auto', fallbacks: [{ provider: 'codex' }] }),
+      [{ provider: 'cursor' }, { provider: 'codex' }],
     )
   })
 

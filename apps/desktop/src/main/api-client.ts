@@ -333,6 +333,30 @@ export function cancelSignIn(): AuthStatus {
   return status
 }
 
+const GITHUB_LOGIN = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i
+
+/** Deletes the signed-in account once the GitHub username matches, then drops the local session. */
+export async function deleteAccount(githubLoginInput: unknown): Promise<AuthStatus> {
+  if (typeof githubLoginInput !== 'string' || !GITHUB_LOGIN.test(githubLoginInput.trim())) {
+    throw new PublicError('invalid', 'Type your GitHub username to delete this account.')
+  }
+  const token = await loadToken()
+  if (!token) throw new PublicError('unauthorized', 'Sign in again before deleting this account.')
+  await guard.run(
+    null,
+    () =>
+      send('/auth/me', { method: 'DELETE', body: { githubLogin: githubLoginInput.trim() } }, token),
+    isOutage,
+  )
+  cancelSignIn()
+  sessionVersion++
+  await clearToken().catch(() => {
+    logSessionStorageError()
+  })
+  broadcast({ state: 'signed-out', apiUrl })
+  return status
+}
+
 export async function signOut(): Promise<AuthStatus> {
   cancelSignIn()
   sessionVersion++
@@ -677,6 +701,7 @@ export async function removeCursorKey(): Promise<void> {
 export async function saveCodexLogin(login: {
   accessToken: string
   accountId: string
+  model?: string
 }): Promise<void> {
   await request('/providers/codex', { method: 'PUT', body: login })
 }

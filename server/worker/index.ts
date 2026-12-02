@@ -22,6 +22,7 @@ import {
   type HealRouteOptions,
 } from '../agent/deep.ts'
 import {
+  isUnsupportedAccountModel,
   ProvidersLimitedError,
   ProvidersUnavailableError,
   type ProviderLimitStore,
@@ -861,6 +862,13 @@ export async function graphStep(
         'No configured model provider could run on the healing worker. Configure a provider on the worker, then retry the heal.',
         activeLease,
       )
+      return
+    }
+    // A ChatGPT Codex account that rejected the model rejects it on every pickup. Failing the
+    // run here stops the queue from gathering sources and calling the same model again.
+    if (isUnsupportedAccountModel(error)) {
+      helpers.logger.info('graph_step stopped on a model the account cannot use', { runId })
+      await deps.markFinished(runId, 'failed', publicRunReason(error), activeLease)
       return
     }
     if (error instanceof ProvidersLimitedError || error instanceof SandboxUnavailableError) {

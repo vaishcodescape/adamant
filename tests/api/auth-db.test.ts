@@ -560,6 +560,7 @@ describe('auth on Postgres', { skip: url ? false : 'ADAMANT_TEST_DATABASE_URL is
         name: `renamed-${tag}`,
         email: null,
         providers: ['github'],
+        githubLogin: `renamed-${tag}`,
         githubAccountIds: [providerUserId],
       })
       const owners = await db()

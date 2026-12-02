@@ -552,6 +552,7 @@ describe('OAuth identities', () => {
           name: 'octocat',
           email: null,
           providers: ['github'],
+          githubLogin: 'octocat',
           githubAccountIds: ['123'],
         },
       })

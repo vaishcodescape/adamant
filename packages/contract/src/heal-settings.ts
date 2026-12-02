@@ -57,6 +57,32 @@ export type HealModelSettings = z.infer<typeof HealModelSettingsSchema>
 export type HealEffort = z.infer<typeof HealEffortSchema>
 
 /**
+ * A model id a heal may ask that provider for. Family names (`opus`, `auto`) have no version, and
+ * a model from another provider (a GPT id on Claude) is not one of its models.
+ */
+export function healModelFor(
+  provider: HealProvider,
+  model: string | undefined,
+): string | undefined {
+  if (model === undefined || !/\d/.test(model)) return undefined
+  if (provider === 'claude') return model.startsWith('claude-') ? model : undefined
+  if (provider === 'codex') return /^(?:gpt|o\d|codex)/.test(model) ? model : undefined
+  return model
+}
+
+function usableChoice(choice: HealModelChoice): HealModelChoice {
+  const model = healModelFor(choice.provider, choice.model)
+  if (model === undefined) {
+    if (choice.model === undefined) return choice
+    return {
+      provider: choice.provider,
+      ...(choice.effort === undefined ? {} : { effort: choice.effort }),
+    }
+  }
+  return choice.model === model ? choice : { ...choice, model }
+}
+
+/**
  * The choices a heal may run on, in the order it tries them: the chosen provider, then each
  * fallback that names a different provider and model. `available` picks the provider when none
  * was chosen; with nothing available the first known provider stands, so the run says why it
@@ -68,14 +94,14 @@ export function healChoices(
 ): HealModelChoice[] {
   const provider =
     settings.provider ?? HEAL_PROVIDERS.find((candidate) => available(candidate)) ?? 'codex'
-  const primary: HealModelChoice = {
+  const primary: HealModelChoice = usableChoice({
     provider,
     ...(settings.model === undefined ? {} : { model: settings.model }),
     ...(settings.effort === undefined ? {} : { effort: settings.effort }),
-  }
+  })
   const seen = new Set<string>()
   const choices: HealModelChoice[] = []
-  for (const choice of [primary, ...(settings.fallbacks ?? [])]) {
+  for (const choice of [primary, ...(settings.fallbacks ?? []).map(usableChoice)]) {
     const key = `${choice.provider}:${choice.model ?? ''}`
     if (seen.has(key)) continue
     seen.add(key)

@@ -39,11 +39,18 @@ function claims(token: string): Record<string, unknown> | null {
 export function codexLoginOf(
   body: unknown,
   now = Date.now(),
-): { accessToken: string; accountId: string; email: string | null } | null {
+): {
+  accessToken: string
+  accountId: string
+  email: string | null
+  model?: string
+} | null {
   if (typeof body !== 'object' || body === null) return null
-  const { accessToken, accountId } = body as Record<string, unknown>
+  const record = body as Record<string, unknown>
+  const { accessToken, accountId } = record
   if (typeof accessToken !== 'string' || typeof accountId !== 'string') return null
   if (accessToken.length > MAX_CODEX_TOKEN || !CODEX_ACCOUNT.test(accountId)) return null
+  const model = codexModelOf(record.model)
   const payload = claims(accessToken)
   const exp = payload?.exp
   if (typeof exp !== 'number' || exp * 1000 <= now) return null
@@ -52,7 +59,22 @@ export function codexLoginOf(
     typeof profile === 'object' && profile !== null && 'email' in profile
       ? (profile as { email?: unknown }).email
       : payload?.email
-  return { accessToken, accountId, email: typeof email === 'string' ? email.slice(0, 320) : null }
+  return {
+    accessToken,
+    accountId,
+    email: typeof email === 'string' ? email.slice(0, 320) : null,
+    ...(model ? { model } : {}),
+  }
+}
+
+const CODEX_MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/
+
+/** Dropped when it is missing or the API default `gpt-6`, which a ChatGPT account rejects. */
+function codexModelOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const model = value.trim()
+  if (model === 'gpt-6' || !CODEX_MODEL.test(model)) return undefined
+  return model
 }
 
 /**
@@ -112,7 +134,11 @@ export function createProviderCredentialsRoute(
     if (login === null) return c.json({ error: CODEX_ERROR }, 400)
     if (!canSealCredentials(env))
       return c.json({ error: new CredentialsUnavailableError().message }, 503)
-    const value = JSON.stringify({ accessToken: login.accessToken, accountId: login.accountId })
+    const value = JSON.stringify({
+      accessToken: login.accessToken,
+      accountId: login.accountId,
+      ...(login.model ? { model: login.model } : {}),
+    })
     const saved = await store.save(
       c.get('userId'),
       'codex',
