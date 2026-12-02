@@ -261,12 +261,15 @@ ${managed.map((entry) => `${entry.name}: ${entry.description}`).join('\n')}`
       return TaskOutput.parse(result.structuredResponse)
     } finally {
       await session.closeAll()
-      await context.audit('agent.usage', {
-        requests: Math.min(calls, budget),
-        usage,
-        provider: this.options.provider ?? 'codex',
-        harness: 'deepagents',
-      })
+      // A failed event write must not discard the structured result already produced.
+      await context
+        .audit('agent.usage', {
+          requests: Math.min(calls, budget),
+          usage,
+          provider: this.options.provider ?? 'codex',
+          harness: 'deepagents',
+        })
+        .catch(() => undefined)
     }
   }
 }

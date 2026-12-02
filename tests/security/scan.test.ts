@@ -8,6 +8,7 @@ import {
 } from '../../server/security/scan.ts'
 import { type OsvQueryResult } from '../../server/security/osv.ts'
 import { type Db } from '../../server/db/client.ts'
+import { GitHubApiError } from '../../server/worker/github.ts'
 
 describe('Security scan: findings and idempotency', () => {
   const repoInput = {
@@ -262,17 +263,19 @@ describe('Security scan: findings and idempotency', () => {
       }),
       select: () => ({
         from: () => ({
-          where: () => ({
-            limit: () =>
-              Promise.resolve([
-                {
-                  id: 'repo-1',
-                  installationId: 'inst-1',
-                  owner: 'acme',
-                  name: 'eval',
-                  defaultBranch: 'main',
-                },
-              ]),
+          innerJoin: () => ({
+            where: () => ({
+              limit: () =>
+                Promise.resolve([
+                  {
+                    id: 'repo-1',
+                    githubInstallationId: 4242,
+                    owner: 'acme',
+                    name: 'eval',
+                    defaultBranch: 'main',
+                  },
+                ]),
+            }),
           }),
         }),
       }),
@@ -293,6 +296,149 @@ describe('Security scan: findings and idempotency', () => {
 
     assert.equal(logged.length, 1)
     assert.equal(logged[0]?.msg, 'security scan completed for repository')
+  })
+})
+
+describe('security scan when a repository leaves the installation', () => {
+  const sha = 'a'.repeat(40)
+
+  interface ScanRow {
+    readonly repositoryId: string
+    readonly status: string
+    readonly error: string | null
+  }
+
+  function scanDb(rows: ReadonlyArray<Record<string, unknown>>, marks: ScanRow[]): Db {
+    const query = {
+      where: () => ({
+        limit: () => Promise.resolve(rows),
+      }),
+      then: (resolve: (value: typeof rows) => unknown, reject?: (reason: unknown) => unknown) =>
+        Promise.resolve(rows).then(resolve, reject),
+    }
+    return {
+      insert: () => ({
+        values: (row: ScanRow) => ({
+          onConflictDoUpdate: async () => {
+            marks.push(row)
+          },
+        }),
+      }),
+      select: () => ({
+        from: () => ({
+          innerJoin: () => query,
+        }),
+      }),
+    } as unknown as Db
+  }
+
+  it('uses the GitHub installation id and skips a repository GitHub can no longer see', async () => {
+    const store = createMemorySecurityStore()
+    await store.upsertFinding({
+      repositoryId: 'repo-gone',
+      packageName: 'lodash',
+      installedVersion: '4.17.20',
+      advisoryId: 'GHSA-p6mc-m468-83gw',
+      cveAliases: ['CVE-2021-23337'],
+      severity: 'high',
+      fixedVersion: '4.17.21',
+      summary: 'Prototype pollution in lodash',
+      scannedSha: sha,
+    })
+    const marks: ScanRow[] = []
+    const installationIds: string[] = []
+    const db = scanDb(
+      [
+        {
+          id: 'repo-gone',
+          installationId: 'uuid-installation-row',
+          githubInstallationId: 4242,
+          owner: 'acme',
+          name: 'gone',
+          defaultBranch: 'main',
+        },
+        {
+          id: 'repo-live',
+          installationId: 'uuid-other-row',
+          githubInstallationId: 4242,
+          owner: 'acme',
+          name: 'live',
+          defaultBranch: 'main',
+        },
+      ],
+      marks,
+    )
+    const logged: string[] = []
+
+    await securityScanStep(
+      {},
+      {
+        logger: {
+          info: (message) => {
+            logged.push(message)
+          },
+        },
+      },
+      {
+        db,
+        store,
+        github: {
+          branchHead: async ({ installationId, name }) => {
+            installationIds.push(installationId)
+            if (name === 'gone') {
+              throw new GitHubApiError(404, 'GitHub GET /repos/acme/gone/branches/main failed: 404')
+            }
+            return sha
+          },
+          getFileContents: async () => null,
+          listFiles: async () => [],
+        },
+      },
+    )
+
+    assert.deepEqual(installationIds, ['4242', '4242'])
+    assert.equal(logged.includes('security scan failed for repository'), false)
+    const gone = marks.filter((mark) => mark.repositoryId === 'repo-gone')
+    assert.equal(gone.at(-1)?.status, 'skipped')
+    assert.equal(gone.at(-1)?.error, 'repository_unavailable')
+    const live = marks.filter((mark) => mark.repositoryId === 'repo-live')
+    assert.equal(live.at(-1)?.status, 'complete')
+    const [finding] = store.findings.values()
+    assert.equal(finding?.repositoryId, 'repo-gone')
+    assert.equal(finding?.status, 'open')
+  })
+
+  it('still fails a repository scan when GitHub returns an error other than not found', async () => {
+    const marks: ScanRow[] = []
+    const db = scanDb(
+      [
+        {
+          id: 'repo-1',
+          githubInstallationId: 4242,
+          owner: 'acme',
+          name: 'eval',
+          defaultBranch: 'main',
+        },
+      ],
+      marks,
+    )
+
+    await assert.rejects(
+      securityScanStep(
+        { repositoryId: 'repo-1' },
+        { logger: { info: () => undefined } },
+        {
+          db,
+          store: createMemorySecurityStore(),
+          github: {
+            branchHead: async () => {
+              throw new GitHubApiError(500, 'GitHub GET /repos/acme/eval/branches/main failed: 500')
+            },
+          },
+        },
+      ),
+    )
+    assert.equal(marks.at(-1)?.status, 'incomplete')
   })
 })
 

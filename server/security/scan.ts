@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm'
-import { repositories, securityFindings, type Db } from '../db/client.ts'
+import { githubInstallations, repositories, securityFindings, type Db } from '../db/client.ts'
 import { mapLimit } from '../shared/concurrency.ts'
 import { rankSourcePaths, scanSourceCode, shouldSkipPath } from './code-scan.ts'
 import { markRepositoryScan } from './scan-status.ts'
@@ -804,15 +804,6 @@ export async function scanRepository(
 ): Promise<SecurityScanResult> {
   const queryFn = deps.queryOsv ?? queryOsv
 
-  const headSha =
-    input.headSha ??
-    (await deps.github.branchHead({
-      installationId: input.installationId,
-      owner: input.owner,
-      name: input.name,
-      branch: input.defaultBranch,
-    }))
-
   const finish = async (result: SecurityScanResult): Promise<SecurityScanResult> => {
     await deps.scans?.mark({
       repositoryId: input.repositoryId,
@@ -821,6 +812,27 @@ export async function scanRepository(
       error: result.error ?? result.reason ?? null,
     })
     return result
+  }
+
+  let headSha: string | null | undefined = input.headSha
+  if (headSha === undefined) {
+    try {
+      headSha = await deps.github.branchHead({
+        installationId: input.installationId,
+        owner: input.owner,
+        name: input.name,
+        branch: input.defaultBranch,
+      })
+    } catch (error) {
+      if (!repositoryAccessGone(error)) throw error
+      return finish({
+        status: 'skipped',
+        reason: 'repository_unavailable',
+        newFindings: 0,
+        updatedFindings: 0,
+        fixedFindings: 0,
+      })
+    }
   }
 
   if (!headSha) {
@@ -936,6 +948,52 @@ export async function scanRepository(
 }
 
 /**
+ * GitHub answers 404 when this installation can no longer see the repository.
+ * The row is kept on purpose after `installation_repositories.removed`, so that
+ * 404 is a skipped scan, not a failure repeated on every security_scan run.
+ */
+function repositoryAccessGone(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'status' in error && error.status === 404
+}
+
+interface ScanTarget {
+  readonly id: string
+  readonly installationId: string
+  readonly owner: string
+  readonly name: string
+  readonly defaultBranch: string
+}
+
+/**
+ * The repository row stores our installation id. GitHub's API needs the numeric
+ * installation id; the row id 404s on token mint and fails every scan.
+ */
+async function loadScanTargets(db: Db, repositoryId: string | undefined): Promise<ScanTarget[]> {
+  const selected = {
+    id: repositories.id,
+    githubInstallationId: githubInstallations.githubInstallationId,
+    owner: repositories.owner,
+    name: repositories.name,
+    defaultBranch: repositories.defaultBranch,
+  }
+  const joined = db
+    .select(selected)
+    .from(repositories)
+    .innerJoin(githubInstallations, eq(githubInstallations.id, repositories.installationId))
+  const rows =
+    repositoryId === undefined
+      ? await joined
+      : await joined.where(eq(repositories.id, repositoryId)).limit(1)
+  return rows.map((row) => ({
+    id: row.id,
+    installationId: String(row.githubInstallationId),
+    owner: row.owner,
+    name: row.name,
+    defaultBranch: row.defaultBranch,
+  }))
+}
+
+/**
  * Worker step for the `security_scan` background job.
  */
 export async function securityScanStep(
@@ -1002,13 +1060,40 @@ export async function securityScanStep(
     },
   }
 
-  if (jobPayload.repositoryId) {
-    const [repo] = await deps.db
-      .select()
-      .from(repositories)
-      .where(eq(repositories.id, jobPayload.repositoryId))
-      .limit(1)
+  const targets = await loadScanTargets(deps.db, jobPayload.repositoryId)
+  const scanOne = async (repo: ScanTarget, rethrow: boolean): Promise<void> => {
+    try {
+      const result = await scanRepository(
+        {
+          repositoryId: repo.id,
+          installationId: repo.installationId,
+          owner: repo.owner,
+          name: repo.name,
+          defaultBranch: repo.defaultBranch,
+        },
+        scanDeps,
+      )
+      helpers.logger.info('security scan completed for repository', {
+        repositoryId: repo.id,
+        result,
+      })
+    } catch (error) {
+      await markRepositoryScan(deps.db, {
+        repositoryId: repo.id,
+        status: 'incomplete',
+        error: error instanceof Error ? error.message : String(error),
+      }).catch(() => undefined)
+      if (rethrow) throw error
+      // One repository failing must not stop the rest from being scanned.
+      helpers.logger.info('security scan failed for repository', {
+        repositoryId: repo.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
 
+  if (jobPayload.repositoryId) {
+    const repo = targets[0]
     if (!repo) return
     if (!repo.defaultBranch) {
       await markRepositoryScan(deps.db, {
@@ -1018,61 +1103,12 @@ export async function securityScanStep(
       })
       return
     }
-    try {
-      const result = await scanRepository(
-        {
-          repositoryId: repo.id,
-          installationId: repo.installationId,
-          owner: repo.owner,
-          name: repo.name,
-          defaultBranch: repo.defaultBranch,
-        },
-        scanDeps,
-      )
-      helpers.logger.info('security scan completed for repository', {
-        repositoryId: repo.id,
-        result,
-      })
-    } catch (error) {
-      await markRepositoryScan(deps.db, {
-        repositoryId: repo.id,
-        status: 'incomplete',
-        error: error instanceof Error ? error.message : String(error),
-      }).catch(() => undefined)
-      throw error
-    }
+    await scanOne(repo, true)
     return
   }
 
-  const allRepos = await deps.db.select().from(repositories)
-  for (const repo of allRepos) {
+  for (const repo of targets) {
     if (!repo.defaultBranch) continue
-    // One repository failing must not stop the rest from being scanned.
-    try {
-      const result = await scanRepository(
-        {
-          repositoryId: repo.id,
-          installationId: repo.installationId,
-          owner: repo.owner,
-          name: repo.name,
-          defaultBranch: repo.defaultBranch,
-        },
-        scanDeps,
-      )
-      helpers.logger.info('security scan completed for repository', {
-        repositoryId: repo.id,
-        result,
-      })
-    } catch (error) {
-      await markRepositoryScan(deps.db, {
-        repositoryId: repo.id,
-        status: 'incomplete',
-        error: error instanceof Error ? error.message : String(error),
-      }).catch(() => undefined)
-      helpers.logger.info('security scan failed for repository', {
-        repositoryId: repo.id,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    }
+    await scanOne(repo, false)
   }
 }

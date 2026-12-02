@@ -269,15 +269,23 @@ export function parsePnpmLock(content: string): LockfileManifest {
 /**
  * Reads and parses the repository lockfile via the provided file getter (e.g. GitHub Contents API).
  * Checks pnpm-lock.yaml first, then package-lock.json. Returns null if neither exists.
+ * Both reads start together, but a failed package-lock.json read must not hide a pnpm lockfile.
  */
 export async function readRepoLockfile(
   getFile: (path: string) => Promise<string | null>,
 ): Promise<LockfileManifest | null> {
-  const [pnpmText, npmText] = await Promise.all([
-    getFile('pnpm-lock.yaml'),
-    getFile('package-lock.json'),
-  ])
-  if (pnpmText !== null) return parsePnpmLock(pnpmText)
-  if (npmText !== null) return parsePackageLock(npmText)
+  const read = (path: string) =>
+    getFile(path).then(
+      (text) => ({ ok: true as const, text }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+  const pnpmRead = read('pnpm-lock.yaml')
+  const npmRead = read('package-lock.json')
+  const pnpm = await pnpmRead
+  if (!pnpm.ok) throw pnpm.error
+  if (pnpm.text !== null) return parsePnpmLock(pnpm.text)
+  const npm = await npmRead
+  if (!npm.ok) throw npm.error
+  if (npm.text !== null) return parsePackageLock(npm.text)
   return null
 }

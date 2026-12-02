@@ -64,20 +64,83 @@ export const DEPLOY_KEYWORD = /(?<![a-z])(?:deploy|release|publish|cd(?![a-z]))/
 /** An `environment:` that only scopes CI secrets is not a deploy target. */
 const CI_ENVIRONMENT = /^(ci|test|tests|testing)$/i
 
+/** GitHub adds ` (values)` only for a matrix. A fixed job named `test` is not `test (unit)`. */
+function mayHaveMatrix(job: Mapping): boolean {
+  const strategy = job.strategy
+  if (typeof strategy === 'string') return strategy.includes('${{')
+  const mapped = mapping(strategy)
+  return 'matrix' in mapped && mapped.matrix !== undefined && mapped.matrix !== null
+}
+
 /**
- * Jobs that can be the one GitHub names. A matrix adds ` (values)`; an expression hides it, and
- * then every job is a candidate (`exact` false).
+ * A name like `Deploy ${{ matrix.site }}` still has literal text once the expressions are
+ * removed. Matching that text picks this job and not a sibling whose name is fixed.
+ */
+function expressionPattern(label: string): RegExp | null {
+  if (!label.includes('${{')) return null
+  const parts = label.split(/\$\{\{[\s\S]*?\}\}/)
+  if (parts.length < 2) return null
+  let body = ''
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i > 0) body += '.+?'
+    body += (parts[i] ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${body}$`)
+}
+
+function expressionMatches(label: string, shown: string): boolean {
+  const pattern = expressionPattern(label)
+  if (!pattern) return false
+  if (pattern.test(shown)) return true
+  // One matrix dimension can still be appended after a name that already has expressions.
+  const stripped = shown.replace(/ \([^()]*\)$/, '')
+  return stripped !== shown && pattern.test(stripped)
+}
+
+function expressionLiteralLength(label: string): number {
+  return label.split(/\$\{\{[\s\S]*?\}\}/).reduce((sum, part) => sum + part.length, 0)
+}
+
+/**
+ * Jobs that can be the one GitHub names. A matrix adds ` (values)`; a shorter fixed name must
+ * not claim that title, or its environment and steps land on a different job. An expression
+ * name is matched by the words that stay. When nothing matches, every job is a candidate and
+ * `exact` is false, so a sibling environment is not applied.
  */
 function candidateJobs(jobs: Mapping, shown: string): { jobs: Mapping[]; exact: boolean } {
   const all = Object.entries(jobs).map(([key, value]) => ({
     label: text(mapping(value).name) ?? key,
     job: mapping(value),
   }))
-  const named = all.filter(({ label }) => label === shown || shown.startsWith(`${label} (`))
-  return {
-    jobs: (named.length > 0 ? named : all).map(({ job }) => job),
-    exact: named.length > 0,
+
+  const equal = all.filter(({ label }) => label === shown)
+  if (equal.length > 0) return { jobs: equal.map(({ job }) => job), exact: true }
+
+  const prefixed = all.filter(
+    ({ label, job }) => mayHaveMatrix(job) && shown.startsWith(`${label} (`),
+  )
+  if (prefixed.length > 0) {
+    const longest = Math.max(...prefixed.map(({ label }) => label.length))
+    return {
+      jobs: prefixed.filter(({ label }) => label.length === longest).map(({ job }) => job),
+      exact: true,
+    }
   }
+
+  const expressions = all.filter(({ label }) => expressionMatches(label, shown))
+  if (expressions.length > 0) {
+    const scored = expressions.map(({ label, job }) => ({
+      job,
+      literals: expressionLiteralLength(label),
+    }))
+    const best = Math.max(...scored.map((item) => item.literals))
+    const winners = scored.filter((item) => item.literals === best)
+    // Two expression names can match one title. They are not one job, so a sibling
+    // environment must not mark the run as a deploy.
+    return { jobs: winners.map((item) => item.job), exact: winners.length === 1 }
+  }
+
+  return { jobs: all.map(({ job }) => job), exact: false }
 }
 
 const usesSecret = (value: unknown) => typeof value === 'string' && /\bsecrets\./.test(value)

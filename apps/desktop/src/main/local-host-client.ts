@@ -35,7 +35,8 @@ export class LocalHostClient {
   private restartTimer: ReturnType<typeof setTimeout> | undefined
   /** When the running host came up, so a long-lived one does not use up the restart budget. */
   private startedAt = 0
-  private abandonRestart: (() => void) | undefined
+  /** Rejects whatever `ready` currently waits on: this attempt, or the restart delay. */
+  private abandonRestart: ((error?: Error) => void) | undefined
 
   private directory: string
   private controlEnv: Record<string, string>
@@ -47,8 +48,19 @@ export class LocalHostClient {
     this.launch()
   }
 
+  private rejectPending(message: string) {
+    for (const { reject, timer } of this.pending.values()) {
+      clearTimeout(timer)
+      reject(new Error(message))
+    }
+    this.pending.clear()
+  }
+
   private launch() {
     this.startedAt = Date.now()
+    let startupFailed = false
+    let failedReason: string | undefined
+    let settled = false
     const booted = new Promise<void>((resolve, reject) => {
       const child = utilityProcess.fork(path.join(__dirname, 'local-host.js'), [this.directory], {
         serviceName: 'Adamant Repository Host',
@@ -59,12 +71,19 @@ export class LocalHostClient {
       // Agent work, not the window: below normal priority, which the CLIs it starts inherit.
       child.once('spawn', () => runInBackground(child))
       const bootTimer = setTimeout(() => {
-        reject(new Error('Repository host startup timed out'))
+        // Kill only. Rejecting here would fail prompts that can still ride the next attempt.
+        failedReason = 'Repository host startup timed out'
         child.kill()
       }, 30_000)
-      // Set when the host sends a fatal signal before exiting, so the exit handler does not
-      // consume a restart slot on a permanent configuration failure (e.g. missing database URL).
-      let startupFailed = false
+      const finish = (error?: Error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(bootTimer)
+        if (error === undefined) resolve()
+        else reject(error)
+      }
+      // Stop while this attempt is current. A restart delay replaces the callback.
+      this.abandonRestart = (error) => finish(error ?? new Error('Repository host is stopping'))
       child.on('message', (value: unknown) => {
         if (!value || typeof value !== 'object') return
         const response = value as {
@@ -75,18 +94,34 @@ export class LocalHostClient {
           result?: unknown
         }
         if (response.ready === true) {
-          clearTimeout(bootTimer)
-          resolve()
+          finish()
           return
         }
         if (response.fatal === true) {
-          clearTimeout(bootTimer)
+          // A late fatal from the process we already replaced must not kill the new one.
+          if (this.child !== undefined && this.child !== child) return
           startupFailed = true
           const reason =
             typeof response.error === 'string' && response.error.length > 0
               ? response.error
               : 'Repository host startup failed'
-          reject(new Error(reason))
+          failedReason = reason
+          // process.exit can deliver this after `exit` already queued a restart.
+          clearTimeout(this.restartTimer)
+          this.restarts = MAX_RESTARTS
+          const failure = new Error(reason)
+          const abandon = this.abandonRestart
+          this.abandonRestart = undefined
+          this.rejectPending(reason)
+          const wasReady = settled
+          abandon?.(failure)
+          finish(failure)
+          if (wasReady) {
+            // Ready already resolved, so later prompts would otherwise pass it and find no child.
+            const dead = Promise.reject(failure)
+            void dead.catch(() => undefined)
+            this.ready = dead
+          }
           return
         }
         if (typeof response.id !== 'string') return
@@ -99,33 +134,67 @@ export class LocalHostClient {
       })
       child.once('exit', () => {
         clearTimeout(bootTimer)
-        reject(new Error('Repository host exited'))
-        this.child = undefined
-        // A host that ran a while before failing is a new failure, not part of a crash loop.
-        if (Date.now() - this.startedAt > STABLE_MS) this.restarts = 0
-        for (const { reject: fail, timer } of this.pending.values()) {
-          clearTimeout(timer)
-          fail(new Error('Repository host restarted; retry the request'))
-        }
-        this.pending.clear()
-        // A startup failure (e.g. misconfigured database URL) is a permanent condition: retrying
-        // the same configuration would only fail again, so exhaust the restart budget immediately.
-        if (startupFailed) this.restarts = MAX_RESTARTS
-        if (!this.stopped && this.restarts++ < MAX_RESTARTS) {
-          // Requests made while it restarts wait for the new host instead of failing on the old.
-          this.ready = new Promise<void>((resolve, reject) => {
-            this.abandonRestart = () => reject(new Error('Repository host is stopping'))
+        if (this.child === child) this.child = undefined
+        this.rejectPending(
+          this.stopped
+            ? 'Repository host is stopping'
+            : startupFailed
+              ? (failedReason ?? 'Repository host is unavailable')
+              : 'Repository host restarted; retry the request',
+        )
+        // A fatal message can still be in the queue behind this exit. Deciding synchronously
+        // would restart a permanent failure and reject everyone waiting on this attempt.
+        this.restartTimer = setTimeout(() => {
+          if (this.stopped) {
+            finish(new Error('Repository host is stopping'))
+            return
+          }
+          if (startupFailed) {
+            finish(new Error(failedReason ?? 'Repository host startup failed'))
+            return
+          }
+          // A host that ran a while before failing is a new failure, not part of a crash loop.
+          if (Date.now() - this.startedAt > STABLE_MS) this.restarts = 0
+          if (this.restarts >= MAX_RESTARTS) {
+            finish(new Error(failedReason ?? 'Repository host exited'))
+            return
+          }
+          this.restarts += 1
+          const attempt = this.restarts
+          const restarted = new Promise<void>((resolveRestart, rejectRestart) => {
+            this.abandonRestart = (error) =>
+              rejectRestart(error ?? new Error('Repository host is stopping'))
             this.restartTimer = setTimeout(() => {
+              if (this.stopped || startupFailed) {
+                rejectRestart(
+                  new Error(
+                    this.stopped
+                      ? 'Repository host is stopping'
+                      : (failedReason ?? 'Repository host startup failed'),
+                  ),
+                )
+                return
+              }
               this.launch()
-              this.ready.then(resolve, reject)
-            }, 500 * this.restarts)
+              this.ready.then(resolveRestart, rejectRestart)
+            }, 500 * attempt)
           })
-          void this.ready.catch(() => {})
-        }
+          // Requests already waiting on this attempt follow the restart instead of failing
+          // with "Repository host exited" while another process is about to come up.
+          this.ready = restarted
+          void restarted.catch(() => undefined)
+          if (!settled) {
+            void restarted.then(
+              () => finish(),
+              (error: unknown) =>
+                finish(error instanceof Error ? error : new Error('Repository host exited')),
+            )
+          }
+        }, 0)
       })
     })
     this.ready = booted
-    void booted.catch(() => {})
+    void booted.catch(() => undefined)
   }
 
   /**
@@ -148,7 +217,16 @@ export class LocalHostClient {
 
   async request(request: unknown): Promise<unknown> {
     if (this.stopped) throw new Error('Repository host is stopping')
-    await this.ready
+    // A crash swaps `ready` for the next attempt. Keep waiting; the attempt we
+    // woke up on has already exited and its child is gone.
+    let ready = this.ready
+    await ready
+    while (this.ready !== ready) {
+      if (this.stopped) throw new Error('Repository host is stopping')
+      ready = this.ready
+      await ready
+    }
+    if (this.stopped) throw new Error('Repository host is stopping')
     const child = this.child
     if (!child) throw new Error('Repository host is unavailable')
     return new Promise((resolve, reject) => {

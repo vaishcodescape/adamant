@@ -37,7 +37,17 @@ describe('performance scan', () => {
       parsePerfReport(summary)?.map((item) => item.title),
       ['Query per row'],
     )
+    // A brace in the sentence is not the report. The object after it still is, and so is
+    // one whose impact differs only by case. Evidence may itself contain braces.
+    const wrapped = `I looked at {cpu} costs.\n${JSON.stringify({
+      findings: [finding({ impact: 'High', evidence: 'uses a map {id: row} in a loop' })],
+    })}\nSee {the hot path}.`
+    const parsed = parsePerfReport(wrapped)
+    assert.equal(parsed?.length, 1)
+    assert.equal(parsed?.[0]?.impact, 'high')
+    assert.equal(parsed?.[0]?.evidence, 'uses a map {id: row} in a loop')
     assert.equal(parsePerfReport('No report at all'), null)
+    assert.equal(parsePerfReport('I looked at {cpu} and found nothing to report'), null)
     assert.equal(parsePerfReport('{"findings": "none"}'), null)
   })
 

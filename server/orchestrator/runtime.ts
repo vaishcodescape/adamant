@@ -182,13 +182,18 @@ export class RepositoryOrchestrator {
       await this.store.finish(task, TaskOutput.parse(output))
     } catch (error) {
       if (this.stopped) await this.store.interrupt(task)
-      else if (error instanceof ProvidersLimitedError)
+      else if (error instanceof ProvidersLimitedError && isRetryable(error, signal))
         await this.store.fail(task, error, Date.now(), error.resumeAt.getTime())
+      // An aborted turn is not limited: retrying it would run cancelled or timed-out work again.
       else await this.store.fail(task, error, Date.now(), undefined, isRetryable(error, signal))
     } finally {
-      await this.store.audit(task.runId, task.id, 'agent.duration', {
-        durationMs: Date.now() - startedAt,
-      })
+      // The duration row is bookkeeping. Failing it used to reject the task and, through the
+      // host's error hook, exit the process so later prompts died with it.
+      await this.store
+        .audit(task.runId, task.id, 'agent.duration', {
+          durationMs: Date.now() - startedAt,
+        })
+        .catch(() => undefined)
     }
   }
   /** Halt admission synchronously, including an already queued scheduler wake. */
