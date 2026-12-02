@@ -832,6 +832,24 @@ export async function updateProviderProfile(
   return broadcast()
 }
 
+/** Drops provider keys, usage readings, and managed account folders kept on this computer. */
+export async function forgetLocalLlmData(): Promise<void> {
+  for (const signIn of signIns.values()) signIn.child.kill()
+  signIns.clear()
+  failures.clear()
+  modelCache.clear()
+  ambient.clear()
+  const doc = await load()
+  doc.profiles = []
+  doc.selected = { ...EMPTY_SELECTION }
+  await save()
+  await writeSecrets({})
+  await rm(accountsRoot(), { recursive: true, force: true })
+  // Same file `usageLedgerPath` writes. Imported from here it would cycle through the usage reader.
+  await rm(join(dataDir(), 'provider-usage.jsonl'), { force: true })
+  broadcast()
+}
+
 export async function removeProviderProfile(profileId: unknown): Promise<ProviderProfilesSnapshot> {
   const record = await findRecord(profileId)
   const doc = await load()

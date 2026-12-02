@@ -695,6 +695,9 @@ export function user(body: unknown): ApiUser {
     name: name.length > 0 ? name : u.username,
     email: isString(u.email) ? u.email : null,
     providers: Array.isArray(u.providers) ? u.providers.filter(isString) : [],
+    ...(isString(u.githubLogin) && /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i.test(u.githubLogin)
+      ? { githubLogin: u.githubLogin }
+      : {}),
     ...(Array.isArray(u.githubAccountIds)
       ? {
           githubAccountIds: u.githubAccountIds.filter(

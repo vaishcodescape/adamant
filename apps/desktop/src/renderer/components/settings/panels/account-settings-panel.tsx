@@ -1,5 +1,5 @@
-import { type ReactNode } from 'react'
-import { LogOut } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
+import { LogOut, Trash2 } from 'lucide-react'
 import { SettingsPanelShell } from '@/components/settings/settings-panel-shell'
 import { SettingsGroup } from '@/components/settings/settings-group'
 import { SettingsRow } from '@/components/settings/settings-row'
@@ -7,8 +7,14 @@ import { ACCOUNT } from '@/components/settings/panels/account-settings.definitio
 import { AgentSpinningDots } from '@/components/ui/agent-spinning-dots'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useAuthSignOutMutation, useSession } from '@/hooks/api/use-auth-status'
-import { showsAccountEmail } from '@/lib/auth/account-identity'
+import { ConfirmDestructiveDialog } from '@/components/ui/confirm-destructive-dialog'
+import { Input } from '@/components/ui/input'
+import {
+  useAuthSignOutMutation,
+  useDeleteAccountMutation,
+  useSession,
+} from '@/hooks/api/use-auth-status'
+import { accountGithubLogin, showsAccountEmail } from '@/lib/auth/account-identity'
 import { cn } from '@/lib/utils'
 import { useSettingsDensity } from '@/providers/settings-density-context'
 
@@ -25,9 +31,15 @@ const PROVIDER_LABEL: Readonly<Record<string, string>> = {
 export function AccountSettingsPanel(): ReactNode {
   const session = useSession()
   const signOut = useAuthSignOutMutation()
+  const deleteAccount = useDeleteAccountMutation()
   const compact = useSettingsDensity() === 'compact'
   const signedIn = session.status === 'signed-in' ? session : null
   const user = signedIn?.user ?? null
+  const githubLogin = user === null ? null : accountGithubLogin(user)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [typedLogin, setTypedLogin] = useState('')
+  const loginMatches =
+    githubLogin !== null && typedLogin.trim().toLowerCase() === githubLogin.toLowerCase()
 
   return (
     <SettingsPanelShell
@@ -125,7 +137,95 @@ export function AccountSettingsPanel(): ReactNode {
             }
           />
         </SettingsGroup>
+
+        <SettingsGroup
+          group={ACCOUNT.definitions.data}
+          showTitle
+          tone="default"
+          dataTestId="settings-account-data"
+          fill={false}
+        >
+          <SettingsRow
+            row={ACCOUNT.definitions.deleteAccount}
+            status={ACCOUNT.definitions.deleteAccount.description}
+            control={
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={signedIn === null || deleteAccount.isPending}
+                onClick={() => {
+                  setTypedLogin('')
+                  deleteAccount.reset()
+                  setConfirmingDelete(true)
+                }}
+                data-testid="settings-account-delete"
+              >
+                <Trash2 />
+                Delete account
+              </Button>
+            }
+          />
+        </SettingsGroup>
       </div>
+      <ConfirmDestructiveDialog
+        open={confirmingDelete}
+        onOpenChange={setConfirmingDelete}
+        title="Delete this account?"
+        description={
+          githubLogin === null
+            ? 'This account has no GitHub username, so it cannot be deleted from here.'
+            : `Type your GitHub username, ${githubLogin}, to delete this account. Prompts, model output, usage, and provider keys Adamant stored for it are removed.`
+        }
+        cascadeSummary={null}
+        actionLabel="Delete account"
+        isPending={deleteAccount.isPending}
+        blockedReason={
+          githubLogin === null
+            ? 'Sign in with GitHub before deleting this account.'
+            : loginMatches
+              ? null
+              : ''
+        }
+        onConfirm={() => {
+          if (!loginMatches || githubLogin === null) return
+          deleteAccount.mutate(githubLogin, {
+            onSuccess: () => setConfirmingDelete(false),
+          })
+        }}
+      >
+        {githubLogin === null ? null : (
+          <div className="px-5 pb-5">
+            <label
+              className="flex flex-col gap-1.5 text-ui-sm"
+              htmlFor="settings-account-delete-login"
+            >
+              <span className="text-muted-foreground">GitHub username</span>
+              <Input
+                id="settings-account-delete-login"
+                size="sm"
+                font="mono"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={typedLogin}
+                disabled={deleteAccount.isPending}
+                onChange={(event) => setTypedLogin(event.target.value)}
+                data-testid="settings-account-delete-login"
+              />
+            </label>
+            {deleteAccount.isError ? (
+              <p
+                className="pt-2 text-ui-sm text-destructive"
+                data-testid="settings-account-delete-error"
+              >
+                {deleteAccount.error instanceof Error
+                  ? deleteAccount.error.message
+                  : 'The account could not be deleted.'}
+              </p>
+            ) : null}
+          </div>
+        )}
+      </ConfirmDestructiveDialog>
     </SettingsPanelShell>
   )
 }

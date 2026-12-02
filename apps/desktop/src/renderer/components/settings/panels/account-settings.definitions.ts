@@ -84,4 +84,23 @@ export const ACCOUNT = defineSettingsSection('account', {
     availableWhen: alwaysAvailable,
     keywords: ['log out', 'logout', 'leave', 'disconnect'],
   },
+  data: {
+    kind: 'group',
+    search: { anchor: 'account-data' },
+    label: 'Your data',
+    description: null,
+    breadcrumb: null,
+    availableWhen: alwaysAvailable,
+    keywords: ['delete', 'erase', 'privacy', 'llm', 'prompts'],
+  },
+  deleteAccount: {
+    kind: 'row',
+    group: 'data',
+    search: { anchor: 'account-delete' },
+    label: 'Delete account',
+    description:
+      'Deletes this account and the prompts, model output, usage, and provider keys Adamant stored for it.',
+    availableWhen: alwaysAvailable,
+    keywords: ['delete account', 'erase data', 'remove account', 'privacy', 'llm data'],
+  },
 })

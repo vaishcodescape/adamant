@@ -3,12 +3,20 @@ import { IpcChannel, type AdamantApi, type AuthStatus } from '@adamant/desktop-c
 
 export const authApi: Pick<
   AdamantApi,
-  'getAuthStatus' | 'startGithubSignIn' | 'cancelSignIn' | 'signOut' | 'onAuthChanged' | 'getAvatar'
+  | 'getAuthStatus'
+  | 'startGithubSignIn'
+  | 'cancelSignIn'
+  | 'signOut'
+  | 'deleteAccount'
+  | 'onAuthChanged'
+  | 'getAvatar'
 > = {
   getAuthStatus: () => ipcRenderer.invoke(IpcChannel.AuthStatus) as Promise<AuthStatus>,
   startGithubSignIn: () => ipcRenderer.invoke(IpcChannel.AuthStartGithub) as Promise<AuthStatus>,
   cancelSignIn: () => ipcRenderer.invoke(IpcChannel.AuthCancel) as Promise<AuthStatus>,
   signOut: () => ipcRenderer.invoke(IpcChannel.AuthSignOut) as Promise<AuthStatus>,
+  deleteAccount: (githubLogin) =>
+    ipcRenderer.invoke(IpcChannel.AuthDeleteAccount, githubLogin) as Promise<AuthStatus>,
   onAuthChanged: (callback) => {
     const listener = (_event: IpcRendererEvent, status: AuthStatus) => callback(status)
     ipcRenderer.on(IpcChannel.AuthChanged, listener)

@@ -22,6 +22,13 @@ export type OAuthIdentityInput = {
  * an internal key (`github_<login>`, `google_<handle>`), and the account shows
  * the login or handle: `name ?? providerHandle`.
  */
+/** The GitHub login stored as `github_<login>`, or null when this account was not named from GitHub. */
+export function githubLoginOf(username: string): string | null {
+  if (!username.startsWith('github_')) return null
+  const login = username.slice('github_'.length).trim()
+  return login.length > 0 ? login : null
+}
+
 export function presentedAccountName(username: string, displayName: string | null): string {
   const named = displayName?.trim() ?? ''
   if (named.length > 0) return named
@@ -469,6 +476,8 @@ export async function getUserAuthInfo(
   name: string
   email: string | null
   providers: OAuthProvider[]
+  /** The GitHub login this account confirms deletion with, or null when it has none. */
+  githubLogin: string | null
   githubAccountIds?: string[]
 } | null> {
   const userResult = await db
@@ -509,6 +518,7 @@ export async function getUserAuthInfo(
     name: presentedAccountName(user.username, user.displayName),
     email: user.email,
     providers,
+    githubLogin: githubLoginOf(user.username),
     ...(githubAccountIds.length > 0 ? { githubAccountIds } : {}),
   }
 }

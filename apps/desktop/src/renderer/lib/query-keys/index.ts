@@ -43,6 +43,7 @@ export const mutationKeys = {
   startGithubSignIn: () => ['mutation', 'auth', 'start-github'] as const,
   cancelSignIn: () => ['mutation', 'auth', 'cancel'] as const,
   signOut: () => ['mutation', 'auth', 'sign-out'] as const,
+  deleteAccount: () => ['mutation', 'auth', 'delete-account'] as const,
   setAutoMerge: () => ['mutation', 'settings', 'set-auto-merge'] as const,
   createRun: () => ['mutation', 'runs', 'create'] as const,
   addWorkspace: () => ['mutation', 'workspaces', 'add'] as const,

@@ -18,11 +18,13 @@ import {
   createOAuthState,
   createSession,
   getUserAuthInfo,
+  githubLoginOf,
   OAuthAccountConflictError,
   revokeSessionToken,
   upsertOAuthIdentity,
   type OAuthProvider,
 } from '../services/authService.ts'
+import { deleteUserAccount } from '../services/delete-account.ts'
 import {
   createPostgresCliLoginStore,
   generateUserCode,
@@ -33,6 +35,13 @@ import {
   isDatabaseUnavailable,
   redactDatabaseError,
 } from '../services/databaseErrors.ts'
+
+const DeleteAccountSchema = z.object({
+  githubLogin: z
+    .string()
+    .trim()
+    .regex(/^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i),
+})
 
 const OAUTH_REQUEST_TIMEOUT_MS = 10_000
 const OAUTH_STATE_MAX_AGE_SECONDS = 15 * 60
@@ -798,6 +807,31 @@ export function createAuthRoute(db: Db, config: OAuthConfig, options: AuthRouteO
       console.error('Failed to load user', redactDatabaseError(error))
       return failure(c, error, 'Failed to load user')
     }
+  })
+
+  // The body must repeat the GitHub login. A signed-in session alone is not enough to erase it.
+  auth.delete('/me', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    const parsed = DeleteAccountSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) {
+      return c.json({ error: 'Type your GitHub username to delete this account.' }, 400)
+    }
+    try {
+      const user = await getUserAuthInfo(db, c.get('userId'))
+      if (!user) return c.json({ error: 'Unauthorized' }, 401)
+      const login = githubLoginOf(user.username)
+      if (login === null || login.toLowerCase() !== parsed.data.githubLogin.toLowerCase()) {
+        return c.json({ error: 'That GitHub username does not match this account.' }, 400)
+      }
+      await deleteUserAccount(db, user.id)
+    } catch (error) {
+      console.error('Failed to delete account', redactDatabaseError(error))
+      return failure(c, error, 'Failed to delete account')
+    }
+    if (getCookie(c, SESSION_COOKIE_NAME) !== undefined) {
+      deleteCookie(c, SESSION_COOKIE_NAME, { secure: true, path: '/' })
+    }
+    return c.json({ deleted: true })
   })
 
   return auth

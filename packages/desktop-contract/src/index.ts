@@ -77,6 +77,7 @@ export const IpcChannel = {
   AuthStartGithub: 'auth:start-github',
   AuthCancel: 'auth:cancel',
   AuthSignOut: 'auth:sign-out',
+  AuthDeleteAccount: 'auth:delete-account',
   AuthChanged: 'auth:changed',
   RunsList: 'runs:list',
   RunsListPage: 'runs:list-page',
@@ -629,6 +630,8 @@ export interface ApiUser {
   name: string
   email: string | null
   providers: string[]
+  /** GitHub login used to confirm account deletion. Absent when this account has none. */
+  githubLogin?: string
   githubAccountIds?: string[]
 }
 
@@ -1493,6 +1496,11 @@ export interface AdamantApi {
   startGithubSignIn(): Promise<AuthStatus>
   cancelSignIn(): Promise<AuthStatus>
   signOut(): Promise<AuthStatus>
+  /**
+   * Deletes the signed-in account after the GitHub username matches, and clears provider keys
+   * and usage kept on this computer.
+   */
+  deleteAccount(githubLogin: string): Promise<AuthStatus>
   /** Called whenever sign-in changes; returns an unsubscribe function. */
   onAuthChanged(callback: (status: AuthStatus) => void): () => void
 
