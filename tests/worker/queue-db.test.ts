@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { it } from 'node:test'
+import { sql } from 'drizzle-orm'
 import { run, type WorkerEvents } from 'graphile-worker'
 import {
   enqueueGithubSync,
@@ -40,6 +41,7 @@ it(
     })
 
     let runner: Awaited<ReturnType<typeof run>> | undefined
+    let queuedSecondSync = false
     try {
       const ready = Promise.all([
         once(tasks, 'listening', { signal }),
@@ -66,23 +68,38 @@ it(
         ready,
       ])
 
-      const firstSync = once(tasks, 'sync', { signal })
-      await enqueueGithubSync(db)
-      assert.deepEqual(await firstSync, [1])
+      const [firstSync] = await Promise.all([
+        once(tasks, 'sync', { signal }),
+        enqueueGithubSync(db),
+      ])
+      assert.deepEqual(firstSync, [1])
 
-      const heal = once(tasks, 'heal', { signal })
-      await started.addJob(GITHUB_SYNC_TASK, {}, GITHUB_SYNC_JOB)
-      await started.addJob('queue_test_heal', {})
-      await heal
+      const secondSync = await started.addJob(GITHUB_SYNC_TASK, {}, GITHUB_SYNC_JOB)
+      queuedSecondSync = true
+      await Promise.all([once(tasks, 'heal', { signal }), started.addJob('queue_test_heal', {})])
       assert.equal(syncStarts, 1)
 
-      const nextSync = once(tasks, 'sync', { signal })
-      finished()
-      assert.deepEqual(await nextSync, [2])
+      // Graphile unlocks a completed job's queue asynchronously. Inspect the
+      // pending sync while the first still holds the lock, with polling disabled
+      // for the duration of the test to prove the heal woke on a notification.
+      const { rows } = await db.execute(sql`
+        select queue_name, attempts, locked_at
+        from graphile_worker.jobs where id = ${secondSync.id}
+      `)
+      assert.deepEqual(rows, [
+        { queue_name: GITHUB_SYNC_JOB.queueName, attempts: 0, locked_at: null },
+      ])
     } finally {
+      const stopped = runner?.stop()
       finished()
-      await runner?.stop()
-      await db.$client.end()
+      try {
+        await stopped
+        if (queuedSecondSync) {
+          await db.execute(sql`select graphile_worker.remove_job(${GITHUB_SYNC_JOB.jobKey})`)
+        }
+      } finally {
+        await db.$client.end()
+      }
     }
   },
 )
