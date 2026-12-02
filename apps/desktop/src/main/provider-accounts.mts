@@ -42,8 +42,8 @@ const DEFAULT_MODEL: Readonly<Record<ProviderId, ProviderModel>> = {
 }
 
 /**
- * Claude Code has no command that lists models, so these are the names its `--model` takes: the
- * aliases it resolves itself, then the current models pinned by id.
+ * Claude Code has no command that lists models, so these are the names its `--model` takes.
+ * The unversioned aliases stay for the Agent picker. The heal picker keeps only the versioned ids.
  */
 export const CLAUDE_MODELS: readonly ProviderModel[] = [
   DEFAULT_MODEL.claude,
@@ -55,6 +55,12 @@ export const CLAUDE_MODELS: readonly ProviderModel[] = [
     id: 'claude-opus-5-5',
     label: 'Opus 5.5',
     description: 'claude-opus-5-5',
+    efforts: ALL_EFFORTS,
+  },
+  {
+    id: 'claude-fable-5-5',
+    label: 'Fable 5.5',
+    description: 'claude-fable-5-5',
     efforts: ALL_EFFORTS,
   },
   {
@@ -118,6 +124,46 @@ export function parseCodexModelCache(json: unknown): ProviderModel[] | null {
     })
   }
   return [DEFAULT_MODEL.codex, ...listed]
+}
+
+const ACCOUNT_MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/
+
+/** A Codex model a ChatGPT account accepts. The API default `gpt-6` is not one. */
+function accountModel(value: string | null): string | undefined {
+  if (value === null || value === 'gpt-6' || !ACCOUNT_MODEL.test(value)) return undefined
+  return value
+}
+
+/** The top-level `model = "..."` in a Codex config.toml. Nested tables are left alone. */
+export function codexConfigModel(toml: string): string | undefined {
+  for (const line of toml.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#') || line.startsWith(' ') || line.startsWith('\t')) {
+      continue
+    }
+    const model = accountModel(/^model\s*=\s*"([^"]+)"\s*$/.exec(trimmed)?.[1] ?? null)
+    if (model) return model
+  }
+  return undefined
+}
+
+/**
+ * The account default in a Codex models cache: the listed, API-supported model with the lowest
+ * priority. That is the model the CLI offers first.
+ */
+export function codexDefaultModel(json: unknown): string | undefined {
+  const models = record(json)?.models
+  if (!Array.isArray(models)) return undefined
+  const listed: { id: string; priority: number }[] = []
+  for (const entry of models.slice(0, 200)) {
+    const model = record(entry)
+    const id = accountModel(text(model?.slug, 128))
+    if (model === null || id === undefined || model.visibility !== 'list') continue
+    if (model.supported_in_api === false) continue
+    listed.push({ id, priority: typeof model.priority === 'number' ? model.priority : 1000 })
+  }
+  listed.sort((left, right) => left.priority - right.priority)
+  return listed[0]?.id
 }
 
 // eslint-disable-next-line no-control-regex -- stripping them is the point

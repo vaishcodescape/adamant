@@ -232,6 +232,19 @@ function messageOf(error: unknown): string {
 const PROVIDER_EXPIRED_TEXT = /subscription (?:has )?expired|login (?:has )?expired/i
 const EXPIRED_TEXT = /subscription expired|token expired|session expired|login expired/i
 const INVALID_KEY_TEXT = /invalid api key|invalid x-api-key|incorrect api key|invalid_api_key/i
+/** ChatGPT Codex accounts reject API model names such as `gpt-6`. Waiting and retrying sends the same name. */
+const UNSUPPORTED_ACCOUNT_MODEL = /model is not supported when using Codex with a ChatGPT account/i
+
+/** True when the account refused the model itself, so another attempt with the same name fails the same way. */
+export function isUnsupportedAccountModel(error: unknown): boolean {
+  const parts = [error]
+  if (error instanceof Error && error.cause !== undefined) parts.push(error.cause)
+  return parts.some((part) =>
+    UNSUPPORTED_ACCOUNT_MODEL.test(
+      part instanceof Error ? part.message : typeof part === 'string' ? part : '',
+    ),
+  )
+}
 
 /**
  * Reads a provider failure as a limit or a missing login, or returns null for anything else (a
@@ -285,6 +298,13 @@ export function classifyProviderError(
       reasonCode,
       cause: error,
     })
+  }
+  if (isUnsupportedAccountModel(error)) {
+    return new ProviderUnavailableError(
+      provider,
+      `${label} cannot use that model on a ChatGPT account. Choose a model the account supports.`,
+      { reasonCode: 'worker_unconfigured', cause: error },
+    )
   }
   return null
 }

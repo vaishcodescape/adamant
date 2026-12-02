@@ -20,6 +20,7 @@ export const SUBSCRIPTION_ENV = {
   claude: 'CLAUDE_CODE_OAUTH_TOKEN',
   codexToken: 'ADAMANT_CODEX_ACCESS_TOKEN',
   codexAccount: 'ADAMANT_CODEX_ACCOUNT_ID',
+  codexModel: 'ADAMANT_CODEX_MODEL',
 } as const
 
 /**
@@ -30,6 +31,18 @@ export const SUBSCRIPTION_ENV = {
 export interface CodexLogin {
   readonly accessToken: string
   readonly accountId: string
+  /** The model the Codex CLI is set to. Absent when the desktop did not send one. */
+  readonly model?: string
+}
+
+const CODEX_MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/
+
+/** A model slug worth storing. `gpt-6` is the API default a ChatGPT account rejects. */
+function codexModel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const model = value.trim()
+  if (model === 'gpt-6' || !CODEX_MODEL.test(model)) return undefined
+  return model
 }
 
 /** A sealed Codex value read back, or null when it is not one. */
@@ -37,10 +50,12 @@ export function parseCodexLogin(value: string): CodexLogin | null {
   try {
     const parsed: unknown = JSON.parse(value)
     if (typeof parsed !== 'object' || parsed === null) return null
-    const { accessToken, accountId } = parsed as Record<string, unknown>
+    const record = parsed as Record<string, unknown>
+    const { accessToken, accountId } = record
     if (typeof accessToken !== 'string' || typeof accountId !== 'string') return null
     if (accessToken.length === 0 || accountId.length === 0) return null
-    return { accessToken, accountId }
+    const model = codexModel(record.model)
+    return { accessToken, accountId, ...(model ? { model } : {}) }
   } catch {
     return null
   }
@@ -252,6 +267,7 @@ export function credentialEnv(
     if (login !== null) {
       env[SUBSCRIPTION_ENV.codexToken] = login.accessToken
       env[SUBSCRIPTION_ENV.codexAccount] = login.accountId
+      if (login.model !== undefined) env[SUBSCRIPTION_ENV.codexModel] = login.model
     }
     return env
   }

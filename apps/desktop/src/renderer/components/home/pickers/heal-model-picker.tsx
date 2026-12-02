@@ -35,6 +35,8 @@ import { useProviderModels } from '@/hooks/api/use-provider-profiles'
 import { desktopBridge } from '@/lib/api/data-client'
 import { type ModelOption } from '@/lib/providers/model-catalog'
 import { healModelOptions, healModelsEnabled } from '@/components/home/pickers/heal-model-options'
+import { isProviderEnabled } from '@/lib/providers/provider-enablement'
+import { useProviderSettingsStore } from '@/stores/providers/provider-settings-store'
 import { cn } from '@/lib/utils'
 
 const HEAL_EFFORTS: readonly HealEffort[] = ['low', 'medium', 'high', 'xhigh']
@@ -141,7 +143,11 @@ export function HealModelPicker(props: {
     detected.data?.some((item) => item.id === id && item.installed) ?? false
   const entries = catalog.data ?? []
   const entry = (provider: HealProvider) => entries.find((item) => item.provider === provider)
-  const provider: HealProvider = props.value.provider ?? defaultHealProvider(entries)
+  // A provider switched off in Settings is left out of the Agent picker; the heal picker follows.
+  const disabledProviderIds = useProviderSettingsStore((state) => state.disabledProviderIds)
+  const rail = RAIL.filter((id) => isProviderEnabled(id, disabledProviderIds))
+  const requested = props.value.provider ?? defaultHealProvider(entries)
+  const provider: HealProvider = rail.includes(requested) ? requested : (rail[0] ?? requested)
   const effort = props.value.effort ?? 'high'
 
   const fetching = catalog.isPending && catalog.fetchStatus === 'fetching'
@@ -162,19 +168,11 @@ export function HealModelPicker(props: {
 
   const [open, setOpen] = useState(false)
   const [browsedTab, setBrowsed] = useState<HealProvider>(provider)
-  const browsed = RAIL.includes(browsedTab) ? browsedTab : provider
+  const browsed = rail.includes(browsedTab) ? browsedTab : provider
 
   const models = modelsFor(provider, entry(provider), localModels[provider])
-  const chosen =
-    models.find((model) => model.id === (props.value.model ?? '')) ??
-    (props.value.model
-      ? {
-          id: props.value.model,
-          label: props.value.model,
-          description: props.value.model,
-          efforts: [],
-        }
-      : models[0])
+  // A saved id from another provider (a GPT model while Claude is selected) is not this list.
+  const chosen = models.find((model) => model.id === (props.value.model ?? '')) ?? models[0]
   if (chosen === undefined) return null
   const efforts = chosenEfforts(provider, models, chosen.id)
   const effortStep: EffortStep = {
@@ -253,7 +251,7 @@ export function HealModelPicker(props: {
       >
         <div className="grid min-h-0 flex-1 grid-cols-[3rem_minmax(0,1fr)] overflow-hidden">
           <ProviderRail
-            providers={RAIL}
+            providers={rail}
             activeProvider={browsed}
             availability={availability}
             describe={describe}
@@ -273,7 +271,7 @@ export function HealModelPicker(props: {
             selectedProvider={provider}
             selectedModel={chosen.id}
             entry={entry(browsed)}
-            missing={availability[browsed] === 'missing'}
+            missing={availability[browsed] === 'missing' || !rail.includes(browsed)}
             localModels={localModels[browsed]}
             checking={availability[browsed] === 'checking'}
             note={describe(browsed).unavailable}
@@ -361,15 +359,17 @@ function BrowsedProvider(props: {
           aria-label={`${HEAL_PROVIDER_LABEL[browsed]} healing models`}
           className="flex h-full flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
         >
-          {models.map((model) => (
-            <HarnessModelPickerItem
-              key={model.id || 'default'}
-              model={model}
-              selected={selected && model.id === props.selectedModel}
-              disabled={props.missing}
-              onSelect={(next) => props.onSelect(browsed, next.id)}
-            />
-          ))}
+          {props.missing
+            ? null
+            : models.map((model) => (
+                <HarnessModelPickerItem
+                  key={model.id || 'default'}
+                  model={model}
+                  selected={selected && model.id === props.selectedModel}
+                  disabled={false}
+                  onSelect={(next) => props.onSelect(browsed, next.id)}
+                />
+              ))}
         </div>
       </div>
       <EffortFooter

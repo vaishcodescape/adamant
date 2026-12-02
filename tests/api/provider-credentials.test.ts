@@ -140,6 +140,25 @@ describe('subscription credentials', () => {
     const stored = await store.open(userId, 'codex')
     assert.deepEqual(JSON.parse(stored ?? ''), { accessToken, accountId: 'acct-1234' })
     assert.ok(!(stored ?? '').includes('rt_secret'))
+    const kept = await app.request(
+      '/codex',
+      put({ accessToken, accountId: 'acct-1234', model: 'gpt-6.2-sol', refreshToken: 'rt_secret' }),
+    )
+    assert.equal(kept.status, 200)
+    assert.deepEqual(JSON.parse((await store.open(userId, 'codex')) ?? ''), {
+      accessToken,
+      accountId: 'acct-1234',
+      model: 'gpt-6.2-sol',
+    })
+    const dropped = await app.request(
+      '/codex',
+      put({ accessToken, accountId: 'acct-1234', model: 'gpt-6' }),
+    )
+    assert.equal(dropped.status, 200)
+    assert.deepEqual(JSON.parse((await store.open(userId, 'codex')) ?? ''), {
+      accessToken,
+      accountId: 'acct-1234',
+    })
     const read = (await (await app.request('/codex', { headers: authed })).json()) as {
       key: { hint: string }
     }
@@ -190,12 +209,14 @@ describe('subscription credentials', () => {
       CLAUDE_CODE_OAUTH_TOKEN: 'server-token',
       ADAMANT_CODEX_ACCESS_TOKEN: 'server',
       ADAMANT_CODEX_ACCOUNT_ID: 'server',
+      ADAMANT_CODEX_MODEL: 'gpt-6',
     }
     const envFor = credentialEnv(store, base)
     const none = await envFor(userId)
     assert.equal(none.CLAUDE_CODE_OAUTH_TOKEN, undefined)
     assert.equal(none.ADAMANT_CODEX_ACCESS_TOKEN, undefined)
     assert.equal(none.ADAMANT_CODEX_ACCOUNT_ID, undefined)
+    assert.equal(none.ADAMANT_CODEX_MODEL, undefined)
     assert.equal(none.OPENAI_API_KEY, 'sk-operator')
     const accessToken = jwt({ exp: inAnHour() })
     await store.save(userId, 'codex', JSON.stringify({ accessToken, accountId: 'acct' }), null)
@@ -203,6 +224,21 @@ describe('subscription credentials', () => {
     const mine = await envFor(userId)
     assert.equal(mine.ADAMANT_CODEX_ACCESS_TOKEN, accessToken)
     assert.equal(mine.ADAMANT_CODEX_ACCOUNT_ID, 'acct')
+    assert.equal(mine.ADAMANT_CODEX_MODEL, undefined)
+    await store.save(
+      userId,
+      'codex',
+      JSON.stringify({ accessToken, accountId: 'acct', model: 'gpt-6.1-sol' }),
+      null,
+    )
+    assert.equal((await envFor(userId)).ADAMANT_CODEX_MODEL, 'gpt-6.1-sol')
+    await store.save(
+      userId,
+      'codex',
+      JSON.stringify({ accessToken, accountId: 'acct', model: 'gpt-6' }),
+      null,
+    )
+    assert.equal((await envFor(userId)).ADAMANT_CODEX_MODEL, undefined)
     assert.equal(mine.CLAUDE_CODE_OAUTH_TOKEN, CLAUDE)
     assert.equal((await envFor(other)).CLAUDE_CODE_OAUTH_TOKEN, undefined)
     await store.save(userId, 'codex', 'not json', null)

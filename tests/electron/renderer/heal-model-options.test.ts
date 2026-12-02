@@ -28,15 +28,7 @@ const CLAUDE_LOCAL = [
 ]
 
 describe('heal model options', () => {
-  it('offers the installed CLI models when the worker catalog has none', () => {
-    const models = healModelOptions('claude', 'Claude', undefined, CLAUDE_LOCAL)
-    assert.deepEqual(
-      models.map((model) => model.id),
-      ['', 'opus', 'sonnet', 'haiku'],
-    )
-  })
-
-  it('keeps the installed CLI models when the worker catalog lists different ones', () => {
+  it('offers versioned models and leaves out family names', () => {
     const models = healModelOptions(
       'claude',
       'Claude',
@@ -45,13 +37,59 @@ describe('heal model options', () => {
         available: true,
         transport: 'cli',
         via: 'Claude Code login',
-        models: [{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['high'] }],
+        models: [
+          { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['high'] },
+          { id: 'opus', label: 'Opus', efforts: ['high'] },
+        ],
       },
-      CLAUDE_LOCAL,
+      [
+        ...CLAUDE_LOCAL,
+        {
+          id: 'claude-opus-5-5',
+          label: 'Opus 5.5',
+          description: 'claude-opus-5-5',
+          efforts: ['high'],
+        },
+        {
+          id: 'claude-fable-5-5',
+          label: 'Fable 5.5',
+          description: 'claude-fable-5-5',
+          efforts: ['high'],
+        },
+      ],
     )
     assert.deepEqual(
       models.map((model) => model.id),
-      ['', 'opus', 'sonnet', 'haiku', 'claude-sonnet-5-5'],
+      ['', 'claude-opus-5-5', 'claude-fable-5-5', 'claude-sonnet-5-5'],
+    )
+  })
+
+  it('drops unversioned Codex and Cursor names', () => {
+    const codex = healModelOptions(
+      'codex',
+      'Codex',
+      {
+        provider: 'codex',
+        available: true,
+        models: [
+          { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['high'] },
+          { id: 'sol', label: 'Sol', efforts: ['high'] },
+        ],
+      },
+      [{ id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', efforts: ['high'] }],
+    )
+    assert.deepEqual(
+      codex.map((model) => model.id),
+      ['', 'gpt-6.1-sol', 'gpt-6.2-sol'],
+    )
+    const cursor = healModelOptions('cursor', 'Cursor', undefined, [
+      { id: 'auto', label: 'Auto', efforts: [] },
+      { id: 'composer-2.5', label: 'Composer 2.5', efforts: [] },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: [] },
+    ])
+    assert.deepEqual(
+      cursor.map((model) => model.id),
+      ['', 'composer-2.5', 'claude-opus-5-5'],
     )
   })
 

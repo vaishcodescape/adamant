@@ -1,9 +1,10 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type HealModelChoice } from '@adamant/desktop-contract'
 import { HealModelPicker } from '@/components/home/pickers/heal-model-picker'
 import { withPrimaryChoice } from '@/hooks/api/use-repository-policy'
+import { useProviderSettingsStore } from '@/stores/providers/provider-settings-store'
 import { renderWithProviders } from './test-utils'
 
 const signedIn = {
@@ -64,7 +65,7 @@ describe('HealModelPicker local CLI models', () => {
     renderWithProviders(
       <HealModelPicker
         disabled={false}
-        value={{ provider: 'claude', effort: 'high' }}
+        value={{ provider: 'claude', model: 'gpt-6.2-sol', effort: 'high' }}
         onChange={onChange}
       />,
       {
@@ -98,8 +99,12 @@ describe('HealModelPicker local CLI models', () => {
       },
     )
 
-    await user.click(await screen.findByTestId('heal-model'))
+    const trigger = await screen.findByTestId('heal-model')
+    expect(trigger).toHaveTextContent('Claude default')
+    expect(trigger).not.toHaveTextContent('gpt')
+    await user.click(trigger)
     expect(await screen.findByRole('option', { name: /Haiku 5.5/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /^Opus$/ })).not.toBeInTheDocument()
     const option = await screen.findByRole('option', { name: /Opus 5.5/ })
     expect(option).not.toHaveAttribute('aria-disabled', 'true')
     expect(screen.queryByRole('option', { name: /Spaces/ })).not.toBeInTheDocument()
@@ -122,4 +127,46 @@ describe('HealModelPicker local CLI models', () => {
       expect(screen.queryByRole('option', { name: /Opus 5.5/ })).not.toBeInTheDocument()
     })
   })
+
+  it('leaves a provider that is switched off out of the healing model list', async () => {
+    useProviderSettingsStore.setState({ disabledProviderIds: ['codex', 'cursor'] })
+    const user = userEvent.setup()
+    renderWithProviders(
+      <HealModelPicker
+        disabled={false}
+        value={{ provider: 'codex', model: 'gpt-6.2-sol', effort: 'high' }}
+        onChange={vi.fn()}
+      />,
+      {
+        bridge: {
+          getAuthStatus: vi.fn(async () => signedIn),
+          listHealModels: vi.fn(async () => []),
+          detectProviders: vi.fn(async () => [
+            { id: 'claude' as const, installed: true, path: '/usr/local/bin/claude' },
+            { id: 'codex' as const, installed: true, path: '/usr/local/bin/codex' },
+            { id: 'cursor' as const, installed: true, path: '/usr/local/bin/cursor-agent' },
+            { id: 'openrouter' as const, installed: false, path: null },
+          ]),
+          listProviderModels: vi.fn(async (providerId) => ({
+            providerId,
+            profileId: null,
+            error: null,
+            models: [],
+          })),
+        },
+      },
+    )
+
+    const trigger = await screen.findByTestId('heal-model')
+    expect(trigger).toHaveTextContent('Claude default')
+    expect(trigger).not.toHaveTextContent('gpt')
+    await user.click(trigger)
+    expect(screen.queryByRole('tab', { name: 'Codex' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Cursor' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Claude' })).toBeInTheDocument()
+  })
+})
+
+afterEach(() => {
+  useProviderSettingsStore.setState({ disabledProviderIds: [] })
 })

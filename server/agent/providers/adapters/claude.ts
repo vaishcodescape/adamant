@@ -17,6 +17,7 @@ const ALL_EFFORTS: HealModelOption['efforts'] = ['low', 'medium', 'high', 'xhigh
 /** Pinned model ids, which both the Messages API and Claude Code's `--model` take. */
 export const CLAUDE_HEAL_MODELS: readonly HealModelOption[] = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ALL_EFFORTS },
+  { id: 'claude-fable-5-5', label: 'Fable 5.5', efforts: ALL_EFFORTS },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ALL_EFFORTS },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5', efforts: ALL_EFFORTS },
 ]

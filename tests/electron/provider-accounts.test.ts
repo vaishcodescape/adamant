@@ -5,6 +5,8 @@ import {
   asksForCode,
   claudeIdentity,
   claudeSetupToken,
+  codexConfigModel,
+  codexDefaultModel,
   codexIdentity,
   codexSubscription,
   cursorIdentity,
@@ -185,6 +187,24 @@ describe('provider sign-in', () => {
       null,
     )
     assert.equal(codexSubscription({ OPENAI_API_KEY: 'sk-test-key-value' }), null)
+  })
+
+  it('reads the Codex model a ChatGPT account can be asked for', () => {
+    assert.equal(
+      codexConfigModel('model = "gpt-6.2-sol"\n[projects]\nmodel = "other"\n'),
+      'gpt-6.2-sol',
+    )
+    assert.equal(codexConfigModel('model = "gpt-6"\n'), undefined)
+    assert.equal(
+      codexDefaultModel({
+        models: [
+          { slug: 'gpt-6-sol', visibility: 'list', priority: 5, supported_in_api: true },
+          { slug: 'gpt-reserve', visibility: 'hide', priority: 0, supported_in_api: true },
+          { slug: 'gpt-6.2-sol', visibility: 'list', priority: 1, supported_in_api: true },
+        ],
+      }),
+      'gpt-6.2-sol',
+    )
   })
 
   it('reads a Claude setup token and leaves a short-lived oauth token', () => {

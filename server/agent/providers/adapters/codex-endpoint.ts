@@ -34,9 +34,14 @@ export class WorkerUnconfiguredError extends Error {
  * API key kept for it. The heal client speaks the Responses API, so it borrows
  * that same login for the request and leaves the file where the CLI stored it.
  */
-const CODEX_RESPONSES_BASE = 'https://chatgpt.com/backend-api/codex'
+/** The ChatGPT subscription backend. It rejects the API model name `gpt-6`. */
+export const CODEX_RESPONSES_BASE = 'https://chatgpt.com/backend-api/codex'
 const MAX_AUTH_BYTES = 65_536
 const MAX_CONFIG_BYTES = 1_000_000
+const MAX_MODELS_CACHE_BYTES = 2_000_000
+/** Same shape the heal settings accept. A model outside it is ignored, not sent. */
+const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/
+const API_DEFAULT_MODEL = 'gpt-6'
 const EXPIRY_SKEW_MS = 60_000
 
 export function codexHome(env: NodeJS.ProcessEnv): string {
@@ -94,6 +99,12 @@ function tokenStillValid(token: string, nowMs: number): boolean {
   }
 }
 
+/** A model slug a ChatGPT Codex account can be asked for. `gpt-6` is the API default, which it rejects. */
+function acceptedAccountModel(model: string | undefined): string | undefined {
+  if (!model || model === API_DEFAULT_MODEL || !MODEL_ID.test(model)) return undefined
+  return model
+}
+
 function configuredModel(home: string): string | undefined {
   let raw: string | undefined
   try {
@@ -108,10 +119,47 @@ function configuredModel(home: string): string | undefined {
       continue
     }
     const match = /^model\s*=\s*"([^"]+)"\s*$/.exec(trimmed)
-    const model = match?.[1]
+    const model = acceptedAccountModel(match?.[1])
     if (model) return model
   }
   return undefined
+}
+
+/**
+ * The account's default model from the CLI's cached catalog: the listed model with the lowest
+ * priority. Hidden and API-unsupported entries are the CLI's own, not ones a heal can call.
+ */
+function cachedAccountModel(home: string): string | undefined {
+  let raw: string | undefined
+  try {
+    raw = readBounded(join(home, 'models_cache.json'), MAX_MODELS_CACHE_BYTES)
+  } catch {
+    return undefined
+  }
+  if (!raw) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  const models = field(parsed, 'models')
+  if (!Array.isArray(models)) return undefined
+  const listed: { slug: string; priority: number }[] = []
+  for (const entry of models.slice(0, 200)) {
+    const slug = acceptedAccountModel(text(entry, 'slug'))
+    if (!slug || text(entry, 'visibility') !== 'list') continue
+    if (field(entry, 'supported_in_api') === false) continue
+    const priority = field(entry, 'priority')
+    listed.push({ slug, priority: typeof priority === 'number' ? priority : 1000 })
+  }
+  listed.sort((left, right) => left.priority - right.priority)
+  return listed[0]?.slug
+}
+
+/** The model this Codex home would use: the CLI's setting, then its account catalog. */
+function localAccountModel(home: string): string | undefined {
+  return configuredModel(home) ?? cachedAccountModel(home)
 }
 
 /** The CLI's ChatGPT login, or undefined when Codex has no auth file. */
@@ -141,7 +189,7 @@ export function readCodexSubscription(
       'Codex subscription expired. Sign in again with the Codex CLI.',
     )
   }
-  const model = configuredModel(home)
+  const model = localAccountModel(home)
   return {
     apiKey,
     baseURL: CODEX_RESPONSES_BASE,
@@ -180,11 +228,16 @@ export function readSyncedCodexLogin(
       'The Codex login Adamant has for you expired. Open Adamant on your computer while signed in to the Codex CLI so it sends the current one, then retry the heal.',
     )
   }
+  // The desktop sends the CLI's model with the login. A worker that only has the token still
+  // prefers a model on its own Codex home, and never the API name `gpt-6`.
+  const home = codexHome(env)
+  const model = acceptedAccountModel(env.ADAMANT_CODEX_MODEL?.trim()) ?? localAccountModel(home)
   return {
     apiKey,
     baseURL: CODEX_RESPONSES_BASE,
     defaultHeaders: { 'ChatGPT-Account-Id': accountId },
     stream: true,
+    ...(model ? { model } : {}),
   }
 }
 

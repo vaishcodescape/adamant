@@ -29,6 +29,8 @@ import {
   claudeIdentity,
   claudeSetupToken,
   codexIdentity,
+  codexConfigModel,
+  codexDefaultModel,
   codexSubscription,
   deviceCode,
   failureLine,
@@ -503,6 +505,29 @@ async function subscriptionDir(provider: 'claude' | 'codex'): Promise<string | n
   return ambientHome(provider)
 }
 
+/**
+ * The model the Codex CLI on this machine would use, so the worker can ask ChatGPT for that
+ * instead of the API name `gpt-6`. A missing file just means the worker picks the account default.
+ */
+async function codexAccountModel(dir: string): Promise<string | undefined> {
+  try {
+    const toml = await readFile(join(dir, 'config.toml'), 'utf8')
+    if (toml.length <= 1_000_000) {
+      const model = codexConfigModel(toml)
+      if (model) return model
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined
+  }
+  try {
+    const raw = await readFile(join(dir, 'models_cache.json'), 'utf8')
+    if (raw.length > 2_000_000) return undefined
+    return codexDefaultModel(JSON.parse(raw) as unknown)
+  } catch {
+    return undefined
+  }
+}
+
 /** A login to send, null when this machine is signed out, or `unknown` when the file cannot be trusted. */
 async function subscriptionFingerprint(
   provider: 'claude' | 'codex',
@@ -518,7 +543,9 @@ async function subscriptionFingerprint(
   }
   if (provider === 'codex') {
     const login = codexSubscription(json)
-    return login === null ? 'unknown' : JSON.stringify(login)
+    if (login === null) return 'unknown'
+    const model = await codexAccountModel(dir)
+    return JSON.stringify(model === undefined ? login : { ...login, model })
   }
   return claudeSetupToken(json) ?? 'unknown'
 }
@@ -545,7 +572,11 @@ async function syncOneSubscription(provider: 'claude' | 'codex', startup: boolea
     if (provider === 'codex') {
       if (fingerprint === null) await removeCodexLogin()
       else {
-        const login = JSON.parse(fingerprint) as { accessToken: string; accountId: string }
+        const login = JSON.parse(fingerprint) as {
+          accessToken: string
+          accountId: string
+          model?: string
+        }
         await saveCodexLogin(login)
       }
     } else if (fingerprint === null) await removeClaudeToken()

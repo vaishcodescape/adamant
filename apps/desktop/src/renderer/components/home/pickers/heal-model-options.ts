@@ -45,9 +45,14 @@ function isHealEffort(value: string): value is HealEffort {
   return value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh'
 }
 
+/** Family names such as `opus`, `sonnet`, and `auto` name no version, so a heal cannot pin them. */
+function versionedModelId(id: string): boolean {
+  return /\d/.test(id)
+}
+
 function listed(model: HealModelSource): HealListedModel | null {
   const id = healModelId(model.id)
-  if (id === null) return null
+  if (id === null || !versionedModelId(id)) return null
   const label = model.label.trim().slice(0, 200)
   const description = (model.description ?? id).trim().slice(0, 200)
   return {

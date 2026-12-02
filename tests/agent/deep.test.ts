@@ -113,8 +113,10 @@ describe('Deep Agents repair', () => {
     const token = `header.${claims}.signature`
     const account = 'synced-test-account'
     const requests: Headers[] = []
+    const bodies: string[] = []
     t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
       requests.push(new Headers(init?.headers))
+      bodies.push(typeof init?.body === 'string' ? init.body : '')
       return new Response(
         JSON.stringify({ error: { message: 'scripted stop', type: 'invalid_request_error' } }),
         { status: 400, headers: { 'Content-Type': 'application/json' } },
@@ -133,6 +135,8 @@ describe('Deep Agents repair', () => {
       'uses the synced access token',
     )
     assert.ok(requests[0]?.get('chatgpt-account-id') === account, 'uses the synced account')
+    const sent = JSON.parse(bodies[0] ?? '{}') as { model?: string }
+    assert.equal(sent.model, 'gpt-6.2-sol')
   })
 
   it('keeps investigation, planning and failed-test feedback in one repair conversation', async () => {

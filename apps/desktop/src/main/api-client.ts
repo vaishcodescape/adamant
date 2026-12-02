@@ -677,6 +677,7 @@ export async function removeCursorKey(): Promise<void> {
 export async function saveCodexLogin(login: {
   accessToken: string
   accountId: string
+  model?: string
 }): Promise<void> {
   await request('/providers/codex', { method: 'PUT', body: login })
 }

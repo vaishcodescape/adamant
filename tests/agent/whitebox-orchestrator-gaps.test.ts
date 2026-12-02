@@ -25,8 +25,8 @@ describe('heal-settings contract helpers', () => {
     const autoPicked = healChoices(
       {
         fallbacks: [
-          { provider: 'claude', model: 'sonnet-4' },
-          { provider: 'claude', model: 'sonnet-4' },
+          { provider: 'claude', model: 'claude-sonnet-5-5' },
+          { provider: 'claude', model: 'claude-sonnet-5-5' },
           { provider: 'codex' },
         ],
       },
@@ -34,7 +34,7 @@ describe('heal-settings contract helpers', () => {
     )
     assert.deepEqual(autoPicked, [
       { provider: 'claude' },
-      { provider: 'claude', model: 'sonnet-4' },
+      { provider: 'claude', model: 'claude-sonnet-5-5' },
       { provider: 'codex' },
     ])
 
@@ -48,6 +48,11 @@ describe('heal-settings contract helpers', () => {
       fallbacks: [{ provider: 'cursor', model: 'gpt-5' }],
     })
     assert.deepEqual(explicit, [{ provider: 'cursor', model: 'gpt-5', effort: 'high' }])
+    assert.deepEqual(healChoices({ provider: 'claude', model: 'gpt-6.2-sol', effort: 'high' }), [
+      { provider: 'claude', effort: 'high' },
+    ])
+    assert.deepEqual(healChoices({ provider: 'codex', model: 'opus' }), [{ provider: 'codex' }])
+    assert.deepEqual(healChoices({ provider: 'cursor', model: 'auto' }), [{ provider: 'cursor' }])
   })
 
   it('keeps the saved provider first and adds Claude Code, Codex, and Cursor', () => {

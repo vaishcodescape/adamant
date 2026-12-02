@@ -1,6 +1,10 @@
 import { type AgentHarness, type Task, WorkflowInput, TaskOutput } from './contract.ts'
 import { type OrchestratorStore, type ClaimedTask } from './store.ts'
-import { ProvidersLimitedError, ProviderUnavailableError } from '../agent/providers/limits.ts'
+import {
+  isUnsupportedAccountModel,
+  ProvidersLimitedError,
+  ProviderUnavailableError,
+} from '../agent/providers/limits.ts'
 import { PublicError } from '../../packages/contract/src/errors.ts'
 
 /**
@@ -12,6 +16,7 @@ import { PublicError } from '../../packages/contract/src/errors.ts'
 export function isRetryable(error: unknown, signal: AbortSignal): boolean {
   if (signal.aborted) return false
   if (error instanceof ProviderUnavailableError || error instanceof PublicError) return false
+  if (isUnsupportedAccountModel(error)) return false
   const message = error instanceof Error ? error.message : ''
   return !/stopped making progress|did not finish in time|timed out/i.test(message)
 }
