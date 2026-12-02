@@ -10,3 +10,6 @@ reports
 .stryker-tmp
 playwright-report
 test-results
+
+# Test reports copied by `pnpm test:report`; generated, not hand-written.
+docs/testing/reports

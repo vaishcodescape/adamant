@@ -1,0 +1,13 @@
+{
+  "all": true,
+  "include": ["apps/desktop/src/renderer/**/*.ts"],
+  "exclude": [
+    "**/*.d.ts",
+    "apps/desktop/src/renderer/routeTree.gen.ts",
+    "apps/desktop/src/renderer/assets/**",
+    "apps/desktop/src/renderer/styles/**"
+  ],
+  "reporter": ["text-summary", "html", "lcov", "json-summary"],
+  "reports-dir": "reports/coverage/renderer-node",
+  "temp-directory": "reports/.c8-tmp-renderer"
+}
