@@ -21,6 +21,21 @@ export function unfixableFailureReason(firstBlockedLine?: string): string {
     : UNFIXABLE_FAILURE_PREFIX
 }
 
+export const BASE_INSTALL_FAILED_PREFIX =
+  "The repository's dependencies could not be installed in the sandbox on the unchanged code, so no fix could be tested."
+
+/** Says what the install said, in its last line, which is where an installer puts its error. */
+export function baseInstallFailedReason(installOutput: string): string {
+  const last = installOutput
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .at(-1)
+  return last
+    ? `${BASE_INSTALL_FAILED_PREFIX} The install ended with: ${last.slice(0, 300)}`
+    : BASE_INSTALL_FAILED_PREFIX
+}
+
 /** Thrown at the next publishing step of a run that was stopped from the app. */
 export class RunStoppedError extends Error {
   constructor() {

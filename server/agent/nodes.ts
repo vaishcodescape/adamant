@@ -11,6 +11,7 @@ import { SecureGitClient, ToolDeniedError } from './tools.ts'
 import { parseFailure, type FailureContext } from './triage.ts'
 import { buildCommitMessage, buildPrBody, buildPrTitle } from './pr.ts'
 import {
+  baseInstallFailedReason,
   COULD_NOT_REPRODUCE_REASON,
   finalRunReason,
   isTransientInfrastructureError,
@@ -196,10 +197,12 @@ export const createNodes = (deps: AgentDependencies) => {
       }
 
       let reproduction: string | null = state.reproduction ?? null
+      let uninstallable: string | null = null
       if (!reproduction && deps.sandbox.reproduce && kind !== 'security') {
         await faults.check('validation.repro.before', { runId: state.runId })
         try {
           const outcome = await deps.sandbox.reproduce(failure.failingTests)
+          if (outcome?.baseInstallFailed) uninstallable = outcome.output
           if (outcome?.verdict === 'pass') {
             await deps.recorder.audit('run.not_reproduced', {
               stage: 'retrieve',
@@ -214,6 +217,15 @@ export const createNodes = (deps: AgentDependencies) => {
         } catch {
           // If reproduction cannot run, carry on as today
         }
+      }
+      // Before any model is paid, like the image above: every candidate would meet the same
+      // install, and a repair attempt spent on it tells the model its diff was at fault.
+      if (uninstallable !== null) {
+        const reason = baseInstallFailedReason(publicToolText(redactText(uninstallable)))
+        throw new SandboxUnavailableError(
+          reason,
+          new Date(Date.now() + sandboxResumeDelay(`${reason}\n${uninstallable}`)),
+        )
       }
 
       const durationMs = Math.max(0, Math.round(performance.now() - startTime))
@@ -328,6 +340,10 @@ export const createNodes = (deps: AgentDependencies) => {
         })
         if (untested) {
           await deps.recorder.audit('run.candidate_resumed', { attempt: attemptNumber })
+          // No repair runs to start the install, so it starts here, while the checkout is still
+          // the unchanged code: a failure is then the sandbox's, not this candidate's. The
+          // validation below reuses it unless the candidate changes a manifest.
+          await deps.sandbox.prepare?.()
           findings = {
             untestedCandidate: null,
             diagnostics: untested.diagnosis,
@@ -512,7 +528,9 @@ export const createNodes = (deps: AgentDependencies) => {
       if (outcome.verdict === 'error') {
         const reason =
           why ??
-          'The sandbox could not run, so no fix could be tested. It will try again once Docker is up.'
+          (outcome.baseInstallFailed
+            ? baseInstallFailedReason(publicToolText(redactText(outcome.output)))
+            : 'The sandbox could not run, so no fix could be tested. It will try again once Docker is up.')
         throw new SandboxUnavailableError(
           reason,
           new Date(Date.now() + sandboxResumeDelay(`${reason}\n${outcome.output}`)),

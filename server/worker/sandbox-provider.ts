@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { type SandboxOutcome, type SandboxProvider } from '../agent/deps.ts'
-import { CACHE_MOUNT, DockerSandbox } from '../sandbox/index.ts'
+import { CACHE_MOUNT, DockerSandbox, sandboxOwner } from '../sandbox/index.ts'
 import { type SandboxExecutionOptions, type SandboxResult } from '../sandbox/types.ts'
 import { NO_FAILED_CHECKS, type FailedChecks, type FailedCommand } from './failed-steps.ts'
 import { focusTestCommand, shellQuote } from './focus.ts'
@@ -157,6 +158,11 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
 
   const installDir = workdirPath(options.workspacePath, options.workdir)
   let installed: InstallRecord | null = null
+  /**
+   * Whether dependencies install here at all: true once an install has succeeded, false once
+   * one has failed on the unchanged code with none succeeding. Null until either is seen.
+   */
+  let installs: boolean | null = null
 
   let failedChecks: Promise<FailedChecks> | null = null
   const loadChecks = () =>
@@ -228,6 +234,7 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       }
     }
 
+    installs = true
     const after = await entries(installDir)
     installed = {
       fingerprint: print,
@@ -238,15 +245,39 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
     return { failed: null, durationMs: install.durationMs }
   }
 
+  /** On the unchanged code, which is where `reproduce` and `prepare` are called. */
+  async function installBase() {
+    const install = await ensureInstalled()
+    if (install.failed && installs === null) installs = false
+    return install
+  }
+
+  /**
+   * With a candidate in the checkout. Where the unchanged code would not install either, the
+   * failure is not the candidate's: reported as one, it cost a repair attempt and sent the
+   * model after an error no diff could fix. The exception is a CI run that failed in its own
+   * install step, where making the install work is the repair.
+   */
+  async function installCandidate() {
+    const install = await ensureInstalled()
+    if (!install.failed || installs !== false) return install
+    if ((await loadChecks()).installFailed) return install
+    return { ...install, failed: onBase(install.failed) }
+  }
+
+  function onBase(failed: SandboxOutcome): SandboxOutcome {
+    return { ...failed, verdict: 'error', baseInstallFailed: true }
+  }
+
   return {
     async runValidation(input) {
-      const install = await ensureInstalled()
+      const install = await installCandidate()
       if (install.failed) return install.failed
       return runTests(install.durationMs, input.focus ?? [])
     },
 
     async quickCheck(input) {
-      const install = await ensureInstalled()
+      const install = await installCandidate()
       if (install.failed) return install.failed
       const focus = input.focus ?? []
       // Nothing quick to run: the trial falls back to the full validation rather than
@@ -255,7 +286,7 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
     },
 
     async prepare() {
-      await ensureInstalled().catch(() => {})
+      await installBase().catch(() => {})
     },
 
     async check(focus) {
@@ -263,7 +294,7 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       const failed = await loadChecks()
       if (!focused && withoutTestCommand(failed.commands).length === 0) return null
 
-      const install = await ensureInstalled()
+      const install = await installCandidate()
       if (install.failed) return install.failed
       return fastChecks(install.durationMs, focus)
     },
@@ -278,9 +309,9 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       const focused = await focusedCommand(focus)
       if (!focused && failed.commands.length === 0) return null
 
-      const install = await ensureInstalled()
+      const install = await installBase()
       // The install log says nothing about the failure the repair is for.
-      if (install.failed) return { ...install.failed, verdict: 'error' }
+      if (install.failed) return onBase(install.failed)
 
       const quick = await fastChecks(install.durationMs, focus)
       if (quick && quick.verdict !== 'pass') return quick
@@ -326,7 +357,10 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
     const dir = options.cacheDir
     if (!dir) return { env: { PIP_NO_CACHE_DIR: '1' } }
     await fs.mkdir(dir, { recursive: true })
-    await fs.writeFile(path.join(dir, LAST_USED_MARKER), new Date().toISOString())
+    // The install writes here as the sandbox's user, which a root worker's directory refuses.
+    const owner = sandboxOwner()
+    if (owner) await fs.lchown(dir, owner.uid, owner.gid)
+    await touchMarker(path.join(dir, LAST_USED_MARKER))
     return {
       cacheDir: dir,
       env: {
@@ -483,6 +517,27 @@ export function createDockerSandboxProvider(options: SandboxRunnerOptions): Dock
       ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
       durationMs: spent,
     }
+  }
+}
+
+/**
+ * The cache is writable from inside the install container, so the name may be a link by now.
+ * It is never followed: this runs as the worker, which may be root. A marker that cannot be
+ * written costs nothing but an early eviction.
+ */
+async function touchMarker(file: string): Promise<void> {
+  const { O_WRONLY, O_CREAT, O_TRUNC } = fsConstants
+  // Absent on Windows, where a container cannot plant a link the worker would follow.
+  const noFollow = fsConstants.O_NOFOLLOW ?? 0
+  try {
+    const handle = await fs.open(file, O_WRONLY | O_CREAT | O_TRUNC | noFollow, 0o644)
+    try {
+      await handle.writeFile(new Date().toISOString())
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    // Not a file the worker will write through.
   }
 }
 

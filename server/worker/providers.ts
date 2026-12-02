@@ -65,6 +65,8 @@ export interface RunProviders {
   readonly recorder: RunRecorder
   /** The run's checkout, for a provider that repairs through its CLI. Absent without GitHub. */
   readonly workspacePath?: string
+  /** What a git command on that checkout must have set to read the run's own repository. */
+  readonly gitEnv?: () => Readonly<Record<string, string>>
   /** Removes the run's containers, worktree and askpass helper. Always call it. */
   readonly dispose: () => Promise<void>
 }
@@ -440,6 +442,7 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
     sandbox: activeSandbox,
     recorder,
     workspacePath,
+    gitEnv: () => workspace.checkoutEnv(),
     // Containers first: one still running holds the worktree open.
     dispose: async () => {
       await validation.dispose()

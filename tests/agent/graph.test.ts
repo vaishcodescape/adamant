@@ -8,6 +8,7 @@ import {
   type LlmProvider,
 } from '../../server/agent/deps.ts'
 import { createMemoryRecorder, type MemoryRecorder } from '../../server/agent/recorder.ts'
+import { SandboxUnavailableError } from '../../server/agent/sandbox-unavailable.ts'
 import { SecureGitClient } from '../../server/agent/tools.ts'
 import { type AgentState } from '../../server/agent/state.ts'
 
@@ -222,6 +223,101 @@ describe('Agent System LangGraph Core', () => {
 
     assert.strictEqual(finalState.reproduction, 'Reproduced failure: Expected 3 to equal 5')
     assert.strictEqual(receivedReproduction, 'Reproduced failure: Expected 3 to equal 5')
+  })
+
+  const pipDenied = "Error: [Errno 13] Permission denied: '/workspace/.adamant-venv'"
+
+  it('waits, with 0 model calls, when the unchanged code cannot be installed', async () => {
+    const deps = createMockDeps()
+    let modelCalls = 0
+    deps.llm.diagnose = async () => {
+      modelCalls++
+      return 'diag'
+    }
+    deps.sandbox.reproduce = async () => ({
+      verdict: 'error',
+      commands: ['pip install'],
+      output: `Collecting pytest\n${pipDenied}\n`,
+      baseInstallFailed: true,
+    })
+
+    await assert.rejects(
+      compileHealGraph(deps).invoke({ runId: 'run-base-install', repository, baseSha: 'abc' }),
+      (error: unknown) => {
+        assert.ok(error instanceof SandboxUnavailableError)
+        assert.match(error.message, /could not be installed in the sandbox on the unchanged code/)
+        // What the installer said, without the path inside the worker's container.
+        assert.match(error.message, /Errno 13/)
+        assert.equal(error.message.includes('/workspace'), false)
+        assert.equal(error.candidate, undefined)
+        return true
+      },
+    )
+    assert.strictEqual(modelCalls, 0)
+    assert.strictEqual(deps.recorder.patches.length, 0)
+  })
+
+  it('still repairs when reproduction hit an infra error that says nothing about the install', async () => {
+    const deps = createMockDeps()
+    deps.sandbox.reproduce = async () => ({ verdict: 'error', commands: [], output: 'no docker' })
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-repro-error',
+      repository,
+      baseSha: 'abc',
+    })
+
+    assert.strictEqual(finalState.status, 'completed')
+  })
+
+  it('keeps the candidate and spends no attempt when its install failed on the unchanged code too', async () => {
+    const deps = createMockDeps()
+    deps.sandbox.runValidation = async () => ({
+      verdict: 'error',
+      commands: ['pip install'],
+      output: pipDenied,
+      baseInstallFailed: true,
+    })
+
+    await assert.rejects(
+      compileHealGraph(deps).invoke({ runId: 'run-candidate-kept', repository, baseSha: 'abc' }),
+      (error: unknown) => {
+        assert.ok(error instanceof SandboxUnavailableError)
+        assert.match(error.message, /could not be installed in the sandbox on the unchanged code/)
+        assert.equal(/Docker is up/.test(error.message), false)
+        assert.equal(error.candidate?.attemptNumber, 1)
+        assert.equal(error.candidate?.patch, 'patch-result\n')
+        return true
+      },
+    )
+    // Nothing was recorded against the candidate: it was never run.
+    assert.strictEqual(deps.recorder.sandboxes.length, 0)
+    assert.strictEqual(deps.recorder.patches.length, 0)
+  })
+
+  it('starts the install on the unchanged code before a carried candidate is applied', async () => {
+    const deps = createMockDeps()
+    const order: string[] = []
+    deps.git.applyPatch = async () => {
+      order.push('apply')
+    }
+    deps.sandbox.prepare = async () => {
+      order.push('prepare')
+    }
+    deps.sandbox.runValidation = async () => {
+      order.push('validate')
+      return { verdict: 'pass', commands: ['npm test'], output: 'ok' }
+    }
+
+    const finalState = await compileHealGraph(deps).invoke({
+      runId: 'run-carried',
+      repository,
+      baseSha: 'abc',
+      untestedCandidate: { attemptNumber: 1, patch: 'carried-patch', diagnosis: 'd', plan: 'p' },
+    })
+
+    assert.strictEqual(finalState.status, 'completed')
+    assert.deepStrictEqual(order, ['prepare', 'apply', 'validate'])
   })
 
   it('spots a failed deploy during retrieve and marks the run as cd', async () => {

@@ -208,6 +208,11 @@ export function tryPatchTool(
         await recorder.audit('run.agent_tried', { try: attempt, verdict: outcome.verdict })
         if (outcome.verdict === 'pass') return 'pass: the checks passed with this diff.'
         const output = redactText(outcome.output)
+        if (outcome.baseInstallFailed) {
+          // Otherwise the model reads the installer's error as a verdict on its diff and
+          // rewrites a fix that was never run.
+          return `error: the dependency install fails on the original code too, so this diff was not tested and no diff can be. Do not change your fix because of this. Return your best diff.\n${output.slice(-MAX_TRY_OUTPUT_CHARS)}`
+        }
         return `${outcome.verdict}: the checks did not pass.\n${output.slice(-MAX_TRY_OUTPUT_CHARS)}`
       } finally {
         // The next read_file must see the original code, not this candidate.
