@@ -23,6 +23,7 @@ import { desktopControlActions } from './agent-control-actions.mjs'
 import { startAgentControl, type AgentControl } from './agent-control.mjs'
 import { pruneAgentAttachments } from './agent-attachments'
 import { LocalHostClient } from './local-host-client'
+import { startWebHostBridge, type WebHostBridge } from './web-host-bridge.mjs'
 import {
   onCursorKeyChange,
   onOpenRouterKeyChange,
@@ -95,6 +96,14 @@ if (!app.requestSingleInstanceLock()) {
     registerIpcHandlers(host)
     // Attachments of prompts that were never sent, or sent long ago, do not pile up.
     void pruneAgentAttachments().catch(() => undefined)
+    // Loopback bridge for the Vercel web UI: worktrees and local agents when this app is open.
+    let webHost: WebHostBridge | null = null
+    try {
+      webHost = await startWebHostBridge(host)
+      if (webHost) console.info(`[adamant] web host bridge on 127.0.0.1:${webHost.port}`)
+    } catch (error) {
+      console.error('Web host bridge did not start', error instanceof Error ? error.message : error)
+    }
     let quitting = false
     app.on('before-quit', (event) => {
       flushLocalSettings()
@@ -106,6 +115,7 @@ if (!app.requestSingleInstanceLock()) {
       quitting = true
       void host
         .stop()
+        .finally(() => webHost?.close() ?? Promise.resolve())
         .finally(() => control?.close() ?? Promise.resolve())
         .finally(() => app.quit())
     })

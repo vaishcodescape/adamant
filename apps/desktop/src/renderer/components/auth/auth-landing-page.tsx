@@ -68,7 +68,7 @@ export function AuthLandingPage(): ReactNode {
                 className="mt-3 font-sans text-ui-xs leading-relaxed text-balance text-white/55"
                 data-testid="auth-landing-preview-note"
               >
-                Open the Adamant desktop app to sign in.
+                Worktrees, terminals and local agents need Adamant running on this computer.
               </p>
             )}
           </div>

@@ -13,5 +13,5 @@
       "@/*": ["./src/renderer/*"]
     }
   },
-  "include": ["src/renderer", "vite.renderer.config.mts"]
+  "include": ["src/renderer", "src/main/validate.mts", "vite.renderer.config.mts"]
 }
