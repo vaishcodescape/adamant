@@ -8,6 +8,7 @@ import {
   type RepositoryHealStatus,
 } from '@adamant/contract'
 import { repositories, repositoryHealSettings, runs, type Db } from '../../db/client.ts'
+import { countsTowardHealLimit } from './heal-limit.ts'
 import { accessibleRepositories } from './repositoryAccess.ts'
 
 type SettingsRow = typeof repositoryHealSettings.$inferSelect
@@ -59,6 +60,7 @@ export function createRepositoryHealSettingsStore(db: Db) {
           and(
             inArray(runs.repositoryId, [...ids]),
             gt(runs.createdAt, new Date(now.getTime() - HEAL_WINDOW_MS)),
+            countsTowardHealLimit,
           ),
         ),
       manageable(userId, ids),
