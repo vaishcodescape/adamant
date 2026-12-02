@@ -6,6 +6,7 @@ import {
   type CodeVulnerabilityRepair,
 } from '@adamant/contract'
 import { asc, and, desc, eq, lt, ne, or, sql } from 'drizzle-orm'
+import { carriedPrevious } from '../agent/repeated-diff.ts'
 import { NO_CANDIDATE_HASH, redactText } from '../agent/recorder.ts'
 import { reopenFindingsForDeadRun } from '../security/scan.ts'
 import { type UntestedCandidate } from '../agent/sandbox-unavailable.ts'
@@ -96,7 +97,14 @@ export type HealRun = {
   /** Candidate hashes recorded across all attempts for this run. */
   candidateHashes?: readonly string[]
   /** The latest attempt an earlier pass of this run recorded: a resumed heal carries on from it. */
-  previous?: { attemptNumber: number; patch: string | null; outcome: string; reason: string | null }
+  previous?: {
+    attemptNumber: number
+    patch: string | null
+    outcome: string
+    reason: string | null
+    /** Set when that attempt resubmitted a diff the sandbox already rejected. */
+    repeatedDiff?: boolean
+  }
   /** Correlation identifier propagated from intake for run tracing. */
   correlationId?: string
   /** US-08: Active worker lease context if leased. */
@@ -696,26 +704,20 @@ export function createRunStore(db: Db): RunStore {
       const row = rows[0]
       if (!row) return null
 
-      const [last] = await db
+      const previousAttempts = await db
         .select({
           attemptNumber: patchAttempts.attemptNumber,
-          patch: patchAttempts.patchDiff,
+          candidateHash: patchAttempts.candidateHash,
           outcome: patchAttempts.outcome,
+          patch: patchAttempts.patchDiff,
           reason: patchAttempts.failureReason,
         })
         .from(patchAttempts)
         .where(eq(patchAttempts.runId, runId))
-        .orderBy(desc(patchAttempts.attemptNumber))
-        .limit(1)
-
-      const previousAttempts = await db
-        .select({
-          candidateHash: patchAttempts.candidateHash,
-          outcome: patchAttempts.outcome,
-        })
-        .from(patchAttempts)
-        .where(eq(patchAttempts.runId, runId))
         .orderBy(asc(patchAttempts.attemptNumber))
+      // A string of identical diffs stores only "identical to rejected candidate" on the latest
+      // row. Carry the sandbox result from the attempt that was actually tested.
+      const last = carriedPrevious(previousAttempts)
 
       const emptyPatchHash = createHash('sha256').update('').digest('hex')
       // Only candidates that were refused count as repeats. One that passed (and then failed to

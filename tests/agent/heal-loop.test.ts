@@ -338,7 +338,7 @@ describe('autonomous heal loop', () => {
     assert.deepEqual(
       recorder.patches.map((row) => [row.outcome, row.failureReason]),
       [
-        ['failed_validation', 'sandbox fail'],
+        ['failed_validation', 'sandbox fail\nnot ok 1 - sum adds two numbers'],
         ['generation_error', 'identical to rejected candidate 1'],
       ],
     )

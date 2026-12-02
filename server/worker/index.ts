@@ -36,6 +36,11 @@ import {
 import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
 import { finalRunReason, publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
 import { GITHUB_SYNC_JOB, GITHUB_SYNC_TASK } from '../api/services/jobs.ts'
+import {
+  HEAL_ATTEMPT_CEILING,
+  isRepeatedDiffNotice,
+  resumeFailure,
+} from '../agent/repeated-diff.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -293,16 +298,23 @@ export function initialState(
 
   return {
     reproduction: extra?.reproduction ?? null,
-    // A resumed heal carries on from the attempt an earlier pass recorded: the agent is told what
-    // was tried and how it ended, and gets two more attempts on top of those (unless a security run,
-    // which has a strict total budget of SECURITY_MAX_ATTEMPTS). The candidate hash
-    // stays empty so the same diff may run again, in case it was never actually tested.
+    // A resumed heal carries on from the attempt an earlier pass recorded. It gets two more
+    // attempts only when that attempt was a new diff, and never more than HEAL_ATTEMPT_CEILING
+    // in total. A diff already rejected and then resubmitted is not repaired again: another
+    // pass copies it and the sandbox never runs. A security run keeps its own small budget.
+    // A candidate the sandbox never ran stays on `untestedCandidate`.
     ...(previous
       ? {
           attemptNumber: previous.attemptNumber,
-          maxAttempts: isSecurity ? SECURITY_MAX_ATTEMPTS : previous.attemptNumber + 2,
+          maxAttempts: isSecurity
+            ? SECURITY_MAX_ATTEMPTS
+            : Math.min(
+                HEAL_ATTEMPT_CEILING,
+                previous.attemptNumber +
+                  (previous.repeatedDiff === true || isRepeatedDiffNotice(previous.reason) ? 0 : 2),
+              ),
           candidatePatch: previous.patch,
-          lastAttemptFailure: `An earlier pass of this heal made attempt ${String(previous.attemptNumber)}, which ended as ${previous.outcome}${previous.reason ? ` (${previous.reason})` : ''}. Carry on from it instead of starting over. If it could not be tested, test it again.`,
+          lastAttemptFailure: resumeFailure(previous),
         }
       : {
           attemptNumber: 0,

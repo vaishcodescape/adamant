@@ -25,9 +25,12 @@ export const compileHealGraph = (
     .addNode('giveUpNode', nodes.giveUpNode)
 
     .addEdge(START, 'retrieveNode')
-    .addConditionalEdges('retrieveNode', (state: AgentState) =>
-      state.status === 'failed' || state.status === 'completed' ? END : repairStep,
-    )
+    .addConditionalEdges('retrieveNode', (state: AgentState) => {
+      if (state.status === 'failed' || state.status === 'completed') return END
+      // A resume that already spent its budget must not ask the model for the same diff again.
+      if (state.attemptNumber > 0 && state.attemptNumber >= state.maxAttempts) return 'giveUpNode'
+      return repairStep
+    })
     .addEdge('diagnoseNode', 'planNode')
     .addEdge('planNode', 'patchNode')
     // A diff that would not apply never reaches the sandbox; it is one spent attempt.

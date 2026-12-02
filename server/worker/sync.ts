@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, sql } from 'drizzle-orm'
 import { type ConflictRepair, type VulnerabilityRepair } from '@adamant/contract'
 import { type WebhookStore } from '../api/services/webhookStore.ts'
+import { HEAL_ATTEMPT_CEILING, isRepeatedDiffNotice } from '../agent/repeated-diff.ts'
 import {
   auditEvents,
   conflictResolutions,
   githubInstallations,
+  patchAttempts,
   prPublications,
   repositories,
   repositoryHealSettings,
@@ -460,6 +462,22 @@ export function createPostgresSyncStore(db: Db, webhookStore: WebhookStore): Syn
           .from(auditEvents)
           .where(and(eq(auditEvents.runId, failed.id), eq(auditEvents.eventType, 'run.resumed')))
         if ((tried?.retries ?? 0) >= MAX_AUTOMATIC_RETRIES) return null
+        const [latest] = await tx
+          .select({
+            attemptNumber: patchAttempts.attemptNumber,
+            reason: patchAttempts.failureReason,
+          })
+          .from(patchAttempts)
+          .where(eq(patchAttempts.runId, failed.id))
+          .orderBy(desc(patchAttempts.attemptNumber))
+          .limit(1)
+        // Another pass would resubmit the rejected diff, or the heal already used its budget.
+        if (
+          latest &&
+          (isRepeatedDiffNotice(latest.reason) || latest.attemptNumber >= HEAL_ATTEMPT_CEILING)
+        ) {
+          return null
+        }
         const jobPayload = await resolveDurableGraphStepPayload(tx, failed)
         await tx
           .update(runs)
