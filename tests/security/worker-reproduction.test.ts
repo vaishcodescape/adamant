@@ -1434,9 +1434,16 @@ describe('Worker Reproduction: Route Contract & Probe Harness (Step C.2)', () =>
     })
 
     it('12. targetSha mismatch on git checkout fails closed with execution_error', async () => {
-      const mockGitExec = async (args: readonly string[]) => {
+      const mockGitExec = async (args: readonly string[], options: { cwd: string }) => {
         if (args[0] === 'rev-parse') {
           return { code: 0, stdout: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n', stderr: '' }
+        }
+        const checkout = args[3]
+        if (args[0] === 'worktree' && args[1] === 'add' && checkout) {
+          // What `worktree add` leaves: a `.git` file naming a directory inside the mirror.
+          const gitDir = path.join(options.cwd, 'worktrees', path.basename(checkout))
+          await fs.mkdir(gitDir, { recursive: true })
+          await fs.writeFile(path.join(checkout, '.git'), `gitdir: ${gitDir}\n`)
         }
         return { code: 0, stdout: '', stderr: '' }
       }

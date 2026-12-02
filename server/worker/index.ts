@@ -125,6 +125,8 @@ export type RunTools = {
   recorder: RunRecorder
   /** The run's checkout, which a CLI provider repairs in a worktree of. */
   workspacePath?: string
+  /** What a git command on that checkout must have set to read the run's own repository. */
+  gitEnv?: () => Readonly<Record<string, string>>
   dispose?: () => Promise<void>
 }
 
@@ -792,6 +794,7 @@ export async function graphStep(
         settings: chosen,
         ...(deps.limits ? { limits: deps.limits } : {}),
         ...(tools.workspacePath ? { workspacePath: tools.workspacePath } : {}),
+        ...(tools.gitEnv ? { gitEnv: tools.gitEnv } : {}),
         ...(checkpointer ? { checkpointer } : {}),
         kind: executionRun.kind,
         dependencyRepair: Boolean(vulnerabilityRepair),

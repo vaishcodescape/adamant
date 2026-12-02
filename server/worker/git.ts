@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { chownTree, sandboxOwner, type FileOwner } from '../sandbox/owner.ts'
 import { redactText } from '../shared/redact.ts'
 import { relativeInsideRoot } from '../shared/worktree-path.ts'
 import { SANDBOX_OWNED_PATHS } from './sandbox-profile.ts'
@@ -20,7 +21,13 @@ export type ExecResult = { code: number; stdout: string; stderr: string }
 
 export type ExecGit = (
   args: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; input?: string },
+  options: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    input?: string
+    /** The user git runs as. Absent: the worker's own. */
+    runAs?: FileOwner
+  },
 ) => Promise<ExecResult>
 
 const ALLOWED_SUBCOMMANDS = new Set([
@@ -208,6 +215,7 @@ export const execGit: ExecGit = (args, options) =>
       cwd: options.cwd,
       env: options.env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      ...(options.runAs ? { uid: options.runAs.uid, gid: options.runAs.gid } : {}),
     })
 
     let stdout = ''
@@ -317,18 +325,30 @@ export interface GitWorkspaceOptions {
    * only on the fetch into that mirror, then the run checks out from it.
    */
   readonly mirrorRoot?: string
+  /**
+   * Who git runs as, and so who owns the checkout and the mirror. Absent: the sandbox's user
+   * when the worker is root (`sandboxOwner`), otherwise the worker itself. Null: the worker.
+   */
+  readonly runAs?: FileOwner | null
 }
 
 /**
  * One detached worktree per run. Credentials reach git through a one-shot
  * `GIT_ASKPASS` helper and an environment variable on that one child process,
  * so no token is ever written to the repository or left on disk with it.
+ *
+ * A root worker runs git as the sandbox's user. The checkout then belongs to the user the
+ * install and the tests run as, as it does wherever the worker is not root, and no git child
+ * holds root while it reads a tree a container has written to.
  */
 export class GitWorkspace {
   private readonly options: GitWorkspaceOptions
   private readonly exec: ExecGit
+  private readonly runAs: FileOwner | null
   private askpassPath: string | null = null
   private mirrorPath: string | null = null
+  /** The worktree's own git directory inside the mirror. Null before the checkout exists. */
+  private gitDir: string | null = null
   private baseSha: string | null = null
   private conflictRepair: ConflictRepair | undefined
 
@@ -340,6 +360,7 @@ export class GitWorkspace {
     }
     this.options = options
     this.exec = options.exec ?? execGit
+    this.runAs = options.runAs === undefined ? sandboxOwner() : options.runAs
   }
 
   get dir(): string {
@@ -359,6 +380,7 @@ export class GitWorkspace {
     // A worker that died mid-run leaves this run's worktree behind, and the
     // retry would then fail on `remote add`. The path is this run's own.
     await fs.rm(this.options.dir, { recursive: true, force: true })
+    this.gitDir = null
     if (this.options.mirrorRoot) {
       // The checkout is a worktree of the mirror, created once the commit is fetched.
       const mirror = await this.ensureMirror()
@@ -366,6 +388,7 @@ export class GitWorkspace {
       return
     }
     await fs.mkdir(this.options.dir, { recursive: true })
+    await this.own(this.options.dir)
     await this.run(['init', '--quiet'])
     await this.run(['config', 'user.name', 'adamant[bot]'])
     await this.run(['config', 'user.email', 'adamant[bot]@users.noreply.github.com'])
@@ -390,15 +413,53 @@ export class GitWorkspace {
       authenticated: true,
       cwd: mirror,
     })
-    try {
-      await fs.access(path.join(this.options.dir, '.git'))
-    } catch {
-      await fs.mkdir(path.dirname(this.options.dir), { recursive: true })
+    if (this.gitDir === null) {
+      // Made here and not by `worktree add`: a git that is not root cannot create a folder
+      // beside the other runs' checkouts. git accepts a directory that is there and empty.
+      await fs.mkdir(this.options.dir, { recursive: true })
+      await this.own(this.options.dir)
       await this.run(['worktree', 'add', '--detach', this.options.dir, sha], { cwd: mirror })
+      await this.pinGitDir(mirror)
       await this.configureCheckout()
       return
     }
     await this.run(['fetch', '--depth', '1', '--quiet', mirror, sha])
+  }
+
+  /**
+   * Finds the worktree's git directory while only the worker has written to the worktree,
+   * and holds every later command to it. The worktree's `.git` is a file naming that
+   * directory, so the sandbox's read-only `.git` mount does not cover it, and a test that
+   * replaced it would have `commit` and `push` (and the installation token) answer to a
+   * repository and a config of its own making. Fails closed when the directory is not this
+   * mirror's.
+   */
+  private async pinGitDir(mirror: string): Promise<void> {
+    const pointer = await fs.readFile(path.join(this.options.dir, '.git'), 'utf8').catch(() => '')
+    const named = /^gitdir: (.+)$/m.exec(pointer)?.[1]?.trim()
+    const real = (target: string) => fs.realpath(target).catch(() => null)
+    const home = await real(mirror)
+    const gitDir = named ? await real(path.resolve(this.options.dir, named)) : null
+    if (home === null || gitDir === null || path.dirname(gitDir) !== path.join(home, 'worktrees')) {
+      throw new GitDeniedError("The checkout's git directory is not inside its mirror.")
+    }
+    this.gitDir = gitDir
+  }
+
+  /**
+   * What a git command run on this checkout from outside this class must carry, so it reads
+   * the same repository this class does and not whatever the checkout's `.git` names by then.
+   * Empty before the checkout exists, and where `.git` is a directory the sandbox cannot write.
+   */
+  checkoutEnv(): Record<string, string> {
+    return this.gitDir === null
+      ? {}
+      : { GIT_DIR: this.gitDir, GIT_WORK_TREE: path.resolve(this.options.dir) }
+  }
+
+  /** Hands a path the worker made to the user git runs as. Links are never followed. */
+  private async own(target: string): Promise<void> {
+    if (this.runAs) await fs.lchown(target, this.runAs.uid, this.runAs.gid)
   }
 
   async checkout(sha: string): Promise<void> {
@@ -645,6 +706,8 @@ export class GitWorkspace {
     assertAllowed(args)
 
     const env = gitProcessEnv(options?.cwd ?? this.options.dir)
+    // In the checkout, git is told its repository; it does not look for one.
+    if (options?.cwd === undefined) Object.assign(env, this.checkoutEnv())
 
     if (options?.authenticated) {
       env.GIT_ASKPASS = await this.ensureAskpass()
@@ -655,6 +718,7 @@ export class GitWorkspace {
       cwd: options?.cwd ?? this.options.dir,
       env,
       ...(options?.input === undefined ? {} : { input: options.input }),
+      ...(this.runAs ? { runAs: this.runAs } : {}),
     })
 
     if (result.code !== 0 && !options?.allowedExitCodes?.includes(result.code)) {
@@ -673,6 +737,17 @@ export class GitWorkspace {
     this.mirrorPath = mirror
     return withMirrorLock(mirror, async () => {
       await fs.mkdir(root, { recursive: true })
+      if (this.runAs) {
+        // A mirror an earlier worker filled as root is handed over once. No container is ever
+        // given a mirror, so nothing in it can move while this walks it.
+        const made = await fs.lstat(mirror).catch(() => null)
+        if (made === null) {
+          await fs.mkdir(mirror)
+          await this.own(mirror)
+        } else if (made.uid !== this.runAs.uid) {
+          await chownTree(mirror, this.runAs)
+        }
+      }
       try {
         await fs.access(path.join(mirror, 'HEAD'))
       } catch {
@@ -694,7 +769,9 @@ export class GitWorkspace {
     const info = (await this.run(['rev-parse', '--git-path', 'info'])).stdout.trim()
     const dir = path.resolve(this.options.dir, info)
     await fs.mkdir(dir, { recursive: true })
+    await this.own(dir)
     await fs.appendFile(path.join(dir, 'exclude'), `${SANDBOX_OWNED_PATHS.join('\n')}\n`)
+    await this.own(path.join(dir, 'exclude'))
   }
 
   private async ensureAskpass(): Promise<string> {
@@ -704,6 +781,9 @@ export class GitWorkspace {
     const script = askpassScript()
     const file = path.join(dir, script.filename)
     await fs.writeFile(file, script.body, { mode: 0o700 })
+    // git runs the helper, so the user git runs as has to be able to.
+    await this.own(file)
+    await this.own(dir)
     this.askpassPath = file
 
     return file

@@ -154,7 +154,8 @@ describe('Deep Agents repair', () => {
     const result = await repair.repair(input)
     assert.equal(result.patch, GOOD)
     assert.deepEqual(f.journal.applied, [BAD, GOOD])
-    assert.equal(f.journal.resets, 2)
+    // One before the agent starts, then one after each try.
+    assert.equal(f.journal.resets, 3)
     assert.deepEqual(f.journal.focus, [['sum adds'], ['sum adds']])
     assert.ok(outputs(model).some((text) => text.includes('Expected 6 to equal 5')))
     assert.ok(
@@ -246,7 +247,7 @@ describe('Deep Agents repair', () => {
     await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model, tries: 1 }).repair(
       input,
     )
-    assert.equal(f.journal.resets, 1)
+    assert.equal(f.journal.resets, 2)
     assert.equal(f.journal.focus.length, 0)
     assert.ok(outputs(model).some((text) => text.includes('No sandbox tries left')))
     assert.ok(!outputs(model).some((text) => text.includes(SECRET)))
@@ -282,7 +283,7 @@ describe('Deep Agents repair', () => {
       finalRepair(GOOD),
     ])
     await createDeepRepair(f.bench, f.sandbox, f.recorder, { chatModel: model }).repair(input)
-    assert.equal(f.journal.resets, 2)
+    assert.equal(f.journal.resets, 3)
     assert.equal(f.journal.focus.length, 2)
     assert.ok(!outputs(model).some((text) => text.includes('AssertionError')))
   })

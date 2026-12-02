@@ -115,6 +115,11 @@ export interface SandboxOutcome {
   readonly durationMs?: number
   readonly unverifiedSecurity?: boolean
   readonly oracleStatus?: 'passed' | 'failed' | 'inconclusive' | 'pending' | null
+  /**
+   * The dependency install failed on the unchanged code, so the checks never ran. Set only on
+   * an `error`: it is a statement about the sandbox and the repository, never about a candidate.
+   */
+  readonly baseInstallFailed?: boolean
 }
 
 export interface SandboxProvider {
@@ -137,6 +142,9 @@ export interface SandboxProvider {
    * Installs dependencies now, if they are not already, so a repair can start it beside the
    * agent's first turn instead of waiting for it later. Never throws: a failed install is
    * reported again by the next check.
+   *
+   * Call it on the unchanged code, with no candidate applied. An install that fails here is
+   * then known not to be a candidate's doing, and the checks after it say so.
    */
   prepare?(): Promise<void>
   /**

@@ -610,6 +610,109 @@ describe('sandbox install reuse across candidates', () => {
   })
 })
 
+describe('an install that fails on the unchanged code', () => {
+  const denied: SandboxResult = {
+    ...ok,
+    success: false,
+    exitCode: 1,
+    stdout: '',
+    stderr: "Error: [Errno 13] Permission denied: '/workspace/.adamant-venv'",
+  }
+  const attempt = { attemptNumber: 1, candidateHash: 'hash' }
+  const checking = (results: readonly SandboxResult[], checks: Partial<FailedChecks> = {}) => {
+    const { seen, sandbox } = fakeDocker(results)
+    return {
+      seen,
+      provider: createDockerSandboxProvider({
+        runId: 'run-1',
+        workspacePath: '/tmp/adamant/run-1',
+        installCommand: 'npm ci',
+        testCommand: 'npm test',
+        sandbox,
+        failedChecks: async () => ({ ...NO_FAILED_CHECKS, ...checks }),
+      }),
+    }
+  }
+
+  it('is not held against the candidates checked after it', async () => {
+    const { provider: sandbox } = checking([denied])
+    await sandbox.prepare?.()
+
+    const quick = await sandbox.quickCheck?.({ candidateHash: 'hash' })
+    const full = await sandbox.runValidation(attempt)
+
+    for (const outcome of [quick, full]) {
+      assert.equal(outcome?.verdict, 'error')
+      assert.equal(outcome?.baseInstallFailed, true)
+      assert.match(outcome?.output ?? '', /Errno 13/)
+    }
+  })
+
+  it('stays the candidate’s failure when nothing was installed before the candidate', async () => {
+    const { provider: sandbox } = checking([denied])
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'fail')
+    assert.equal(outcome.baseInstallFailed, undefined)
+  })
+
+  it('stays the candidate’s failure when the install is what CI failed on', async () => {
+    const { provider: sandbox } = checking([denied], { installFailed: true })
+    await sandbox.prepare?.()
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'fail')
+    assert.equal(outcome.baseInstallFailed, undefined)
+  })
+
+  it('is the candidate’s failure once the unchanged code has installed', async () => {
+    const { provider: sandbox } = checking([ok, denied])
+    await sandbox.prepare?.()
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'fail')
+    assert.equal(outcome.baseInstallFailed, undefined)
+  })
+
+  it('stops being the verdict once an install goes through', async () => {
+    const { provider: sandbox } = checking([denied, ok, ok])
+    await sandbox.prepare?.()
+
+    const outcome = await sandbox.runValidation(attempt)
+
+    assert.equal(outcome.verdict, 'pass')
+  })
+})
+
+describe('the repository cache marker', () => {
+  it('is written, and never through a link the install left in its place', async (t) => {
+    if (process.platform === 'win32') return t.skip('needs POSIX links')
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'adamant-marker-test-'))
+    try {
+      const cacheDir = path.join(root, 'cache')
+      const { provider: sandbox } = provider([ok, ok], { cacheDir })
+      await sandbox.runValidation({ attemptNumber: 1, candidateHash: 'a' })
+      assert.match(await fs.readFile(path.join(cacheDir, '.last-used'), 'utf8'), /^\d{4}-/)
+
+      // The cache is mounted writable into the install container, which can do this.
+      const target = path.join(root, 'not-the-cache')
+      await fs.writeFile(target, 'untouched')
+      await fs.rm(path.join(cacheDir, '.last-used'))
+      await fs.symlink(target, path.join(cacheDir, '.last-used'))
+
+      const outcome = await sandbox.runValidation({ attemptNumber: 2, candidateHash: 'b' })
+
+      assert.equal(outcome.verdict, 'pass')
+      assert.equal(await fs.readFile(target, 'utf8'), 'untouched')
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('sandbox checks inside a repair', () => {
   async function checkout(testScript: string) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'adamant-check-test-'))
@@ -890,7 +993,9 @@ describe('sandbox checks inside a repair', () => {
         async () => ({ ...NO_FAILED_CHECKS, commands: [testStep] }),
         'npm ci',
       )
-      assert.equal((await provider.reproduce?.(focus))?.verdict, 'error')
+      const result = await provider.reproduce?.(focus)
+      assert.equal(result?.verdict, 'error')
+      assert.equal(result?.baseInstallFailed, true)
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }

@@ -339,6 +339,9 @@ export function createDeepRepair(
       ]
         .filter(Boolean)
         .join('\n\n')
+      // A candidate the sandbox rejected is still applied. The agent reads the original code,
+      // and the install below has to run on it for its failure to mean anything.
+      await bench.resetToBase()
       // The install runs while the agent investigates, so the first try_patch does not wait for it.
       const prepared = sandbox.prepare?.() ?? Promise.resolve()
       try {
@@ -401,6 +404,8 @@ export interface HealRouteOptions {
   limits?: ProviderLimitStore
   /** The run's checkout, which a CLI provider repairs a worktree of. Absent: no CLI providers. */
   workspacePath?: string
+  /** What git needs set to read that checkout's own repository; see `CliRepairOptions.gitEnv`. */
+  gitEnv?: () => Readonly<Record<string, string>>
   /** Finds a provider's CLI; tests pass their own so the host's installed CLIs do not count. */
   find?: (provider: HealProvider, env: NodeJS.ProcessEnv) => string | null
   /** Desktop heals stay on the CLI. The worker keeps the model-API fallback. */
@@ -425,6 +430,7 @@ export function createHealRepair(
     settings,
     limits,
     workspacePath,
+    gitEnv,
     find,
     cliOnly = false,
     signal,
@@ -484,6 +490,7 @@ export function createHealRepair(
                 model: choice.model,
                 effort: choice.effort,
                 workspacePath,
+                gitEnv,
                 recorder,
                 env,
                 binary,

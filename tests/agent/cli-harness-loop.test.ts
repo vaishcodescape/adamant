@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -484,6 +484,34 @@ describe('the CLI heal loop', () => {
       assert.ok(!result.patch.includes('leftover.ts'))
     } finally {
       await rm(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('reads the repository it is told to, not the one the checkout’s .git names', async () => {
+    const repo = await checkout()
+    const elsewhere = await mkdtemp(path.join(tmpdir(), 'adamant-loop-git-'))
+    try {
+      // The run's repository is kept outside the checkout; what sits at `.git` is someone else's.
+      const gitDir = path.join(elsewhere, 'real.git')
+      await rename(path.join(repo, '.git'), gitDir)
+      execFileSync('git', ['init', '-q'], { cwd: repo })
+      const runner: CliRunner = async (input) => {
+        await writeFile(path.join(input.cwd, 'app.ts'), 'export const sum = (a, b) => a + b\n')
+        return emit(input, stream('Diagnosis: d\nPlan: p'))
+      }
+      const result = await createCliRepair({
+        provider: 'claude',
+        workspacePath: repo,
+        gitEnv: () => ({ GIT_DIR: gitDir, GIT_WORK_TREE: repo }),
+        recorder: createMemoryRecorder(),
+        runner,
+        binary: '/bin/claude',
+      }).repair(request)
+      assert.match(result.patch, /^-export const sum = \(a, b\) => a - b$/m)
+      assert.match(result.patch, /^\+export const sum = \(a, b\) => a \+ b$/m)
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+      await rm(elsewhere, { recursive: true, force: true })
     }
   })
 

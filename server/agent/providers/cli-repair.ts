@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { type HealEffort, type HealProvider } from '@adamant/contract'
+import { sandboxOwner } from '../../sandbox/owner.ts'
 import { LlmTruncatedError, type RepairProvider, type SandboxProvider } from '../deps.ts'
 import { redactText, type RunRecorder } from '../recorder.ts'
 import { describeSources } from '../sources.ts'
@@ -14,14 +15,23 @@ import { PROVIDER_LABEL, ProviderUnavailableError } from './limits.ts'
 const execute = promisify(execFile)
 
 /** Git with no hooks, no system or global config, no prompts, and no filter drivers. */
-async function git(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<string> {
+async function git(
+  cwd: string,
+  args: readonly string[],
+  signal?: AbortSignal,
+  extra: Readonly<Record<string, string>> = {},
+): Promise<string> {
   const env = {
     PATH: process.env.PATH ?? '',
     HOME: process.env.HOME ?? '',
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    ...extra,
   }
+  // Same user as GitWorkspace: a root worker's checkout belongs to the sandbox, and git
+  // refuses a repository another user owns ("dubious ownership") unless it runs as that user.
+  const runAs = sandboxOwner()
   const filters = await disabledFilterArgs(cwd, env, signal)
   const { stdout } = await execute(
     'git',
@@ -41,6 +51,7 @@ async function git(cwd: string, args: readonly string[], signal?: AbortSignal): 
       timeout: 60_000,
       maxBuffer: 4 * 1024 * 1024,
       ...(signal ? { signal } : {}),
+      ...(runAs ? { uid: runAs.uid, gid: runAs.gid } : {}),
     },
   )
   return stdout
@@ -148,6 +159,11 @@ export interface CliRepairOptions {
    * checkout is put back before the repair returns.
    */
   readonly workspacePath: string
+  /**
+   * Set on every git command run on the checkout. The worker names the repository there
+   * (`GIT_DIR`), so git does not go by the checkout's `.git`, which the sandbox can replace.
+   */
+  readonly gitEnv?: (() => Readonly<Record<string, string>>) | undefined
   readonly recorder: RunRecorder
   readonly env?: NodeJS.ProcessEnv
   readonly timeoutMs?: number
@@ -182,10 +198,11 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
   const label = PROVIDER_LABEL[provider]
   const checkout = options.workspacePath
   const signal = options.signal
+  const inCheckout = (args: readonly string[]) => git(checkout, args, signal, options.gitEnv?.())
   const reset = async () => {
     // Back to the commit, keeping ignored files: that is where the install put its output.
-    await git(checkout, ['reset', '--hard', '--quiet', 'HEAD'], signal)
-    await git(checkout, ['clean', '-fdq'], signal)
+    await inCheckout(['reset', '--hard', '--quiet', 'HEAD'])
+    await inCheckout(['clean', '-fdq'])
   }
   return {
     async repair(input) {
@@ -236,7 +253,7 @@ export function createCliRepair(options: CliRepairOptions): RepairProvider {
             resume,
             ...(signal ? { signal } : {}),
             onEvent: feed.onEvent,
-            git: (args) => git(checkout, args, signal),
+            git: inCheckout,
             unrecognised: (message) =>
               new LlmTruncatedError(`${label} stopped with an error: ${redacted(message, 500)}`),
           }).then((result) => {
