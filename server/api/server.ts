@@ -17,6 +17,7 @@ import {
   createGithubInstallRoute,
   createGithubInstallUnavailableRoute,
 } from './routes/githubInstall.ts'
+import { createWebCorsMiddleware } from './cors.ts'
 import { installErrorHandlers } from './errors.ts'
 import { createRunsRoute } from './routes/runs.ts'
 import { createPostgresLimitStore } from './services/providerLimits.ts'
@@ -106,6 +107,8 @@ function apiPoolOptions() {
 export function createServerApp(runStore?: RunApiStore, options: ServerOptions = {}) {
   const app = new Hono()
   installErrorHandlers(app)
+  // Browser SPA on Vercel (and listed origins) may call the API with a Bearer session.
+  app.use('*', createWebCorsMiddleware())
   const url = databaseUrl()
   const directUrl = directDatabaseUrl()
   const database = options.database ?? (url ? createDb(url, apiPoolOptions()) : undefined)

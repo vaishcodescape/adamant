@@ -75,7 +75,10 @@ Electron:
   bridge method is explicit and typed in `@adamant/shared`. Use the `add-ipc-method` skill.
 - Validate arguments in main-process IPC handlers; the renderer can send anything.
 - Don't loosen the Content-Security-Policy in `electron/adamant/index.html` or allow remote code.
-- The renderer does not call the backend directly; main does, and the session token stays in main.
+- The Electron renderer does not call the backend directly; main does, and the session token stays
+  in main. The **web** build (Vercel) is the exception: it may call the hosted API with a Bearer
+  token in `sessionStorage`, and may talk to a loopback host when the desktop app is running.
+  Electron's packaged CSP and IPC rules stay unchanged.
 
 Agent execution and authentication:
 

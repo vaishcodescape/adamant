@@ -1,4 +1,5 @@
 import { desktopBridge } from '@/lib/api/data-client'
+import { installWebBridge } from '@/lib/api/web-bridge'
 import { readBrowserLocalSettings, seedLocalSettings } from '@/lib/persist/local-settings-storage'
 
 /**
@@ -7,6 +8,8 @@ import { readBrowserLocalSettings, seedLocalSettings } from '@/lib/persist/local
  * then is the app (and every store with it) imported.
  */
 async function boot(): Promise<void> {
+  // Outside Electron, the same AdamantApi talks to the hosted API (and a local host when open).
+  installWebBridge()
   const bridge = desktopBridge()
   let snapshot: Record<string, string> = {}
   if (bridge) {
