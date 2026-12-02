@@ -159,7 +159,7 @@ describe('starting CLIs on every platform', () => {
   })
 
   it(
-    'launches the Windows npm Codex app-server without the console-opening wrapper',
+    'launches Windows npm Codex commands without the console-opening wrapper',
     { skip: process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch) },
     async () => {
       const directory = await mkdtemp(join(tmpdir(), 'adamant codex npm-'))
@@ -175,15 +175,17 @@ describe('starting CLIs on every platform', () => {
         await writeFile(join(root, 'bin', 'codex.js'), '')
         await writeFile(join(native, 'package.json'), '{}')
         await writeFile(binary, '')
-        const plan = launchPlan(shim, ['app-server'])
-        assert.deepEqual(
-          { ...plan, command: await realpath(plan.command) },
-          {
-            command: await realpath(binary),
-            args: ['app-server'],
-            env: {},
-          },
-        )
+        const executable = await realpath(binary)
+        for (const args of [
+          ['app-server'],
+          ['exec', '--json', ''],
+          ['login', 'status'],
+          ['--version'],
+        ]) {
+          const plan = launchPlan(shim, args)
+          assert.equal(await realpath(plan.command), executable, args.join(' '))
+          assert.deepEqual(plan.args, args)
+        }
       } finally {
         await rm(directory, { recursive: true, force: true })
       }

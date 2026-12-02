@@ -95,11 +95,9 @@ export function launchPlan(
   }
   // A native binary behind the shim runs as itself.
   if (win32.extname(target).toLowerCase() === '.exe') return { command: target, args, env: {} }
-  // The npm launcher spawns its own console. Starting the app-server directly lets Electron hide it.
-  if (args[0] === 'app-server') {
-    const executable = codexWindowsExecutable(target)
-    if (executable) return { command: executable, args, env: {} }
-  }
+  // Codex's npm launcher creates a new console for its child, even when the launcher is hidden.
+  const executable = codexWindowsExecutable(target)
+  if (executable) return { command: executable, args, env: {} }
   // The shim prefers a node.exe beside it; so does this. Otherwise this process's own runtime:
   // Electron's binary acts as Node when told to, and plain Node ignores the variable.
   const beside = win32.join(win32.dirname(binary), 'node.exe')
