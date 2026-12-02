@@ -3,7 +3,11 @@ import { describe, it } from 'node:test'
 import { type RunSummary } from '@adamant/contract'
 import { createAuthMiddleware } from '../../server/api/middleware/auth.ts'
 import { createRunsRoute } from '../../server/api/routes/runs.ts'
-import { type RunApiStore, UnknownRepositoryError, PublishLocalRunError } from '../../server/api/services/runStore.ts'
+import {
+  type RunApiStore,
+  UnknownRepositoryError,
+  PublishLocalRunError,
+} from '../../server/api/services/runStore.ts'
 
 const session = 'cli-session'
 const userId = '00000000-0000-0000-0000-000000000001'
