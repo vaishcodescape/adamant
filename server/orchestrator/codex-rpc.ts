@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { z } from 'zod'
+import { findCli } from '../agent/providers/cli.ts'
+import { DETACH_FOR_TREE_KILL, killTree, launchPlan } from '../shared/process.ts'
 import { redactSessionText } from './session-redactor.ts'
 
 const RpcId = z.union([z.string().max(256), z.number().safe()])
@@ -60,11 +62,15 @@ export class CodexRpcProcess {
     this.timeoutMs = options.requestTimeoutMs ?? 30_000
     if (!Number.isInteger(this.timeoutMs) || this.timeoutMs < 1 || this.timeoutMs > 60_000)
       throw new Error('Codex request timeout must be 1 to 60000 ms')
-    this.child = spawn(options.executable ?? 'codex', [...(options.args ?? ['app-server'])], {
-      env: options.env ?? process.env,
+    const env = options.env ?? process.env
+    const binary = options.executable ?? findCli('codex', env) ?? 'codex'
+    const plan = launchPlan(binary, options.args ?? ['app-server'])
+    this.child = spawn(plan.command, [...plan.args], {
+      env: { ...env, ...plan.env },
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
-      detached: process.platform !== 'win32',
+      detached: DETACH_FOR_TREE_KILL,
+      windowsHide: true,
     })
     this.exited = new Promise((resolve) => {
       this.child.once('close', () => {
@@ -210,9 +216,20 @@ export class CodexRpcProcess {
 
   private shutdown(): Promise<void> {
     if (this.cleanup) return this.cleanup
-    this.signal('SIGTERM')
+    if (process.platform === 'win32' && !this.hasExited) {
+      // A shim can own a launcher and the app-server underneath it. Stop the tree while its root exists.
+      this.cleanup = killTree(this.child).then(() => this.waitForExit())
+    } else {
+      this.signal('SIGTERM')
+      this.cleanup = this.waitForExit()
+    }
+    void this.cleanup.catch(() => {})
+    return this.cleanup
+  }
+
+  private waitForExit(): Promise<void> {
     const startedAt = Date.now()
-    this.cleanup = new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const poll = setInterval(() => {
         const alive = this.groupExists()
         if (this.hasExited && !alive) {
@@ -226,8 +243,6 @@ export class CodexRpcProcess {
         }
       }, 25)
     })
-    void this.cleanup.catch(() => {})
-    return this.cleanup
   }
 
   private fail(error: Error) {

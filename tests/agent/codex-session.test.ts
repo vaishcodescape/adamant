@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,6 +46,27 @@ const input = (events: HarnessEvent[]) => ({
     events.push(event)
   },
 })
+
+test(
+  'starts a Codex session through a Windows CLI shim',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'adamant codex shim-'))
+    const shim = path.join(directory, 'codex.cmd')
+    let session: HarnessSession | undefined
+    try {
+      await writeFile(shim, `@echo off\r\nnode "${fixture}" %*\r\n`)
+      session = await new CodexSessionHarness({
+        args: [],
+        env: { ...process.env, ADAMANT_CODEX_CLI: shim },
+      }).openSession(settings(directory))
+      assert.equal(session.ref.nativeSessionId, 'native-session')
+    } finally {
+      await session?.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
 
 test('native sessions stream two ordered turns and retain their harness-scoped reference', async () => {
   const f = await setup()

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { runCli } from '../../server/agent/providers/cli.ts'
 import { defaultMaxAgents } from '../../server/orchestrator/settings.ts'
@@ -155,6 +157,38 @@ describe('starting CLIs on every platform', () => {
       'C:\\bin\\claude.exe',
     )
   })
+
+  it(
+    'launches the Windows npm Codex app-server without the console-opening wrapper',
+    { skip: process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch) },
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'adamant codex npm-'))
+      try {
+        const shim = join(directory, 'codex.cmd')
+        const root = join(directory, 'node_modules', '@openai', 'codex')
+        const native = join(root, 'node_modules', '@openai', `codex-win32-${process.arch}`)
+        const triple = process.arch === 'x64' ? 'x86_64-pc-windows-msvc' : 'aarch64-pc-windows-msvc'
+        const binary = join(native, 'vendor', triple, 'bin', 'codex.exe')
+        await mkdir(join(root, 'bin'), { recursive: true })
+        await mkdir(dirname(binary), { recursive: true })
+        await writeFile(shim, NPM_SHIM_V9)
+        await writeFile(join(root, 'bin', 'codex.js'), '')
+        await writeFile(join(native, 'package.json'), '{}')
+        await writeFile(binary, '')
+        const plan = launchPlan(shim, ['app-server'])
+        assert.deepEqual(
+          { ...plan, command: await realpath(plan.command) },
+          {
+            command: await realpath(binary),
+            args: ['app-server'],
+            env: {},
+          },
+        )
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('refuses a shim it cannot read as one, instead of guessing', () => {
     assert.throws(
