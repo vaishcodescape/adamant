@@ -274,12 +274,15 @@ export async function syncGithub(
                       ...(upgradeDiff ? { upgradeDiff } : {}),
                       repository: `${repo.owner}/${repo.name}`,
                     })
-                    await store.markFindingFixing?.(vuln.findingId, queued)
                   }
                   return queued
                 })
 
                 if (securityRunId) {
+                  // After the commit: the store writes on its own connection, which could not
+                  // see the run inside the transaction, so the update failed its foreign key,
+                  // rolled the run back, and no automatic vulnerability heal ever started.
+                  await store.markFindingFixing?.(vuln.findingId, securityRunId)
                   report.queued.push(securityRunId)
                   allowedSlots -= 1
                 }
