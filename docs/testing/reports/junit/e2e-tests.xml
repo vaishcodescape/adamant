@@ -1,0 +1,10 @@
+<testsuites id="" name="" tests="2" failures="0" skipped="0" errors="0" time="32.671567">
+<testsuite name="desktop-app.e2e.ts" timestamp="2026-12-02T21:35:47.707Z" hostname="" tests="1" failures="0" skipped="0" time="15.251" errors="0">
+<testcase name="Electron Desktop App Real Binary E2E › launches securely, enforces contextIsolation/sandbox, renders Auth landing, and keeps keyboard focus reachable" classname="desktop-app.e2e.ts" time="15.251">
+</testcase>
+</testsuite>
+<testsuite name="user-flows.e2e.ts" timestamp="2026-12-02T21:35:47.707Z" hostname="" tests="1" failures="0" skipped="0" time="13.408" errors="0">
+<testcase name="Electron Desktop App End-to-End User Flows › signs in, dismisses onboarding, navigates History -&gt; Heal HITL approval, updates Settings, and signs out" classname="user-flows.e2e.ts" time="13.408">
+</testcase>
+</testsuite>
+</testsuites>
