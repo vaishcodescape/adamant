@@ -106,7 +106,7 @@ describe('heal model configuration', () => {
       assert.equal(claude?.reason, undefined)
       assert.deepEqual(
         claude?.models.map((model) => model.id),
-        ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+        ['claude-opus-5-5', 'claude-fable-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
       )
     } finally {
       await rm(home, { recursive: true, force: true })
