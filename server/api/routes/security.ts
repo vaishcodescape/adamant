@@ -406,14 +406,25 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       vulnerabilityRepair = parsed.data
     }
 
-    const queued = await deps.webhookStore.createQueuedRun({
-      runId: randomUUID(),
-      repositoryId,
-      sourceSha: finding.scannedSha,
-      idempotencyKey,
-      ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
-      ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
-    })
+    const webhookStore = deps.webhookStore
+    const queue = (key: string) =>
+      webhookStore.createQueuedRun({
+        runId: randomUUID(),
+        repositoryId,
+        sourceSha: finding.scannedSha,
+        idempotencyKey: key,
+        ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
+        ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
+      })
+    let queued = await queue(idempotencyKey)
+    let refusal = queued ? null : await explainQueueRefusal(db, repositoryId, idempotencyKey)
+    // The finding's last heal failed and gave the finding back, but that run still owns the key:
+    // Fix handed back the failed heal, so a finding could never be fixed again at that commit.
+    if (refusal?.kind === 'existing' && DEAD_RUN_STATUSES.includes(refusal.status)) {
+      const retryKey = `${keyBase}:retry:${randomUUID()}`
+      queued = await queue(retryKey)
+      refusal = queued ? null : await explainQueueRefusal(db, repositoryId, retryKey)
+    }
 
     const markFixing = (runId: string) =>
       db
@@ -432,7 +443,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       return c.json({ runId: queued, status: 'queued' }, 201)
     }
 
-    const refusal = await explainQueueRefusal(db, repositoryId, idempotencyKey)
+    if (!refusal) throw new Error('A refused heal has no reason')
     if (refusal.kind === 'existing') {
       // This finding at this commit already has its heal (a second click, say): hand that one back.
       await markFixing(refusal.runId)

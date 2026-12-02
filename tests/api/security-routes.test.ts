@@ -508,4 +508,25 @@ describe('Security API routes: Step 3.5', () => {
     assert.equal(queued.length, 0, 'no second heal of the same package')
     assert.equal(updates[0]?.runId, EXISTING_RUN_ID)
   })
+
+  it('POST starts a new heal for a finding whose failed heal gave it back, not the failed one', async () => {
+    // The failed heal reopened the finding (open, no run), but still owns its idempotency key.
+    const { db } = fakeDb([
+      [findingRow()],
+      [findingRow()],
+      [{ total: 0 }],
+      [{ id: EXISTING_RUN_ID, status: 'failed' }],
+    ])
+    let calls = 0
+    const { store, queued } = fakeWebhookStore((runId) => (++calls === 1 ? null : runId))
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 201)
+    const body = (await res.json()) as { runId: string }
+    assert.notEqual(body.runId, EXISTING_RUN_ID)
+    assert.equal(queued.length, 2)
+    assert.ok(queued[1]?.idempotencyKey.startsWith(`security:${FINDING_ID}:${SHA}:retry:`))
+  })
 })
