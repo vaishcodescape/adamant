@@ -19,7 +19,7 @@ import {
   type TaskContext,
   TaskOutput,
 } from './contract.ts'
-import { createTaskWorkspace, localGit } from './repository.ts'
+import { checkoutTaskWorkspace, localGit } from './repository.ts'
 
 const RULES = `You are Adamant's coding agent in this checkout. It is an isolated snapshot of one commit; uncommitted work in the user's checkout is not here.
 Follow the access line in the task. When it forbids edits, investigate and answer. When it allows edits, make the smallest complete change that does what was asked, matching the surrounding code. Do not refactor or add files the request does not need.
@@ -167,16 +167,13 @@ export class CliAgentHarness implements AgentHarness {
       )
     }
     const sha = context.workflow.baseSha
-    const workspace = await createTaskWorkspace(
+    const workspace = await checkoutTaskWorkspace(
       context.repository.path,
       this.options.workspaceRoot,
       context.task.id,
       sha,
       context.signal,
     )
-    // The workspace is a no-checkout snapshot, and a retry may find an earlier attempt's edits.
-    await localGit(workspace, ['reset', '--quiet', '--hard', sha], context.signal)
-    await localGit(workspace, ['clean', '-fdqx'], context.signal)
     const startedAt = Date.now()
     const feed = taskFeed(context)
     const commandTools = sandboxCommands(context.task.prompt)
@@ -228,12 +225,15 @@ export class CliAgentHarness implements AgentHarness {
       })
     } finally {
       await feed.flush()
-      await context.audit('agent.run', {
-        provider,
-        transport: 'cli',
-        model: context.task.model ?? this.options.model ?? 'default',
-        durationMs: Date.now() - startedAt,
-      })
+      // A failed event write must not discard the turn the CLI already finished.
+      await context
+        .audit('agent.run', {
+          provider,
+          transport: 'cli',
+          model: context.task.model ?? this.options.model ?? 'default',
+          durationMs: Date.now() - startedAt,
+        })
+        .catch(() => undefined)
     }
   }
 }

@@ -69,6 +69,7 @@ function fakeHost(
     repositories?: Array<{ id: string; path: string }>
     latest?: string | null
     status?: 'running' | 'succeeded'
+    summary?: string
     failStartOnce?: boolean
     startError?: string
     forgotten?: string
@@ -109,7 +110,10 @@ function fakeHost(
               task(1, 'perf-hot-paths', 'succeeded'),
               task(2, 'perf-io', 'succeeded'),
               status === 'succeeded'
-                ? task(3, 'perf-ranker', 'succeeded', { summary: report, patch: '' })
+                ? task(3, 'perf-ranker', 'succeeded', {
+                    summary: options.summary ?? report,
+                    patch: '',
+                  })
                 : task(3, 'perf-ranker', 'running'),
             ],
             startedAt: 1_000,
@@ -220,6 +224,49 @@ describe('performance scan reader', () => {
     assert.equal(scan.finishedAt, null)
     assert.deepEqual(scan.findings, [])
     assert.equal(scan.error, null)
+  })
+
+  it('reads a finished report wrapped in prose, and does not call an unreadable one a clean scan', async () => {
+    const wrapped = `I looked at {cpu} costs.\n${report}\nSee {the hot path}.`
+    const readable = await readScan(
+      fakeHost({ latest: SCAN, summary: wrapped }).host,
+      createScanCache(),
+      folder,
+    )
+    assert.equal(readable.state, 'succeeded')
+    assert.equal(readable.error, null)
+    assert.deepEqual(
+      readable.findings.map((finding) => finding.title),
+      ['Query per row'],
+    )
+
+    const unreadable = await readScan(
+      fakeHost({ latest: SCAN, summary: 'I looked at {cpu} and found nothing to report' }).host,
+      createScanCache(),
+      folder,
+    )
+    assert.equal(unreadable.state, 'failed')
+    assert.deepEqual(unreadable.findings, [])
+    assert.match(unreadable.error ?? '', /without a report/)
+  })
+
+  it('does not keep showing a remembered scan after a start that may have committed', async () => {
+    const { host, methods } = fakeHost({
+      latest: NEW_SCAN,
+      failStartOnce: true,
+      startError: 'Repository host request timed out',
+    })
+    const cache = createScanCache()
+    cache.repositoryIds.set(folder.folder, REPO)
+    cache.latestRun.set(folder.folder, SCAN)
+
+    await assert.rejects(startScan(host, cache, folder), /timed out/)
+    assert.deepEqual(methods, ['summary', 'start'])
+
+    methods.length = 0
+    const scan = await readScan(host, cache, folder)
+    assert.equal(scan.runId, NEW_SCAN)
+    assert.deepEqual(methods, ['latestWorkflow', 'summary'])
   })
 
   it('registers an unknown folder, starts a perf: keyed scan and reads only it afterwards', async () => {

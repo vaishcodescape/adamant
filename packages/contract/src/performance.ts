@@ -65,28 +65,94 @@ export function rankPerfFindings(findings: readonly PerfFinding[]): PerfFinding[
     .map(({ finding }) => finding)
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/** A model sometimes returns the report as a JSON string. One extra parse, not a loop. */
+function unwrapJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  const again = parseJson(value)
+  return again === undefined ? value : again
+}
+
+function asFindings(value: unknown): { findings: unknown[] } | null {
+  if (typeof value !== 'object' || value === null || !('findings' in value)) return null
+  const findings = (value as { findings: unknown }).findings
+  return Array.isArray(findings) ? { findings } : null
+}
+
+/**
+ * End index (exclusive) of the object that starts at `start`, ignoring braces inside strings.
+ * Null when the object never closes.
+ */
+function endOfObject(text: string, start: number): number | null {
+  let depth = 0
+  let inString = false
+  let escape = false
+  for (let index = start; index < text.length; index++) {
+    const char = text.charAt(index)
+    if (inString) {
+      if (escape) escape = false
+      else if (char === '\\') escape = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return index + 1
+    }
+  }
+  return null
+}
+
+/**
+ * The report object. The whole summary when it is one; otherwise the last JSON object in it
+ * that has a findings array. An empty list does not replace an earlier report that had some,
+ * and a `{word}` in a sentence is not an object.
+ */
+function reportObject(summary: string): { findings: unknown[] } | null {
+  const direct = asFindings(unwrapJson(parseJson(summary.trim())))
+  if (direct !== null) return direct
+  let chosen: { findings: unknown[] } | null = null
+  for (let start = 0; start < summary.length; start++) {
+    if (summary.charAt(start) !== '{') continue
+    const end = endOfObject(summary, start)
+    if (end === null) continue
+    const parsed = asFindings(unwrapJson(parseJson(summary.slice(start, end))))
+    if (parsed === null) continue
+    if (chosen === null || parsed.findings.length > 0) chosen = parsed
+    start = end - 1
+  }
+  return chosen
+}
+
+/** Impact is matched in lowercase; `High` is the same impact, not a reason to drop the finding. */
+function normalizeImpact(entry: unknown): unknown {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return entry
+  const record = entry as Record<string, unknown>
+  const impact = record.impact
+  if (typeof impact !== 'string') return entry
+  const lowered = impact.trim().toLowerCase()
+  return lowered === impact ? entry : { ...record, impact: lowered }
+}
+
 /**
  * Reads the ranker's report out of its summary: the JSON object, even when the model wrapped it
  * in a fence or a sentence. Findings that do not validate are dropped one by one; null when there
  * is no report at all.
  */
 export function parsePerfReport(summary: string): PerfFinding[] | null {
-  const start = summary.indexOf('{')
-  const end = summary.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(summary.slice(start, end + 1))
-  } catch {
-    return null
-  }
-  const findings =
-    typeof parsed === 'object' && parsed !== null && 'findings' in parsed
-      ? (parsed as { findings: unknown }).findings
-      : null
+  const findings = reportObject(summary)?.findings ?? null
   if (!Array.isArray(findings)) return null
   const valid = findings.flatMap((entry) => {
-    const finding = PerfFindingSchema.safeParse(entry)
+    const finding = PerfFindingSchema.safeParse(normalizeImpact(entry))
     return finding.success ? [finding.data] : []
   })
   const seen = new Set<string>()

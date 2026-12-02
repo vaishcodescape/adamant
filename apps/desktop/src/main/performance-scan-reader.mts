@@ -137,10 +137,13 @@ async function scanOf(
   const ranker = found.tasks.find((task) => task.name === RANKER)
   const findings = ranker?.output ? parsePerfReport(ranker.output.summary) : null
   const failed = found.tasks.find((task) => task.status === 'failed')
-  const state = found.workflow.status
+  // `succeeded` with no findings is what the panel shows as a clean scan. An unreadable report
+  // is not that: keep the workflow's own failure, and surface a missing report as one too.
+  let state = found.workflow.status
   let error: string | null = null
   if (state === 'failed') error = failed?.error ?? 'The scan failed.'
   else if (state === 'succeeded' && findings === null) {
+    state = 'failed'
     error = 'The scan finished without a report Adamant could read.'
   }
   return {
@@ -228,9 +231,15 @@ export async function startScan(
   } catch (error) {
     // A remembered id the host no longer knows (its database was reset, say): look it up again.
     // Only on that error, so a lost response to a start that did commit never starts a second scan.
-    if (!isNotFound(error) || !cache.repositoryIds.has(target.folder)) throw error
-    forget(cache, target.folder)
-    started = await start()
+    // Any other failure drops the remembered run: the start may have committed, and the next read
+    // has to ask which scan is newest instead of showing the old one for the rest of the session.
+    if (isNotFound(error) && cache.repositoryIds.has(target.folder)) {
+      forget(cache, target.folder)
+      started = await start()
+    } else {
+      cache.latestRun.delete(target.folder)
+      throw error
+    }
   }
   cache.latestRun.set(target.folder, started.id)
   return scanOf(host, started.id, target.headSha)

@@ -7,13 +7,28 @@ if (!directory || !process.parentPort) throw new Error('Desktop host must be lau
 const parent = process.parentPort
 /** The only variables the app may change in a running host: the credentials its runs use. */
 const SETTABLE_ENV = new Set(['CURSOR_API_KEY', 'OPENROUTER_API_KEY'])
+
+/**
+ * `process.exit` drops a message still queued on the parent port. The client would then see only
+ * the exit and restart a configuration that cannot succeed.
+ */
+function exitAfterFatal(error?: string): void {
+  parent.postMessage({
+    fatal: true,
+    ...(error === undefined ? {} : { error }),
+  })
+  setImmediate(() => process.exit(1))
+}
+
 async function start() {
   const { localHostSettings } = await import('../../../../server/orchestrator/settings.ts')
   const host = await createLocalHost({
     ...(await localHostSettings(process.env, path.join(directory ?? '', 'orchestrator'))),
     onError: () => {
-      parent.postMessage({ fatal: true })
-      process.exit(1)
+      // A dropped database connection or a failed schedule is recoverable: the next process
+      // requeues tasks left running. fatal would stop the client restarting, and every later
+      // prompt would fail until the app itself was restarted.
+      setImmediate(() => process.exit(1))
     },
   })
   let stopping = false
@@ -55,12 +70,7 @@ async function start() {
   parent.postMessage({ ready: true })
 }
 void start().catch((error: unknown) => {
-  parent.postMessage({
-    fatal: true,
-    error: redactText(error instanceof Error ? error.message : 'Local host startup failed').slice(
-      0,
-      500,
-    ),
-  })
-  process.exit(1)
+  exitAfterFatal(
+    redactText(error instanceof Error ? error.message : 'Local host startup failed').slice(0, 500),
+  )
 })

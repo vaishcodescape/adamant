@@ -454,17 +454,19 @@ describe('Phase B — CWE-22 Scanner Integration', () => {
       }),
       select: () => ({
         from: () => ({
-          where: () => ({
-            limit: () =>
-              Promise.resolve([
-                {
-                  id: 'repo-1',
-                  installationId: 'inst-1',
-                  owner: 'acme',
-                  name: 'eval',
-                  defaultBranch: 'main',
-                },
-              ]),
+          innerJoin: () => ({
+            where: () => ({
+              limit: () =>
+                Promise.resolve([
+                  {
+                    id: 'repo-1',
+                    githubInstallationId: 4242,
+                    owner: 'acme',
+                    name: 'eval',
+                    defaultBranch: 'main',
+                  },
+                ]),
+            }),
           }),
         }),
       }),

@@ -294,4 +294,198 @@ jobs:
     assert.equal(checks.isDeploy, undefined)
     assert.equal(checks.environment, undefined)
   })
+
+  it('does not treat a shorter job as the matrix title of a different job', async () => {
+    const yaml = `
+jobs:
+  test:
+    environment: production
+    steps:
+      - name: Unit
+        env:
+          TOKEN: \${{ secrets.TOKEN }}
+        run: ./deploy.sh
+  suite:
+    name: test (unit)
+    steps:
+      - name: Unit
+        run: npm test
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'test (unit)', step: 'Unit' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.environment, undefined)
+    assert.deepEqual(checks.blocked, [])
+    assert.equal(checks.commands[0]?.script, 'npm test')
+  })
+
+  it('keeps a sibling deploy step off a test whose job name is an expression', async () => {
+    const yaml = `
+jobs:
+  ship:
+    environment: production
+    steps:
+      - name: Test
+        env:
+          TOKEN: \${{ secrets.TOKEN }}
+        run: ./upload.sh
+  unit:
+    name: \${{ matrix.os }} tests
+    steps:
+      - name: Test
+        run: npm test
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'ubuntu tests', step: 'Test' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.environment, undefined)
+    assert.deepEqual(checks.blocked, [])
+    assert.equal(checks.commands[0]?.script, 'npm test')
+  })
+
+  it("uses the failed job's own environment when its name is an expression", async () => {
+    const yaml = `
+jobs:
+  unit:
+    name: \${{ matrix.os }} tests
+    environment: staging
+    steps:
+      - name: Test
+        run: npm test
+  ship:
+    environment: production
+    steps:
+      - name: Upload
+        env:
+          TOKEN: \${{ secrets.TOKEN }}
+        run: ./upload.sh
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'ubuntu tests', step: 'Test' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, true)
+    assert.equal(checks.environment, 'staging')
+    assert.deepEqual(checks.blocked, [])
+    assert.equal(checks.commands[0]?.script, 'npm test')
+  })
+
+  it('does not take a sibling environment when two expression names match the title', async () => {
+    const yaml = `
+jobs:
+  unit:
+    name: \${{ matrix.os }} tests
+    steps:
+      - name: Test
+        run: npm test
+  ship:
+    name: \${{ matrix.region }} tests
+    environment: production
+    steps:
+      - name: Test
+        env:
+          TOKEN: \${{ secrets.TOKEN }}
+        run: ./deploy.sh
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'ubuntu tests', step: 'Test' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.environment, undefined)
+    assert.deepEqual(checks.blocked, [])
+    assert.equal(checks.commands[0]?.script, 'npm test')
+  })
+
+  it('spots a deploy whose job name is only an expression', async () => {
+    const yaml = `
+jobs:
+  release:
+    name: \${{ inputs.target }}
+    environment: production
+    steps:
+      - name: Build
+        run: npm run build
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'production', step: 'Build' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, true)
+    assert.equal(checks.environment, 'production')
+    assert.deepEqual(checks.blocked, [])
+    assert.equal(checks.commands[0]?.script, 'npm run build')
+  })
+
+  it('repairs a build in a deploy job whose name is an expression and blocks its ship step', async () => {
+    const yaml = `
+jobs:
+  release:
+    name: Deploy \${{ matrix.site }}
+    environment: production
+    steps:
+      - name: Build
+        run: npm run build
+      - name: Ship
+        env:
+          TOKEN: \${{ secrets.TOKEN }}
+        run: ./ship.sh
+`
+    const read = reading(yaml)
+    const build = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'Deploy web', step: 'Build' }],
+      read,
+    )
+    assert.equal(build.isDeploy, true)
+    assert.equal(build.environment, 'production')
+    assert.deepEqual(build.blocked, [])
+    assert.equal(build.commands[0]?.script, 'npm run build')
+    assert.deepEqual(build.deployWorkflow, {
+      path: '.github/workflows/ci.yml',
+      name: null,
+    })
+
+    const ship = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'Deploy web', step: 'Ship' }],
+      read,
+    )
+    assert.equal(ship.isDeploy, true)
+    assert.equal(ship.environment, 'production')
+    assert.deepEqual(ship.commands, [])
+    assert.match(ship.blocked[0] ?? '', /needs CI secrets/)
+  })
+
+  it('does not let a nameless expression job steal a matrix test', async () => {
+    const yaml = `
+jobs:
+  build:
+    name: Test on node
+    strategy:
+      matrix:
+        node: [20]
+    steps:
+      - name: Unit
+        run: npm run unit
+  other:
+    name: \${{ matrix.os }}
+    environment: production
+    steps:
+      - name: Unit
+        env:
+          TOKEN: \${{ secrets.TOKEN }}
+        run: ./deploy.sh
+`
+    const checks = await commandsForFailedSteps(
+      [{ workflowPath: '.github/workflows/ci.yml', job: 'Test on node (20)', step: 'Unit' }],
+      reading(yaml),
+    )
+    assert.equal(checks.isDeploy, undefined)
+    assert.equal(checks.environment, undefined)
+    assert.deepEqual(checks.blocked, [])
+    assert.equal(checks.commands[0]?.script, 'npm run unit')
+  })
 })

@@ -38,7 +38,7 @@ import { GITHUB_SYNC_JOB, GITHUB_SYNC_TASK } from '../api/services/jobs.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
-import { type GitProvider, type SandboxProvider } from '../agent/deps.ts'
+import { type GitProvider, type PullRequestRef, type SandboxProvider } from '../agent/deps.ts'
 import { deleteExpiredOAuthStates } from '../api/services/authService.ts'
 import { installationProblems, webhookProblems } from './doctor.ts'
 import {
@@ -307,7 +307,8 @@ export function initialState(
           candidatePatch: null,
           lastAttemptFailure: null,
         }),
-    // A pass deferred for the sandbox left a candidate it never tested. It is tested as the same
+    // A pass deferred for the sandbox left a candidate it never tested. A pass that already
+    // succeeded, then died before its pull request, is the same shape. Either is tested as the
     // attempt it was made in, so the wait spends no attempt and no repair.
     ...(untested ? { attemptNumber: untested.attemptNumber - 1 } : {}),
     untestedCandidate: untested ?? null,
@@ -718,6 +719,25 @@ export async function graphStep(
       })
       return
     }
+    // An open pull request on this run's branch was opened by an earlier pass that died before
+    // the publication row was written. Repairing again would push a new commit onto the branch
+    // that pull request already shows. A conflict repair is the exception: it is meant to push
+    // onto the pull request it repairs. The lookup runs only when an earlier attempt exists, so
+    // a first heal does not pay for it.
+    const openPr = await openPullRequestForRetry(runId, executionRun, tools.git, helpers.logger)
+    if (openPr) {
+      await tools.recorder.audit('run.awaiting_review', {
+        prNumber: openPr.number,
+        prUrl: openPr.url,
+        reason: 'recovered_existing_pr',
+      })
+      await deps.markFinished(runId, 'awaiting_hitl', undefined, activeLease)
+      helpers.logger.info('graph_step: run already has an open pull request; awaiting review', {
+        runId,
+        prNumber: openPr.number,
+      })
+      return
+    }
     const checkpointer = deps.checkpointer
     const autoMerge = deps.autoMerge
     const isStopped = deps.isStopped
@@ -777,7 +797,7 @@ export async function graphStep(
       },
     )
     const finalState = await graph.invoke(
-      initialState(executionRun, untestedOf(payload), {
+      initialState(executionRun, carriedCandidate(executionRun, payload), {
         ...(preHealReproductionSummary ? { reproduction: preHealReproductionSummary } : {}),
       }),
       {
@@ -908,6 +928,55 @@ function deferralsOf(payload: unknown): number {
       ? payload.deferrals
       : 0
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+}
+
+/**
+ * An earlier pass of this run already opened `adamant/{runId}` and then died before recording
+ * the publication. Null when there is nothing to recover, the lookup fails, or this is a
+ * conflict repair (those push onto the pull request they repair).
+ */
+async function openPullRequestForRetry(
+  runId: string,
+  run: HealRun,
+  git: GitProvider,
+  logger: GraphStepHelpers['logger'],
+): Promise<PullRequestRef | null> {
+  if (!run.previous || run.kind === 'conflict') return null
+  const findPr = git.findPr
+  if (!findPr) return null
+  try {
+    const existing = await findPr(`adamant/${runId}`)
+    return existing?.state === 'open' ? existing : null
+  } catch {
+    // A failed lookup must not fail the heal, and the error can carry repository text.
+    logger.info('graph_step could not look up an existing pull request; continuing the heal', {
+      runId,
+    })
+    return null
+  }
+}
+
+/**
+ * The candidate this attempt should test without calling a model. A payload candidate was never
+ * tested and wins. Otherwise a patch the sandbox already passed is tested again, so a worker
+ * that died before the pull request does not pay for a new repair or push a different diff.
+ */
+function carriedCandidate(run: HealRun, payload: unknown): UntestedCandidate | undefined {
+  return untestedOf(payload) ?? passedCandidate(run)
+}
+
+function passedCandidate(run: HealRun): UntestedCandidate | undefined {
+  const previous = run.previous
+  if (!previous || previous.outcome !== 'success') return undefined
+  const patch = previous.patch
+  if (patch === null || patch.trim().length === 0) return undefined
+  if (!Number.isInteger(previous.attemptNumber) || previous.attemptNumber < 1) return undefined
+  return {
+    attemptNumber: previous.attemptNumber,
+    patch,
+    diagnosis: null,
+    plan: null,
+  }
 }
 
 /** The candidate a deferred pass could not test, if the job carries a well-formed one. */

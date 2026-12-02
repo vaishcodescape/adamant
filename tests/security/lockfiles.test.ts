@@ -258,6 +258,15 @@ describe('readRepoLockfile', () => {
     assert.equal(manifest?.format, 'pnpm')
   })
 
+  it('keeps pnpm-lock.yaml when package-lock.json cannot be read', async () => {
+    const manifest = await readRepoLockfile(async (path) => {
+      if (path === 'package-lock.json') throw new Error('GitHub GET package-lock.json failed: 500')
+      if (path === 'pnpm-lock.yaml') return fixture('pnpm-lock-v9.yaml')
+      return null
+    })
+    assert.equal(manifest?.format, 'pnpm')
+  })
+
   it('falls back to package-lock.json when pnpm-lock.yaml is absent', async () => {
     const files: Record<string, string> = {
       'package-lock.json': fixture('package-lock-v3.json'),
