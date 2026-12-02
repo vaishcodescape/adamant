@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { constants as osConstants, setPriority } from 'node:os'
 // Shims exist only on Windows, so their paths follow Windows rules wherever this is tested.
 import { win32 } from 'node:path'
@@ -19,6 +20,7 @@ export interface LaunchPlan {
 }
 
 const SHIM = /\.(?:cmd|bat)$/i
+const CODEX_NPM_ENTRY = /\\@openai\\codex\\bin\\codex\.js$/i
 
 /**
  * The script an npm or pnpm Windows shim (`codex.cmd`, `claude.cmd`) runs, or null when the file
@@ -43,11 +45,35 @@ export function shimTarget(shimPath: string, text: string): string | null {
   return null
 }
 
+function codexWindowsExecutable(target: string): string | undefined {
+  if (!CODEX_NPM_ENTRY.test(target)) return
+  const arch = process.arch
+  if (arch !== 'x64' && arch !== 'arm64') return
+  let entry: string
+  try {
+    entry = realpathSync(target)
+  } catch {
+    return
+  }
+  const root = win32.dirname(win32.dirname(entry))
+  let nativeRoot = root
+  try {
+    nativeRoot = win32.dirname(
+      createRequire(entry).resolve(`@openai/codex-win32-${arch}/package.json`),
+    )
+  } catch {
+    // The npm launcher also supports distributions with the executable bundled beside its script.
+  }
+  const triple = arch === 'x64' ? 'x86_64-pc-windows-msvc' : 'aarch64-pc-windows-msvc'
+  const executable = win32.join(nativeRoot, 'vendor', triple, 'bin', 'codex.exe')
+  if (existsSync(executable)) return executable
+}
+
 /**
  * How to run `binary` with `args`. Everywhere but Windows that is the binary itself. On Windows an
  * npm shim cannot be spawned without a shell (Node refuses `.cmd` with EINVAL since 20.12), and
- * through `cmd.exe` an argument such as a prompt could be read as shell syntax, so the script the
- * shim wraps is run with Node directly, with the arguments passed exactly as given.
+ * through `cmd.exe` an argument such as a prompt could be read as shell syntax. Run the executable
+ * or script behind the shim directly, with the arguments passed exactly as given.
  */
 export function launchPlan(
   binary: string,
@@ -69,6 +95,11 @@ export function launchPlan(
   }
   // A native binary behind the shim runs as itself.
   if (win32.extname(target).toLowerCase() === '.exe') return { command: target, args, env: {} }
+  // The npm launcher spawns its own console. Starting the app-server directly lets Electron hide it.
+  if (args[0] === 'app-server') {
+    const executable = codexWindowsExecutable(target)
+    if (executable) return { command: executable, args, env: {} }
+  }
   // The shim prefers a node.exe beside it; so does this. Otherwise this process's own runtime:
   // Electron's binary acts as Node when told to, and plain Node ignores the variable.
   const beside = win32.join(win32.dirname(binary), 'node.exe')

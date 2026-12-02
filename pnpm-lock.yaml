@@ -416,6 +416,9 @@ importers:
       chai:
         specifier: ^6.3.0
         version: 6.3.0
+      graphile-worker:
+        specifier: ^0.18.0
+        version: 0.18.0(typescript@6.0.3)
       jsdom:
         specifier: ^31.0.1
         version: 31.0.1(@noble/hashes@2.4.0)

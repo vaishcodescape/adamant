@@ -142,7 +142,7 @@ export async function runWorkspaceEdit(input: {
       })
       const env = cliEnvironment('codex', process.env, full)
       if (process.env.CODEX_HOME) env.CODEX_HOME = process.env.CODEX_HOME
-      const harness = new CodexSessionHarness({ env, fullAccess: full })
+      const harness = new CodexSessionHarness({ executable: input.binary, env, fullAccess: full })
       const limits = new AbortController()
       const stop = () => limits.abort()
       signal.addEventListener('abort', stop)

@@ -19,6 +19,7 @@ import {
   readConcurrency,
   readSandboxCacheMaxAgeMs,
   readSandboxCacheRoot,
+  readWorkerDatabaseUrl,
   readWorkspaceRoot,
   syncStep,
   type GraphStepDependencies,
@@ -734,6 +735,20 @@ describe('worker', () => {
     for (const bad of ['0', '-1', '1.5', 'many']) {
       assert.equal(readConcurrency({ ADAMANT_WORKER_CONCURRENCY: bad }), 2, bad)
     }
+  })
+
+  it('uses a direct database session for Graphile Worker notifications', () => {
+    const pooled = 'postgres://worker@ep-test-pooler.example.test/adamant'
+    const direct = 'postgres://worker@ep-test.example.test/adamant'
+    const explicit = 'postgres://worker@db.example.test/adamant'
+    const local = 'postgres://worker@localhost/adamant'
+    assert.equal(readWorkerDatabaseUrl({ NEON_DATABASE_URL: pooled }), direct)
+    assert.equal(
+      readWorkerDatabaseUrl({ NEON_DATABASE_URL: pooled, NEON_DATABASE_URL_UNPOOLED: explicit }),
+      explicit,
+    )
+    assert.equal(readWorkerDatabaseUrl({ DATABASE_URL: local }), local)
+    assert.equal(readWorkerDatabaseUrl({}), undefined)
   })
 
   it('puts worktrees where the sandbox host can mount them when configured', () => {
