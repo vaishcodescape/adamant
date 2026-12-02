@@ -1,4 +1,4 @@
-import { databaseUrl } from '../db/url.ts'
+import { databaseUrl, directDatabaseUrl } from '../db/url.ts'
 import { randomUUID } from 'node:crypto'
 import {
   ConflictRepairSchema,
@@ -13,7 +13,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { type BaseCheckpointSaver } from '@langchain/langgraph-checkpoint'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
-import { run } from 'graphile-worker'
+import { parseCronItem, parseCrontab, run } from 'graphile-worker'
 import { LEFTOVER_MAX_AGE_MS, removeStaleDirs } from './leftovers.ts'
 import { evictStaleCaches, warmSandboxImage } from './sandbox-provider.ts'
 import {
@@ -34,6 +34,7 @@ import {
 } from '../agent/sandbox-unavailable.ts'
 import { createPostgresLimitStore } from '../api/services/providerLimits.ts'
 import { finalRunReason, publicRunReason, RunStoppedError } from '../agent/public-errors.ts'
+import { GITHUB_SYNC_JOB, GITHUB_SYNC_TASK } from '../api/services/jobs.ts'
 import { type AgentState } from '../agent/state.ts'
 import { createPostgresWebhookStore } from '../api/services/webhookStore.ts'
 import { type RunRecorder } from '../agent/recorder.ts'
@@ -215,6 +216,12 @@ const DEFAULT_CONCURRENCY = 2
 export function readConcurrency(env = process.env): number {
   const value = Number(env.ADAMANT_WORKER_CONCURRENCY ?? DEFAULT_CONCURRENCY)
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_CONCURRENCY
+}
+
+export function readWorkerDatabaseUrl(env = process.env): string | undefined {
+  // Graphile Worker needs a session connection for LISTEN. A normal Postgres URL
+  // can already be direct, even without a separate unpooled environment variable.
+  return directDatabaseUrl(env) ?? databaseUrl(env)
 }
 
 /**
@@ -1010,8 +1017,6 @@ export async function syncStep(
   for (const error of report.errors) helpers.logger.info(`GitHub sync: ${error}`)
 }
 
-/** One job at a time: the API's on-demand request and the minute tick share this key. */
-const SYNC_JOB = { jobKey: 'sync_github', jobKeyMode: 'preserve_run_at', maxAttempts: 1 } as const
 const SWEEP_JOB = {
   jobKey: 'sweep_hitl_publishing',
   jobKeyMode: 'preserve_run_at',
@@ -1254,7 +1259,7 @@ function isRetry(helpers: GraphStepHelpers): boolean {
 }
 
 async function main() {
-  const connectionString = databaseUrl()
+  const connectionString = readWorkerDatabaseUrl()
 
   if (!connectionString) {
     throw new Error('NEON_DATABASE_URL is required to start @adamant/worker')
@@ -1350,18 +1355,22 @@ async function main() {
   const runner = await run({
     pgPool: db.$client,
     concurrency,
-    crontab: [
-      '0 * * * * cleanup_oauth_states',
-      '*/15 * * * * reap_abandoned_runs',
+    parsedCronItems: [
       // Catches what webhooks missed: unbound installs and red builds.
-      '* * * * * sync_github ?jobKey=sync_github&jobKeyMode=preserve_run_at&max=1',
-      // Scans repositories daily for dependency vulnerabilities.
-      '0 2 * * * security_scan ?jobKey=security_scan&jobKeyMode=preserve_run_at&max=1',
-      // A claim older than ten minutes belongs to a worker that is gone.
-      '* * * * * sweep_hitl_publishing ?jobKey=sweep_hitl_publishing&jobKeyMode=preserve_run_at&max=1',
-      // Sweeps expired worker leases and reclaims or fails runs.
-      '* * * * * reclaim_expired_leases ?jobKey=reclaim_expired_leases&jobKeyMode=preserve_run_at&max=1',
-    ].join('\n'),
+      parseCronItem({ match: '* * * * *', task: GITHUB_SYNC_TASK, options: GITHUB_SYNC_JOB }),
+      ...parseCrontab(
+        [
+          '0 * * * * cleanup_oauth_states',
+          '*/15 * * * * reap_abandoned_runs',
+          // Scans repositories daily for dependency vulnerabilities.
+          '0 2 * * * security_scan ?jobKey=security_scan&jobKeyMode=preserve_run_at&max=1',
+          // A claim older than ten minutes belongs to a worker that is gone.
+          '* * * * * sweep_hitl_publishing ?jobKey=sweep_hitl_publishing&jobKeyMode=preserve_run_at&max=1',
+          // Sweeps expired worker leases and reclaims or fails runs.
+          '* * * * * reclaim_expired_leases ?jobKey=reclaim_expired_leases&jobKeyMode=preserve_run_at&max=1',
+        ].join('\n'),
+      ),
+    ],
     taskList: {
       graph_step: async (payload, helpers) => {
         await graphStep(payload, helpers, deps)
@@ -1404,7 +1413,7 @@ async function main() {
         })
         if (outcome) helpers.logger.info('conflict request answered', { ...outcome })
       },
-      sync_github: async (_payload, helpers) => {
+      [GITHUB_SYNC_TASK]: async (_payload, helpers) => {
         await syncStep(helpers, { github, store: syncStore })
       },
       sweep_hitl_publishing: async (_payload, helpers) => {
@@ -1449,7 +1458,7 @@ async function main() {
     },
   })
   // Whatever happened while the worker was down is read now, not a minute from now.
-  await runner.addJob('sync_github', {}, SYNC_JOB)
+  await runner.addJob(GITHUB_SYNC_TASK, {}, GITHUB_SYNC_JOB)
   await runner.addJob('sweep_hitl_publishing', {}, SWEEP_JOB)
 
   console.log(`@adamant/worker connected and waiting for jobs (concurrency ${concurrency})`)

@@ -15,15 +15,22 @@ export async function ensureJobQueueSchema(connectionString: string): Promise<vo
   await runMigrations({ connectionString })
 }
 
-/**
- * Asks the worker to read installations and red builds from GitHub now, instead of at
- * the next scheduled sync. A pending request absorbs the next one: the key keeps one
- * job queued and `preserve_run_at` stops repeat asks from pushing it back.
- */
+export const GITHUB_SYNC_TASK = 'sync_github'
+// The key coalesces pending requests, while the queue prevents concurrent syncs
+// from taking every worker slot.
+export const GITHUB_SYNC_JOB = {
+  queueName: GITHUB_SYNC_TASK,
+  jobKey: GITHUB_SYNC_TASK,
+  jobKeyMode: 'preserve_run_at',
+  maxAttempts: 1,
+} as const
+
+/** Asks the worker to read installations and red builds before the next scheduled sync. */
 export async function enqueueGithubSync(executor: Executor): Promise<void> {
   await executor.execute(sql`select graphile_worker.add_job(
-    'sync_github', '{}'::json,
-    job_key := 'sync_github', job_key_mode := 'preserve_run_at', max_attempts := 1
+    ${GITHUB_SYNC_TASK}, '{}'::json, queue_name := ${GITHUB_SYNC_JOB.queueName},
+    job_key := ${GITHUB_SYNC_JOB.jobKey}, job_key_mode := ${GITHUB_SYNC_JOB.jobKeyMode},
+    max_attempts := ${GITHUB_SYNC_JOB.maxAttempts}::int
   )`)
 }
 
