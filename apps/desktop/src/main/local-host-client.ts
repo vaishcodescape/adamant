@@ -142,54 +142,68 @@ export class LocalHostClient {
               ? (failedReason ?? 'Repository host is unavailable')
               : 'Repository host restarted; retry the request',
         )
+        if (this.stopped) {
+          finish(new Error('Repository host is stopping'))
+          return
+        }
+        // Swap ready before yielding. A request that arrives before the restart is decided
+        // would otherwise see the old resolved promise and no child.
+        const gate: { resolve: () => void; reject: (error: Error) => void } = {
+          resolve: () => undefined,
+          reject: () => undefined,
+        }
+        const restarted = new Promise<void>((resolveRestart, rejectRestart) => {
+          gate.resolve = resolveRestart
+          gate.reject = rejectRestart
+        })
+        this.abandonRestart = (error) =>
+          gate.reject(error ?? new Error('Repository host is stopping'))
+        this.ready = restarted
+        void restarted.catch(() => undefined)
+        if (!settled) {
+          void restarted.then(
+            () => finish(),
+            (error: unknown) =>
+              finish(error instanceof Error ? error : new Error('Repository host exited')),
+          )
+        }
         // A fatal message can still be in the queue behind this exit. Deciding synchronously
-        // would restart a permanent failure and reject everyone waiting on this attempt.
+        // would restart a permanent failure.
         this.restartTimer = setTimeout(() => {
           if (this.stopped) {
-            finish(new Error('Repository host is stopping'))
+            gate.reject(new Error('Repository host is stopping'))
             return
           }
           if (startupFailed) {
-            finish(new Error(failedReason ?? 'Repository host startup failed'))
+            gate.reject(new Error(failedReason ?? 'Repository host startup failed'))
             return
           }
           // A host that ran a while before failing is a new failure, not part of a crash loop.
           if (Date.now() - this.startedAt > STABLE_MS) this.restarts = 0
           if (this.restarts >= MAX_RESTARTS) {
-            finish(new Error(failedReason ?? 'Repository host exited'))
+            gate.reject(new Error(failedReason ?? 'Repository host exited'))
             return
           }
           this.restarts += 1
           const attempt = this.restarts
-          const restarted = new Promise<void>((resolveRestart, rejectRestart) => {
-            this.abandonRestart = (error) =>
-              rejectRestart(error ?? new Error('Repository host is stopping'))
-            this.restartTimer = setTimeout(() => {
-              if (this.stopped || startupFailed) {
-                rejectRestart(
-                  new Error(
-                    this.stopped
-                      ? 'Repository host is stopping'
-                      : (failedReason ?? 'Repository host startup failed'),
-                  ),
-                )
-                return
-              }
-              this.launch()
-              this.ready.then(resolveRestart, rejectRestart)
-            }, 500 * attempt)
-          })
-          // Requests already waiting on this attempt follow the restart instead of failing
-          // with "Repository host exited" while another process is about to come up.
-          this.ready = restarted
-          void restarted.catch(() => undefined)
-          if (!settled) {
-            void restarted.then(
-              () => finish(),
+          this.restartTimer = setTimeout(() => {
+            if (this.stopped || startupFailed) {
+              gate.reject(
+                new Error(
+                  this.stopped
+                    ? 'Repository host is stopping'
+                    : (failedReason ?? 'Repository host startup failed'),
+                ),
+              )
+              return
+            }
+            this.launch()
+            this.ready.then(
+              () => gate.resolve(),
               (error: unknown) =>
-                finish(error instanceof Error ? error : new Error('Repository host exited')),
+                gate.reject(error instanceof Error ? error : new Error('Repository host exited')),
             )
-          }
+          }, 500 * attempt)
         }, 0)
       })
     })
