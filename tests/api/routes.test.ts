@@ -3,7 +3,11 @@ import { describe, it } from 'node:test'
 import { type RunSummary } from '@adamant/contract'
 import { createAuthMiddleware } from '../../server/api/middleware/auth.ts'
 import { createRunsRoute } from '../../server/api/routes/runs.ts'
-import { type RunApiStore, UnknownRepositoryError } from '../../server/api/services/runStore.ts'
+import {
+  type RunApiStore,
+  UnknownRepositoryError,
+  PublishLocalRunError,
+} from '../../server/api/services/runStore.ts'
 
 const session = 'cli-session'
 const userId = '00000000-0000-0000-0000-000000000001'
@@ -313,5 +317,128 @@ describe('CLI run routes', () => {
     assert.equal(created, 10, 'the refused start never reached the store')
     assert.equal((await route.request('/', { headers: { ADAMANT_SESSION: 'alice' } })).status, 200)
     assert.equal((await start('bob', 'key-b')).status, 202, 'another user has their own budget')
+  })
+
+  it('returns 409 when publishLocal throws already_published', async () => {
+    const store = {
+      create: async () => {
+        return { run, created: true }
+      },
+      list: async () => [],
+      detail: async () => ({
+        run,
+        auditEvents: [],
+        sandboxResults: [],
+        prPublication: null,
+        latestPatch: null,
+      }),
+      stop: async (_userId: string, runId: string) =>
+        runId === 'run-1' ? { run: { ...run, status: 'aborted' as const }, stopped: true } : null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
+      resume: async () => null,
+      publishLocal: async () => {
+        throw new PublishLocalRunError('already_published', 'This run has already been published')
+      },
+      ingestEvents: async () => null,
+    } satisfies RunApiStore
+    const route = routeFor(store)
+
+    const res = await route.request('/run-1/publish', {
+      method: 'POST',
+      headers: { ADAMANT_SESSION: session },
+      body: JSON.stringify({
+        patch: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n',
+        candidateHash: 'a'.repeat(64),
+      }),
+    })
+
+    assert.equal(res.status, 409)
+    const body = (await res.json()) as { error: string; reason: string }
+    assert.equal(body.error, 'This run has already been published')
+    assert.equal(body.reason, 'already_published')
+  })
+
+  it('returns 400 when publishLocal throws hash_mismatch', async () => {
+    const store = {
+      create: async () => {
+        return { run, created: true }
+      },
+      list: async () => [],
+      detail: async () => ({
+        run,
+        auditEvents: [],
+        sandboxResults: [],
+        prPublication: null,
+        latestPatch: null,
+      }),
+      stop: async (_userId: string, runId: string) =>
+        runId === 'run-1' ? { run: { ...run, status: 'aborted' as const }, stopped: true } : null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
+      resume: async () => null,
+      publishLocal: async () => {
+        throw new PublishLocalRunError('hash_mismatch', 'Candidate hash does not match')
+      },
+      ingestEvents: async () => null,
+    } satisfies RunApiStore
+    const route = routeFor(store)
+
+    const res = await route.request('/run-1/publish', {
+      method: 'POST',
+      headers: { ADAMANT_SESSION: session },
+      body: JSON.stringify({
+        patch: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n',
+        candidateHash: 'a'.repeat(64),
+      }),
+    })
+
+    assert.equal(res.status, 400)
+    const body = (await res.json()) as { error: string; reason: string }
+    assert.equal(body.error, 'Candidate hash does not match')
+    assert.equal(body.reason, 'hash_mismatch')
+  })
+
+  it('returns 400 when publishLocal throws patch_too_large', async () => {
+    const store = {
+      create: async () => {
+        return { run, created: true }
+      },
+      list: async () => [],
+      detail: async () => ({
+        run,
+        auditEvents: [],
+        sandboxResults: [],
+        prPublication: null,
+        latestPatch: null,
+      }),
+      stop: async (_userId: string, runId: string) =>
+        runId === 'run-1' ? { run: { ...run, status: 'aborted' as const }, stopped: true } : null,
+      hitlDecision: async () => {
+        throw new Error('not implemented')
+      },
+      resume: async () => null,
+      publishLocal: async () => {
+        throw new PublishLocalRunError('patch_too_large', 'Patch exceeds the maximum allowed size')
+      },
+      ingestEvents: async () => null,
+    } satisfies RunApiStore
+    const route = routeFor(store)
+
+    const res = await route.request('/run-1/publish', {
+      method: 'POST',
+      headers: { ADAMANT_SESSION: session },
+      body: JSON.stringify({
+        patch: 'diff --git a/a b/a\n--- a/a\n+++ b/a\n',
+        candidateHash: 'a'.repeat(64),
+      }),
+    })
+
+    assert.equal(res.status, 400)
+    const body = (await res.json()) as { error: string; reason: string }
+    assert.equal(body.error, 'Patch exceeds the maximum allowed size')
+    assert.equal(body.reason, 'patch_too_large')
   })
 })
