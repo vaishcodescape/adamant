@@ -58,9 +58,11 @@ run concurrently, followed by an integrator that receives both outputs and propo
 a diff. Custom graphs can have more agents and stages. The planner does not let a
 model create an unbounded number of billable jobs.
 
-In desktop Agent and Debug turns, a hosted GitHub file update can ask for
-one-time approval. The dialog shows the repository, branch and file. A missing
-or cancelled prompt does not authorize a write.
+In desktop Agent and Debug turns, hosted GitHub writes use one-time approvals.
+A multi-file push asks separately to prepare the file tree, create a single-parent
+commit, and fast-forward the branch. The dialog shows the repository and the
+files or Git objects for each operation. A missing or cancelled prompt does not
+authorize a write.
 
 ## Lifecycle and failure handling
 

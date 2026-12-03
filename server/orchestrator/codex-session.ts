@@ -21,6 +21,7 @@ import {
   UnsupportedCodexRequestError,
   type CodexProcessOptions,
 } from './codex-rpc.ts'
+import { describeGitHubWrite } from './github-write-approval.ts'
 
 const Id = z.string().min(1).max(256)
 const Prompt = z.string().min(1).max(16_000)
@@ -59,41 +60,6 @@ const Approval = z.object({
   environmentId: z.string().nullable().optional(),
   networkApprovalContext: z.unknown().optional(),
   proposedNetworkPolicyAmendments: z.unknown().optional(),
-})
-
-// Codex's hosted GitHub connector attaches structured tool arguments to the approval.
-// Read only the target fields so file contents and unrelated form data stay out of the dialog.
-const GitHubWrite = z.object({
-  threadId: Id,
-  turnId: Id,
-  serverName: z.literal('codex_apps'),
-  mode: z.literal('form'),
-  requestedSchema: z.object({
-    type: z.literal('object'),
-    properties: z.strictObject({}),
-    required: z.tuple([]).optional(),
-  }),
-  _meta: z.object({
-    codex_approval_kind: z.literal('mcp_tool_call'),
-    source: z.literal('connector'),
-    tool_name: z.literal('github.update_file'),
-    tool_params: z.object({
-      repository_full_name: z
-        .string()
-        .max(140)
-        .regex(/^[a-z\d_.-]+\/[a-z\d_.-]+$/i),
-      branch: z
-        .string()
-        .min(1)
-        .max(256)
-        .regex(/^[^\s\p{C}]+$/u),
-      path: z
-        .string()
-        .min(1)
-        .max(1000)
-        .regex(/^[^\p{C}]+$/u),
-    }),
-  }),
 })
 
 /** A command request may only be a command. A file request may omit its kind or name a file change. */
@@ -471,30 +437,28 @@ class CodexSession implements HarnessSession {
   }
 
   private async githubWriteApproval(params: unknown) {
-    const request = GitHubWrite.safeParse(params)
     const active = this.active
     if (
-      !request.success ||
       !active ||
+      !active.nativeTurnId ||
       !active.input.onApproval ||
       active.input.signal.aborted ||
-      this.settings.approvals !== 'ask' ||
-      request.data.threadId !== this.nativeSessionId ||
-      request.data.turnId !== active.nativeTurnId
+      this.settings.approvals !== 'ask'
     ) {
       return { action: 'cancel', content: null, _meta: null }
     }
-    const { repository_full_name: repository, branch, path } = request.data._meta.tool_params
+    const description = describeGitHubWrite(params, this.nativeSessionId, active.nativeTurnId)
+    if (!description) return { action: 'cancel', content: null, _meta: null }
     const approval: HarnessApproval = {
       id: randomUUID(),
       kind: 'github-write',
       cwd: redactSessionText(this.settings.cwd),
-      description: redactSessionText(`Repository: ${repository}\nBranch: ${branch}\nFile: ${path}`),
+      description: redactSessionText(description),
       changes: [],
     }
     await active.input.onEvent({
       type: 'approval.requested',
-      nativeTurnId: request.data.turnId,
+      nativeTurnId: active.nativeTurnId,
       approval,
     })
     const decision = await active.input.onApproval(approval, active.input.signal)
