@@ -2003,10 +2003,10 @@ export interface AgentTasksRequest {
   review?: boolean
 }
 
-/** A file or command the workspace agent wants to run. The renderer answers with allow or deny. */
+/** An action the workspace agent wants to take. The renderer answers with allow or deny. */
 export interface AgentApprovalRequest {
   id: string
-  kind: 'command' | 'file-change' | 'turn'
+  kind: 'command' | 'file-change' | 'github-write' | 'turn'
   description: string
   cwd: string
 }
