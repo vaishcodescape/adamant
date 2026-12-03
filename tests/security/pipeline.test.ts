@@ -264,6 +264,10 @@ packages:
 
     const openSecurityRunsCount = 0
     const fixingFindings = new Set<string>()
+    // The store writes on its own connection: inside a transaction it cannot see the run the
+    // transaction inserted, and its update fails the run_id foreign key.
+    let inTransaction = false
+    const markedInsideTransaction: string[] = []
 
     const fakeStore: SyncStore = {
       upsertInstallation: async () => 'inst-row-1',
@@ -273,19 +277,26 @@ packages:
         return input.runId
       },
       recordAudit: async () => {},
-      transaction: async (cb) =>
-        cb({
-          createQueuedRun: async (input) => {
-            queuedRuns.push(input)
-            return input.runId
-          },
-          recordAudit: async () => {},
-        }),
+      transaction: async (cb) => {
+        inTransaction = true
+        try {
+          return await cb({
+            createQueuedRun: async (input) => {
+              queuedRuns.push(input)
+              return input.runId
+            },
+            recordAudit: async () => {},
+          })
+        } finally {
+          inTransaction = false
+        }
+      },
       awaitingReview: async () => [],
       finishReview: async () => true,
       countOpenSecurityRuns: async () => openSecurityRunsCount,
       listFixableFindings: async () => findings,
       markFindingFixing: async (findingId) => {
+        if (inTransaction) markedInsideTransaction.push(findingId)
         fixingFindings.add(findingId)
       },
     }
@@ -325,6 +336,7 @@ packages:
     assert.equal(queuedRuns[1]?.vulnerabilityRepair?.packageName, 'axios')
     assert.equal(queuedRuns[2]?.vulnerabilityRepair?.packageName, 'semver')
     assert.equal(fixingFindings.size, 3)
+    assert.deepEqual(markedInsideTransaction, [], 'findings are marked after their run commits')
   })
 
   it('sandbox wrapper fails validation if vulnerable package is still in lockfile', async () => {

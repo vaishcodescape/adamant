@@ -98,6 +98,31 @@ function withMirrorLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run
 }
 
+/**
+ * Older than this, a git lock file in a mirror is left from a process that died: git removes
+ * its own when it exits, and a shallow fetch of one commit takes seconds. The age, not the
+ * in-process mirror lock alone, decides, because another worker process may share the root.
+ */
+export const STALE_GIT_LOCK_MS = 2 * 60 * 1000
+
+/** Removes the top-level *.lock files in a bare mirror that are older than STALE_GIT_LOCK_MS. */
+export async function removeStaleGitLocks(
+  mirror: string,
+  now = Date.now(),
+  staleMs = STALE_GIT_LOCK_MS,
+): Promise<string[]> {
+  const names = await fs.readdir(mirror).catch(() => [] as string[])
+  const removed: string[] = []
+  for (const name of names.filter((entry) => entry.endsWith('.lock'))) {
+    const file = path.join(mirror, name)
+    const stats = await fs.lstat(file).catch(() => null)
+    if (!stats?.isFile() || now - stats.mtimeMs < staleMs) continue
+    await fs.rm(file, { force: true })
+    removed.push(name)
+  }
+  return removed
+}
+
 const SAFE_REPO_SEGMENT = /^[A-Za-z0-9._-]+$/
 const UNAMBIGUOUS_MIRROR_SEGMENT = /^[A-Za-z0-9._]+$/
 const SAFE_HOSTNAME = /^[A-Za-z0-9.-]+(?::\d{1,5})?$/
@@ -408,18 +433,27 @@ export class GitWorkspace {
       return
     }
     const mirror = await this.ensureMirror()
-    // The secret stays on this child. The mirror's remote URL keeps the username placeholder.
-    await this.run(['fetch', '--depth', '1', '--quiet', 'origin', sha], {
-      authenticated: true,
-      cwd: mirror,
-    })
-    if (this.gitDir === null) {
+    // Heals of one repository share the mirror. Its fetch and worktree add took no lock, so two
+    // at once failed on each other's shallow.lock; and one a worker died in left the lock behind,
+    // failing every later heal of the repository. They now take turns, and clear what a killed
+    // git process left first.
+    const added = await withMirrorLock(mirror, async () => {
+      await removeStaleGitLocks(mirror)
+      // The secret stays on this child. The mirror's remote URL keeps the username placeholder.
+      await this.run(['fetch', '--depth', '1', '--quiet', 'origin', sha], {
+        authenticated: true,
+        cwd: mirror,
+      })
+      if (this.gitDir !== null) return false
       // Made here and not by `worktree add`: a git that is not root cannot create a folder
       // beside the other runs' checkouts. git accepts a directory that is there and empty.
       await fs.mkdir(this.options.dir, { recursive: true })
       await this.own(this.options.dir)
       await this.run(['worktree', 'add', '--detach', this.options.dir, sha], { cwd: mirror })
       await this.pinGitDir(mirror)
+      return true
+    })
+    if (added) {
       await this.configureCheckout()
       return
     }

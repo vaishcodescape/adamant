@@ -80,6 +80,12 @@ export function registerGithubIpc(): void {
     }
     return api.getRepositoryVulnerabilities(id)
   })
+  handle(IpcChannel.RepositoryVulnerabilityScan, async (_event, id: unknown) => {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 200) {
+      throw new Error('Choose a connected repository')
+    }
+    await api.scanRepositoryVulnerabilities(id)
+  })
   handle(
     IpcChannel.RepositoryVulnerabilityFix,
     async (_event, repoId: unknown, findingId: unknown) => {

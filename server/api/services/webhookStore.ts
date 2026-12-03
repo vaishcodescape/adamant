@@ -18,6 +18,7 @@ import {
   webhookDeliveries,
   type Db,
 } from '../../db/client.ts'
+import { countsTowardHealLimit } from './heal-limit.ts'
 import { enqueueGraphStep } from './jobs.ts'
 import { enqueueSecurityScan } from '../../security/enqueue.ts'
 import { markRepositoryScan } from '../../security/scan-status.ts'
@@ -336,6 +337,7 @@ export function createPostgresWebhookStore(db: Db): WebhookStore {
             and(
               eq(runs.repositoryId, input.repositoryId),
               gt(runs.createdAt, new Date(now.getTime() - HEAL_WINDOW_MS)),
+              countsTowardHealLimit,
             ),
           )
         const allowance = healAllowance(

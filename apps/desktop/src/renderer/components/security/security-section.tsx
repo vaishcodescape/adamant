@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ExternalLink,
   Loader2,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Wrench,
@@ -13,7 +14,11 @@ import { toast } from 'sonner'
 import { type DesktopSecurityFinding } from '@adamant/desktop-contract'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useFixVulnerability, useRepositoryVulnerabilities } from '@/hooks/api/use-security'
+import {
+  useFixVulnerability,
+  useRepositoryVulnerabilities,
+  useScanVulnerabilities,
+} from '@/hooks/api/use-security'
 
 const SEVERITY_CONFIG: Record<
   DesktopSecurityFinding['severity'],
@@ -123,6 +128,7 @@ export function SecuritySection(props: {
   const findings = report?.findings ?? []
   const scanning = report?.scan?.status === 'queued' || report?.scan?.status === 'running'
   const fixMutation = useFixVulnerability(props.repositoryId)
+  const scanMutation = useScanVulnerabilities(props.repositoryId)
 
   const handleOpenHeal = (runId: string) => {
     if (props.onNavigateHeal) {
@@ -190,15 +196,20 @@ export function SecuritySection(props: {
   const activeCount = sorted.filter(
     (f) => f.status === 'open' || f.status === 'fixing' || f.status === 'reproduced',
   ).length
-  const scanFinished = report?.scan?.status === 'complete' && !report.scan.error
+  // `no_lockfile` is a finished scan of a repository with nothing to check, not a failed one: it
+  // read "Scan incomplete".
+  const noLockfile = report?.scan?.status === 'complete' && report.scan.error === 'no_lockfile'
+  const scanFinished = report?.scan?.status === 'complete' && (!report.scan.error || noLockfile)
   const scanErrored = sorted.some((finding) => finding.status === 'scanner_error')
   const corner = scanning
     ? 'Scanning…'
     : !scanFinished || scanErrored
       ? 'Scan incomplete'
-      : activeCount === 0
-        ? 'Clean'
-        : `${activeCount} active ${activeCount === 1 ? 'vulnerability' : 'vulnerabilities'}`
+      : noLockfile
+        ? 'No lockfile'
+        : activeCount === 0
+          ? 'Clean'
+          : `${activeCount} active ${activeCount === 1 ? 'vulnerability' : 'vulnerabilities'}`
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -207,7 +218,25 @@ export function SecuritySection(props: {
           <ShieldAlert className="w-4 h-4 text-orange-400" />
           <h3 className="font-semibold text-sm text-foreground">Security Vulnerabilities</h3>
         </div>
-        <span className="text-xs text-muted-foreground">{corner}</span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">{corner}</span>
+          {/* Without it a failed scan's error stayed on screen until the nightly scan. */}
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={scanning || scanMutation.isPending}
+            onClick={() =>
+              scanMutation.mutate(undefined, {
+                onError: (scanError) => toast.error(`Could not start a scan: ${scanError.message}`),
+              })
+            }
+          >
+            <RefreshCw
+              className={scanning || scanMutation.isPending ? 'animate-spin' : undefined}
+            />
+            {scanning ? 'Scanning…' : 'Scan again'}
+          </Button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -224,9 +253,11 @@ export function SecuritySection(props: {
             <p className="text-xs text-muted-foreground mt-1 max-w-sm">
               {scanning
                 ? 'Looking through dependencies and source. This list updates when the scan finishes.'
-                : scanFinished
-                  ? 'This repository was scanned and nothing was stored.'
-                  : (report?.scan?.error ?? 'A scan has not finished for this repository.')}
+                : noLockfile
+                  ? 'No package-lock.json or pnpm-lock.yaml to check. Commit one, then scan again.'
+                  : scanFinished
+                    ? 'This repository was scanned and nothing was stored.'
+                    : (report?.scan?.error ?? 'A scan has not finished for this repository.')}
             </p>
           </div>
         ) : (

@@ -226,6 +226,7 @@ describe('Security API routes: Step 3.5', () => {
   it('POST queues a heal when the stored fix is a prefixed semver', async () => {
     const { db } = fakeDb([
       [findingRow({ installedVersion: 'v4.17.20', fixedVersion: 'v4.17.21' })],
+      [findingRow({ installedVersion: 'v4.17.20', fixedVersion: 'v4.17.21' })],
       [{ total: 0 }],
     ])
     const { store, queued } = fakeWebhookStore((runId) => runId)
@@ -241,7 +242,7 @@ describe('Security API routes: Step 3.5', () => {
   })
 
   it('POST /repositories/:id/vulnerabilities/:findingId/fix queues a run and marks finding fixing', async () => {
-    const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }]])
+    const { db, updates } = fakeDb([[findingRow()], [findingRow()], [{ total: 0 }]])
     const { store, queued } = fakeWebhookStore((runId) => runId)
     const route = createSecurityRoute({ db, webhookStore: store, findRepository })
 
@@ -265,6 +266,7 @@ describe('Security API routes: Step 3.5', () => {
   it('POST hands back the heal this finding already has instead of a 500', async () => {
     const { db, updates } = fakeDb([
       [findingRow()],
+      [findingRow()],
       [{ total: 1 }],
       [{ id: EXISTING_RUN_ID, status: 'running' }],
     ])
@@ -280,7 +282,13 @@ describe('Security API routes: Step 3.5', () => {
   })
 
   it('POST says healing is off instead of a 500 when the repository has it turned off', async () => {
-    const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }], [], [{ automatic: false }]])
+    const { db, updates } = fakeDb([
+      [findingRow()],
+      [findingRow()],
+      [{ total: 0 }],
+      [],
+      [{ automatic: false }],
+    ])
     const { store } = fakeWebhookStore(() => null)
     const route = createSecurityRoute({ db, webhookStore: store, findRepository })
 
@@ -293,7 +301,13 @@ describe('Security API routes: Step 3.5', () => {
   })
 
   it('POST says the daily limit is used up instead of a 500', async () => {
-    const { db, updates } = fakeDb([[findingRow()], [{ total: 0 }], [], [{ automatic: true }]])
+    const { db, updates } = fakeDb([
+      [findingRow()],
+      [findingRow()],
+      [{ total: 0 }],
+      [],
+      [{ automatic: true }],
+    ])
     const { store } = fakeWebhookStore(() => null)
     const route = createSecurityRoute({ db, webhookStore: store, findRepository })
 
@@ -432,6 +446,7 @@ describe('Security API routes: Step 3.5', () => {
     const { db } = fakeDb([
       [findingRow({ status: 'fixing', runId: EXISTING_RUN_ID })],
       [{ status: 'failed' }],
+      [findingRow({ status: 'fixing', runId: EXISTING_RUN_ID })],
       [{ total: 0 }],
     ])
     const { store, queued } = fakeWebhookStore((runId) => runId)
@@ -451,5 +466,67 @@ describe('Security API routes: Step 3.5', () => {
     const res = await route.request(fixPath(), { method: 'POST' })
     assert.equal(res.status, 200)
     assert.equal(queued.length, 0)
+  })
+
+  it("POST upgrades to the package's highest fixed version, clearing its other advisories too", async () => {
+    // Four lodash advisories at one commit, fixed in 4.17.21 and 4.18.0.
+    const sibling = findingRow({
+      id: '00000000-0000-4000-8000-0000000000f2',
+      fixedVersion: '4.18.0',
+    })
+    const { db, updates } = fakeDb([[findingRow()], [findingRow(), sibling], [{ total: 0 }]])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 201)
+    assert.equal(queued.length, 1)
+    assert.equal(queued[0]?.vulnerabilityRepair?.fixedVersion, '4.18.0')
+    assert.equal(updates[0]?.status, 'fixing')
+  })
+
+  it('POST joins the heal a sibling advisory of the package already has, instead of racing it', async () => {
+    const sibling = findingRow({
+      id: '00000000-0000-4000-8000-0000000000f2',
+      fixedVersion: '4.18.0',
+      status: 'fixing',
+      runId: EXISTING_RUN_ID,
+    })
+    const { db, updates } = fakeDb([
+      [findingRow()],
+      [findingRow(), sibling],
+      [{ id: EXISTING_RUN_ID, status: 'running' }],
+    ])
+    const { store, queued } = fakeWebhookStore((runId) => runId)
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { runId: EXISTING_RUN_ID, status: 'queued' })
+    assert.equal(queued.length, 0, 'no second heal of the same package')
+    assert.equal(updates[0]?.runId, EXISTING_RUN_ID)
+  })
+
+  it('POST starts a new heal for a finding whose failed heal gave it back, not the failed one', async () => {
+    // The failed heal reopened the finding (open, no run), but still owns its idempotency key.
+    const { db } = fakeDb([
+      [findingRow()],
+      [findingRow()],
+      [{ total: 0 }],
+      [{ id: EXISTING_RUN_ID, status: 'failed' }],
+    ])
+    let calls = 0
+    const { store, queued } = fakeWebhookStore((runId) => (++calls === 1 ? null : runId))
+    const route = createSecurityRoute({ db, webhookStore: store, findRepository })
+
+    const res = await route.request(fixPath(), { method: 'POST' })
+
+    assert.equal(res.status, 201)
+    const body = (await res.json()) as { runId: string }
+    assert.notEqual(body.runId, EXISTING_RUN_ID)
+    assert.equal(queued.length, 2)
+    assert.ok(queued[1]?.idempotencyKey.startsWith(`security:${FINDING_ID}:${SHA}:retry:`))
   })
 })

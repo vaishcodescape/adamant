@@ -21,8 +21,8 @@ import { explainQueueRefusal } from '../services/queueRefusal.ts'
 import { accessibleRepositories } from '../services/repositoryAccess.ts'
 import { codeFindingLine } from '../services/run-job-payload.ts'
 import { type WebhookStore } from '../services/webhookStore.ts'
-import { enqueueSecurityScan } from '../../security/enqueue.ts'
-import { canonicalPackageVersion } from '../../security/osv.ts'
+import { requestRepositoryScan } from '../../security/enqueue.ts'
+import { canonicalPackageVersion, compareSemver } from '../../security/osv.ts'
 import { reopenFindingsForDeadRun } from '../../security/scan.ts'
 import { scanIsFresh } from '../../security/scan-status.ts'
 
@@ -91,7 +91,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
   const findRepository = deps.findRepository ?? (db ? accessibleRepository(db) : null)
 
   const requestScan =
-    deps.requestScan ?? (db ? (id: string) => enqueueSecurityScan(db, id) : async () => {})
+    deps.requestScan ?? (db ? (id: string) => requestRepositoryScan(db, id) : async () => {})
   const limitScans =
     deps.limitScans ??
     createRateLimit({
@@ -292,6 +292,63 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       staleRunId = finding.runId
     }
 
+    // One heal per package and commit. Each Fix click started its own: two heals raced to
+    // upgrade the same package on the same commit, each to its own advisory's version, and
+    // opened competing pull requests. The package's highest fixed version clears every open
+    // advisory against it, and a click on a sibling joins the heal already under way.
+    const siblings = isCodeFinding
+      ? []
+      : await db
+          .select({
+            id: securityFindings.id,
+            status: securityFindings.status,
+            runId: securityFindings.runId,
+            fixedVersion: securityFindings.fixedVersion,
+          })
+          .from(securityFindings)
+          .where(
+            and(
+              eq(securityFindings.repositoryId, repositoryId),
+              eq(securityFindings.packageName, finding.packageName),
+              eq(securityFindings.scannedSha, finding.scannedSha),
+              sql`${securityFindings.cweId} is null`,
+              sql`${securityFindings.status} not in ('fixed', 'ignored')`,
+            ),
+          )
+    const siblingRunIds = [
+      ...new Set(
+        siblings.flatMap((s) =>
+          s.id !== finding.id && s.status === 'fixing' && s.runId ? [s.runId] : [],
+        ),
+      ),
+    ]
+    if (siblingRunIds.length > 0) {
+      const underWay = await db
+        .select({ id: runs.id, status: runs.status })
+        .from(runs)
+        .where(inArray(runs.id, siblingRunIds))
+      const live = underWay.find((run) => !DEAD_RUN_STATUSES.includes(run.status))
+      if (live) {
+        await db
+          .update(securityFindings)
+          .set({ status: 'fixing', runId: live.id, updatedAt: new Date() })
+          .where(eq(securityFindings.id, finding.id))
+        return c.json({ runId: live.id, status: 'queued' }, 200)
+      }
+    }
+    const targetVersion = siblings.reduce<string | null>(
+      (highest, s) =>
+        s.fixedVersion && (highest === null || compareSemver(s.fixedVersion, highest) > 0)
+          ? s.fixedVersion
+          : highest,
+      finding.fixedVersion,
+    )
+    const covered = siblings.flatMap((s) =>
+      s.fixedVersion && targetVersion && compareSemver(s.fixedVersion, targetVersion) <= 0
+        ? [s.id]
+        : [],
+    )
+
     // Limit: at most 3 open security PRs/runs per repo
     const [openRuns] = await db
       .select({ total: count() })
@@ -328,7 +385,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       }
     } else {
       const installedVersion = canonicalPackageVersion(finding.installedVersion)
-      const fixedVersion = canonicalPackageVersion(finding.fixedVersion ?? '')
+      const fixedVersion = canonicalPackageVersion(targetVersion ?? '')
       const parsed =
         installedVersion !== null && fixedVersion !== null
           ? VulnerabilityRepairSchema.safeParse({
@@ -349,20 +406,32 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       vulnerabilityRepair = parsed.data
     }
 
-    const queued = await deps.webhookStore.createQueuedRun({
-      runId: randomUUID(),
-      repositoryId,
-      sourceSha: finding.scannedSha,
-      idempotencyKey,
-      ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
-      ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
-    })
+    const webhookStore = deps.webhookStore
+    const queue = (key: string) =>
+      webhookStore.createQueuedRun({
+        runId: randomUUID(),
+        repositoryId,
+        sourceSha: finding.scannedSha,
+        idempotencyKey: key,
+        ...(vulnerabilityRepair ? { vulnerabilityRepair } : {}),
+        ...(codeVulnerabilityRepair ? { codeVulnerabilityRepair } : {}),
+      })
+    let queued = await queue(idempotencyKey)
+    let refusal = queued ? null : await explainQueueRefusal(db, repositoryId, idempotencyKey)
+    // The finding's last heal failed and gave the finding back, but that run still owns the key:
+    // Fix handed back the failed heal, so a finding could never be fixed again at that commit.
+    if (refusal?.kind === 'existing' && DEAD_RUN_STATUSES.includes(refusal.status)) {
+      const retryKey = `${keyBase}:retry:${randomUUID()}`
+      queued = await queue(retryKey)
+      refusal = queued ? null : await explainQueueRefusal(db, repositoryId, retryKey)
+    }
 
     const markFixing = (runId: string) =>
       db
         .update(securityFindings)
         .set({ status: 'fixing', runId, updatedAt: new Date() })
-        .where(eq(securityFindings.id, finding.id))
+        // Every advisory the upgrade clears, so their Fix buttons show the same heal.
+        .where(inArray(securityFindings.id, [...new Set([finding.id, ...covered])]))
 
     if (queued) {
       await markFixing(queued)
@@ -374,7 +443,7 @@ export function createSecurityRoute(deps: SecurityRouteDependencies) {
       return c.json({ runId: queued, status: 'queued' }, 201)
     }
 
-    const refusal = await explainQueueRefusal(db, repositoryId, idempotencyKey)
+    if (!refusal) throw new Error('A refused heal has no reason')
     if (refusal.kind === 'existing') {
       // This finding at this commit already has its heal (a second click, say): hand that one back.
       await markFixing(refusal.runId)

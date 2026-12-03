@@ -144,21 +144,28 @@ export function createRunProviders(options: RunProviderOptions): RunProviders {
         ...(settings.user ? { user: settings.user } : {}),
         ...(settings.env ? { env: settings.env } : {}),
         ...(cacheDir ? { cacheDir } : {}),
+        // A vulnerability heal is proven by the install, the whole suite and the advisory's own
+        // check, not by the commit's failed CI steps, which have nothing to do with it. A step
+        // there that cannot be re-run (a deploy that needs secrets) made every validation of a
+        // correct upgrade an error, which reads as "Docker is down": the heal parked and retried
+        // for good. Retrieve already leaves them out for security heals.
         failedChecks: () =>
-          loadFailedChecks(
-            () =>
-              github.failedSteps({
-                installationId: run.installationId,
-                owner: run.owner,
-                name: run.name,
-                headSha: run.baseSha,
-              }),
-            async (file) => {
-              // readFile falls back to a shorter suffix, which would be some other file.
-              const found = await workspace.readFile(file)
-              return found?.path === file ? found.text : null
-            },
-          ),
+          run.vulnerabilityRepair || run.codeVulnerabilityRepair
+            ? Promise.resolve(NO_FAILED_CHECKS)
+            : loadFailedChecks(
+                () =>
+                  github.failedSteps({
+                    installationId: run.installationId,
+                    owner: run.owner,
+                    name: run.name,
+                    headSha: run.baseSha,
+                  }),
+                async (file) => {
+                  // readFile falls back to a shorter suffix, which would be some other file.
+                  const found = await workspace.readFile(file)
+                  return found?.path === file ? found.text : null
+                },
+              ),
       }),
   )
 

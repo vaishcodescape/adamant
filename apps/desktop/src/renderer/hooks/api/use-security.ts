@@ -37,3 +37,19 @@ export function useFixVulnerability(repositoryId: string | undefined) {
     },
   })
 }
+
+/** Asks for a fresh scan of the repository; the list polls until it finishes. */
+export function useScanVulnerabilities(repositoryId: string | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation<void, Error, void>({
+    mutationFn: () => {
+      if (!repositoryId) throw new Error('Repository ID is required')
+      return window.adamant.scanRepositoryVulnerabilities(repositoryId)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', repositoryId, 'vulnerabilities'],
+      })
+    },
+  })
+}

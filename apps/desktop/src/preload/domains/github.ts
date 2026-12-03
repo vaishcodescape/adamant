@@ -32,6 +32,7 @@ export const githubApi: Pick<
   | 'connectGithubAccountRepo'
   | 'getRepositoryVulnerabilities'
   | 'fixRepositoryVulnerability'
+  | 'scanRepositoryVulnerabilities'
   | 'getRepositoryConflicts'
   | 'resolveRepositoryConflict'
   | 'getRepositoryConflictSettings'
@@ -83,6 +84,8 @@ export const githubApi: Pick<
       IpcChannel.RepositoryVulnerabilitiesGet,
       repositoryId,
     ) as Promise<RepositoryVulnerabilities>,
+  scanRepositoryVulnerabilities: (repositoryId) =>
+    ipcRenderer.invoke(IpcChannel.RepositoryVulnerabilityScan, repositoryId) as Promise<void>,
   fixRepositoryVulnerability: (repositoryId, findingId) =>
     ipcRenderer.invoke(IpcChannel.RepositoryVulnerabilityFix, repositoryId, findingId) as Promise<{
       runId: string
