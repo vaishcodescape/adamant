@@ -226,6 +226,13 @@ pnpm test:e2e           # Playwright end-to-end (builds the app first)
 - On Windows, 3 of the 3,064 tests in `pnpm test` fail for reasons outside this report: a
   timing-sensitive Codex protocol test, a process-cleanup test of the local agent harness, and a
   test that reads the machine's own Codex settings. They pass in CI on Linux.
+- `reports/junit/node-tests.xml` records 23 failures and 20 skips out of 3,118 tests. It comes
+  from `pnpm test:coverage` on Windows, which adds the desktop, system and acceptance suites to
+  `pnpm test` and runs everything under coverage, which slows it down. The failures
+  are the 3 tests above (the Codex protocol test fails in several of its cases), 30-second
+  timeouts in tests that build real git repositories or start Docker (evaluation fixtures, the
+  probe harness, the sandbox), and two `EBUSY` errors where Windows had not yet released a
+  temporary folder. The same suites pass in CI on Linux (`.github/workflows/ci.yaml`).
 - Coverage is below 100% for the reasons in section 3.
 - The p99 latency test can fail on a machine that is busy with another heavy job (it failed at
   308 ms once while coverage ran in parallel, and passes when run alone).

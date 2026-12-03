@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# Test reports copied by `pnpm test:report`: generated, so collapsed in diffs and left out of
+# language stats.
+docs/testing/reports/** linguist-generated=true
