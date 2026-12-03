@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="55" failures="0" errors="0" time="76.4973916">
+    <testsuite name="tests/gui/accessibility.test.tsx" timestamp="2026-12-02T21:13:16.137Z" hostname="MADHAV" tests="3" failures="0" errors="0" skipped="0" time="2.3251262">
+        <testcase classname="tests/gui/accessibility.test.tsx" name="NFR Accessibility: WCAG 2.1 Level A/AA checks on core surfaces &gt; AuthLandingPage has zero structural WCAG 2.1 AA violations" time="1.028636">
+        </testcase>
+        <testcase classname="tests/gui/accessibility.test.tsx" name="NFR Accessibility: WCAG 2.1 Level A/AA checks on core surfaces &gt; HomeComposer has zero structural WCAG 2.1 AA violations" time="0.2934827">
+        </testcase>
+        <testcase classname="tests/gui/accessibility.test.tsx" name="NFR Accessibility: WCAG 2.1 Level A/AA checks on core surfaces &gt; SettingsSurface has zero structural WCAG 2.1 AA violations" time="0.9926234">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/auth-landing.test.tsx" timestamp="2026-12-02T21:13:16.158Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="1.4373645">
+        <testcase classname="tests/gui/auth-landing.test.tsx" name="GUI: AuthLandingPage and SignInControls &gt; renders GitHub sign-in control inside Electron and starts OAuth when clicked" time="1.1561277">
+        </testcase>
+        <testcase classname="tests/gui/auth-landing.test.tsx" name="GUI: AuthLandingPage and SignInControls &gt; displays device userCode in pending state and cancels GitHub sign-in cleanly" time="0.2586156">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/composers.test.tsx" timestamp="2026-12-02T21:13:16.162Z" hostname="MADHAV" tests="3" failures="0" errors="0" skipped="0" time="2.8999749">
+        <testcase classname="tests/gui/composers.test.tsx" name="GUI: HomeComposer mode switching and prompt interactions &gt; renders Agent and Self-heal mode switcher and toggles cleanly" time="1.5359942">
+        </testcase>
+        <testcase classname="tests/gui/composers.test.tsx" name="GUI: HomeComposer mode switching and prompt interactions &gt; keeps send disabled cleanly when no workspace folder is selected" time="0.2820135">
+        </testcase>
+        <testcase classname="tests/gui/composers.test.tsx" name="GUI: HomeComposer mode switching and prompt interactions &gt; stops a running turn when the draft is empty, and sends once something is written" time="1.072573">
+            <system-err>
+Tooltip is changing from uncontrolled to controlled. Components should not switch from controlled to uncontrolled (or vice versa). Decide between using a controlled or uncontrolled value for the lifetime of the component.
+
+            </system-err>
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/connect-repository-dialog.test.tsx" timestamp="2026-12-02T21:13:16.169Z" hostname="MADHAV" tests="8" failures="0" errors="0" skipped="0" time="5.397053">
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; lists connected and not-yet-connected repositories with a private marker" time="0.9933956">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; narrows the list as the person types" time="0.5037211">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; opens an already-connected repository and closes the dialog" time="0.3148385">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; opens GitHub to install the App for a new repository and waits for it" time="0.4667024">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; chooses with the keyboard: arrows move, Enter connects" time="0.6880648">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; says why GitHub could not be opened and stays on the list" time="0.941299">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; explains a public-only list and a failed list" time="1.0635308">
+        </testcase>
+        <testcase classname="tests/gui/connect-repository-dialog.test.tsx" name="GUI: ConnectRepositoryDialog &gt; asks to sign in when signed out" time="0.4125262">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us01-review-architecture.test.ts" timestamp="2026-12-02T21:13:16.180Z" hostname="MADHAV" tests="3" failures="0" errors="0" skipped="0" time="0.0711817">
+        <testcase classname="tests/gui/e11-us01-review-architecture.test.ts" name="GUI Unit: E11 US-01 Repair Review Information Architecture &gt; assembles all nine canonical reviewer facets with honest provenance and autoMerge disabled" time="0.0445325">
+        </testcase>
+        <testcase classname="tests/gui/e11-us01-review-architecture.test.ts" name="GUI Unit: E11 US-01 Repair Review Information Architecture &gt; flags protected path touches, skipped tests, and untested security candidates cleanly" time="0.0101192">
+        </testcase>
+        <testcase classname="tests/gui/e11-us01-review-architecture.test.ts" name="GUI Unit: E11 US-01 Repair Review Information Architecture &gt; strips unsafe non-https PR URLs from finalPr" time="0.0032714">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us02-evidence-presentation.test.tsx" timestamp="2026-12-02T21:13:16.184Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="1.4324139">
+        <testcase classname="tests/gui/e11-us02-evidence-presentation.test.tsx" name="GUI: E11 US-02 Repair Evidence Presentation &gt; displays clear provenance, incomplete validation status, visible skips/failures, and pane navigation buttons" time="1.2844414">
+        </testcase>
+        <testcase classname="tests/gui/e11-us02-evidence-presentation.test.tsx" name="GUI: E11 US-02 Repair Evidence Presentation &gt; labels missing sandbox counts honestly even when PR publication is null" time="0.1350744">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us03-patch-review.test.tsx" timestamp="2026-12-02T21:13:16.188Z" hostname="MADHAV" tests="1" failures="0" errors="0" skipped="0" time="0.7774546">
+        <testcase classname="tests/gui/e11-us03-patch-review.test.tsx" name="GUI: E11 US-03 Patch Review Navigation &amp; Bounded Posture &gt; renders file summary strip, bounded check, protected path flag, and interactive file-jump buttons using existing diff sections" time="0.7712153">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us04-validation-detail.test.tsx" timestamp="2026-12-02T21:13:16.191Z" hostname="MADHAV" tests="1" failures="0" errors="0" skipped="0" time="0.8708532">
+        <testcase classname="tests/gui/e11-us04-validation-detail.test.tsx" name="GUI: E11 US-04 Validation Detail Presentation &gt; renders test counts, failures, skips, validation stages, environment, failure logs, and artifact references" time="0.8598674">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us05-attempt-history.test.tsx" timestamp="2026-12-02T21:13:16.193Z" hostname="MADHAV" tests="1" failures="0" errors="0" skipped="0" time="0.8323466">
+        <testcase classname="tests/gui/e11-us05-attempt-history.test.tsx" name="GUI: E11 US-05 Candidate Attempt History Presentation &gt; renders chronological correlated baseline and candidate attempts with policy rejections and recovery counts" time="0.8245837">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us06-failures-limitations.test.tsx" timestamp="2026-12-02T21:13:16.195Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="1.4154793">
+        <testcase classname="tests/gui/e11-us06-failures-limitations.test.tsx" name="GUI: E11 US-06 Failure and Limitation Presentation &gt; surfaces report_only unsupported outcome, uncertain failure classification, and partial skips cleanly on HealSurface" time="1.3094142">
+        </testcase>
+        <testcase classname="tests/gui/e11-us06-failures-limitations.test.tsx" name="GUI: E11 US-06 Failure and Limitation Presentation &gt; surfaces critical untested candidate and unavailable cost in HealSandboxPane" time="0.096115">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us07-human-review-workflow.test.tsx" timestamp="2026-12-02T21:13:16.197Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="8.5156176">
+        <testcase classname="tests/gui/e11-us07-human-review-workflow.test.tsx" name="GUI: E11 US-07 Controlled Human Review Workflow &gt; requires explicit confirmation before approving, surfaces active warnings, and passes expectedVersion" time="2.9846188">
+        </testcase>
+        <testcase classname="tests/gui/e11-us07-human-review-workflow.test.tsx" name="GUI: E11 US-07 Controlled Human Review Workflow &gt; records request_changes reason and surfaces clear 409 optimistic version conflict guidance" time="5.5153214">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e11-us08-usability-a11y.test.tsx" timestamp="2026-12-02T21:13:16.201Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="13.2129195">
+        <testcase classname="tests/gui/e11-us08-usability-a11y.test.tsx" name="GUI: E11 US-08 Automated 7-Stage Reviewer Walkthrough &amp; WCAG Accessibility &gt; completes full 7-stage walkthrough from packet -&gt; diff -&gt; validation -&gt; attempts -&gt; limitations -&gt; controlled HITL" time="10.6110241">
+        </testcase>
+        <testcase classname="tests/gui/e11-us08-usability-a11y.test.tsx" name="GUI: E11 US-08 Automated 7-Stage Reviewer Walkthrough &amp; WCAG Accessibility &gt; passes WCAG 2.1 Level A/AA accessibility checks across populated E11 reviewer surfaces" time="2.5854905">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/e8-us09-observability-ui.test.tsx" timestamp="2026-12-02T21:13:16.204Z" hostname="MADHAV" tests="1" failures="0" errors="0" skipped="0" time="1.8218002">
+        <testcase classname="tests/gui/e8-us09-observability-ui.test.tsx" name="GUI: E8 US-09 Operational Observability Panel &gt; renders trace correlation, uncertain failure classification, partial validation completeness, lease &amp; git status, and recorded-vs-inferred timeline cleanly" time="1.8103508">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/heal-model-picker.test.tsx" timestamp="2026-12-02T21:13:16.207Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="2.1530878">
+        <testcase classname="tests/gui/heal-model-picker.test.tsx" name="HealModelPicker local CLI models &gt; saves a specific Claude model from the local CLI when the worker catalog lists a different model and marks Claude unavailable" time="1.6763104">
+        </testcase>
+        <testcase classname="tests/gui/heal-model-picker.test.tsx" name="HealModelPicker local CLI models &gt; leaves a provider that is switched off out of the healing model list" time="0.4622869">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/heal-surface.test.tsx" timestamp="2026-12-02T21:13:16.211Z" hostname="MADHAV" tests="7" failures="0" errors="0" skipped="0" time="9.2770916">
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; renders run header, timeline, diagnosis/patch details, and stop action for an active heal" time="3.295605">
+        </testcase>
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; renders error notice when getRun fails while signed in" time="0.3614938">
+        </testcase>
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; shows a merge in progress and links the workflow at the failing commit" time="1.3701924">
+        </testcase>
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; does not call a failed merge a review, and a failed deploy stays failing" time="1.3618662">
+        </testcase>
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; keeps a deploy that failed again as still failing" time="1.05711">
+        </testcase>
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; shows the deploy journey when the directory says cd and the open detail is still ci" time="1.1337013">
+        </testcase>
+        <testcase classname="tests/gui/heal-surface.test.tsx" name="GUI: HealSurface lifecycle rendering and controls &gt; does not show the deploy panel or deploy steps for a ci heal" time="0.6773599">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/repository-surface.test.tsx" timestamp="2026-12-02T21:13:16.219Z" hostname="MADHAV" tests="6" failures="0" errors="0" skipped="0" time="19.6610294">
+        <testcase classname="tests/gui/repository-surface.test.tsx" name="GUI: RepositorySurface (repository workspace) &gt; shows the repository name and asks GitHub for its activity once signed in" time="4.9682968">
+            <system-err>
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;vulnerabilities&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repository-heal-policy&quot;,&quot;repo-1&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;runs&quot;,&quot;detail&quot;,&quot;heal-running&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflict-settings&quot;]
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflicts&quot;]
+
+            </system-err>
+        </testcase>
+        <testcase classname="tests/gui/repository-surface.test.tsx" name="GUI: RepositorySurface (repository workspace) &gt; lists the failing check, the latest commit and the conflicting pull request" time="3.315764">
+            <system-err>
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;vulnerabilities&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repository-heal-policy&quot;,&quot;repo-1&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;runs&quot;,&quot;detail&quot;,&quot;heal-running&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflict-settings&quot;]
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflicts&quot;]
+
+            </system-err>
+        </testcase>
+        <testcase classname="tests/gui/repository-surface.test.tsx" name="GUI: RepositorySurface (repository workspace) &gt; shows the heals of this repository" time="3.392551">
+            <system-err>
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;vulnerabilities&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repository-heal-policy&quot;,&quot;repo-1&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;runs&quot;,&quot;detail&quot;,&quot;heal-running&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflict-settings&quot;]
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflicts&quot;]
+
+            </system-err>
+        </testcase>
+        <testcase classname="tests/gui/repository-surface.test.tsx" name="GUI: RepositorySurface (repository workspace) &gt; opens a check beside the overview when its row is chosen" time="4.43343">
+            <system-err>
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;vulnerabilities&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repository-heal-policy&quot;,&quot;repo-1&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;runs&quot;,&quot;detail&quot;,&quot;heal-running&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflict-settings&quot;]
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;conflicts&quot;]
+
+            </system-err>
+        </testcase>
+        <testcase classname="tests/gui/repository-surface.test.tsx" name="GUI: RepositorySurface (repository workspace) &gt; says what went wrong when GitHub activity cannot be read" time="2.6367793">
+            <system-err>
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;vulnerabilities&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repository-heal-policy&quot;,&quot;repo-1&quot;]
+
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;runs&quot;,&quot;detail&quot;,&quot;heal-running&quot;]
+
+            </system-err>
+        </testcase>
+        <testcase classname="tests/gui/repository-surface.test.tsx" name="GUI: RepositorySurface (repository workspace) &gt; asks to sign in before reading anything when signed out" time="0.8933771">
+            <system-err>
+Query data cannot be undefined. Please make sure to return a value other than undefined from your query function. Affected query key: [&quot;repositories&quot;,&quot;repo-1&quot;,&quot;vulnerabilities&quot;]
+
+            </system-err>
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/security-and-repo.test.tsx" timestamp="2026-12-02T21:13:16.237Z" hostname="MADHAV" tests="7" failures="0" errors="0" skipped="0" time="1.5119332">
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: SecuritySection vulnerability list and auto-fix interactions &gt; renders dependency findings, CVE badges, and triggers fixRepositoryVulnerability on click" time="0.8844712">
+        </testcase>
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: SecuritySection vulnerability list and auto-fix interactions &gt; does not call an unfinished scan clean" time="0.0850484">
+        </testcase>
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: SecuritySection vulnerability list and auto-fix interactions &gt; says Clean only when a finished scan stored nothing" time="0.0691158">
+        </testcase>
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: SecuritySection vulnerability list and auto-fix interactions &gt; offers Fix for a reproduced code finding and says Clean only after a finished empty scan" time="0.0854745">
+        </testcase>
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: performance scan states &gt; shows a failed scan as failed and leaves Scan enabled" time="0.1877993">
+        </testcase>
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: performance scan states &gt; keeps Scan enabled when the last read failed before a scan existed" time="0.1032864">
+        </testcase>
+        <testcase classname="tests/gui/security-and-repo.test.tsx" name="GUI: performance scan states &gt; says a repository has not been scanned yet" time="0.085695">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/gui/shell-and-settings.test.tsx" timestamp="2026-12-02T21:13:16.246Z" hostname="MADHAV" tests="2" failures="0" errors="0" skipped="0" time="2.8846644">
+        <testcase classname="tests/gui/shell-and-settings.test.tsx" name="GUI: SettingsSurface sections and navigation fallback &gt; renders General settings and falls back cleanly for unknown section ids" time="1.1392463">
+        </testcase>
+        <testcase classname="tests/gui/shell-and-settings.test.tsx" name="GUI: SettingsSurface sections and navigation fallback &gt; renders Appearance and Shortcuts settings panels" time="1.7309547">
+        </testcase>
+    </testsuite>
+</testsuites>

@@ -158,7 +158,7 @@ release/
 .neon
 
 # Testing & QA reports
-reports/
+/reports/
 .stryker-tmp/
 playwright-report/
 test-results/
