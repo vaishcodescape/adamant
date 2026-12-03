@@ -8,7 +8,7 @@
 ### Heal your code as you ship your code.
 
 A desktop workspace for coding agents that keeps your repositories healthy.<br>
-Adamant watches CI/CD Code Perf and Vuln, proves each fix in a sandbox, then opens the pull request and merges it.
+Adamant watches CI/CD Code Performance and Vulnerabilties, proves each fix in a sandbox, then opens the pull request and merges it.
 
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
