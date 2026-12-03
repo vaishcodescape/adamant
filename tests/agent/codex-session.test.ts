@@ -203,12 +203,45 @@ test('a hosted GitHub file update asks once and displays the exact target', asyn
   }
 })
 
+for (const [mode, target] of [
+  ['github-create-tree', 'Files:\n  src/cart.js\n  .github/workflows/ci.yml'],
+  ['github-create-commit', `Parent commit: ${'a'.repeat(40)}\nFile tree: ${'a'.repeat(40)}`],
+  ['github-update-ref', `Branch: main\nCommit: ${'a'.repeat(40)}`],
+] as const) {
+  test(`${mode} asks for approval with the specific GitHub target`, async () => {
+    const f = await setup(mode)
+    try {
+      const events: HarnessEvent[] = []
+      await f.session.runTurn({
+        ...input(events),
+        onApproval: async (approval) => {
+          assert.equal(approval.kind, 'github-write')
+          assert.ok(approval.description.includes('Repository: owner/cart'))
+          assert.ok(approval.description.includes(target))
+          assert.ok(!approval.description.includes('file contents'))
+          return 'allow'
+        },
+      })
+      assert.equal(events.filter((event) => event.type === 'approval.requested').length, 1)
+      const response = events.find((event) => event.type === 'text.delta')
+      assert.equal(response?.text, '{"action":"accept","content":{},"_meta":null}')
+    } finally {
+      await f.close()
+    }
+  })
+}
+
 for (const mode of [
   'wrong-scope-approval',
   'unknown-request',
   'github-wrong-turn',
   'github-untrusted-server',
   'github-other-tool',
+  'github-force-ref',
+  'github-merge-commit',
+  'github-replace-tree',
+  'github-delete-entry',
+  'github-conflicting-destination',
 ]) {
   test(`${mode} never reaches the approval callback`, async () => {
     const f = await setup(mode)

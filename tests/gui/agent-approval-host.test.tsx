@@ -21,7 +21,7 @@ it('shows the GitHub target and waits for a one-time choice', () => {
   expect(notify).toBeDefined()
   act(() => notify?.(request))
 
-  const dialog = screen.getByRole('dialog', { name: 'Allow this change to be pushed to GitHub?' })
+  const dialog = screen.getByRole('dialog', { name: 'Allow this GitHub operation?' })
   expect(dialog.textContent).toContain(request.description)
   expect(respond).not.toHaveBeenCalled()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Allow once' }))

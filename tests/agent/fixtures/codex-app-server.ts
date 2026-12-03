@@ -83,6 +83,55 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return
     }
     if (mode.startsWith('github-')) {
+      const sha = 'a'.repeat(40)
+      const repository_full_name = 'owner/cart'
+      const tree = {
+        path: 'src/cart.js',
+        type: 'blob',
+        mode: '100644',
+        content: 'file contents do not belong in the prompt',
+      }
+      const operations: Record<string, [string, Record<string, unknown>]> = {
+        'github-create-tree': [
+          'github.create_tree',
+          {
+            repository_full_name: undefined,
+            owner: 'owner',
+            repo: 'cart',
+            base_tree_sha: sha,
+            tree_elements: [tree, { ...tree, path: '.github/workflows/ci.yml' }],
+          },
+        ],
+        'github-create-commit': [
+          'github.create_commit',
+          {
+            repository_full_name: undefined,
+            repository: 'owner/cart',
+            parent_sha: sha,
+            tree_sha: sha,
+          },
+        ],
+        'github-update-ref': ['github.update_ref', { branch_name: 'main', sha, force: false }],
+        'github-force-ref': ['github.update_ref', { branch_name: 'main', sha, force: true }],
+        'github-merge-commit': [
+          'github.create_commit',
+          { parent_sha: sha, tree_sha: sha, additional_parent_shas: ['b'.repeat(40)] },
+        ],
+        'github-replace-tree': ['github.create_tree', { tree_elements: [tree] }],
+        'github-delete-entry': [
+          'github.create_tree',
+          { base_tree_sha: sha, tree_elements: [{ ...tree, content: undefined, sha: null }] },
+        ],
+        'github-conflicting-destination': [
+          'github.update_ref',
+          { repository: 'other/cart', branch_name: 'main', sha },
+        ],
+        'github-other-tool': ['github.merge_pull_request', {}],
+      }
+      const [tool_name, args] = operations[mode] ?? [
+        'github.update_file',
+        { branch: 'main', path: tree.path, content: tree.content },
+      ]
       pendingApproval = 'github-1'
       send({
         id: pendingApproval,
@@ -98,14 +147,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           _meta: {
             codex_approval_kind: 'mcp_tool_call',
             source: 'connector',
-            tool_name:
-              mode === 'github-other-tool' ? 'github.merge_pull_request' : 'github.update_file',
-            tool_params: {
-              repository_full_name: 'owner/cart',
-              branch: 'main',
-              path: 'src/cart.js',
-              content: 'file contents do not belong in the prompt',
-            },
+            tool_name,
+            tool_params: { repository_full_name, ...args },
             persist: 'always',
           },
         },

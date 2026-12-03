@@ -22,7 +22,7 @@ export function AgentApprovalHost(): ReactNode {
     current.kind === 'turn'
       ? 'Allow file changes in this folder?'
       : current.kind === 'github-write'
-        ? 'Allow this change to be pushed to GitHub?'
+        ? 'Allow this GitHub operation?'
         : current.kind === 'command'
           ? 'Allow this command?'
           : 'Allow this file change?'
