@@ -3,10 +3,16 @@
 import { randomUUID } from 'node:crypto'
 import { type HealEffort } from '../../../../packages/contract/src/heal-settings.ts'
 import { PublicError } from '../../../../packages/contract/src/errors.ts'
-import { type AgentPromptTurn, type AgentStep, type ProviderId } from '@adamant/desktop-contract'
+import {
+  type AgentApprovalRequest,
+  type AgentPromptTurn,
+  type AgentStep,
+  type ProviderId,
+} from '@adamant/desktop-contract'
 import {
   AGENT_MODE_POLICIES,
   sessionSettingsForMode,
+  type ApprovalDecision,
   type HarnessApproval,
 } from '../../../../packages/contract/src/workspace-sessions.ts'
 import { CodexSessionHarness } from '../../../../server/orchestrator/codex-session.ts'
@@ -19,17 +25,10 @@ import { runProviderCli } from '../../../../server/agent/providers/cli-run.ts'
 import { providerAdapter } from '../../../../server/agent/providers/registry.ts'
 import { ProviderUnavailableError } from '../../../../server/agent/providers/limits.ts'
 
-export interface WorkspaceApprovalRequest {
-  id: string
-  kind: 'command' | 'file-change' | 'turn'
-  description: string
-  cwd: string
-}
-
-type Ask = (request: WorkspaceApprovalRequest) => Promise<'allow' | 'deny'>
+type Ask = (request: AgentApprovalRequest, signal?: AbortSignal) => Promise<ApprovalDecision>
 
 /** Declines when the window has not registered a prompt. A missing callback is not permission. */
-let askApproval: Ask = async () => 'deny'
+let askApproval: Ask = async () => 'cancel'
 
 export function setWorkspaceApprovalAsk(ask: Ask): void {
   askApproval = ask
@@ -74,23 +73,30 @@ async function decide(
   access: 'supervised' | 'auto_accept_edits' | 'full_access',
   folder: string,
   approval: HarnessApproval,
-): Promise<'allow' | 'deny'> {
-  const decision = workspaceEditDecision({
-    access,
-    kind: approval.kind,
-    folder,
-    cwd: approval.cwd,
-    command: approval.kind === 'command' ? approval.description : undefined,
-    paths: approval.changes.map((change) => change.path),
-  })
+  signal: AbortSignal,
+): Promise<ApprovalDecision> {
+  const decision =
+    approval.kind === 'github-write'
+      ? 'ask'
+      : workspaceEditDecision({
+          access,
+          kind: approval.kind,
+          folder,
+          cwd: approval.cwd,
+          command: approval.kind === 'command' ? approval.description : undefined,
+          paths: approval.changes.map((change) => change.path),
+        })
   if (decision === 'allow') return 'allow'
   if (decision === 'deny') return 'deny'
-  return askApproval({
-    id: approval.id,
-    kind: approval.kind,
-    description: approval.description,
-    cwd: approval.cwd,
-  })
+  return askApproval(
+    {
+      id: approval.id,
+      kind: approval.kind,
+      description: approval.description,
+      cwd: approval.cwd,
+    },
+    signal,
+  )
 }
 
 /**
@@ -173,7 +179,7 @@ export async function runWorkspaceEdit(input: {
               note(event.kind, event.kind, event.text || null, event.truncated ? 'error' : 'ok')
             }
           },
-          onApproval: (approval) => decide(access, folder, approval),
+          onApproval: (approval, turnSignal) => decide(access, folder, approval, turnSignal),
         })
         if (signal.aborted || limits.signal.aborted || result.status === 'interrupted') {
           turn.state = 'cancelled'

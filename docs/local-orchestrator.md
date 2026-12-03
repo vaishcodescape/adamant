@@ -58,6 +58,10 @@ run concurrently, followed by an integrator that receives both outputs and propo
 a diff. Custom graphs can have more agents and stages. The planner does not let a
 model create an unbounded number of billable jobs.
 
+In desktop Agent and Debug turns, a hosted GitHub file update can ask for
+one-time approval. The dialog shows the repository, branch and file. A missing
+or cancelled prompt does not authorize a write.
+
 ## Lifecycle and failure handling
 
 - **Window closes:** the Electron main process and repository host continue on all

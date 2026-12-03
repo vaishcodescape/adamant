@@ -82,6 +82,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         send({ method: 'fixture/notification', params: { threadId: 'native-session' } })
       return
     }
+    if (mode.startsWith('github-')) {
+      pendingApproval = 'github-1'
+      send({
+        id: pendingApproval,
+        method: 'mcpServer/elicitation/request',
+        params: {
+          threadId: 'native-session',
+          turnId: mode === 'github-wrong-turn' ? 'old-turn' : `turn-${turn}`,
+          serverName: mode === 'github-untrusted-server' ? 'github' : 'codex_apps',
+          environmentId: null,
+          mode: 'form',
+          message: 'Approve a GitHub update?',
+          requestedSchema: { type: 'object', properties: {} },
+          _meta: {
+            codex_approval_kind: 'mcp_tool_call',
+            source: 'connector',
+            tool_name:
+              mode === 'github-other-tool' ? 'github.merge_pull_request' : 'github.update_file',
+            tool_params: {
+              repository_full_name: 'owner/cart',
+              branch: 'main',
+              path: 'src/cart.js',
+              content: 'file contents do not belong in the prompt',
+            },
+            persist: 'always',
+          },
+        },
+      })
+      return
+    }
     if (mode.includes('approval') || mode === 'unknown-request') {
       pendingApproval = 'request-1'
       if (mode === 'file-approval')

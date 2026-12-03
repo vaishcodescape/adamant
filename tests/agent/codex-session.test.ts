@@ -164,7 +164,52 @@ for (const mode of ['command-approval', 'file-approval']) {
   })
 }
 
-for (const mode of ['wrong-scope-approval', 'unknown-request']) {
+test('a hosted GitHub file update asks once and displays the exact target', async () => {
+  const f = await setup('github-update-file')
+  try {
+    for (const [decision, action, content] of [
+      ['allow', 'accept', {}],
+      ['deny', 'decline', null],
+      ['cancel', 'cancel', null],
+    ] as const) {
+      const events: HarnessEvent[] = []
+      await f.session.runTurn({
+        ...input(events),
+        onApproval: async (approval) => {
+          assert.equal(approval.kind, 'github-write')
+          assert.equal(
+            approval.description,
+            'Repository: owner/cart\nBranch: main\nFile: src/cart.js',
+          )
+          return decision
+        },
+      })
+      assert.equal(events.filter((event) => event.type === 'approval.requested').length, 1)
+      const text = events.find((event) => event.type === 'text.delta')
+      assert.equal(
+        text?.type === 'text.delta' ? text.text : '',
+        JSON.stringify({ action, content, _meta: null }),
+      )
+    }
+    const withoutUi: HarnessEvent[] = []
+    await f.session.runTurn(input(withoutUi))
+    assert.ok(
+      withoutUi.some(
+        (event) => event.type === 'text.delta' && event.text.includes('"action":"cancel"'),
+      ),
+    )
+  } finally {
+    await f.close()
+  }
+})
+
+for (const mode of [
+  'wrong-scope-approval',
+  'unknown-request',
+  'github-wrong-turn',
+  'github-untrusted-server',
+  'github-other-tool',
+]) {
   test(`${mode} never reaches the approval callback`, async () => {
     const f = await setup(mode)
     try {
@@ -180,7 +225,7 @@ for (const mode of ['wrong-scope-approval', 'unknown-request']) {
       assert.equal(called, false)
       assert.ok(
         events.some(
-          (event) => event.type === 'text.delta' && /decline|Unsupported/.test(event.text),
+          (event) => event.type === 'text.delta' && /decline|cancel|Unsupported/.test(event.text),
         ),
       )
     } finally {

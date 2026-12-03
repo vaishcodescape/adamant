@@ -61,6 +61,41 @@ const Approval = z.object({
   proposedNetworkPolicyAmendments: z.unknown().optional(),
 })
 
+// Codex's hosted GitHub connector attaches structured tool arguments to the approval.
+// Read only the target fields so file contents and unrelated form data stay out of the dialog.
+const GitHubWrite = z.object({
+  threadId: Id,
+  turnId: Id,
+  serverName: z.literal('codex_apps'),
+  mode: z.literal('form'),
+  requestedSchema: z.object({
+    type: z.literal('object'),
+    properties: z.strictObject({}),
+    required: z.tuple([]).optional(),
+  }),
+  _meta: z.object({
+    codex_approval_kind: z.literal('mcp_tool_call'),
+    source: z.literal('connector'),
+    tool_name: z.literal('github.update_file'),
+    tool_params: z.object({
+      repository_full_name: z
+        .string()
+        .max(140)
+        .regex(/^[a-z\d_.-]+\/[a-z\d_.-]+$/i),
+      branch: z
+        .string()
+        .min(1)
+        .max(256)
+        .regex(/^[^\s\p{C}]+$/u),
+      path: z
+        .string()
+        .min(1)
+        .max(1000)
+        .regex(/^[^\p{C}]+$/u),
+    }),
+  }),
+})
+
 /** A command request may only be a command. A file request may omit its kind or name a file change. */
 function unexpectedApprovalKind(method: string, kind: string | undefined): boolean {
   if (kind === undefined) return false
@@ -379,6 +414,7 @@ class CodexSession implements HarnessSession {
   }
 
   private async approval(method: string, params: unknown): Promise<unknown> {
+    if (method === 'mcpServer/elicitation/request') return this.githubWriteApproval(params)
     if (
       method !== 'item/commandExecution/requestApproval' &&
       method !== 'item/fileChange/requestApproval'
@@ -432,6 +468,43 @@ class CodexSession implements HarnessSession {
     return {
       decision: decision === 'allow' && !active.input.signal.aborted ? 'accept' : 'decline',
     }
+  }
+
+  private async githubWriteApproval(params: unknown) {
+    const request = GitHubWrite.safeParse(params)
+    const active = this.active
+    if (
+      !request.success ||
+      !active ||
+      !active.input.onApproval ||
+      active.input.signal.aborted ||
+      this.settings.approvals !== 'ask' ||
+      request.data.threadId !== this.nativeSessionId ||
+      request.data.turnId !== active.nativeTurnId
+    ) {
+      return { action: 'cancel', content: null, _meta: null }
+    }
+    const { repository_full_name: repository, branch, path } = request.data._meta.tool_params
+    const approval: HarnessApproval = {
+      id: randomUUID(),
+      kind: 'github-write',
+      cwd: redactSessionText(this.settings.cwd),
+      description: redactSessionText(`Repository: ${repository}\nBranch: ${branch}\nFile: ${path}`),
+      changes: [],
+    }
+    await active.input.onEvent({
+      type: 'approval.requested',
+      nativeTurnId: request.data.turnId,
+      approval,
+    })
+    const decision = await active.input.onApproval(approval, active.input.signal)
+    const action =
+      decision === 'cancel' || active.input.signal.aborted || this.closed || this.active !== active
+        ? 'cancel'
+        : decision === 'allow'
+          ? 'accept'
+          : 'decline'
+    return { action, content: action === 'accept' ? {} : null, _meta: null }
   }
 
   async close() {

@@ -202,27 +202,22 @@ test('approval and sandbox policy are sent in the native turn request', async ()
 })
 
 test('responses without result or error reject initialize and turn/start instead of hanging', async () => {
-  const bounded = <T>(operation: Promise<T>) => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('edge test wait expired')), 600)
-    })
-    return Promise.race([operation, deadline]).finally(() => clearTimeout(timer))
-  }
-  const startup = await setup('missing-initialize-result')
+  // The RPC deadline bounds the test even when Windows takes longer to launch Node.
+  // A deadline error still fails the protocol-error assertion.
+  const startup = await setup('missing-initialize-result', 5000)
   try {
     await assert.rejects(
-      bounded(startup.harness.openSession(settings(startup.directory))),
+      startup.harness.openSession(settings(startup.directory)),
       /Invalid Codex protocol frame/,
     )
   } finally {
     await startup.cleanup()
   }
 
-  const turn = await setup('missing-turn-result')
+  const turn = await setup('missing-turn-result', 5000)
   const session = await turn.open()
   try {
-    await assert.rejects(bounded(session.runTurn(input())), /Invalid Codex protocol frame/)
+    await assert.rejects(session.runTurn(input()), /Invalid Codex protocol frame/)
     await session.close()
   } finally {
     await turn.cleanup()

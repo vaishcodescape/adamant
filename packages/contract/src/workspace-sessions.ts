@@ -126,17 +126,22 @@ export const HarnessFileChange = z.object({
 })
 export type HarnessFileChange = z.infer<typeof HarnessFileChange>
 
-export const HarnessApproval = z.object({
+const ApprovalDetails = z.object({
   id: z.string().min(1).max(256),
-  kind: z.enum(['command', 'file-change']),
-  itemId: z.string().min(1).max(256),
   description: z.string().max(8000),
   reason: z.string().max(2000).optional(),
   cwd: z.string().max(4096),
   changes: z.array(HarnessFileChange).max(32),
 })
+export const HarnessApproval = z.discriminatedUnion('kind', [
+  ApprovalDetails.extend({
+    kind: z.enum(['command', 'file-change']),
+    itemId: z.string().min(1).max(256),
+  }),
+  ApprovalDetails.extend({ kind: z.literal('github-write') }),
+])
 export type HarnessApproval = z.infer<typeof HarnessApproval>
-export type ApprovalDecision = 'allow' | 'deny'
+export type ApprovalDecision = 'allow' | 'deny' | 'cancel'
 
 export const HarnessTurnResult = z.object({
   nativeTurnId: z.string().min(1).max(256),
