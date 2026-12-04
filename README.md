@@ -171,7 +171,7 @@ Thanks to everyone who has built Adamant.
       <a href="https://github.com/shreya1005881"><img src="https://github.com/shreya1005881.png?size=96" width="72" alt=""><br><b>Shreya Patel</b></a><br><sub>@shreya1005881</sub>
     </td>
     <td align="center" width="120">
-      <a href="https://github.com/miss-fat-cooch"><img src="https://github.com/miss-fat-cooch.png?size=96" width="72" alt=""><br><b>Chetan Raghav</b></a><br><sub>@miss-fat-cooch</sub>
+      <a href="https://github.com/chetan-cheetoz"><img src="https://github.com/chetan-cheetoszh.png?size=96" width="72" alt=""><br><b>Chetan Raghav</b></a><br><sub>@miss-fat-cooch</sub>
     </td>
     <td align="center" width="120">
       <a href="https://github.com/chirag-v007"><img src="https://github.com/chirag-v007.png?size=96" width="72" alt=""><br><b>Chirag Vaghela</b></a><br><sub>@chirag-v007</sub>
